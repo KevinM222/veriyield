@@ -8,7 +8,7 @@ import '@rainbow-me/rainbowkit/styles.css';
 
 const config = getDefaultConfig({
   appName: 'VeriYield',
-  projectId: 'YOUR_WALLETCONNECT_PROJECT_ID',
+  projectId: process.env.NEXT_PUBLIC_WC_PROJECT_ID,
   chains: [base, mainnet, arbitrum, optimism, polygon, avalanche],
   ssr: true,
 });
