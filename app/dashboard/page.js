@@ -21,12 +21,12 @@ const mockActivity = [
 ];
 
 const tokensByChain = {
-  1: ['ETH', 'USDC', 'WETH', 'DAI', 'LINK'], // Ethereum
-  8453: ['ETH', 'USDC', 'WETH', 'cbBTC'], // Base
-  42161: ['ETH', 'USDC', 'WETH', 'ARB'], // Arbitrum
-  10: ['ETH', 'USDC', 'WETH', 'OP'], // Optimism
-  137: ['MATIC', 'USDC', 'WETH', 'WMATIC'], // Polygon
-  43114: ['AVAX', 'USDC', 'WAVAX'], // Avalanche
+  1: ['ETH', 'USDC', 'USDT', 'DAI', 'WETH', 'LINK'], // Ethereum
+  8453: ['ETH', 'USDC', 'USDT', 'DAI', 'WETH', 'cbBTC'], // Base
+  42161: ['ETH', 'USDC', 'USDT', 'DAI', 'WETH', 'ARB'], // Arbitrum
+  10: ['ETH', 'USDC', 'USDT', 'DAI', 'WETH', 'OP'], // Optimism
+  137: ['MATIC', 'USDC', 'USDT', 'DAI', 'WETH', 'WMATIC'], // Polygon
+  43114: ['AVAX', 'USDC', 'USDT', 'DAI', 'WAVAX'], // Avalanche
 };
 
 export default function Dashboard() {
@@ -42,16 +42,15 @@ export default function Dashboard() {
   const [depositAsset, setDepositAsset] = useState('');
   const [withdrawAmount, setWithdrawAmount] = useState('');
 
-  const availableAssets = tokensByChain[chainId] || ['USDC', 'ETH'];
+  const availableAssets = tokensByChain[chainId] || ['USDC', 'USDT', 'DAI', 'ETH'];
 
-  // Set default asset when chain changes
   if (depositAsset === '' || !availableAssets.includes(depositAsset)) {
     setDepositAsset(availableAssets[0] || 'USDC');
   }
 
   const displayBalance = isConnected && balanceData
     ? `${parseFloat(balanceData.formatted).toFixed(4)} ${balanceData.symbol}`
-    : '$10,620.00 (demo)';
+    : 'Connect wallet for live balance';
 
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto">
@@ -66,9 +65,9 @@ export default function Dashboard() {
         <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
           <h2 className="text-lg mb-2 flex items-center gap-2"><TrendingUp size={18} /> Portfolio</h2>
           <p className="text-2xl font-bold">{displayBalance}</p>
-          <p className="text-green-400 text-sm">+6.2% (30d) • 8.4% APY</p>
-          <p className="text-xs text-yellow-400 mt-2 font-medium">
-            {isConnected ? 'Live native balance • network-specific deposits' : 'DEMO DATA — connect wallet for live balance'}
+          <p className="text-green-400 text-sm">+6.2% (30d) • 8.4% APY <span className="text-yellow-400 text-xs">(demo yield)</span></p>
+          <p className="text-xs text-gray-400 mt-2">
+            {isConnected ? 'Live native balance' : 'Connect to see real balance'}
           </p>
         </div>
         <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
@@ -82,8 +81,8 @@ export default function Dashboard() {
           <button
             type="button"
             onClick={() => {
-              setShowGuardrails(true);
-              setFeedback('Guardrails modal opened');
+              setShowGuardrails(!showGuardrails);
+              setFeedback(showGuardrails ? 'Guardrails closed' : 'Guardrails opened');
             }}
             className="mt-2 bg-cyan text-navy text-sm px-4 py-2 rounded font-semibold hover:bg-cyan/90"
           >
@@ -101,38 +100,72 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <div className="flex flex-col sm:flex-row gap-3 mb-6">
-        <button
-          type="button"
-          onClick={() => {
-            setShowDeposit(true);
-            setFeedback('Deposit modal opened');
-          }}
-          className="bg-cyan text-navy px-6 py-3 rounded-lg font-semibold hover:bg-cyan/90"
-        >
-          Deposit
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setShowWithdraw(true);
-            setFeedback('Withdraw modal opened');
-          }}
-          className="bg-gray-800 px-6 py-3 rounded-lg font-semibold hover:bg-gray-700"
-        >
-          Withdraw
-        </button>
+      {/* Deposit / Withdraw together, form opens inline under buttons */}
+      <div className="mb-6">
+        <div className="flex flex-col sm:flex-row gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setShowDeposit(!showDeposit);
+              setShowWithdraw(false);
+              setFeedback(showDeposit ? 'Deposit closed' : 'Deposit opened');
+            }}
+            className="bg-cyan text-navy px-6 py-3 rounded-lg font-semibold hover:bg-cyan/90"
+          >
+            Deposit
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowWithdraw(!showWithdraw);
+              setShowDeposit(false);
+              setFeedback(showWithdraw ? 'Withdraw closed' : 'Withdraw opened');
+            }}
+            className="bg-gray-800 px-6 py-3 rounded-lg font-semibold hover:bg-gray-700"
+          >
+            Withdraw
+          </button>
+        </div>
+
+        {showDeposit && (
+          <div className="mt-4 p-5 bg-gray-900/70 rounded-xl border border-cyan/30">
+            <h3 className="text-lg mb-3">Deposit to SI Agent</h3>
+            <p className="text-xs text-gray-400 mb-3">Tokens available on current network (includes USDC, USDT, DAI, and more stables)</p>
+            <label className="block mb-1 text-sm">Asset</label>
+            <select value={depositAsset} onChange={(e) => setDepositAsset(e.target.value)} className="w-full p-3 bg-gray-800 rounded mb-3 text-white">
+              {availableAssets.map((asset) => (
+                <option key={asset} value={asset}>{asset}</option>
+              ))}
+            </select>
+            <input type="number" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} placeholder={`Amount (${depositAsset})`} className="w-full p-3 bg-gray-800 rounded mb-3 text-white" />
+            <div className="flex gap-2">
+              <button type="button" onClick={() => { setShowDeposit(false); setFeedback('Deposit cancelled'); }} className="flex-1 bg-gray-700 py-2 rounded">Cancel</button>
+              <button type="button" onClick={() => { setShowDeposit(false); setFeedback(`Deposit of ${depositAmount || '0'} ${depositAsset} confirmed (demo)`); setDepositAmount(''); }} className="flex-1 bg-cyan text-navy py-2 rounded font-semibold">Confirm</button>
+            </div>
+          </div>
+        )}
+
+        {showWithdraw && (
+          <div className="mt-4 p-5 bg-gray-900/70 rounded-xl border border-gray-700">
+            <h3 className="text-lg mb-3">Withdraw from SI Agent</h3>
+            <input type="number" value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} placeholder="Amount" className="w-full p-3 bg-gray-800 rounded mb-3 text-white" />
+            <div className="flex gap-2">
+              <button type="button" onClick={() => { setShowWithdraw(false); setFeedback('Withdraw cancelled'); }} className="flex-1 bg-gray-700 py-2 rounded">Cancel</button>
+              <button type="button" onClick={() => { setShowWithdraw(false); setFeedback(`Withdraw of ${withdrawAmount || '0'} confirmed (demo)`); setWithdrawAmount(''); }} className="flex-1 bg-cyan text-navy py-2 rounded font-semibold">Confirm</button>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800 mb-6">
         <h2 className="text-lg mb-3">Performance (30d) — Demo</h2>
-        <ResponsiveContainer width="100%" height={180}>
+        <ResponsiveContainer width="100%" height={200}>
           <LineChart data={mockPerformance}>
             <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
             <XAxis dataKey="day" stroke="#9ca3af" fontSize={12} />
             <YAxis stroke="#9ca3af" fontSize={12} />
-            <Tooltip />
-            <Line type="monotone" dataKey="value" stroke="#00f0ff" strokeWidth={2} />
+            <Tooltip contentStyle={{ backgroundColor: '#1f2937', border: '1px solid #374151' }} />
+            <Line type="monotone" dataKey="value" stroke="#00f0ff" strokeWidth={2} dot={{ fill: '#00f0ff' }} />
           </LineChart>
         </ResponsiveContainer>
       </div>
@@ -149,39 +182,6 @@ export default function Dashboard() {
           ))}
         </div>
       </div>
-
-      {showDeposit && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-          <div className="bg-gray-900 p-6 rounded-xl max-w-md w-full border border-cyan/30">
-            <h3 className="text-xl mb-4">Deposit to SI Agent</h3>
-            <p className="text-xs text-gray-400 mb-2">Tokens available on current network</p>
-            <label className="block mb-1 text-sm">Asset</label>
-            <select value={depositAsset} onChange={(e) => setDepositAsset(e.target.value)} className="w-full p-3 bg-gray-800 rounded mb-4 text-white">
-              {availableAssets.map((asset) => (
-                <option key={asset} value={asset}>{asset}</option>
-              ))}
-            </select>
-            <input type="number" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} placeholder={`Amount (${depositAsset})`} className="w-full p-3 bg-gray-800 rounded mb-4 text-white" />
-            <div className="flex gap-2">
-              <button type="button" onClick={() => { setShowDeposit(false); setFeedback('Deposit cancelled'); }} className="flex-1 bg-gray-700 py-2 rounded">Cancel</button>
-              <button type="button" onClick={() => { setShowDeposit(false); setFeedback(`Deposit of ${depositAmount || '0'} ${depositAsset} confirmed (demo)`); setDepositAmount(''); }} className="flex-1 bg-cyan text-navy py-2 rounded font-semibold">Confirm</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showWithdraw && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-          <div className="bg-gray-900 p-6 rounded-xl max-w-md w-full border border-cyan/30">
-            <h3 className="text-xl mb-4">Withdraw from SI Agent</h3>
-            <input type="number" value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} placeholder="Amount" className="w-full p-3 bg-gray-800 rounded mb-4 text-white" />
-            <div className="flex gap-2">
-              <button type="button" onClick={() => { setShowWithdraw(false); setFeedback('Withdraw cancelled'); }} className="flex-1 bg-gray-700 py-2 rounded">Cancel</button>
-              <button type="button" onClick={() => { setShowWithdraw(false); setFeedback(`Withdraw of ${withdrawAmount || '0'} confirmed (demo)`); setWithdrawAmount(''); }} className="flex-1 bg-cyan text-navy py-2 rounded font-semibold">Confirm</button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
