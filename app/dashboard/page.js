@@ -25,117 +25,104 @@ export default function Dashboard() {
   const [showWithdraw, setShowWithdraw] = useState(false);
   const [showGuardrails, setShowGuardrails] = useState(false);
   const [feedback, setFeedback] = useState('');
-
-  const handleDeposit = () => {
-    setShowDeposit(true);
-    setFeedback('Deposit modal opened');
-  };
-
-  const handleWithdraw = () => {
-    setShowWithdraw(true);
-    setFeedback('Withdraw modal opened');
-  };
-
-  const handleGuardrails = () => {
-    setShowGuardrails(true);
-    setFeedback('Guardrails modal opened');
-  };
+  const [depositAmount, setDepositAmount] = useState('');
+  const [withdrawAmount, setWithdrawAmount] = useState('');
 
   return (
-    <div className="p-6 max-w-7xl mx-auto">
-      <header className="flex justify-between items-center mb-8">
-        <h1 className="text-3xl font-bold text-cyan">VeriYield Dashboard</h1>
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto">
+      <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 gap-4">
+        <h1 className="text-2xl sm:text-3xl font-bold text-cyan">VeriYield Dashboard</h1>
         <ConnectButton />
       </header>
 
       {feedback && (
-        <div className="mb-4 p-3 bg-cyan/20 text-cyan rounded text-sm">{feedback}</div>
+        <div className="mb-4 p-3 bg-cyan/20 text-cyan rounded text-sm border border-cyan/30">{feedback}</div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-        <div className="bg-gray-900/50 p-6 rounded-xl border border-gray-800">
-          <h2 className="text-xl mb-2 flex items-center gap-2"><TrendingUp size={20} /> Portfolio</h2>
-          <p className="text-3xl font-bold">$10,620.00</p>
-          <p className="text-green-400">+6.2% (30d) • 8.4% APY</p>
-          <p className="text-xs text-gray-500 mt-1">Demo data (wallet balance not yet wired)</p>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+        <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
+          <h2 className="text-lg mb-2 flex items-center gap-2"><TrendingUp size={18} /> Portfolio</h2>
+          <p className="text-2xl font-bold">$10,620.00</p>
+          <p className="text-green-400 text-sm">+6.2% (30d) • 8.4% APY</p>
+          <p className="text-xs text-gray-500 mt-2">Demo data — wallet balance wiring next</p>
         </div>
-        <div className="bg-gray-900/50 p-6 rounded-xl border border-gray-800">
-          <h2 className="text-xl mb-2 flex items-center gap-2"><Activity size={20} /> SI Agent Status</h2>
+        <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
+          <h2 className="text-lg mb-2 flex items-center gap-2"><Activity size={18} /> SI Agent Status</h2>
           <p className="text-cyan">Active • Monitoring</p>
-          <p className="text-sm text-gray-400 mt-2">Chainlink Secured • CRE Verified</p>
+          <p className="text-sm text-gray-400 mt-1">Chainlink Secured • CRE Verified</p>
         </div>
-        <div className="bg-gray-900/50 p-6 rounded-xl border border-gray-800">
-          <h2 className="text-xl mb-2 flex items-center gap-2"><Shield size={20} /> Risk Profile</h2>
+        <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
+          <h2 className="text-lg mb-2 flex items-center gap-2"><Shield size={18} /> Risk Profile</h2>
           <p className="text-lg">{risk}</p>
-          <button type="button" onClick={handleGuardrails} className="text-cyan text-sm mt-2 bg-gray-800 px-3 py-1 rounded">Adjust Guardrails</button>
+          <button type="button" onClick={() => { setShowGuardrails(true); setFeedback('Guardrails settings opened'); }} className="mt-2 bg-gray-800 hover:bg-gray-700 text-cyan text-sm px-3 py-1 rounded">Adjust Guardrails</button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-        <div className="bg-gray-900/50 p-6 rounded-xl border border-gray-800">
-          <h2 className="text-xl mb-4">Performance (30d)</h2>
-          <ResponsiveContainer width="100%" height={200}>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+        <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
+          <h2 className="text-lg mb-3">Performance (30d) — Demo</h2>
+          <ResponsiveContainer width="100%" height={180}>
             <LineChart data={mockPerformance}>
               <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
-              <XAxis dataKey="day" stroke="#9ca3af" />
-              <YAxis stroke="#9ca3af" />
+              <XAxis dataKey="day" stroke="#9ca3af" fontSize={12} />
+              <YAxis stroke="#9ca3af" fontSize={12} />
               <Tooltip />
               <Line type="monotone" dataKey="value" stroke="#00f0ff" strokeWidth={2} />
             </LineChart>
           </ResponsiveContainer>
         </div>
-        <div className="bg-gray-900/50 p-6 rounded-xl border border-gray-800">
-          <h2 className="text-xl mb-4">Activity Log</h2>
-          <div className="space-y-4">
+        <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
+          <h2 className="text-lg mb-3">Activity Log</h2>
+          <div className="space-y-3">
             {mockActivity.map((item, i) => (
-              <div key={i} className="border-b border-gray-800 pb-3">
-                <p className="text-sm text-gray-400">{item.time}</p>
-                <p className="font-medium">{item.action}</p>
-                <p className="text-sm text-gray-300">{item.detail}</p>
+              <div key={i} className="border-b border-gray-800 pb-2">
+                <p className="text-xs text-gray-400">{item.time}</p>
+                <p className="font-medium text-sm">{item.action}</p>
+                <p className="text-xs text-gray-300">{item.detail}</p>
               </div>
             ))}
           </div>
         </div>
       </div>
 
-      <div className="flex gap-4">
-        <button type="button" onClick={handleDeposit} className="bg-cyan text-navy px-6 py-3 rounded-lg font-semibold">Deposit</button>
-        <button type="button" onClick={handleWithdraw} className="bg-gray-800 px-6 py-3 rounded-lg font-semibold">Withdraw</button>
+      <div className="flex flex-col sm:flex-row gap-3">
+        <button type="button" onClick={() => { setShowDeposit(true); setFeedback('Deposit modal opened'); }} className="bg-cyan text-navy px-6 py-3 rounded-lg font-semibold hover:bg-cyan/90">Deposit</button>
+        <button type="button" onClick={() => { setShowWithdraw(true); setFeedback('Withdraw modal opened'); }} className="bg-gray-800 px-6 py-3 rounded-lg font-semibold hover:bg-gray-700">Withdraw</button>
       </div>
 
       {showDeposit && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50">
-          <div className="bg-gray-900 p-6 rounded-xl max-w-md w-full mx-4">
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+          <div className="bg-gray-900 p-6 rounded-xl max-w-md w-full">
             <h3 className="text-xl mb-4">Deposit to SI Agent</h3>
-            <input type="number" placeholder="Amount (USDC)" className="w-full p-3 bg-gray-800 rounded mb-4 text-white" />
+            <input type="number" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} placeholder="Amount (USDC)" className="w-full p-3 bg-gray-800 rounded mb-4 text-white" />
             <div className="flex gap-2">
               <button type="button" onClick={() => { setShowDeposit(false); setFeedback('Deposit cancelled'); }} className="flex-1 bg-gray-700 py-2 rounded">Cancel</button>
-              <button type="button" onClick={() => { setShowDeposit(false); setFeedback('Deposit confirmed (demo)'); }} className="flex-1 bg-cyan text-navy py-2 rounded font-semibold">Confirm</button>
+              <button type="button" onClick={() => { setShowDeposit(false); setFeedback(`Deposit of ${depositAmount || '0'} USDC confirmed (demo)`); setDepositAmount(''); }} className="flex-1 bg-cyan text-navy py-2 rounded font-semibold">Confirm</button>
             </div>
           </div>
         </div>
       )}
 
       {showWithdraw && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50">
-          <div className="bg-gray-900 p-6 rounded-xl max-w-md w-full mx-4">
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+          <div className="bg-gray-900 p-6 rounded-xl max-w-md w-full">
             <h3 className="text-xl mb-4">Withdraw from SI Agent</h3>
-            <input type="number" placeholder="Amount" className="w-full p-3 bg-gray-800 rounded mb-4 text-white" />
+            <input type="number" value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} placeholder="Amount" className="w-full p-3 bg-gray-800 rounded mb-4 text-white" />
             <div className="flex gap-2">
               <button type="button" onClick={() => { setShowWithdraw(false); setFeedback('Withdraw cancelled'); }} className="flex-1 bg-gray-700 py-2 rounded">Cancel</button>
-              <button type="button" onClick={() => { setShowWithdraw(false); setFeedback('Withdraw confirmed (demo)'); }} className="flex-1 bg-cyan text-navy py-2 rounded font-semibold">Confirm</button>
+              <button type="button" onClick={() => { setShowWithdraw(false); setFeedback(`Withdraw of ${withdrawAmount || '0'} confirmed (demo)`); setWithdrawAmount(''); }} className="flex-1 bg-cyan text-navy py-2 rounded font-semibold">Confirm</button>
             </div>
           </div>
         </div>
       )}
 
       {showGuardrails && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50">
-          <div className="bg-gray-900 p-6 rounded-xl max-w-md w-full mx-4">
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+          <div className="bg-gray-900 p-6 rounded-xl max-w-md w-full">
             <h3 className="text-xl mb-4">Guardrail Settings</h3>
-            <label className="block mb-2">Max Exposure per Protocol (%)</label>
+            <label className="block mb-2 text-sm">Max Exposure per Protocol (%)</label>
             <input type="number" defaultValue={30} className="w-full p-3 bg-gray-800 rounded mb-4 text-white" />
-            <label className="block mb-2">Allowed Chains</label>
+            <label className="block mb-2 text-sm">Allowed Chains</label>
             <p className="text-sm text-gray-400 mb-4">Base, Ethereum, Arbitrum (CCIP enabled)</p>
             <button type="button" onClick={() => { setShowGuardrails(false); setFeedback('Guardrails saved (demo)'); }} className="w-full bg-cyan text-navy py-2 rounded font-semibold">Save</button>
           </div>
