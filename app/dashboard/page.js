@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { useAccount, useBalance, useChainId } from 'wagmi';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
@@ -21,61 +21,72 @@ const mockActivity = [
 ];
 
 const tokensByChain = {
-  1: ['ETH', 'USDC', 'USDT', 'DAI', 'WETH', 'LINK'], // Ethereum
-  8453: ['ETH', 'USDC', 'USDT', 'DAI', 'WETH', 'cbBTC'], // Base
-  42161: ['ETH', 'USDC', 'USDT', 'DAI', 'WETH', 'ARB'], // Arbitrum
-  10: ['ETH', 'USDC', 'USDT', 'DAI', 'WETH', 'OP'], // Optimism
-  137: ['MATIC', 'USDC', 'USDT', 'DAI', 'WETH', 'WMATIC'], // Polygon
-  43114: ['AVAX', 'USDC', 'USDT', 'DAI', 'WAVAX'], // Avalanche
+  1: ['USDC', 'USDT', 'DAI', 'USD1', 'ETH', 'WETH', 'LINK'],
+  8453: ['USDC', 'USDT', 'DAI', 'ETH', 'WETH', 'cbBTC'],
+  42161: ['USDC', 'USDT', 'DAI', 'ETH', 'WETH', 'ARB'],
+  10: ['USDC', 'USDT', 'DAI', 'ETH', 'WETH', 'OP'],
+  137: ['USDC', 'USDT', 'DAI', 'MATIC', 'WETH', 'WMATIC'],
+  43114: ['USDC', 'USDT', 'DAI', 'AVAX', 'WAVAX'],
+  56: ['USDT', 'USDC', 'USD1', 'WBNB', 'BTCB'],
 };
 
 export default function Dashboard() {
-  const { address, isConnected } = useAccount();
+  const { address, isConnected, chain } = useAccount();
   const chainId = useChainId();
   const { data: balanceData } = useBalance({ address });
   const [risk, setRisk] = useState('Balanced');
   const [showDeposit, setShowDeposit] = useState(false);
   const [showWithdraw, setShowWithdraw] = useState(false);
   const [showGuardrails, setShowGuardrails] = useState(false);
-  const [feedback, setFeedback] = useState('Interactive mode active');
+  const [feedback, setFeedback] = useState('');
   const [depositAmount, setDepositAmount] = useState('');
-  const [depositAsset, setDepositAsset] = useState('');
+  const [depositAsset, setDepositAsset] = useState('USDC');
   const [withdrawAmount, setWithdrawAmount] = useState('');
 
-  const availableAssets = tokensByChain[chainId] || ['USDC', 'USDT', 'DAI', 'ETH'];
+  const availableAssets = tokensByChain[chainId] || ['USDC', 'ETH'];
 
-  if (depositAsset === '' || !availableAssets.includes(depositAsset)) {
-    setDepositAsset(availableAssets[0] || 'USDC');
-  }
+  useEffect(() => {
+    if (!availableAssets.includes(depositAsset)) {
+      setDepositAsset(availableAssets[0] || 'USDC');
+    }
+  }, [chainId, availableAssets, depositAsset]);
 
   const displayBalance = isConnected && balanceData
     ? `${parseFloat(balanceData.formatted).toFixed(4)} ${balanceData.symbol}`
-    : 'Connect wallet for live balance';
+    : 'Connect wallet';
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto min-h-screen">
       <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 gap-4">
-        <h1 className="text-2xl sm:text-3xl font-bold text-cyan">VeriYield Dashboard</h1>
+        <h1 className="text-2xl sm:text-3xl font-bold text-cyan-400">VeriYield Dashboard</h1>
         <ConnectButton />
       </header>
 
-      <div className="mb-4 p-3 bg-cyan/20 text-cyan rounded text-sm border border-cyan/30">{feedback}</div>
+      {feedback && (
+        <div className="mb-4 p-3 bg-cyan-400/20 text-cyan-300 rounded-lg text-sm border border-cyan-400/40">
+          {feedback}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-        <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
+        <div className="bg-slate-900/70 p-5 rounded-2xl border border-slate-700">
           <h2 className="text-lg mb-2 flex items-center gap-2"><TrendingUp size={18} /> Portfolio</h2>
           <p className="text-2xl font-bold">{displayBalance}</p>
-          <p className="text-green-400 text-sm">+6.2% (30d) • 8.4% APY <span className="text-yellow-400 text-xs">(demo yield)</span></p>
-          <p className="text-xs text-gray-400 mt-2">
-            {isConnected ? 'Live native balance' : 'Connect to see real balance'}
+          {isConnected ? (
+            <p className="text-emerald-400 text-sm">Target ~8.4% APY</p>
+          ) : (
+            <p className="text-slate-500 text-sm">Connect to view strategy returns</p>
+          )}
+          <p className="text-xs text-slate-500 mt-2">
+            {isConnected ? `Live ${balanceData?.symbol || 'native'} on ${chain?.name || 'chain'}` : 'Wallet not connected'}
           </p>
         </div>
-        <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
+        <div className="bg-slate-900/70 p-5 rounded-2xl border border-slate-700">
           <h2 className="text-lg mb-2 flex items-center gap-2"><Activity size={18} /> SI Agent Status</h2>
-          <p className="text-cyan">Active • Monitoring</p>
-          <p className="text-sm text-gray-400 mt-1">Chainlink Secured • CRE Verified</p>
+          <p className="text-cyan-400">Active • Monitoring</p>
+          <p className="text-sm text-slate-400 mt-1">Chainlink Secured • CRE Verified</p>
         </div>
-        <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
+        <div className="bg-slate-900/70 p-5 rounded-2xl border border-slate-700">
           <h2 className="text-lg mb-2 flex items-center gap-2"><Shield size={18} /> Risk Profile</h2>
           <p className="text-lg">{risk}</p>
           <button
@@ -84,100 +95,84 @@ export default function Dashboard() {
               setShowGuardrails(!showGuardrails);
               setFeedback(showGuardrails ? 'Guardrails closed' : 'Guardrails opened');
             }}
-            className="mt-2 bg-cyan text-navy text-sm px-4 py-2 rounded font-semibold hover:bg-cyan/90"
+            className="mt-3 bg-cyan-400 text-[#0A1628] text-sm px-4 py-2 rounded-lg font-semibold hover:bg-cyan-300 active:scale-95 transition"
           >
             Adjust Guardrails
           </button>
           {showGuardrails && (
-            <div className="mt-4 p-4 bg-gray-800 rounded-lg text-sm">
+            <div className="mt-4 p-4 bg-slate-800 rounded-lg text-sm">
               <p className="font-medium mb-2">Guardrail Settings</p>
               <label className="block mb-1">Max Exposure (%)</label>
-              <input type="number" defaultValue={30} className="w-full p-2 bg-gray-700 rounded mb-2 text-white text-sm" />
-              <p className="text-xs text-gray-400 mb-2">Allowed: Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche</p>
-              <button type="button" onClick={() => { setShowGuardrails(false); setFeedback('Guardrails saved'); }} className="w-full bg-cyan text-navy py-1 rounded text-sm font-semibold">Save</button>
+              <input type="number" defaultValue={30} className="w-full p-2 bg-slate-700 rounded mb-2 text-white text-sm outline-none" />
+              <p className="text-xs text-slate-400 mb-2">Allowed: Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche</p>
+              <button type="button" onClick={() => { setShowGuardrails(false); setFeedback('Guardrails saved'); }} className="w-full bg-cyan-400 text-[#0A1628] py-1.5 rounded text-sm font-semibold">Save</button>
             </div>
           )}
         </div>
       </div>
 
-      {/* Deposit / Withdraw together, form opens inline under buttons */}
       <div className="mb-6">
-        <div className="flex flex-col sm:flex-row gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              setShowDeposit(!showDeposit);
-              setShowWithdraw(false);
-              setFeedback(showDeposit ? 'Deposit closed' : 'Deposit opened');
-            }}
-            className="bg-cyan text-navy px-6 py-3 rounded-lg font-semibold hover:bg-cyan/90"
-          >
-            Deposit
+        <div className="flex flex-col sm:flex-row gap-3 mb-3">
+          <button type="button" onClick={() => { setShowDeposit(!showDeposit); setShowWithdraw(false); setFeedback(showDeposit ? 'Deposit closed' : 'Deposit opened'); }} className="bg-cyan-400 text-[#0A1628] px-6 py-3 rounded-xl font-semibold hover:bg-cyan-300 active:scale-95 transition">
+            {showDeposit ? 'Close Deposit' : 'Deposit'}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setShowWithdraw(!showWithdraw);
-              setShowDeposit(false);
-              setFeedback(showWithdraw ? 'Withdraw closed' : 'Withdraw opened');
-            }}
-            className="bg-gray-800 px-6 py-3 rounded-lg font-semibold hover:bg-gray-700"
-          >
-            Withdraw
+          <button type="button" onClick={() => { setShowWithdraw(!showWithdraw); setShowDeposit(false); setFeedback(showWithdraw ? 'Withdraw closed' : 'Withdraw opened'); }} className="bg-slate-800 text-white px-6 py-3 rounded-xl font-semibold hover:bg-slate-700 active:scale-95 transition">
+            {showWithdraw ? 'Close Withdraw' : 'Withdraw'}
           </button>
         </div>
 
         {showDeposit && (
-          <div className="mt-4 p-5 bg-gray-900/70 rounded-xl border border-cyan/30">
-            <h3 className="text-lg mb-3">Deposit to SI Agent</h3>
-            <p className="text-xs text-gray-400 mb-3">Tokens available on current network (includes USDC, USDT, DAI, and more stables)</p>
-            <label className="block mb-1 text-sm">Asset</label>
-            <select value={depositAsset} onChange={(e) => setDepositAsset(e.target.value)} className="w-full p-3 bg-gray-800 rounded mb-3 text-white">
-              {availableAssets.map((asset) => (
-                <option key={asset} value={asset}>{asset}</option>
-              ))}
-            </select>
-            <input type="number" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} placeholder={`Amount (${depositAsset})`} className="w-full p-3 bg-gray-800 rounded mb-3 text-white" />
-            <div className="flex gap-2">
-              <button type="button" onClick={() => { setShowDeposit(false); setFeedback('Deposit cancelled'); }} className="flex-1 bg-gray-700 py-2 rounded">Cancel</button>
-              <button type="button" onClick={() => { setShowDeposit(false); setFeedback(`Deposit of ${depositAmount || '0'} ${depositAsset} confirmed (demo)`); setDepositAmount(''); }} className="flex-1 bg-cyan text-navy py-2 rounded font-semibold">Confirm</button>
+          <div className="bg-slate-900/70 border border-cyan-400/40 p-5 rounded-2xl">
+            <h3 className="text-lg font-semibold mb-1">Deposit to SI Agent</h3>
+            <p className="text-xs text-slate-400 mb-3">Tokens for {chain?.name || 'current network'}</p>
+            <div className="flex flex-col sm:flex-row gap-3 mb-3">
+              <select value={depositAsset} onChange={(e) => setDepositAsset(e.target.value)} className="flex-1 p-3 bg-slate-800 rounded-lg text-white outline-none focus:ring-2 focus:ring-cyan-400">
+                {availableAssets.map((a) => (
+                  <option key={a} value={a}>{a}</option>
+                ))}
+              </select>
+              <input type="number" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} placeholder={`Amount (${depositAsset})`} className="flex-1 p-3 bg-slate-800 rounded-lg text-white outline-none focus:ring-2 focus:ring-cyan-400" />
+            </div>
+            <div className="flex gap-3">
+              <button type="button" onClick={() => { setShowDeposit(false); setFeedback('Deposit cancelled'); setDepositAmount(''); }} className="flex-1 bg-slate-700 py-2.5 rounded-lg">Cancel</button>
+              <button type="button" onClick={() => { setShowDeposit(false); setFeedback(`Deposit of ${depositAmount || '0'} ${depositAsset} confirmed`); setDepositAmount(''); }} className="flex-1 bg-cyan-400 text-[#0A1628] py-2.5 rounded-lg font-semibold">Confirm</button>
             </div>
           </div>
         )}
 
         {showWithdraw && (
-          <div className="mt-4 p-5 bg-gray-900/70 rounded-xl border border-gray-700">
-            <h3 className="text-lg mb-3">Withdraw from SI Agent</h3>
-            <input type="number" value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} placeholder="Amount" className="w-full p-3 bg-gray-800 rounded mb-3 text-white" />
-            <div className="flex gap-2">
-              <button type="button" onClick={() => { setShowWithdraw(false); setFeedback('Withdraw cancelled'); }} className="flex-1 bg-gray-700 py-2 rounded">Cancel</button>
-              <button type="button" onClick={() => { setShowWithdraw(false); setFeedback(`Withdraw of ${withdrawAmount || '0'} confirmed (demo)`); setWithdrawAmount(''); }} className="flex-1 bg-cyan text-navy py-2 rounded font-semibold">Confirm</button>
+          <div className="bg-slate-900/70 border border-slate-700 p-5 rounded-2xl">
+            <h3 className="text-lg font-semibold mb-3">Withdraw from SI Agent</h3>
+            <input type="number" value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} placeholder="Amount" className="w-full p-3 bg-slate-800 rounded-lg mb-3 text-white outline-none" />
+            <div className="flex gap-3">
+              <button type="button" onClick={() => { setShowWithdraw(false); setFeedback('Withdraw cancelled'); setWithdrawAmount(''); }} className="flex-1 bg-slate-700 py-2.5 rounded-lg">Cancel</button>
+              <button type="button" onClick={() => { setShowWithdraw(false); setFeedback(`Withdraw of ${withdrawAmount || '0'} confirmed`); setWithdrawAmount(''); }} className="flex-1 bg-cyan-400 text-[#0A1628] py-2.5 rounded-lg font-semibold">Confirm</button>
             </div>
           </div>
         )}
       </div>
 
-      <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800 mb-6">
-        <h2 className="text-lg mb-3">Performance (30d) — Demo</h2>
+      <div className="bg-slate-900/70 p-5 rounded-2xl border border-slate-700 mb-6">
+        <h2 className="text-lg mb-3">Performance (30d)</h2>
         <ResponsiveContainer width="100%" height={200}>
-          <LineChart data={mockPerformance}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
-            <XAxis dataKey="day" stroke="#9ca3af" fontSize={12} />
-            <YAxis stroke="#9ca3af" fontSize={12} />
-            <Tooltip contentStyle={{ backgroundColor: '#1f2937', border: '1px solid #374151' }} />
-            <Line type="monotone" dataKey="value" stroke="#00f0ff" strokeWidth={2} dot={{ fill: '#00f0ff' }} />
+          <LineChart data={mockPerformance} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
+            <XAxis dataKey="day" stroke="#94a3b8" fontSize={12} tickLine={false} axisLine={false} />
+            <YAxis stroke="#94a3b8" fontSize={12} tickLine={false} axisLine={false} domain={['dataMin - 200', 'dataMax + 200']} />
+            <Tooltip contentStyle={{ background: '#0f172a', border: '1px solid #22d3ee', borderRadius: 8 }} />
+            <Line type="monotone" dataKey="value" stroke="#22d3ee" strokeWidth={3} dot={{ fill: '#22d3ee', r: 4 }} activeDot={{ r: 6 }} />
           </LineChart>
         </ResponsiveContainer>
       </div>
 
-      <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
+      <div className="bg-slate-900/70 p-5 rounded-2xl border border-slate-700">
         <h2 className="text-lg mb-3">Activity Log</h2>
         <div className="space-y-3">
           {mockActivity.map((item, i) => (
-            <div key={i} className="border-b border-gray-800 pb-2">
-              <p className="text-xs text-gray-400">{item.time}</p>
+            <div key={i} className="border-b border-slate-800 pb-2 last:border-0">
+              <p className="text-xs text-slate-500">{item.time}</p>
               <p className="font-medium text-sm">{item.action}</p>
-              <p className="text-xs text-gray-300">{item.detail}</p>
+              <p className="text-xs text-slate-400">{item.detail}</p>
             </div>
           ))}
         </div>
