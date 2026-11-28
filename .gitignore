@@ -1,0 +1,26 @@
+# dependencies
+node_modules
+
+# Next.js
+.next
+out
+
+# production
+build
+
+# Vercel
+.vercel
+
+# local env files (commit the example only)
+.env*
+!.env.example
+
+# logs
+*.log
+
+# misc
+.DS_Store
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
