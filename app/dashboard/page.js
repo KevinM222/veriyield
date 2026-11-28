@@ -24,7 +24,7 @@ export default function Dashboard() {
   const [showDeposit, setShowDeposit] = useState(false);
   const [showWithdraw, setShowWithdraw] = useState(false);
   const [showGuardrails, setShowGuardrails] = useState(false);
-  const [feedback, setFeedback] = useState('');
+  const [feedback, setFeedback] = useState('Interactive mode active — tap buttons to test');
   const [depositAmount, setDepositAmount] = useState('');
   const [withdrawAmount, setWithdrawAmount] = useState('');
 
@@ -35,16 +35,14 @@ export default function Dashboard() {
         <ConnectButton />
       </header>
 
-      {feedback && (
-        <div className="mb-4 p-3 bg-cyan/20 text-cyan rounded text-sm border border-cyan/30">{feedback}</div>
-      )}
+      <div className="mb-4 p-3 bg-cyan/20 text-cyan rounded text-sm border border-cyan/30">{feedback}</div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
         <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
           <h2 className="text-lg mb-2 flex items-center gap-2"><TrendingUp size={18} /> Portfolio</h2>
           <p className="text-2xl font-bold">$10,620.00</p>
           <p className="text-green-400 text-sm">+6.2% (30d) • 8.4% APY</p>
-          <p className="text-xs text-gray-500 mt-2">Demo data — wallet balance wiring next</p>
+          <p className="text-xs text-yellow-400 mt-2 font-medium">DEMO DATA — real wallet balance coming next</p>
         </div>
         <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
           <h2 className="text-lg mb-2 flex items-center gap-2"><Activity size={18} /> SI Agent Status</h2>
@@ -54,7 +52,16 @@ export default function Dashboard() {
         <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
           <h2 className="text-lg mb-2 flex items-center gap-2"><Shield size={18} /> Risk Profile</h2>
           <p className="text-lg">{risk}</p>
-          <button type="button" onClick={() => { setShowGuardrails(true); setFeedback('Guardrails settings opened'); }} className="mt-2 bg-gray-800 hover:bg-gray-700 text-cyan text-sm px-3 py-1 rounded">Adjust Guardrails</button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowGuardrails(true);
+              setFeedback('Guardrails modal opened — adjust settings below');
+            }}
+            className="mt-2 bg-cyan text-navy text-sm px-4 py-2 rounded font-semibold hover:bg-cyan/90"
+          >
+            Adjust Guardrails
+          </button>
         </div>
       </div>
 
@@ -86,13 +93,31 @@ export default function Dashboard() {
       </div>
 
       <div className="flex flex-col sm:flex-row gap-3">
-        <button type="button" onClick={() => { setShowDeposit(true); setFeedback('Deposit modal opened'); }} className="bg-cyan text-navy px-6 py-3 rounded-lg font-semibold hover:bg-cyan/90">Deposit</button>
-        <button type="button" onClick={() => { setShowWithdraw(true); setFeedback('Withdraw modal opened'); }} className="bg-gray-800 px-6 py-3 rounded-lg font-semibold hover:bg-gray-700">Withdraw</button>
+        <button
+          type="button"
+          onClick={() => {
+            setShowDeposit(true);
+            setFeedback('Deposit modal opened');
+          }}
+          className="bg-cyan text-navy px-6 py-3 rounded-lg font-semibold hover:bg-cyan/90"
+        >
+          Deposit
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setShowWithdraw(true);
+            setFeedback('Withdraw modal opened');
+          }}
+          className="bg-gray-800 px-6 py-3 rounded-lg font-semibold hover:bg-gray-700"
+        >
+          Withdraw
+        </button>
       </div>
 
       {showDeposit && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-          <div className="bg-gray-900 p-6 rounded-xl max-w-md w-full">
+          <div className="bg-gray-900 p-6 rounded-xl max-w-md w-full border border-cyan/30">
             <h3 className="text-xl mb-4">Deposit to SI Agent</h3>
             <input type="number" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} placeholder="Amount (USDC)" className="w-full p-3 bg-gray-800 rounded mb-4 text-white" />
             <div className="flex gap-2">
@@ -105,7 +130,7 @@ export default function Dashboard() {
 
       {showWithdraw && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-          <div className="bg-gray-900 p-6 rounded-xl max-w-md w-full">
+          <div className="bg-gray-900 p-6 rounded-xl max-w-md w-full border border-cyan/30">
             <h3 className="text-xl mb-4">Withdraw from SI Agent</h3>
             <input type="number" value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} placeholder="Amount" className="w-full p-3 bg-gray-800 rounded mb-4 text-white" />
             <div className="flex gap-2">
@@ -118,7 +143,7 @@ export default function Dashboard() {
 
       {showGuardrails && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-          <div className="bg-gray-900 p-6 rounded-xl max-w-md w-full">
+          <div className="bg-gray-900 p-6 rounded-xl max-w-md w-full border border-cyan/30">
             <h3 className="text-xl mb-4">Guardrail Settings</h3>
             <label className="block mb-2 text-sm">Max Exposure per Protocol (%)</label>
             <input type="number" defaultValue={30} className="w-full p-3 bg-gray-800 rounded mb-4 text-white" />
