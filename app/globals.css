@@ -6,3 +6,7 @@ body {
   background: #0a0e17;
   color: #ffffff;
 }
+
+a {
+  color: inherit;
+}
