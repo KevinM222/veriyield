@@ -158,7 +158,7 @@ export default function Dashboard() {
             <label className="block mb-2 text-sm">Max Exposure per Protocol (%)</label>
             <input type="number" defaultValue={30} className="w-full p-3 bg-gray-800 rounded mb-4 text-white" />
             <label className="block mb-2 text-sm">Allowed Chains</label>
-            <p className="text-sm text-gray-400 mb-4">Base, Ethereum, Arbitrum (CCIP enabled)</p>
+            <p className="text-sm text-gray-400 mb-4">Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche (CCIP enabled)</p>
             <button type="button" onClick={() => { setShowGuardrails(false); setFeedback('Guardrails saved (demo)'); }} className="w-full bg-cyan text-navy py-2 rounded font-semibold">Save</button>
           </div>
         </div>
