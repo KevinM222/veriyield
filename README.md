@@ -8,11 +8,21 @@ Autonomous Super Intelligence agents that manage capital with Chainlink-verified
 - Tagline: Verified SI Agents for Multi-Chain Yield
 - Positioning: Chainlink-secured SI agents for autonomous multi-chain yield optimization.
 
+## Features Implemented
+- Dark theme dashboard
+- RainbowKit wallet connect (wagmi)
+- Performance chart (Recharts)
+- Activity log with reasoning
+- Deposit / Withdraw modals
+- Guardrail settings UI
+- ERC-4626 vault scaffold with Chainlink CRE / for Agents points
+
 ## Tech Stack
-- Next.js (App Router)
+- Next.js 14 (App Router)
 - Tailwind CSS
-- wagmi / viem for wallet
-- Deployed on Vercel
+- RainbowKit + wagmi + viem
+- Recharts
+- Solidity (OpenZeppelin ERC-4626)
 
 ## Getting Started
 ```bash
@@ -20,9 +30,12 @@ npm install
 npm run dev
 ```
 
-## Roadmap
-- Wallet connect & deposit flows
-- ERC-4626 vault integration
-- Chainlink for Agents / CRE verification
-- Multi-chain via CCIP
-- Risk profiles & guardrails UI
+Replace `YOUR_WALLETCONNECT_PROJECT_ID` in `app/providers.js` with a real ID from https://cloud.walletconnect.com
+
+## Deployment
+Deployed via Vercel from GitHub.
+
+## Next
+- Full vault deployment on Base
+- Real Chainlink for Agents skills integration
+- Live data feeds
