@@ -44,6 +44,7 @@ export default function Dashboard() {
 
       <div className="mb-4 p-3 bg-cyan/20 text-cyan rounded text-sm border border-cyan/30">{feedback}</div>
 
+      {/* Top: Portfolio + Risk + Actions */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
         <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
           <h2 className="text-lg mb-2 flex items-center gap-2"><TrendingUp size={18} /> Portfolio</h2>
@@ -71,37 +72,20 @@ export default function Dashboard() {
           >
             Adjust Guardrails
           </button>
+          {showGuardrails && (
+            <div className="mt-4 p-4 bg-gray-800 rounded-lg text-sm">
+              <p className="font-medium mb-2">Guardrail Settings</p>
+              <label className="block mb-1">Max Exposure (%)</label>
+              <input type="number" defaultValue={30} className="w-full p-2 bg-gray-700 rounded mb-2 text-white text-sm" />
+              <p className="text-xs text-gray-400 mb-2">Allowed: Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche</p>
+              <button type="button" onClick={() => { setShowGuardrails(false); setFeedback('Guardrails saved'); }} className="w-full bg-cyan text-navy py-1 rounded text-sm font-semibold">Save</button>
+            </div>
+          )}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
-        <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
-          <h2 className="text-lg mb-3">Performance (30d) — Demo</h2>
-          <ResponsiveContainer width="100%" height={180}>
-            <LineChart data={mockPerformance}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
-              <XAxis dataKey="day" stroke="#9ca3af" fontSize={12} />
-              <YAxis stroke="#9ca3af" fontSize={12} />
-              <Tooltip />
-              <Line type="monotone" dataKey="value" stroke="#00f0ff" strokeWidth={2} />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-        <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
-          <h2 className="text-lg mb-3">Activity Log</h2>
-          <div className="space-y-3">
-            {mockActivity.map((item, i) => (
-              <div key={i} className="border-b border-gray-800 pb-2">
-                <p className="text-xs text-gray-400">{item.time}</p>
-                <p className="font-medium text-sm">{item.action}</p>
-                <p className="text-xs text-gray-300">{item.detail}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="flex flex-col sm:flex-row gap-3">
+      {/* Deposit / Withdraw higher */}
+      <div className="flex flex-col sm:flex-row gap-3 mb-6">
         <button
           type="button"
           onClick={() => {
@@ -122,6 +106,34 @@ export default function Dashboard() {
         >
           Withdraw
         </button>
+      </div>
+
+      {/* Performance chart */}
+      <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800 mb-6">
+        <h2 className="text-lg mb-3">Performance (30d) — Demo</h2>
+        <ResponsiveContainer width="100%" height={180}>
+          <LineChart data={mockPerformance}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
+            <XAxis dataKey="day" stroke="#9ca3af" fontSize={12} />
+            <YAxis stroke="#9ca3af" fontSize={12} />
+            <Tooltip />
+            <Line type="monotone" dataKey="value" stroke="#00f0ff" strokeWidth={2} />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+
+      {/* Activity Log at the bottom */}
+      <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
+        <h2 className="text-lg mb-3">Activity Log</h2>
+        <div className="space-y-3">
+          {mockActivity.map((item, i) => (
+            <div key={i} className="border-b border-gray-800 pb-2">
+              <p className="text-xs text-gray-400">{item.time}</p>
+              <p className="font-medium text-sm">{item.action}</p>
+              <p className="text-xs text-gray-300">{item.detail}</p>
+            </div>
+          ))}
+        </div>
       </div>
 
       {showDeposit && (
@@ -147,19 +159,6 @@ export default function Dashboard() {
               <button type="button" onClick={() => { setShowWithdraw(false); setFeedback('Withdraw cancelled'); }} className="flex-1 bg-gray-700 py-2 rounded">Cancel</button>
               <button type="button" onClick={() => { setShowWithdraw(false); setFeedback(`Withdraw of ${withdrawAmount || '0'} confirmed (demo)`); setWithdrawAmount(''); }} className="flex-1 bg-cyan text-navy py-2 rounded font-semibold">Confirm</button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {showGuardrails && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-          <div className="bg-gray-900 p-6 rounded-xl max-w-md w-full border border-cyan/30">
-            <h3 className="text-xl mb-4">Guardrail Settings</h3>
-            <label className="block mb-2 text-sm">Max Exposure per Protocol (%)</label>
-            <input type="number" defaultValue={30} className="w-full p-3 bg-gray-800 rounded mb-4 text-white" />
-            <label className="block mb-2 text-sm">Allowed Chains</label>
-            <p className="text-sm text-gray-400 mb-4">Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche (CCIP enabled)</p>
-            <button type="button" onClick={() => { setShowGuardrails(false); setFeedback('Guardrails saved (demo)'); }} className="w-full bg-cyan text-navy py-2 rounded font-semibold">Save</button>
           </div>
         </div>
       )}
