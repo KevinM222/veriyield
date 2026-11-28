@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
-import { useAccount, useBalance, useChainId, useReadContracts, useSwitchChain } from 'wagmi';
+import { useAccount, useBalance, useChainId, useReadContracts } from 'wagmi';
 import { formatUnits } from 'viem';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Shield, Activity, TrendingUp, Zap, Wallet } from 'lucide-react';
@@ -69,12 +69,6 @@ const tokensByChain = {
     { symbol: 'DAI', address: '0xd586E7F844cEa2F87f50152665BCbc2C279D8d70', decimals: 18 },
     { symbol: 'WAVAX', address: '0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7', decimals: 18 },
   ],
-  // Solana placeholder (chainId 0 for demo)
-  0: [
-    { symbol: 'SOL', address: null, decimals: 9 },
-    { symbol: 'USDC', address: null, decimals: 6 },
-    { symbol: 'USDT', address: null, decimals: 6 },
-  ],
 };
 
 const erc20Abi = [
@@ -91,7 +85,6 @@ export default function Dashboard() {
   const { address, isConnected } = useAccount();
   const chainId = useChainId();
   const { data: nativeBalance } = useBalance({ address });
-  const { switchChain } = useSwitchChain();
   const [risk, setRisk] = useState('Balanced');
   const [showDeposit, setShowDeposit] = useState(false);
   const [showWithdraw, setShowWithdraw] = useState(false);
@@ -101,9 +94,8 @@ export default function Dashboard() {
   const [depositAsset, setDepositAsset] = useState('');
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [tokenBalances, setTokenBalances] = useState({});
-  const [selectedNetwork, setSelectedNetwork] = useState('EVM');
 
-  const chainTokens = tokensByChain[selectedNetwork === 'Solana' ? 0 : chainId] || [];
+  const chainTokens = tokensByChain[chainId] || [];
   const availableAssets = chainTokens.map(t => t.symbol);
 
   if (depositAsset === '' || !availableAssets.includes(depositAsset)) {
@@ -121,11 +113,11 @@ export default function Dashboard() {
 
   const { data: erc20Data } = useReadContracts({
     contracts,
-    query: { enabled: isConnected && !!address && selectedNetwork === 'EVM' },
+    query: { enabled: isConnected && !!address },
   });
 
   useEffect(() => {
-    if (!isConnected || !erc20Data || selectedNetwork !== 'EVM') return;
+    if (!isConnected || !erc20Data) return;
     const bals = {};
     let i = 0;
     chainTokens.forEach(token => {
@@ -138,11 +130,11 @@ export default function Dashboard() {
       }
     });
     setTokenBalances(bals);
-  }, [erc20Data, nativeBalance, isConnected, chainTokens, selectedNetwork]);
+  }, [erc20Data, nativeBalance, isConnected, chainTokens]);
 
-  const displayBalance = isConnected && nativeBalance && selectedNetwork === 'EVM'
+  const displayBalance = isConnected && nativeBalance
     ? `${parseFloat(nativeBalance.formatted).toFixed(4)} ${nativeBalance.symbol}`
-    : selectedNetwork === 'Solana' ? 'Connect Solana wallet' : 'Connect wallet';
+    : 'Connect wallet';
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-950 via-gray-900 to-black text-white p-4 sm:p-6 max-w-7xl mx-auto">
@@ -151,17 +143,7 @@ export default function Dashboard() {
           <h1 className="text-4xl sm:text-5xl font-extrabold bg-gradient-to-r from-cyan-400 via-blue-400 to-purple-500 bg-clip-text text-transparent">VeriYield</h1>
           <p className="text-sm text-cyan-300/70 mt-1">Verified SI Agents for Multi-Chain Yield</p>
         </div>
-        <div className="flex items-center gap-3">
-          <select
-            value={selectedNetwork}
-            onChange={(e) => setSelectedNetwork(e.target.value)}
-            className="bg-gray-800 border border-cyan-500/40 text-white px-4 py-2 rounded-lg text-sm"
-          >
-            <option value="EVM">EVM Chains</option>
-            <option value="Solana">Solana</option>
-          </select>
-          <ConnectButton />
-        </div>
+        <ConnectButton />
       </header>
 
       {feedback && (
@@ -174,7 +156,7 @@ export default function Dashboard() {
         <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Wallet size={20} /> Portfolio</h2>
           <p className="text-3xl font-bold text-white">{displayBalance}</p>
-          {isConnected && selectedNetwork === 'EVM' && (
+          {isConnected && (
             <p className="text-emerald-400 text-sm mt-2 font-medium">Target ~8.4% APY</p>
           )}
           <p className="text-xs text-gray-400 mt-3">{isConnected ? 'Live balance' : 'Wallet not connected'}</p>
@@ -204,7 +186,7 @@ export default function Dashboard() {
             <div className="mt-4 p-4 bg-gray-800/90 rounded-xl text-sm border border-cyan-500/30">
               <label className="block mb-1 text-gray-300">Max Exposure (%)</label>
               <input type="number" defaultValue={30} className="w-full p-2 bg-gray-700 rounded mb-2 text-white" />
-              <p className="text-xs text-gray-400 mb-3">Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche, Solana</p>
+              <p className="text-xs text-gray-400 mb-3">Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche</p>
               <button type="button" onClick={() => { setShowGuardrails(false); setFeedback('Guardrails saved'); }} className="w-full bg-cyan-500 text-black py-2 rounded-lg font-semibold">Save</button>
             </div>
           )}
