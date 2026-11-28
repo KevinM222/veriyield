@@ -1,7 +1,7 @@
 'use client';
 
-import { WagmiProvider, createConfig, http } from 'wagmi';
-import { base, mainnet, arbitrum } from 'wagmi/chains';
+import { WagmiProvider } from 'wagmi';
+import { base, mainnet, arbitrum, optimism, polygon, avalanche } from 'wagmi/chains';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RainbowKitProvider, getDefaultConfig } from '@rainbow-me/rainbowkit';
 import '@rainbow-me/rainbowkit/styles.css';
@@ -9,13 +9,8 @@ import '@rainbow-me/rainbowkit/styles.css';
 const config = getDefaultConfig({
   appName: 'VeriYield',
   projectId: 'YOUR_WALLETCONNECT_PROJECT_ID', // Replace with real ID from cloud.walletconnect.com
-  chains: [base, mainnet, arbitrum],
+  chains: [base, mainnet, arbitrum, optimism, polygon, avalanche],
   ssr: true,
-  transports: {
-    [base.id]: http(),
-    [mainnet.id]: http(),
-    [arbitrum.id]: http(),
-  },
 });
 
 const queryClient = new QueryClient();
