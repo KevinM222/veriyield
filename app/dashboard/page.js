@@ -69,21 +69,20 @@ const tokensByChain = {
     { symbol: 'DAI', address: '0xd586E7F844cEa2F87f50152665BCbc2C279D8d70', decimals: 18 },
     { symbol: 'WAVAX', address: '0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7', decimals: 18 },
   ],
-  // Solana (Phase 1 — UI ready; wallet connection via Phantom in next step)
-  solana: [
-    { symbol: 'SOL', address: null, decimals: 9 },
-    { symbol: 'USDC', address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6 },
-    { symbol: 'USDT', address: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', decimals: 6 },
-    { symbol: 'USD1', address: null, decimals: 6 },
-  ],
 };
 
 const erc20Abi = [
-  { constant: true, inputs: [{ name: '_owner', type: 'address' }], name: 'balanceOf', outputs: [{ name: 'balance', type: 'uint256' }], type: 'function' },
+  {
+    constant: true,
+    inputs: [{ name: '_owner', type: 'address' }],
+    name: 'balanceOf',
+    outputs: [{ name: 'balance', type: 'uint256' }],
+    type: 'function',
+  },
 ];
 
 export default function Dashboard() {
-  const { address, isConnected, chain } = useAccount();
+  const { address, isConnected } = useAccount();
   const chainId = useChainId();
   const { data: nativeBalance } = useBalance({ address });
   const [risk, setRisk] = useState('Balanced');
@@ -95,30 +94,30 @@ export default function Dashboard() {
   const [depositAsset, setDepositAsset] = useState('');
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [tokenBalances, setTokenBalances] = useState({});
-  const [selectedNetwork, setSelectedNetwork] = useState('evm');
 
-  const isSolana = selectedNetwork === 'solana';
-  const chainTokens = isSolana ? tokensByChain.solana : (tokensByChain[chainId] || []);
+  const chainTokens = tokensByChain[chainId] || [];
   const availableAssets = chainTokens.map(t => t.symbol);
 
   if (depositAsset === '' || !availableAssets.includes(depositAsset)) {
     setDepositAsset(availableAssets[0] || 'USDC');
   }
 
-  const contracts = !isSolana ? chainTokens.filter(t => t.address).map(t => ({
-    address: t.address,
-    abi: erc20Abi,
-    functionName: 'balanceOf',
-    args: [address],
-  })) : [];
+  const contracts = chainTokens
+    .filter(t => t.address)
+    .map(t => ({
+      address: t.address,
+      abi: erc20Abi,
+      functionName: 'balanceOf',
+      args: [address],
+    }));
 
   const { data: erc20Data } = useReadContracts({
     contracts,
-    query: { enabled: isConnected && !!address && !isSolana },
+    query: { enabled: isConnected && !!address },
   });
 
   useEffect(() => {
-    if (isSolana || !isConnected || !erc20Data) return;
+    if (!isConnected || !erc20Data) return;
     const bals = {};
     let i = 0;
     chainTokens.forEach(token => {
@@ -131,11 +130,11 @@ export default function Dashboard() {
       }
     });
     setTokenBalances(bals);
-  }, [erc20Data, nativeBalance, isConnected, chainTokens, isSolana]);
+  }, [erc20Data, nativeBalance, isConnected, chainTokens]);
 
-  const displayBalance = isConnected && nativeBalance && !isSolana
+  const displayBalance = isConnected && nativeBalance
     ? `${parseFloat(nativeBalance.formatted).toFixed(4)} ${nativeBalance.symbol}`
-    : isSolana ? 'Solana wallet (Phase 1)' : 'Connect wallet';
+    : 'Connect wallet';
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-gray-950 to-black text-white p-4 sm:p-6 max-w-7xl mx-auto">
@@ -144,13 +143,7 @@ export default function Dashboard() {
           <h1 className="text-3xl sm:text-4xl font-bold bg-gradient-to-r from-cyan-400 to-blue-500 bg-clip-text text-transparent">VeriYield</h1>
           <p className="text-sm text-gray-400 mt-1">Verified SI Agents for Multi-Chain Yield</p>
         </div>
-        <div className="flex items-center gap-3">
-          <select value={selectedNetwork} onChange={(e) => setSelectedNetwork(e.target.value)} className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm">
-            <option value="evm">EVM Chains</option>
-            <option value="solana">Solana</option>
-          </select>
-          <ConnectButton />
-        </div>
+        <ConnectButton />
       </header>
 
       {feedback && (
@@ -163,32 +156,37 @@ export default function Dashboard() {
         <div className="bg-gradient-to-br from-gray-900 to-gray-800 p-6 rounded-2xl border border-gray-700/50 shadow-lg hover:shadow-cyan-500/10 transition">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Wallet size={20} /> Portfolio</h2>
           <p className="text-3xl font-bold">{displayBalance}</p>
-          {isConnected || isSolana ? (
+          {isConnected && (
             <p className="text-emerald-400 text-sm mt-2 font-medium">Target ~8.4% APY</p>
-          ) : (
-            <p className="text-gray-500 text-sm mt-2">Connect to view</p>
           )}
-          <p className="text-xs text-gray-500 mt-3">{isSolana ? 'Solana path (Phase 1)' : isConnected ? 'Live balance' : 'Wallet not connected'}</p>
+          <p className="text-xs text-gray-500 mt-3">{isConnected ? 'Live balance' : 'Wallet not connected'}</p>
         </div>
 
         <div className="bg-gradient-to-br from-gray-900 to-gray-800 p-6 rounded-2xl border border-gray-700/50 shadow-lg hover:shadow-cyan-500/10 transition">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Activity size={20} /> SI Agent</h2>
           <p className="text-2xl font-semibold text-cyan-300">Active</p>
           <p className="text-sm text-gray-400 mt-2">Monitoring • Chainlink Secured</p>
-          <p className="text-xs text-emerald-400 mt-3">EVM + Solana (Phase 1)</p>
+          <p className="text-xs text-emerald-400 mt-3">CRE Verified</p>
         </div>
 
         <div className="bg-gradient-to-br from-gray-900 to-gray-800 p-6 rounded-2xl border border-gray-700/50 shadow-lg hover:shadow-cyan-500/10 transition">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Shield size={20} /> Risk Profile</h2>
           <p className="text-2xl font-semibold">{risk}</p>
-          <button type="button" onClick={() => { setShowGuardrails(!showGuardrails); setFeedback(showGuardrails ? 'Closed' : 'Guardrails opened'); }} className="mt-4 bg-cyan-500 hover:bg-cyan-400 text-black text-sm px-5 py-2 rounded-lg font-semibold transition">
+          <button
+            type="button"
+            onClick={() => {
+              setShowGuardrails(!showGuardrails);
+              setFeedback(showGuardrails ? 'Guardrails closed' : 'Guardrails opened');
+            }}
+            className="mt-4 bg-cyan-500 hover:bg-cyan-400 text-black text-sm px-5 py-2 rounded-lg font-semibold transition"
+          >
             Adjust Guardrails
           </button>
           {showGuardrails && (
             <div className="mt-4 p-4 bg-gray-800/80 rounded-xl text-sm border border-gray-700">
               <label className="block mb-1 text-gray-300">Max Exposure (%)</label>
               <input type="number" defaultValue={30} className="w-full p-2 bg-gray-700 rounded mb-2 text-white" />
-              <p className="text-xs text-gray-500 mb-3">Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche, Solana</p>
+              <p className="text-xs text-gray-500 mb-3">Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche</p>
               <button type="button" onClick={() => { setShowGuardrails(false); setFeedback('Guardrails saved'); }} className="w-full bg-cyan-500 text-black py-2 rounded-lg font-semibold">Save</button>
             </div>
           )}
@@ -197,10 +195,26 @@ export default function Dashboard() {
 
       <div className="mb-8">
         <div className="flex flex-col sm:flex-row gap-4">
-          <button type="button" onClick={() => { setShowDeposit(!showDeposit); setShowWithdraw(false); setFeedback(showDeposit ? 'Closed' : 'Deposit opened'); }} className="bg-gradient-to-r from-cyan-500 to-blue-500 text-black px-8 py-4 rounded-xl font-bold text-lg hover:opacity-90 transition shadow-lg">
+          <button
+            type="button"
+            onClick={() => {
+              setShowDeposit(!showDeposit);
+              setShowWithdraw(false);
+              setFeedback(showDeposit ? 'Deposit closed' : 'Deposit opened');
+            }}
+            className="bg-gradient-to-r from-cyan-500 to-blue-500 text-black px-8 py-4 rounded-xl font-bold text-lg hover:opacity-90 transition shadow-lg"
+          >
             Deposit
           </button>
-          <button type="button" onClick={() => { setShowWithdraw(!showWithdraw); setShowDeposit(false); setFeedback(showWithdraw ? 'Closed' : 'Withdraw opened'); }} className="bg-gray-800 hover:bg-gray-700 px-8 py-4 rounded-xl font-bold text-lg transition">
+          <button
+            type="button"
+            onClick={() => {
+              setShowWithdraw(!showWithdraw);
+              setShowDeposit(false);
+              setFeedback(showWithdraw ? 'Withdraw closed' : 'Withdraw opened');
+            }}
+            className="bg-gray-800 hover:bg-gray-700 px-8 py-4 rounded-xl font-bold text-lg transition"
+          >
             Withdraw
           </button>
         </div>
@@ -208,19 +222,20 @@ export default function Dashboard() {
         {showDeposit && (
           <div className="mt-5 p-6 bg-gray-900/80 rounded-2xl border border-cyan-500/30 shadow-xl">
             <h3 className="text-xl mb-4 font-semibold">Deposit to SI Agent</h3>
-            <p className="text-xs text-gray-400 mb-4">{isSolana ? 'Solana tokens (Phase 1 — connect Phantom for live balances)' : 'Balances shown for tokens you hold on this network'}</p>
             <label className="block mb-2 text-sm text-gray-300">Asset</label>
             <select value={depositAsset} onChange={(e) => setDepositAsset(e.target.value)} className="w-full p-3 bg-gray-800 rounded-lg mb-4 text-white border border-gray-700">
               {availableAssets.map((asset) => (
-                <option key={asset} value={asset}>{asset} {tokenBalances[asset] ? `(${tokenBalances[asset]})` : ''}</option>
+                <option key={asset} value={asset}>
+                  {asset} {tokenBalances[asset] ? `(${tokenBalances[asset]})` : ''}
+                </option>
               ))}
             </select>
-            {tokenBalances[depositAsset] && !isSolana && (
+            {tokenBalances[depositAsset] && (
               <p className="text-sm text-cyan-400 mb-3">Available: {tokenBalances[depositAsset]} {depositAsset}</p>
             )}
             <input type="number" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} placeholder={`Amount (${depositAsset})`} className="w-full p-3 bg-gray-800 rounded-lg mb-4 text-white border border-gray-700" />
             <div className="flex gap-3">
-              <button type="button" onClick={() => { setShowDeposit(false); setFeedback('Cancelled'); }} className="flex-1 bg-gray-700 py-3 rounded-lg">Cancel</button>
+              <button type="button" onClick={() => { setShowDeposit(false); setFeedback('Deposit cancelled'); }} className="flex-1 bg-gray-700 py-3 rounded-lg">Cancel</button>
               <button type="button" onClick={() => { setShowDeposit(false); setFeedback(`Deposit of ${depositAmount || '0'} ${depositAsset} confirmed`); setDepositAmount(''); }} className="flex-1 bg-cyan-500 text-black py-3 rounded-lg font-semibold">Confirm</button>
             </div>
           </div>
@@ -231,7 +246,7 @@ export default function Dashboard() {
             <h3 className="text-xl mb-4 font-semibold">Withdraw from SI Agent</h3>
             <input type="number" value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} placeholder="Amount" className="w-full p-3 bg-gray-800 rounded-lg mb-4 text-white border border-gray-700" />
             <div className="flex gap-3">
-              <button type="button" onClick={() => { setShowWithdraw(false); setFeedback('Cancelled'); }} className="flex-1 bg-gray-700 py-3 rounded-lg">Cancel</button>
+              <button type="button" onClick={() => { setShowWithdraw(false); setFeedback('Withdraw cancelled'); }} className="flex-1 bg-gray-700 py-3 rounded-lg">Cancel</button>
               <button type="button" onClick={() => { setShowWithdraw(false); setFeedback(`Withdraw of ${withdrawAmount || '0'} confirmed`); setWithdrawAmount(''); }} className="flex-1 bg-cyan-500 text-black py-3 rounded-lg font-semibold">Confirm</button>
             </div>
           </div>
