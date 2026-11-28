@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
-import { useAccount, useBalance } from 'wagmi';
+import { useAccount, useBalance, useChainId } from 'wagmi';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Shield, Activity, TrendingUp } from 'lucide-react';
 
@@ -20,10 +20,18 @@ const mockActivity = [
   { time: '1d ago', action: 'Verified on-chain', detail: 'CRE consensus report submitted.' },
 ];
 
-const assets = ['USDC', 'ETH', 'WETH', 'cbBTC'];
+const tokensByChain = {
+  1: ['ETH', 'USDC', 'WETH', 'DAI', 'LINK'], // Ethereum
+  8453: ['ETH', 'USDC', 'WETH', 'cbBTC'], // Base
+  42161: ['ETH', 'USDC', 'WETH', 'ARB'], // Arbitrum
+  10: ['ETH', 'USDC', 'WETH', 'OP'], // Optimism
+  137: ['MATIC', 'USDC', 'WETH', 'WMATIC'], // Polygon
+  43114: ['AVAX', 'USDC', 'WAVAX'], // Avalanche
+};
 
 export default function Dashboard() {
   const { address, isConnected } = useAccount();
+  const chainId = useChainId();
   const { data: balanceData } = useBalance({ address });
   const [risk, setRisk] = useState('Balanced');
   const [showDeposit, setShowDeposit] = useState(false);
@@ -31,8 +39,15 @@ export default function Dashboard() {
   const [showGuardrails, setShowGuardrails] = useState(false);
   const [feedback, setFeedback] = useState('Interactive mode active');
   const [depositAmount, setDepositAmount] = useState('');
-  const [depositAsset, setDepositAsset] = useState('USDC');
+  const [depositAsset, setDepositAsset] = useState('');
   const [withdrawAmount, setWithdrawAmount] = useState('');
+
+  const availableAssets = tokensByChain[chainId] || ['USDC', 'ETH'];
+
+  // Set default asset when chain changes
+  if (depositAsset === '' || !availableAssets.includes(depositAsset)) {
+    setDepositAsset(availableAssets[0] || 'USDC');
+  }
 
   const displayBalance = isConnected && balanceData
     ? `${parseFloat(balanceData.formatted).toFixed(4)} ${balanceData.symbol}`
@@ -53,7 +68,7 @@ export default function Dashboard() {
           <p className="text-2xl font-bold">{displayBalance}</p>
           <p className="text-green-400 text-sm">+6.2% (30d) • 8.4% APY</p>
           <p className="text-xs text-yellow-400 mt-2 font-medium">
-            {isConnected ? 'Live native balance • multi-asset deposit' : 'DEMO DATA — connect wallet for live balance'}
+            {isConnected ? 'Live native balance • network-specific deposits' : 'DEMO DATA — connect wallet for live balance'}
           </p>
         </div>
         <div className="bg-gray-900/50 p-5 rounded-xl border border-gray-800">
@@ -139,9 +154,10 @@ export default function Dashboard() {
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
           <div className="bg-gray-900 p-6 rounded-xl max-w-md w-full border border-cyan/30">
             <h3 className="text-xl mb-4">Deposit to SI Agent</h3>
+            <p className="text-xs text-gray-400 mb-2">Tokens available on current network</p>
             <label className="block mb-1 text-sm">Asset</label>
             <select value={depositAsset} onChange={(e) => setDepositAsset(e.target.value)} className="w-full p-3 bg-gray-800 rounded mb-4 text-white">
-              {assets.map((asset) => (
+              {availableAssets.map((asset) => (
                 <option key={asset} value={asset}>{asset}</option>
               ))}
             </select>
