@@ -1,0 +1,96 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { useSelectedWalletAccount } from '@solana/react';
+import { useDisconnect } from '@wallet-standard/react';
+import { shortenAddress } from '../_lib/format';
+import { SolanaWalletPicker } from './SolanaWalletPicker';
+
+function DisconnectButton({ wallet, onDone }) {
+  const [isDisconnecting, disconnect] = useDisconnect(wallet);
+  return (
+    <button
+      type="button"
+      disabled={isDisconnecting}
+      onClick={async () => {
+        try {
+          await disconnect();
+        } catch {
+          // Clear the local selection even if the wallet does not finish disconnecting.
+        }
+        onDone();
+      }}
+      className="text-sm text-gray-300 hover:text-white disabled:opacity-60"
+    >
+      {isDisconnecting ? 'Disconnecting…' : 'Disconnect'}
+    </button>
+  );
+}
+
+export function SolanaConnectButton() {
+  const [selectedAccount, setSelectedAccount, wallets] = useSelectedWalletAccount();
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const account = mounted ? selectedAccount : undefined;
+  const wallet = account
+    ? wallets.find((item) => item.accounts?.some((entry) => entry.address === account.address))
+    : null;
+  const canDisconnect = Boolean(wallet?.features?.includes('standard:disconnect'));
+
+  async function copyAddress() {
+    if (!account?.address) return;
+    try {
+      await navigator.clipboard.writeText(account.address);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  if (!account) {
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="bg-cyan text-navy px-5 py-2.5 rounded-xl font-semibold hover:bg-cyan/90 transition shadow-lg shadow-cyan/30"
+        >
+          Connect Solana wallet
+        </button>
+        {open ? (
+          <SolanaWalletPicker
+            wallets={wallets}
+            onClose={() => setOpen(false)}
+            onConnected={(next) => {
+              setSelectedAccount(next);
+              setOpen(false);
+            }}
+          />
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-cyan/30 bg-gray-900/90 px-4 py-2">
+      <span className="font-mono text-sm text-white" title={account.address}>{shortenAddress(account.address)}</span>
+      <button type="button" onClick={copyAddress} className="text-sm text-cyan hover:text-white">
+        {copied ? 'Copied' : 'Copy'}
+      </button>
+      {wallet && canDisconnect ? (
+        <DisconnectButton wallet={wallet} onDone={() => setSelectedAccount(undefined)} />
+      ) : (
+        <button type="button" onClick={() => setSelectedAccount(undefined)} className="text-sm text-gray-300 hover:text-white">
+          Disconnect
+        </button>
+      )}
+    </div>
+  );
+}

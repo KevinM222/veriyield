@@ -2,6 +2,9 @@
   "name": "veriyield",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=20.18.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -17,7 +20,11 @@
     "@tanstack/react-query": "^5.56.2",
     "@rainbow-me/rainbowkit": "^2.1.6",
     "lucide-react": "^0.441.0",
-    "recharts": "^2.12.7"
+    "recharts": "^2.12.7",
+    "@solana/kit": "^8.6.0",
+    "@solana/react": "^8.6.0",
+    "@solana-program/token": "^0.18.0",
+    "@solana-program/token-2022": "^0.20.1"
   },
   "devDependencies": {
     "@types/node": "^20.14.10",
