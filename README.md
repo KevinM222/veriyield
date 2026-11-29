@@ -15,14 +15,14 @@ Autonomous Super Intelligence agents that manage capital with Chainlink-verified
 - Activity log with reasoning
 - Deposit / Withdraw modals
 - Guardrail settings UI
-- ERC-4626 vault scaffold with Chainlink CRE / for Agents points
+- Yearn v3.1.1 USDC vault contracts under `contracts/` (Base fork tests only; not wired to the UI)
 
 ## Tech Stack
 - Next.js 14 (App Router)
 - Tailwind CSS
 - RainbowKit + wagmi + viem
 - Recharts
-- Solidity (OpenZeppelin ERC-4626)
+- Solidity (Yearn v3.1.1 vault + OpenZeppelin v5), Foundry
 
 ## Getting Started
 ```bash
@@ -36,6 +36,6 @@ Set `NEXT_PUBLIC_WC_PROJECT_ID` in `.env.local` (see `.env.example`) to a projec
 Deployed via Vercel from GitHub.
 
 ## Next
-- Full vault deployment on Base
+- Vault source is in `contracts/` and is tested on a Base fork only. No live deploy yet.
 - Real Chainlink for Agents skills integration
 - Live data feeds
