@@ -351,7 +351,7 @@ export default function Dashboard() {
     <div className="min-h-screen bg-gradient-to-br from-slate-950 via-gray-900 to-black text-white p-4 sm:p-6 max-w-7xl mx-auto">
       <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">
         <div>
-          <h1 className="text-4xl sm:text-5xl font-extrabold bg-gradient-to-r from-cyan-400 via-blue-400 to-purple-500 bg-clip-text text-transparent">VeriYield</h1>
+          <h1 className="text-4xl sm:text-5xl font-extrabold bg-gradient-to-r from-cyan via-blue-200 to-purple-200 bg-clip-text text-transparent">VeriYield</h1>
           <p className="text-sm text-cyan-300/70 mt-1">Verified SI Agents for Multi-Chain Yield</p>
         </div>
         <ConnectButton />
@@ -402,7 +402,7 @@ export default function Dashboard() {
           <p className="text-xs text-gray-400 mt-1">(preview, not yet live)</p>
         </div>
 
-        <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
+        <div className="bg-slate-700 p-6 rounded-2xl border-2 border-slate-200 shadow-xl hover:border-white transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Shield size={20} /> Risk Profile</h2>
           <p className="text-2xl font-semibold">{risk}</p>
           <button
@@ -411,7 +411,7 @@ export default function Dashboard() {
               setShowGuardrails(!showGuardrails);
               setFeedback(showGuardrails ? 'Guardrails closed' : 'Guardrails opened');
             }}
-            className="mt-4 bg-gradient-to-r from-cyan-500 to-blue-500 text-black text-sm px-5 py-2 rounded-lg font-semibold hover:opacity-90 transition"
+            className="mt-4 bg-cyan text-navy text-sm px-5 py-2 rounded-lg font-semibold transition hover:bg-white focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-navy"
           >
             Adjust Guardrails
           </button>
@@ -436,7 +436,7 @@ export default function Dashboard() {
               setShowWithdraw(false);
               setFeedback(showDeposit ? 'Deposit closed' : 'Deposit opened');
             }}
-            className="bg-gradient-to-r from-cyan-400 to-blue-500 text-black px-8 py-4 rounded-xl font-bold text-lg hover:opacity-90 transition shadow-lg shadow-cyan-500/30 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:opacity-40"
+            className="bg-cyan text-navy px-8 py-4 rounded-xl font-bold text-lg shadow-lg shadow-cyan/40 transition hover:bg-white focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-navy disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-100 disabled:shadow-none disabled:hover:bg-slate-700 disabled:ring-2 disabled:ring-slate-200"
           >
             Deposit
           </button>
