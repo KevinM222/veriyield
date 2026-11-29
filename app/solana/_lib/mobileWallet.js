@@ -36,6 +36,18 @@ export function isMobileUserAgent(userAgent) {
   return /Android|iPhone|iPad|iPod/i.test(String(userAgent || ''));
 }
 
+export function isInWalletBrowser(userAgent, scope) {
+  if (/Phantom|Solflare/i.test(String(userAgent || ''))) return true;
+  const target = scope || (typeof window === 'undefined' ? null : window);
+  if (!target) return false;
+  try {
+    if (target.phantom?.solana || target.solflare) return true;
+  } catch {
+    return true;
+  }
+  return false;
+}
+
 export function pickMainnetAccount(accounts) {
   const list = Array.isArray(accounts) ? accounts : [];
   return list.find((item) => item?.chains?.includes(SOLANA_MAINNET_CHAIN)) || list[0] || null;
@@ -86,7 +98,12 @@ export function preferredPinKey(storageKey) {
   return pin ? pin.key : null;
 }
 
-export function arrangeWalletRows(wallets, { isMobile = false, preferredKey = null } = {}) {
+export function arrangeWalletRows(wallets, {
+  isMobile = false,
+  preferredKey = null,
+  inWalletBrowser = false,
+  deferMissing = false,
+} = {}) {
   const remaining = [...(wallets || [])];
   const pins = [...PINNED_WALLETS];
   if (preferredKey) {
@@ -102,6 +119,12 @@ export function arrangeWalletRows(wallets, { isMobile = false, preferredKey = nu
     if (index >= 0) {
       rows.push({ kind: 'wallet', wallet: remaining[index] });
       remaining.splice(index, 1);
+    } else if (isMobile && (inWalletBrowser || deferMissing)) {
+      rows.push({
+        kind: 'pending',
+        pin,
+        status: inWalletBrowser && !deferMissing ? 'unavailable' : 'looking',
+      });
     } else if (isMobile) {
       rows.push({ kind: 'browse', pin });
     } else {
@@ -122,7 +145,11 @@ export function consumeWalletMarker() {
   const marker = walletMarkerFromUrl(window.location.href);
   consumedMarker = marker;
   if (!marker) return null;
-  const next = hrefWithoutWalletMarker(window.location.href);
-  window.history.replaceState(window.history.state, '', next);
+  try {
+    const next = hrefWithoutWalletMarker(window.location.href);
+    window.history.replaceState(window.history.state, '', next);
+  } catch {
+    // Some in-app browsers reject replaceState. The marker still only connects once.
+  }
   return marker;
 }

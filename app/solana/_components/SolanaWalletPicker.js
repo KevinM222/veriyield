@@ -9,10 +9,13 @@ import {
   buildBrowseLink,
   consumeWalletMarker,
   findPinnedWallet,
+  isInWalletBrowser,
   isMobileUserAgent,
   pickMainnetAccount,
   preferredPinKey,
 } from '../_lib/mobileWallet';
+
+const WALLET_PROBE_MS = 600;
 
 const undiscoveredRowClass = 'flex w-full items-center justify-between rounded-xl border border-gray-600 bg-gray-800 px-4 py-3 text-sm font-semibold text-cyan hover:bg-gray-700';
 
@@ -64,12 +67,27 @@ function readPreferredPinKey() {
 
 export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
   const [error, setError] = useState('');
+  const [probe, setProbe] = useState(0);
+  const [missingReady, setMissingReady] = useState(false);
   const isMobile = typeof navigator !== 'undefined' && isMobileUserAgent(navigator.userAgent);
+  const inWalletBrowser = isInWalletBrowser(typeof navigator === 'undefined' ? '' : navigator.userAgent);
   const rows = useMemo(
-    () => arrangeWalletRows(wallets, { isMobile, preferredKey: readPreferredPinKey() }),
-    [wallets, isMobile],
+    () => arrangeWalletRows(wallets, {
+      isMobile,
+      preferredKey: readPreferredPinKey(),
+      inWalletBrowser,
+      deferMissing: isMobile && !missingReady,
+    }),
+    [wallets, isMobile, inWalletBrowser, missingReady],
   );
-  const showMobileHint = isMobile;
+  const showMobileHint = isMobile && !inWalletBrowser;
+
+  useEffect(() => {
+    if (!isMobile) return undefined;
+    setMissingReady(false);
+    const timer = window.setTimeout(() => setMissingReady(true), WALLET_PROBE_MS);
+    return () => window.clearTimeout(timer);
+  }, [isMobile, probe]);
 
   useEffect(() => {
     function onKey(event) {
@@ -106,6 +124,23 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
                   <span>{row.pin.label}</span>
                   <span>Install {row.pin.label}</span>
                 </a>
+              );
+            }
+            if (row.kind === 'pending') {
+              const looking = row.status === 'looking';
+              return (
+                <button
+                  key={row.pin.key}
+                  type="button"
+                  disabled={looking}
+                  onClick={() => {
+                    if (!looking) setProbe((value) => value + 1);
+                  }}
+                  className={undiscoveredRowClass}
+                >
+                  <span>{row.pin.label}</span>
+                  <span>{looking ? 'Looking…' : 'Try again'}</span>
+                </button>
               );
             }
             if (row.kind === 'browse') {
