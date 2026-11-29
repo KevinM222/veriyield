@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { useAccount, useBalance, useChainId, useReadContracts } from 'wagmi';
 import { formatUnits, parseUnits } from 'viem';
@@ -352,7 +353,10 @@ export default function Dashboard() {
       <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">
         <div>
           <h1 className="text-4xl sm:text-5xl font-extrabold bg-gradient-to-r from-cyan via-blue-200 to-purple-200 bg-clip-text text-transparent">VeriYield</h1>
-          <p className="text-sm text-cyan-300/70 mt-1">Verified SI Agents for Multi-Chain Yield</p>
+          <p className="text-sm text-cyan-300/70 mt-1">
+            Verified SI Agents for Multi-Chain Yield
+            <Link href="/solana" className="ml-3 whitespace-nowrap text-cyan hover:text-white">Solana Dashboard</Link>
+          </p>
         </div>
         <ConnectButton />
       </header>
