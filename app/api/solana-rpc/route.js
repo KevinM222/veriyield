@@ -2,7 +2,7 @@
 // SOLANA_RPC_FALLBACK_URL. The HMAC key comes from SOLANA_RPC_PROXY_SECRET.
 // None of these are NEXT_PUBLIC_, and none are taken from the request.
 
-import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '../../solana/_lib/tokens';
 
 const ALLOWED_METHODS = new Set(['getBalance', 'getTokenAccountsByOwner']);
@@ -32,6 +32,23 @@ function sharedState() {
   return root.__veriyieldSolanaRpc;
 }
 
+// Prefer an operator secret. If it is unset, Vercel deployments share a key
+// derived from the deployment id so every instance accepts the same cookie
+// and /solana works before SOLANA_RPC_PROXY_SECRET is set. Local dev has no
+// deployment id, so it uses a random key that lives only in this process.
+function deploymentSecret() {
+  const deploymentId = process.env.VERCEL_DEPLOYMENT_ID;
+  if (typeof deploymentId !== 'string' || !deploymentId.trim()) return null;
+  const material = [
+    'veriyield-solana-rpc-session-v1',
+    deploymentId.trim(),
+    (process.env.VERCEL_PROJECT_ID || '').trim(),
+    (process.env.VERCEL_GIT_COMMIT_SHA || '').trim(),
+    (process.env.VERCEL_ENV || '').trim(),
+  ].join('\n');
+  return createHash('sha256').update(material).digest('hex');
+}
+
 function proxySecret() {
   const configured = process.env.SOLANA_RPC_PROXY_SECRET;
   if (typeof configured === 'string') {
@@ -39,6 +56,8 @@ function proxySecret() {
     // Ignore empty or short values instead of signing with a weak key.
     if (trimmed.length >= 32) return trimmed;
   }
+  const derived = deploymentSecret();
+  if (derived) return derived;
   const state = sharedState();
   if (!state.secret) state.secret = randomBytes(32).toString('hex');
   return state.secret;
