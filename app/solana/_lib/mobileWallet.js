@@ -1,0 +1,128 @@
+import { SOLANA_MAINNET_CHAIN } from './tokens';
+
+// Selected-account key written by SolanaProvider. Value shape is `WalletName:address`
+// (see getUiWalletAccountStorageKey). Only the wallet name is read here.
+export const SOLANA_WALLET_STORAGE_KEY = 'veriyield.solana.wallet';
+
+export const WALLET_MARKER_PARAM = 'wallet';
+
+// Browse deeplinks open the current page in the wallet's in-app browser.
+// Phantom: https://docs.phantom.com/phantom-deeplinks/other-methods/browse
+//   https://phantom.com/ul/browse/<url>?ref=<ref>
+// Solflare: https://docs.solflare.com/solflare/technical/deeplinks/other-methods/browse
+//   https://solflare.com/ul/v1/browse/<url>?ref=<ref>
+const PINNED_WALLETS = [
+  {
+    key: 'phantom',
+    label: 'Phantom',
+    installUrl: 'https://phantom.com/download',
+    test: (name) => /^phantom\b/i.test(name),
+    browseUrl(pageUrl, origin) {
+      return `https://phantom.com/ul/browse/${encodeURIComponent(pageUrl)}?ref=${encodeURIComponent(origin)}`;
+    },
+  },
+  {
+    key: 'solflare',
+    label: 'Solflare',
+    installUrl: 'https://solflare.com/download',
+    test: (name) => /^solflare\b/i.test(name),
+    browseUrl(pageUrl, origin) {
+      return `https://solflare.com/ul/v1/browse/${encodeURIComponent(pageUrl)}?ref=${encodeURIComponent(origin)}`;
+    },
+  },
+];
+
+export function isMobileUserAgent(userAgent) {
+  return /Android|iPhone|iPad|iPod/i.test(String(userAgent || ''));
+}
+
+export function pickMainnetAccount(accounts) {
+  const list = Array.isArray(accounts) ? accounts : [];
+  return list.find((item) => item?.chains?.includes(SOLANA_MAINNET_CHAIN)) || list[0] || null;
+}
+
+export function walletMarkerFromUrl(href) {
+  try {
+    const value = new URL(href).searchParams.get(WALLET_MARKER_PARAM);
+    if (PINNED_WALLETS.some((pin) => pin.key === value)) return value;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function hrefWithoutWalletMarker(href) {
+  const url = new URL(href);
+  url.searchParams.delete(WALLET_MARKER_PARAM);
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+export function buildBrowseLink(walletKey, pageHref) {
+  const pin = PINNED_WALLETS.find((item) => item.key === walletKey);
+  if (!pin) return null;
+  let current;
+  try {
+    current = new URL(pageHref);
+  } catch {
+    return null;
+  }
+  const target = new URL(current.href);
+  target.searchParams.set(WALLET_MARKER_PARAM, walletKey);
+  return pin.browseUrl(target.href, current.origin);
+}
+
+export function findPinnedWallet(wallets, walletKey) {
+  const pin = PINNED_WALLETS.find((item) => item.key === walletKey);
+  if (!pin) return null;
+  return (wallets || []).find((wallet) => pin.test(wallet.name || '')) || null;
+}
+
+export function preferredPinKey(storageKey) {
+  if (typeof storageKey !== 'string') return null;
+  const splitAt = storageKey.indexOf(':');
+  if (splitAt <= 0) return null;
+  const name = storageKey.slice(0, splitAt);
+  const pin = PINNED_WALLETS.find((item) => item.test(name));
+  return pin ? pin.key : null;
+}
+
+export function arrangeWalletRows(wallets, { isMobile = false, preferredKey = null } = {}) {
+  const remaining = [...(wallets || [])];
+  const pins = [...PINNED_WALLETS];
+  if (preferredKey) {
+    pins.sort((left, right) => {
+      if (left.key === preferredKey) return -1;
+      if (right.key === preferredKey) return 1;
+      return 0;
+    });
+  }
+  const rows = [];
+  for (const pin of pins) {
+    const index = remaining.findIndex((wallet) => pin.test(wallet.name || ''));
+    if (index >= 0) {
+      rows.push({ kind: 'wallet', wallet: remaining[index] });
+      remaining.splice(index, 1);
+    } else if (isMobile) {
+      rows.push({ kind: 'browse', pin });
+    } else {
+      rows.push({ kind: 'install', pin });
+    }
+  }
+  remaining.sort((left, right) => String(left.name).localeCompare(String(right.name)));
+  for (const wallet of remaining) rows.push({ kind: 'wallet', wallet });
+  return rows;
+}
+
+// Survives React strict-mode remounts so a deep link prompts once per page load.
+let consumedMarker;
+
+export function consumeWalletMarker() {
+  if (typeof window === 'undefined') return null;
+  if (consumedMarker !== undefined) return consumedMarker;
+  const marker = walletMarkerFromUrl(window.location.href);
+  consumedMarker = marker;
+  if (!marker) return null;
+  const next = hrefWithoutWalletMarker(window.location.href);
+  window.history.replaceState(window.history.state, '', next);
+  return marker;
+}

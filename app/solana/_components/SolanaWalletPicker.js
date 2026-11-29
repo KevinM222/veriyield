@@ -1,23 +1,20 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useConnect } from '@wallet-standard/react';
 import { SOLANA_MAINNET_CHAIN } from '../_lib/tokens';
+import {
+  SOLANA_WALLET_STORAGE_KEY,
+  arrangeWalletRows,
+  buildBrowseLink,
+  consumeWalletMarker,
+  findPinnedWallet,
+  isMobileUserAgent,
+  pickMainnetAccount,
+  preferredPinKey,
+} from '../_lib/mobileWallet';
 
-const PINNED = [
-  {
-    key: 'phantom',
-    label: 'Phantom',
-    installUrl: 'https://phantom.com/download',
-    test: (name) => /^phantom\b/i.test(name),
-  },
-  {
-    key: 'solflare',
-    label: 'Solflare',
-    installUrl: 'https://solflare.com/download',
-    test: (name) => /^solflare\b/i.test(name),
-  },
-];
+const undiscoveredRowClass = 'flex w-full items-center justify-between rounded-xl border border-gray-600 bg-gray-800 px-4 py-3 text-sm font-semibold text-cyan hover:bg-gray-700';
 
 function safeIcon(icon) {
   if (typeof icon !== 'string') return null;
@@ -34,9 +31,7 @@ function WalletOption({ wallet, onConnected, onError }) {
       disabled={isConnecting}
       onClick={async () => {
         try {
-          const accounts = await connect({ chains: [SOLANA_MAINNET_CHAIN] });
-          const account = (accounts || []).find((item) => item?.chains?.includes(SOLANA_MAINNET_CHAIN))
-            || accounts?.[0];
+          const account = pickMainnetAccount(await connect({ chains: [SOLANA_MAINNET_CHAIN] }));
           if (!account?.address) {
             onError('Could not connect. Try again.');
             return;
@@ -48,32 +43,33 @@ function WalletOption({ wallet, onConnected, onError }) {
       }}
       className="flex w-full items-center gap-3 rounded-xl border border-cyan/30 bg-gray-800 px-4 py-3 text-left font-medium text-white hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-60"
     >
-      {icon ? <img src={icon} alt="" className="h-6 w-6 rounded-md" /> : <span className="h-6 w-6 rounded-md bg-gray-700" />}
+      {icon ? (
+        // Wallet icons are data URLs or arbitrary https images from the wallet.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={icon} alt="" className="h-6 w-6 rounded-md" />
+      ) : <span className="h-6 w-6 rounded-md bg-gray-700" />}
       <span>{isConnecting ? 'Connecting…' : wallet.name}</span>
     </button>
   );
 }
 
-function arrangeWallets(wallets) {
-  const remaining = [...wallets];
-  const rows = [];
-  for (const pin of PINNED) {
-    const index = remaining.findIndex((wallet) => pin.test(wallet.name || ''));
-    if (index >= 0) {
-      rows.push({ kind: 'wallet', wallet: remaining[index] });
-      remaining.splice(index, 1);
-    } else {
-      rows.push({ kind: 'install', pin });
-    }
+function readPreferredPinKey() {
+  if (typeof window === 'undefined') return null;
+  try {
+    return preferredPinKey(window.localStorage.getItem(SOLANA_WALLET_STORAGE_KEY));
+  } catch {
+    return null;
   }
-  remaining.sort((left, right) => String(left.name).localeCompare(String(right.name)));
-  for (const wallet of remaining) rows.push({ kind: 'wallet', wallet });
-  return rows;
 }
 
 export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
   const [error, setError] = useState('');
-  const rows = useMemo(() => arrangeWallets(wallets), [wallets]);
+  const isMobile = typeof navigator !== 'undefined' && isMobileUserAgent(navigator.userAgent);
+  const rows = useMemo(
+    () => arrangeWalletRows(wallets, { isMobile, preferredKey: readPreferredPinKey() }),
+    [wallets, isMobile],
+  );
+  const showMobileHint = isMobile;
 
   useEffect(() => {
     function onKey(event) {
@@ -105,10 +101,24 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
                   href={row.pin.installUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex w-full items-center justify-between rounded-xl border border-gray-600 bg-gray-800 px-4 py-3 text-sm font-semibold text-cyan hover:bg-gray-700"
+                  className={undiscoveredRowClass}
                 >
                   <span>{row.pin.label}</span>
                   <span>Install {row.pin.label}</span>
+                </a>
+              );
+            }
+            if (row.kind === 'browse') {
+              const href = typeof window === 'undefined' ? null : buildBrowseLink(row.pin.key, window.location.href);
+              if (!href) return null;
+              return (
+                <a
+                  key={row.pin.key}
+                  href={href}
+                  className={undiscoveredRowClass}
+                >
+                  <span>{row.pin.label}</span>
+                  <span>Open in app</span>
                 </a>
               );
             }
@@ -124,7 +134,57 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
         </div>
         {error ? <p className="mt-4 text-sm text-gray-300">{error}</p> : null}
         <p className="mt-4 text-xs text-gray-500">Wallets that support Solana mainnet are listed. Phantom and Solflare stay at the top.</p>
+        {showMobileHint ? (
+          <p className="mt-4 text-xs text-gray-500">On a phone, this page opens inside the wallet app to connect.</p>
+        ) : null}
       </div>
     </div>
   );
+}
+
+const autoConnectAttempts = new Map();
+const appliedAutoConnects = new Set();
+
+function AutoConnectOnce({ marker, wallet, onConnected }) {
+  const [, connect] = useConnect(wallet);
+  const onConnectedRef = useRef(onConnected);
+  onConnectedRef.current = onConnected;
+
+  useEffect(() => {
+    let active = true;
+    let pending = autoConnectAttempts.get(marker);
+    if (!pending) {
+      pending = Promise.resolve()
+        .then(() => connect({ chains: [SOLANA_MAINNET_CHAIN] }))
+        .then((accounts) => pickMainnetAccount(accounts))
+        .catch(() => null);
+      autoConnectAttempts.set(marker, pending);
+    }
+    pending.then((account) => {
+      if (!active || !account?.address || appliedAutoConnects.has(marker)) return;
+      appliedAutoConnects.add(marker);
+      onConnectedRef.current(account);
+    });
+    return () => {
+      active = false;
+    };
+  }, [connect, marker]);
+
+  return null;
+}
+
+export function SolanaWalletAutoConnect({ wallets, disabled, onConnected }) {
+  const [marker, setMarker] = useState(null);
+
+  useEffect(() => {
+    setMarker(consumeWalletMarker());
+  }, []);
+
+  const wallet = useMemo(
+    () => (marker && !disabled ? findPinnedWallet(wallets, marker) : null),
+    [disabled, marker, wallets],
+  );
+
+  if (!wallet) return null;
+  return <AutoConnectOnce marker={marker} wallet={wallet} onConnected={onConnected} />;
 }
