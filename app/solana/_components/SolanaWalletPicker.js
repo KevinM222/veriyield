@@ -41,7 +41,7 @@ function WalletOption({ wallet, onConnected, onError }) {
           onError('Could not connect. Try again.');
         }
       }}
-      className="flex w-full items-center gap-3 rounded-xl border border-cyan/30 bg-gray-800 px-4 py-3 text-left font-medium text-white hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-60"
+      className="flex w-full items-center gap-3 rounded-xl border border-cyan-500/30 bg-gray-800 px-4 py-3 text-left font-medium text-white hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-60"
     >
       {icon ? (
         // Wallet icons are data URLs or arbitrary https images from the wallet.
@@ -85,11 +85,11 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="solana-wallet-title"
-        className="w-full max-w-md rounded-2xl border border-cyan/40 bg-gray-900/95 p-6 shadow-2xl"
+        className="w-full max-w-md rounded-2xl border border-cyan-500/40 bg-gray-900/90 p-6 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="mb-4 flex items-start justify-between gap-3">
-          <h2 id="solana-wallet-title" className="text-xl font-semibold text-cyan">Connect Solana wallet</h2>
+          <h2 id="solana-wallet-title" className="text-xl font-semibold text-cyan-300">Connect Solana wallet</h2>
           <button type="button" onClick={onClose} className="text-sm text-gray-400 hover:text-white">Close</button>
         </div>
         <div className="space-y-3">

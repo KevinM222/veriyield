@@ -65,11 +65,14 @@ function rpcEndpoint() {
   return new URL('/api/solana-rpc', window.location.origin).href;
 }
 
+const SESSION_TIMEOUT_MS = 12_000;
+
 async function refreshSessionCookie() {
   const response = await fetch('/api/solana-rpc', {
     method: 'GET',
     credentials: 'same-origin',
     cache: 'no-store',
+    signal: AbortSignal.timeout(SESSION_TIMEOUT_MS),
   });
   return response;
 }
@@ -94,15 +97,14 @@ export function SolanaProvider({ children }) {
   const refreshSession = useCallback(async () => {
     try {
       const response = await refreshSessionCookie();
-      if (response.status === 503) {
-        setSessionStatus('unavailable');
+      if (!response.ok) {
+        setSessionStatus((current) => (current === 'ready' ? current : 'unavailable'));
         return false;
       }
-      const ready = response.ok;
-      setSessionStatus(ready ? 'ready' : 'pending');
-      return ready;
+      setSessionStatus('ready');
+      return true;
     } catch {
-      setSessionStatus('pending');
+      setSessionStatus((current) => (current === 'ready' ? current : 'unavailable'));
       return false;
     }
   }, []);

@@ -60,7 +60,7 @@ export function SolanaConnectButton() {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="bg-cyan text-navy px-5 py-2.5 rounded-xl font-semibold hover:bg-cyan/90 transition shadow-lg shadow-cyan/30"
+          className="bg-cyan text-navy text-sm px-5 py-2.5 rounded-xl font-semibold shadow-lg shadow-cyan/40 transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-navy"
         >
           Connect Solana wallet
         </button>
@@ -84,7 +84,7 @@ export function SolanaConnectButton() {
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-cyan/30 bg-gray-900/90 px-4 py-2">
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-cyan-500/30 bg-gray-900/90 px-4 py-2">
       <span className="font-mono text-sm text-white" title={account.address}>{shortenAddress(account.address)}</span>
       <button type="button" onClick={copyAddress} className="text-sm text-cyan hover:text-white">
         {copied ? 'Copied' : 'Copy'}
