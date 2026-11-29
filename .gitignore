@@ -24,3 +24,8 @@ build
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Foundry
+contracts/cache/
+contracts/broadcast/
+contracts/out/

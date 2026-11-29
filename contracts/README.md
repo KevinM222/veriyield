@@ -1,0 +1,60 @@
+# VeriYield vault (M2)
+
+Foundry project for the non-custodial USDC vault on Base. The canonical Yearn v3.1.1
+vault and TokenizedStrategy are used as deployed on Base. This repository does not
+modify Yearn. Nothing here broadcasts to a live network.
+
+The previous `contracts/VeriYieldVault.sol` scaffold (an uncompiled MIT ERC-4626 with
+CRE hooks) is removed. It is not part of this design.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `src/VeriYieldAaveV3Lender.sol` | Aave v3 USDC lender. Deposits only from the vault |
+| `src/StrategyManagerLock.sol` | Permanent strategy `management`. No handoff, fees, keeper, or pause |
+| `src/VeriYieldRoleManager.sol` | Vault role manager. Forbidden and pinned roles |
+| `src/GuardianModule.sol` | De-risk actions and the one-way two-key shutdown switch |
+| `src/AllocatorGuard.sol` | Debt moves inside caps, idle floor, epoch budget, cooldown |
+| `src/OracleDepositHook.sol` | Deposit cap, depeg, staleness, sequencer. Starts paused |
+| `src/Reporter.sol` | Permissionless 12h reports |
+| `src/launch/VeriYieldLaunch.sol` | One-transaction fork deployment, then the post-deploy checks |
+| `script/DeployFork.s.sol` | Fork-only script. Reverts if forge is broadcasting |
+| `script/AssertPostDeploy.s.sol` | Same checks, or re-checks `LAUNCH_ADDRESS` on a fork |
+| `M2_REPORT.md` | Test results, static analysis, and spec deviations |
+
+License of the contracts in `src/` is AGPL-3.0 (`LICENSE`). OpenZeppelin stays MIT.
+Yearn sources stay AGPL-3.0 inside `lib/tokenized-strategy`.
+
+## Pins
+
+See `.gitmodules` and `foundry.toml`.
+
+| Dependency | Pin |
+|---|---|
+| yearn/tokenized-strategy v3.1.1 | `48c53aba0395885b3f579d0a4b426de276a7b69e` |
+| Schlagonia/tokenized-aave-v3 (reference, not compiled) | `60be2a358f7d609f969c6c7a19f2442284cc9f28` |
+| OpenZeppelin contracts v5.7.0 | `cab19933c33c2ad1d4c7a84864a3601dddfd16f3` |
+| forge-std v1.17.0 | `f3dae6e6ee381f25eb6a246f7da9b85c91a68219` |
+
+## Fork tests
+
+No API key and no private key. The tests mint Base USDC through Circle's
+`masterMinter` on the fork.
+
+```bash
+git submodule update --init --recursive
+cd contracts
+forge test -vv
+forge script script/DeployFork.s.sol --tc DeployFork
+```
+
+`forge script --broadcast` reverts. The default RPC is `https://mainnet.base.org`.
+Override with `BASE_RPC_URL`. The tests pin block `63924848` and fall back to
+latest if that block is no longer served.
+
+## Launch numbers
+
+Base USDC, cap 50,000, hook starts paused, 20% idle floor (10,000 USDC absolute),
+Aave cap 40,000 and 80%, vault profit unlock 5 days, strategy unlock 0, fees 0,
+seed 10 USDC to the burn address, TL48 / TL72, `twoKeyShutdown` false.
