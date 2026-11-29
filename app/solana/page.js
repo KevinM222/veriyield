@@ -2,9 +2,11 @@ import Link from 'next/link';
 import { SolanaActionPanel } from './_components/SolanaActionPanel';
 import { SolanaConnectButton } from './_components/SolanaConnectButton';
 import { SolanaPortfolio } from './_components/SolanaPortfolio';
+import { SolanaProvider } from './_components/SolanaProvider';
 
 export default function SolanaPage() {
   return (
+    <SolanaProvider>
     <div className="min-h-screen bg-gradient-to-br from-slate-950 via-gray-900 to-black text-white p-4 sm:p-6 max-w-7xl mx-auto">
       <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">
         <div>
@@ -21,5 +23,6 @@ export default function SolanaPage() {
         <SolanaActionPanel />
       </div>
     </div>
+    </SolanaProvider>
   );
 }

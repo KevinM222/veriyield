@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createDefaultRpcTransport, createSolanaRpcFromTransport } from '@solana/kit';
 import { SelectedWalletAccountContextProvider } from '@solana/react';
+import { installWalletStandardGuard } from '../_lib/guardWalletStandard';
 import { SOLANA_WALLET_STORAGE_KEY } from '../_lib/mobileWallet';
 import { SOLANA_MAINNET_CHAIN } from '../_lib/tokens';
 
@@ -78,6 +79,7 @@ async function refreshSessionCookie() {
 }
 
 export function SolanaProvider({ children }) {
+  installWalletStandardGuard();
   const refreshSessionRef = useRef(async () => false);
   const [sessionStatus, setSessionStatus] = useState('pending');
   const rpc = useMemo(() => {
