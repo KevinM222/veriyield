@@ -19,7 +19,7 @@ export default function Home() {
             Multichain EVM Dashboard
           </Link>
           <p className="text-sm leading-snug text-gray-300">
-            Base · Ethereum · Arbitrum · Optimism · Polygon · Avalanche
+            Base · Ethereum · Arbitrum · Optimism · Polygon · Avalanche · Robinhood Chain
           </p>
           <Link
             href="/solana"

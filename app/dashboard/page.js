@@ -22,6 +22,8 @@ const mockActivity = [
   { time: '1d ago', action: 'Verified on-chain', detail: 'CRE consensus report submitted.' },
 ];
 
+const ROBINHOOD_CHAIN_ID = 4663;
+
 const tokensByChain = {
   1: [
     { symbol: 'ETH', address: null, decimals: 18 },
@@ -69,6 +71,13 @@ const tokensByChain = {
     { symbol: 'USDt', address: '0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7', decimals: 6 },
     { symbol: 'DAI.e', address: '0xd586E7F844cEa2F87f50152665BCbc2C279D8d70', decimals: 18 },
     { symbol: 'WAVAX', address: '0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7', decimals: 18 },
+  ],
+  // Official contracts only. WETH and USDG (Global Dollar, 6 decimals):
+  // https://docs.robinhood.com/chain/contracts/ — no Circle USDC, USDT, or DAI.
+  [ROBINHOOD_CHAIN_ID]: [
+    { symbol: 'ETH', address: null, decimals: 18 },
+    { symbol: 'WETH', address: '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73', decimals: 18 },
+    { symbol: 'USDG', address: '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168', decimals: 6 },
   ],
 };
 
@@ -392,9 +401,11 @@ export default function Dashboard() {
               </div>
             )
           )}
-          {isConnected && (
+          {activeChainId === ROBINHOOD_CHAIN_ID ? (
+            <p className="text-xs text-gray-400 mt-2">Yield is not yet available on Robinhood Chain. USDG is Global Dollar. Tokenized stock assets are not supported or offered.</p>
+          ) : isConnected ? (
             <p className="text-emerald-400 text-sm mt-2 font-medium">Target ~8.4% APY <span className="text-gray-400 font-normal">(preview, not yet live. Not a guaranteed return.)</span></p>
-          )}
+          ) : null}
           <p className="text-xs text-gray-400 mt-3">{!isConnected ? 'Wallet not connected' : actionsBlocked ? 'Unsupported network' : 'Live balance'}</p>
         </div>
 
