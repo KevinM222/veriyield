@@ -1,15 +1,25 @@
 'use client';
 
-import { createContext, useContext, useMemo } from 'react';
-import { createSolanaRpc } from '@solana/kit';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createDefaultRpcTransport, createSolanaRpcFromTransport } from '@solana/kit';
 import { SelectedWalletAccountContextProvider } from '@solana/react';
 import { SOLANA_MAINNET_CHAIN } from '../_lib/tokens';
 
 const SolanaRpcContext = createContext(null);
+const SolanaSessionContext = createContext('pending');
 const STORAGE_KEY = 'veriyield.solana.wallet';
+const SESSION_REFRESH_MS = 4 * 60 * 1000;
 
 export function useSolanaRpc() {
   return useContext(SolanaRpcContext);
+}
+
+export function useSolanaSessionReady() {
+  return useContext(SolanaSessionContext) === 'ready';
+}
+
+export function useSolanaSessionUnavailable() {
+  return useContext(SolanaSessionContext) === 'unavailable';
 }
 
 export function walletSupportsMainnet(wallet) {
@@ -54,16 +64,75 @@ function rpcEndpoint() {
   return new URL('/api/solana-rpc', window.location.origin).href;
 }
 
+async function refreshSessionCookie() {
+  const response = await fetch('/api/solana-rpc', {
+    method: 'GET',
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  return response;
+}
+
 export function SolanaProvider({ children }) {
-  const rpc = useMemo(() => createSolanaRpc(rpcEndpoint()), []);
+  const refreshSessionRef = useRef(async () => false);
+  const [sessionStatus, setSessionStatus] = useState('pending');
+  const rpc = useMemo(() => {
+    const transport = createDefaultRpcTransport({ url: rpcEndpoint() });
+    return createSolanaRpcFromTransport(async (request) => {
+      try {
+        return await transport(request);
+      } catch (error) {
+        if (error?.context?.statusCode !== 403) throw error;
+        const refreshed = await refreshSessionRef.current();
+        if (!refreshed) throw error;
+        return transport(request);
+      }
+    });
+  }, []);
+
+  const refreshSession = useCallback(async () => {
+    try {
+      const response = await refreshSessionCookie();
+      if (response.status === 503) {
+        setSessionStatus('unavailable');
+        return false;
+      }
+      const ready = response.ok;
+      setSessionStatus(ready ? 'ready' : 'pending');
+      return ready;
+    } catch {
+      setSessionStatus('pending');
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshSessionRef.current = refreshSession;
+  }, [refreshSession]);
+
+  useEffect(() => {
+    refreshSession();
+    const timer = window.setInterval(refreshSession, SESSION_REFRESH_MS);
+    function onVisible() {
+      if (document.visibilityState === 'visible') refreshSession();
+    }
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [refreshSession]);
+
   return (
     <SolanaRpcContext.Provider value={rpc}>
-      <SelectedWalletAccountContextProvider
-        filterWallets={walletSupportsMainnet}
-        stateSync={walletStateSync}
-      >
-        {children}
-      </SelectedWalletAccountContextProvider>
+      <SolanaSessionContext.Provider value={sessionStatus}>
+        <SelectedWalletAccountContextProvider
+          filterWallets={walletSupportsMainnet}
+          stateSync={walletStateSync}
+        >
+          {children}
+        </SelectedWalletAccountContextProvider>
+      </SolanaSessionContext.Provider>
     </SolanaRpcContext.Provider>
   );
 }

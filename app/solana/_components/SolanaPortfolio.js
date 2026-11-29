@@ -8,7 +8,7 @@ import { readSolanaBalances } from '../_lib/balances';
 import { formatAmount, shortenAddress } from '../_lib/format';
 import { sumListedBalances } from '../_lib/holdings';
 import { SOL_DECIMALS, SOLANA_TOKENS } from '../_lib/tokens';
-import { useSolanaRpc } from './SolanaProvider';
+import { useSolanaRpc, useSolanaSessionReady, useSolanaSessionUnavailable } from './SolanaProvider';
 
 function displayAmount(raw, decimals) {
   const formatted = formatAmount(raw, decimals);
@@ -17,6 +17,8 @@ function displayAmount(raw, decimals) {
 
 export function SolanaPortfolio() {
   const rpc = useSolanaRpc();
+  const sessionReady = useSolanaSessionReady();
+  const sessionUnavailable = useSolanaSessionUnavailable();
   const [selectedAccount] = useSelectedWalletAccount();
   const [mounted, setMounted] = useState(false);
 
@@ -29,14 +31,16 @@ export function SolanaPortfolio() {
 
   const query = useQuery({
     queryKey: ['solana-balances', address],
-    enabled: Boolean(rpc && address),
+    enabled: Boolean(rpc && address && sessionReady),
     staleTime: 20_000,
     retry: 1,
     refetchOnWindowFocus: false,
     queryFn: () => readSolanaBalances(rpc, address),
   });
 
-  const loading = Boolean(address) && !query.data && (query.isPending || query.isFetching);
+  const loading = Boolean(address) && (
+    !sessionReady || (!query.data && (query.isPending || query.isFetching))
+  );
   const failed = Boolean(address) && query.isError && !query.data;
   const snapshot = query.data;
   const solText = !address
@@ -66,7 +70,16 @@ export function SolanaPortfolio() {
       <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan">
         <Wallet size={20} /> Solana Portfolio
       </h2>
-      {!address ? (
+      {sessionUnavailable ? (
+        <>
+          {address ? (
+            <p className="text-xs text-gray-400 mb-4">
+              {shortenAddress(address)} · mainnet · read-only
+            </p>
+          ) : null}
+          <p className="text-sm text-gray-300">Balances unavailable.</p>
+        </>
+      ) : !address ? (
         <p className="text-sm text-gray-300">Connect a Solana wallet to view balances.</p>
       ) : (
         <>
