@@ -2,11 +2,11 @@
 
 **Verified SI Agents for Multi-Chain Yield**
 
-Autonomous Super Intelligence agents that manage capital with Chainlink-verified data, on-chain guardrails, and cross-chain execution via CCIP.
+Autonomous Super Intelligence agents that manage capital with Chainlink-verified data, on-chain guardrails, and cross-chain execution via CCIP. (Preview, not yet live.)
 
 ## Branding
 - Tagline: Verified SI Agents for Multi-Chain Yield
-- Positioning: Chainlink-secured SI agents for autonomous multi-chain yield optimization.
+- Positioning: Chainlink-secured SI agents for autonomous multi-chain yield optimization. (Preview, not yet live.)
 
 ## Features Implemented
 - Dark theme dashboard
@@ -30,7 +30,7 @@ npm install
 npm run dev
 ```
 
-Replace `YOUR_WALLETCONNECT_PROJECT_ID` in `app/providers.js` with a real ID from https://cloud.walletconnect.com
+Set `NEXT_PUBLIC_WC_PROJECT_ID` in `.env.local` (see `.env.example`) to a project ID from https://dashboard.reown.com. The app reads that env var in `app/providers.js`. Do not commit the ID.
 
 ## Deployment
 Deployed via Vercel from GitHub.
