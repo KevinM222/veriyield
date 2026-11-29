@@ -55,12 +55,12 @@ const tokensByChain = {
     { symbol: 'OP', address: '0x4200000000000000000000000000000000000042', decimals: 18 },
   ],
   137: [
-    { symbol: 'MATIC', address: null, decimals: 18 },
+    { symbol: 'POL', address: null, decimals: 18 },
     { symbol: 'USDC', address: '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359', decimals: 6 },
     { symbol: 'USDT', address: '0xc2132D05D31c914a87C6611C10748AEb04B58e8F', decimals: 6 },
     { symbol: 'DAI', address: '0x8f3Cf7ad23Cd3CaDbD9735AFf958023239c6A063', decimals: 18 },
     { symbol: 'WETH', address: '0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619', decimals: 18 },
-    { symbol: 'WMATIC', address: '0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270', decimals: 18 },
+    { symbol: 'WPOL', address: '0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270', decimals: 18 },
   ],
   43114: [
     { symbol: 'AVAX', address: null, decimals: 18 },
@@ -340,12 +340,13 @@ export default function Dashboard() {
         </div>
       )}
 
+      {/* Chainlink Secured, CRE Verified, and APY are preview copy until real feeds and protocol integrations exist. */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
         <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Wallet size={20} /> Portfolio</h2>
           <p className="text-3xl font-bold text-white">{displayBalance}</p>
           {isConnected && (
-            <p className="text-emerald-400 text-sm mt-2 font-medium">Target ~8.4% APY</p>
+            <p className="text-emerald-400 text-sm mt-2 font-medium">Target ~8.4% APY <span className="text-gray-400 font-normal">(preview, not yet live)</span></p>
           )}
           <p className="text-xs text-gray-400 mt-3">{isConnected ? 'Live balance' : 'Wallet not connected'}</p>
         </div>
@@ -355,6 +356,7 @@ export default function Dashboard() {
           <p className="text-2xl font-semibold text-cyan-300">Active</p>
           <p className="text-sm text-gray-300 mt-2">Monitoring • Chainlink Secured</p>
           <p className="text-xs text-emerald-400 mt-3">CRE Verified</p>
+          <p className="text-xs text-gray-400 mt-1">(preview, not yet live)</p>
         </div>
 
         <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
