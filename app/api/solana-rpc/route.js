@@ -2,7 +2,7 @@
 // SOLANA_RPC_FALLBACK_URL. The HMAC key comes from SOLANA_RPC_PROXY_SECRET.
 // None of these are NEXT_PUBLIC_, and none are taken from the request.
 
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '../../solana/_lib/tokens';
 
 const ALLOWED_METHODS = new Set(['getBalance', 'getTokenAccountsByOwner']);
@@ -32,35 +32,27 @@ function sharedState() {
   return root.__veriyieldSolanaRpc;
 }
 
-// Prefer an operator secret. If it is unset, Vercel deployments share a key
-// derived from the deployment id so every instance accepts the same cookie
-// and /solana works before SOLANA_RPC_PROXY_SECRET is set. Local dev has no
-// deployment id, so it uses a random key that lives only in this process.
-function deploymentSecret() {
-  const deploymentId = process.env.VERCEL_DEPLOYMENT_ID;
-  if (typeof deploymentId !== 'string' || !deploymentId.trim()) return null;
-  const material = [
-    'veriyield-solana-rpc-session-v1',
-    deploymentId.trim(),
-    (process.env.VERCEL_PROJECT_ID || '').trim(),
-    (process.env.VERCEL_GIT_COMMIT_SHA || '').trim(),
-    (process.env.VERCEL_ENV || '').trim(),
-  ].join('\n');
-  return createHash('sha256').update(material).digest('hex');
-}
-
+// A configured secret is used as-is. A short one is rejected, not replaced.
+// Production and preview require that secret. Local dev (VERCEL_ENV unset or
+// development) may use a random key that lives only in this process.
 function proxySecret() {
-  const configured = process.env.SOLANA_RPC_PROXY_SECRET;
-  if (typeof configured === 'string') {
-    const trimmed = configured.trim();
-    // Ignore empty or short values instead of signing with a weak key.
-    if (trimmed.length >= 32) return trimmed;
-  }
-  const derived = deploymentSecret();
-  if (derived) return derived;
+  const raw = process.env.SOLANA_RPC_PROXY_SECRET;
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (trimmed.length >= 32) return trimmed;
+  if (trimmed.length > 0) return null;
+  const env = process.env.VERCEL_ENV;
+  if (env === 'production' || env === 'preview' || (env && env !== 'development')) return null;
   const state = sharedState();
   if (!state.secret) state.secret = randomBytes(32).toString('hex');
   return state.secret;
+}
+
+function unavailable() {
+  return jsonResponse(503, {
+    jsonrpc: '2.0',
+    id: null,
+    error: { code: -32603, message: 'RPC request failed' },
+  });
 }
 
 function signPayload(payload) {
@@ -224,38 +216,33 @@ function clientKey(request) {
   return 'unknown';
 }
 
-function evictOldest(buckets) {
-  let oldestKey = null;
-  let oldestAt = Infinity;
-  for (const [key, bucket] of buckets) {
-    if (bucket.createdAt < oldestAt) {
-      oldestAt = bucket.createdAt;
-      oldestKey = key;
-    }
-  }
-  if (oldestKey != null) buckets.delete(oldestKey);
+function evictLeastRecentlyUsed(buckets) {
+  const oldest = buckets.keys().next().value;
+  if (oldest !== undefined) buckets.delete(oldest);
 }
 
 function takeSlot(ip) {
   const buckets = sharedState().buckets;
   const now = Date.now();
-  let bucket = buckets.get(ip);
+  const existing = buckets.get(ip);
+  let bucket = existing;
   if (!bucket || now - bucket.windowStart >= WINDOW_MS) {
-    if (!bucket && buckets.size >= MAX_BUCKETS) evictOldest(buckets);
     bucket = {
       windowStart: now,
       count: 0,
-      inFlight: bucket?.inFlight ?? 0,
-      createdAt: bucket?.createdAt ?? now,
+      inFlight: existing?.inFlight ?? 0,
     };
-    buckets.set(ip, bucket);
-    while (buckets.size > MAX_BUCKETS) evictOldest(buckets);
   }
-  bucket = buckets.get(ip);
-  if (!bucket) return null;
-  if (bucket.count >= MAX_REQUESTS || bucket.inFlight >= MAX_IN_FLIGHT) return null;
-  bucket.count += 1;
-  bucket.inFlight += 1;
+  const limited = bucket.count >= MAX_REQUESTS || bucket.inFlight >= MAX_IN_FLIGHT;
+  if (!limited) {
+    bucket.count += 1;
+    bucket.inFlight += 1;
+  }
+  // Map order is least- to most-recently used. Every access moves this key to the end.
+  buckets.delete(ip);
+  buckets.set(ip, bucket);
+  while (buckets.size > MAX_BUCKETS) evictLeastRecentlyUsed(buckets);
+  if (!buckets.has(ip) || limited) return null;
   return bucket;
 }
 
@@ -421,6 +408,7 @@ async function forward(body, urls) {
 }
 
 export async function GET(request) {
+  if (!proxySecret()) return unavailable();
   const slot = takeSlot(clientKey(request));
   if (!slot) return rejected(429);
   try {
@@ -432,6 +420,7 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
+  if (!proxySecret()) return unavailable();
   if (!isJsonContentType(request.headers.get('content-type'))) return rejected(415);
   const declared = Number(request.headers.get('content-length') || 0);
   if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return rejected(413);
