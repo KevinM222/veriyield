@@ -6,7 +6,7 @@ const inter = Inter({ subsets: ['latin'] });
 
 export const metadata = {
   title: 'VeriYield - Verified SI Agents for Multi-Chain Yield',
-  description: 'Autonomous Super Intelligence agents for multi-chain yield optimization, secured by Chainlink.',
+  description: 'Autonomous Super Intelligence agents for multi-chain yield optimization, secured by Chainlink. Preview, not yet live.',
 };
 
 export default function RootLayout({ children }) {

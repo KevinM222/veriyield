@@ -42,7 +42,7 @@ const tokensByChain = {
   42161: [
     { symbol: 'ETH', address: null, decimals: 18 },
     { symbol: 'USDC', address: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', decimals: 6 },
-    { symbol: 'USDT', address: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', decimals: 6 },
+    { symbol: 'USD₮0', address: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', decimals: 6 },
     { symbol: 'DAI', address: '0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1', decimals: 18 },
     { symbol: 'WETH', address: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', decimals: 18 },
     { symbol: 'ARB', address: '0x912CE59144191C1204E64559FE8253a0e49E6548', decimals: 18 },
@@ -58,7 +58,7 @@ const tokensByChain = {
   137: [
     { symbol: 'POL', address: null, decimals: 18 },
     { symbol: 'USDC', address: '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359', decimals: 6 },
-    { symbol: 'USDT', address: '0xc2132D05D31c914a87C6611C10748AEb04B58e8F', decimals: 6 },
+    { symbol: 'USDT0', address: '0xc2132D05D31c914a87C6611C10748AEb04B58e8F', decimals: 6 },
     { symbol: 'DAI', address: '0x8f3Cf7ad23Cd3CaDbD9735AFf958023239c6A063', decimals: 18 },
     { symbol: 'WETH', address: '0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619', decimals: 18 },
     { symbol: 'WPOL', address: '0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270', decimals: 18 },
@@ -66,8 +66,8 @@ const tokensByChain = {
   43114: [
     { symbol: 'AVAX', address: null, decimals: 18 },
     { symbol: 'USDC', address: '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E', decimals: 6 },
-    { symbol: 'USDT', address: '0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7', decimals: 6 },
-    { symbol: 'DAI', address: '0xd586E7F844cEa2F87f50152665BCbc2C279D8d70', decimals: 18 },
+    { symbol: 'USDt', address: '0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7', decimals: 6 },
+    { symbol: 'DAI.e', address: '0xd586E7F844cEa2F87f50152665BCbc2C279D8d70', decimals: 18 },
     { symbol: 'WAVAX', address: '0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7', decimals: 18 },
   ],
 };
@@ -393,15 +393,15 @@ export default function Dashboard() {
             )
           )}
           {isConnected && (
-            <p className="text-emerald-400 text-sm mt-2 font-medium">Target ~8.4% APY <span className="text-gray-400 font-normal">(preview, not yet live)</span></p>
+            <p className="text-emerald-400 text-sm mt-2 font-medium">Target ~8.4% APY <span className="text-gray-400 font-normal">(preview, not yet live. Not a guaranteed return.)</span></p>
           )}
           <p className="text-xs text-gray-400 mt-3">{!isConnected ? 'Wallet not connected' : actionsBlocked ? 'Unsupported network' : 'Live balance'}</p>
         </div>
 
         <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Activity size={20} /> SI Agent</h2>
-          <p className="text-2xl font-semibold text-cyan-300">Active</p>
-          <p className="text-sm text-gray-300 mt-2">Monitoring • Chainlink Secured</p>
+          <p className="text-2xl font-semibold text-cyan-300">Active (preview)</p>
+          <p className="text-sm text-gray-300 mt-2">Monitoring • Chainlink Secured (preview)</p>
           <p className="text-xs text-emerald-400 mt-3">CRE Verified</p>
           <p className="text-xs text-gray-400 mt-1">(preview, not yet live)</p>
         </div>
@@ -533,7 +533,7 @@ export default function Dashboard() {
       </div>
 
       <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
-        <h2 className="text-lg mb-4 text-cyan-400">Performance (30d)</h2>
+        <h2 className="text-lg mb-4 text-cyan-400">Performance (30d) — illustrative sample</h2>
         <ResponsiveContainer width="100%" height={220}>
           <LineChart data={mockPerformance}>
             <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
@@ -546,7 +546,7 @@ export default function Dashboard() {
       </div>
 
       <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl">
-        <h2 className="text-lg mb-4 text-cyan-400">Activity Log</h2>
+        <h2 className="text-lg mb-4 text-cyan-400">Activity Log — Sample activity (not live)</h2>
         <div className="space-y-4">
           {mockActivity.map((item, i) => (
             <div key={i} className="border-b border-gray-700/50 pb-3 last:border-0">
