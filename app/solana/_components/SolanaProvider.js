@@ -1,15 +1,21 @@
 'use client';
 
-import { createContext, useContext, useMemo } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { createSolanaRpc } from '@solana/kit';
 import { SelectedWalletAccountContextProvider } from '@solana/react';
 import { SOLANA_MAINNET_CHAIN } from '../_lib/tokens';
 
 const SolanaRpcContext = createContext(null);
+const SolanaSessionContext = createContext(false);
 const STORAGE_KEY = 'veriyield.solana.wallet';
+const SESSION_REFRESH_MS = 4 * 60 * 1000;
 
 export function useSolanaRpc() {
   return useContext(SolanaRpcContext);
+}
+
+export function useSolanaSessionReady() {
+  return useContext(SolanaSessionContext);
 }
 
 export function walletSupportsMainnet(wallet) {
@@ -56,14 +62,40 @@ function rpcEndpoint() {
 
 export function SolanaProvider({ children }) {
   const rpc = useMemo(() => createSolanaRpc(rpcEndpoint()), []);
+  const [sessionReady, setSessionReady] = useState(false);
+
+  useEffect(() => {
+    let stopped = false;
+    async function refreshSession() {
+      try {
+        const response = await fetch('/api/solana-rpc', {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (!stopped) setSessionReady(response.ok);
+      } catch {
+        if (!stopped) setSessionReady(false);
+      }
+    }
+    refreshSession();
+    const timer = window.setInterval(refreshSession, SESSION_REFRESH_MS);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   return (
     <SolanaRpcContext.Provider value={rpc}>
-      <SelectedWalletAccountContextProvider
-        filterWallets={walletSupportsMainnet}
-        stateSync={walletStateSync}
-      >
-        {children}
-      </SelectedWalletAccountContextProvider>
+      <SolanaSessionContext.Provider value={sessionReady}>
+        <SelectedWalletAccountContextProvider
+          filterWallets={walletSupportsMainnet}
+          stateSync={walletStateSync}
+        >
+          {children}
+        </SelectedWalletAccountContextProvider>
+      </SolanaSessionContext.Provider>
     </SolanaRpcContext.Provider>
   );
 }
