@@ -8,10 +8,11 @@ import '@rainbow-me/rainbowkit/styles.css';
 
 const queryClient = new QueryClient();
 
-// Base Account and Coinbase Wallet open keys.coinbase.com inside connect().
-// Wagmi's mount reconnect calls connect() for a stored session, which is what
-// pops the Coinbase sign-in on load. Restore that session from the provider
-// instead. Choosing the wallet in RainbowKit still uses the original connect().
+// A disconnected Base Account reports chain id 1. Ethereum is configured, so
+// RainbowKit connects with chainId 1. The Coinbase window then runs the
+// sign-in, the connection approval, and wallet_switchEthereumChain back to
+// chain 1. Drop that chain id on the first connect so the switch is not sent.
+// Reconnect still restores a stored session without opening the window.
 function opensCoinbasePrompt(connector) {
   const rkId = connector.rkDetails?.id;
   return (
@@ -22,7 +23,7 @@ function opensCoinbasePrompt(connector) {
   );
 }
 
-function silenceCoinbaseReconnect(config) {
+function configureCoinbaseConnect(config) {
   for (const connector of config.connectors) {
     if (!opensCoinbasePrompt(connector) || connector.connect.__silentReconnect) continue;
     const connect = connector.connect.bind(connector);
@@ -32,6 +33,12 @@ function silenceCoinbaseReconnect(config) {
         if (!accounts.length) throw new Error('No Coinbase session to restore');
         const chainId = await connector.getChainId();
         return { accounts, chainId };
+      }
+      const accounts = await connector.getAccounts().catch(() => []);
+      if (!accounts.length && parameters && Object.prototype.hasOwnProperty.call(parameters, 'chainId')) {
+        const rest = { ...parameters };
+        delete rest.chainId;
+        return connect(rest);
       }
       return connect(parameters);
     };
@@ -50,7 +57,7 @@ function getConfig() {
     chains: [base, mainnet, arbitrum, optimism, polygon, avalanche],
     ssr: true,
   });
-  silenceCoinbaseReconnect(config);
+  configureCoinbaseConnect(config);
   return config;
 }
 
