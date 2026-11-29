@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useSelectedWalletAccount } from '@solana/react';
 import { useDisconnect } from '@wallet-standard/react';
 import { shortenAddress } from '../_lib/format';
-import { SolanaWalletPicker } from './SolanaWalletPicker';
+import { SolanaWalletAutoConnect, SolanaWalletPicker } from './SolanaWalletPicker';
 
 function DisconnectButton({ wallet, onDone }) {
   const [isDisconnecting, disconnect] = useDisconnect(wallet);
@@ -64,6 +64,11 @@ export function SolanaConnectButton() {
         >
           Connect Solana wallet
         </button>
+        <SolanaWalletAutoConnect
+          wallets={wallets}
+          disabled={Boolean(selectedAccount)}
+          onConnected={(next) => setSelectedAccount(next)}
+        />
         {open ? (
           <SolanaWalletPicker
             wallets={wallets}

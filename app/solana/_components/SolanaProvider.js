@@ -3,11 +3,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createDefaultRpcTransport, createSolanaRpcFromTransport } from '@solana/kit';
 import { SelectedWalletAccountContextProvider } from '@solana/react';
+import { SOLANA_WALLET_STORAGE_KEY } from '../_lib/mobileWallet';
 import { SOLANA_MAINNET_CHAIN } from '../_lib/tokens';
 
 const SolanaRpcContext = createContext(null);
 const SolanaSessionContext = createContext('pending');
-const STORAGE_KEY = 'veriyield.solana.wallet';
+const STORAGE_KEY = SOLANA_WALLET_STORAGE_KEY;
 const SESSION_REFRESH_MS = 4 * 60 * 1000;
 
 export function useSolanaRpc() {
