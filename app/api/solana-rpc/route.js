@@ -252,19 +252,23 @@ function releaseSlot(bucket) {
 }
 
 function isSameOrigin(request) {
-  const origin = request.headers.get('origin');
   const host = request.headers.get('host');
-  if (!origin || !host) return false;
-  let parsed;
-  try {
-    parsed = new URL(origin);
-  } catch {
-    return false;
-  }
-  if (parsed.host !== host) return false;
+  if (!host) return false;
   const site = request.headers.get('sec-fetch-site');
   if (site && site !== 'same-origin') return false;
-  return true;
+  const origin = request.headers.get('origin');
+  if (origin) {
+    let parsed;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      return false;
+    }
+    return parsed.host === host;
+  }
+  // Chrome omits Origin on same-origin GET. Sec-Fetch-Site is the browser's
+  // same-origin signal for that request. A request with neither header is rejected.
+  return site === 'same-origin';
 }
 
 function isJsonContentType(value) {

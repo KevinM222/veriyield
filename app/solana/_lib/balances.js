@@ -5,10 +5,15 @@ import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from './tokens';
 
 const failedSol = { ok: false, raw: null };
 const failedTokens = { ok: false, accounts: [] };
+const BALANCE_TIMEOUT_MS = 25_000;
+
+function balanceSignal() {
+  return AbortSignal.timeout(BALANCE_TIMEOUT_MS);
+}
 
 async function readSol(rpc, owner) {
   try {
-    const response = await rpc.getBalance(owner).send();
+    const response = await rpc.getBalance(owner).send({ abortSignal: balanceSignal() });
     const raw = response?.value;
     if (raw == null) return failedSol;
     return { ok: true, raw };
@@ -21,7 +26,7 @@ async function readTokenProgram(rpc, owner, programId) {
   try {
     const response = await rpc
       .getTokenAccountsByOwner(owner, { programId }, { encoding: 'jsonParsed' })
-      .send();
+      .send({ abortSignal: balanceSignal() });
     if (!response || !Array.isArray(response.value)) return failedTokens;
     return { ok: true, accounts: response.value };
   } catch {

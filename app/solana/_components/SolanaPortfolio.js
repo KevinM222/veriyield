@@ -43,13 +43,14 @@ export function SolanaPortfolio() {
   );
   const failed = Boolean(address) && query.isError && !query.data;
   const snapshot = query.data;
-  const solText = !address
+  const solAmount = snapshot?.sol?.ok ? displayAmount(snapshot.sol.raw, SOL_DECIMALS) : null;
+  const solHeadline = !address
     ? null
     : loading
       ? '…'
-      : failed || !snapshot?.sol?.ok
+      : failed || !snapshot?.sol?.ok || solAmount == null || solAmount === 'unavailable'
         ? 'unavailable'
-        : displayAmount(snapshot.sol.raw, SOL_DECIMALS);
+        : `${solAmount} SOL`;
 
   const splOk = Boolean(snapshot?.spl?.ok);
   const token2022Ok = Boolean(snapshot?.token2022?.ok);
@@ -66,51 +67,50 @@ export function SolanaPortfolio() {
   const tokensPartial = Boolean(snapshot) && splOk !== token2022Ok;
 
   return (
-    <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan/20 shadow-xl">
-      <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan">
+    <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
+      <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400">
         <Wallet size={20} /> Solana Portfolio
       </h2>
       {sessionUnavailable ? (
         <>
+          <p className="text-3xl font-bold text-white">Balances unavailable.</p>
           {address ? (
-            <p className="text-xs text-gray-400 mb-4">
+            <p className="text-xs text-gray-400 mt-3">
               {shortenAddress(address)} · mainnet · read-only
             </p>
-          ) : null}
-          <p className="text-sm text-gray-300">Balances unavailable.</p>
+          ) : (
+            <p className="text-xs text-gray-400 mt-3">Read-only mainnet balances</p>
+          )}
         </>
       ) : !address ? (
-        <p className="text-sm text-gray-300">Connect a Solana wallet to view balances.</p>
+        <>
+          <p className="text-3xl font-bold text-white">Connect wallet</p>
+          <p className="text-sm text-gray-300 mt-3">Connect a Solana wallet to view balances.</p>
+          <p className="text-xs text-gray-400 mt-3">Wallet not connected</p>
+        </>
       ) : (
         <>
-          <p className="text-xs text-gray-400 mb-4">
+          <p className="text-3xl font-bold text-white">{solHeadline}</p>
+          <div className="mt-3 space-y-1">
+            {loading ? <p className="text-sm text-gray-400">…</p> : null}
+            {!loading && held.map(({ token, raw }) => (
+              <p key={token.mint} className="text-sm text-gray-300" title={token.name}>
+                {displayAmount(raw, token.decimals)} {token.symbol}
+              </p>
+            ))}
+            {!loading && (failed || tokensUnavailable) ? (
+              <p className="text-sm text-gray-400">Token balances unavailable.</p>
+            ) : null}
+            {!loading && !failed && tokensPartial ? (
+              <p className="text-sm text-gray-400">Some token balances are unavailable.</p>
+            ) : null}
+            {!loading && !failed && !tokensUnavailable && !tokensPartial && held.length === 0 ? (
+              <p className="text-sm text-gray-400">No tokens yet</p>
+            ) : null}
+          </div>
+          <p className="text-xs text-gray-400 mt-3">
             {shortenAddress(address)} · mainnet · read-only
           </p>
-          <div className="flex items-center justify-between border-b border-gray-700/50 py-2">
-            <span className="font-medium">SOL</span>
-            <span className="font-mono text-sm">{solText}</span>
-          </div>
-          {loading ? (
-            <div className="flex items-center justify-between py-2 text-sm text-gray-300">
-              <span>Tokens</span>
-              <span>…</span>
-            </div>
-          ) : null}
-          {!loading && held.map(({ token, raw }) => (
-            <div key={token.mint} className="flex items-center justify-between border-b border-gray-700/50 py-2">
-              <span className="font-medium" title={token.name}>{token.symbol}</span>
-              <span className="font-mono text-sm">{displayAmount(raw, token.decimals)}</span>
-            </div>
-          ))}
-          {!loading && (failed || tokensUnavailable) ? (
-            <p className="mt-4 text-sm text-gray-300">Token balances unavailable.</p>
-          ) : null}
-          {!loading && !failed && tokensPartial ? (
-            <p className="mt-4 text-sm text-gray-300">Some token balances are unavailable.</p>
-          ) : null}
-          {!loading && !failed && !tokensUnavailable && !tokensPartial && held.length === 0 ? (
-            <p className="mt-4 text-sm text-gray-300">No listed tokens in this wallet.</p>
-          ) : null}
         </>
       )}
     </div>
