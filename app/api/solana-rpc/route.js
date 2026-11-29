@@ -1,37 +1,132 @@
-// Server-only Solana JSON-RPC proxy. URLs come from SOLANA_RPC_URL and
-// SOLANA_RPC_FALLBACK_URL, never from NEXT_PUBLIC_ variables or the request.
+// Server-only Solana JSON-RPC proxy. Upstream URLs come from SOLANA_RPC_URL and
+// SOLANA_RPC_FALLBACK_URL. The HMAC key comes from SOLANA_RPC_PROXY_SECRET.
+// None of these are NEXT_PUBLIC_, and none are taken from the request.
 
-const ALLOWED_METHODS = new Set([
-  'getBalance',
-  'getTokenAccountsByOwner',
-  'getLatestBlockhash',
-  'getAccountInfo',
-  'getMultipleAccounts',
-  'getSlot',
-]);
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
+import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '../../solana/_lib/tokens';
+
+const ALLOWED_METHODS = new Set(['getBalance', 'getTokenAccountsByOwner']);
+const TOKEN_PROGRAM_IDS = new Set([TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]);
+const BASE58_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 const PUBLIC_RPC = 'https://api.mainnet-beta.solana.com';
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_BATCH = 5;
-const MAX_ACCOUNTS = 100;
 const WINDOW_MS = 60_000;
 const MAX_REQUESTS = 60;
 const MAX_IN_FLIGHT = 4;
+const MAX_BUCKETS = 2000;
 const UPSTREAM_TIMEOUT_MS = 10_000;
-
-const buckets = new Map();
+const SESSION_TTL_MS = 10 * 60 * 1000;
+const COOKIE_NAME = 'veriyield_solana_rpc';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-function jsonResponse(status, payload) {
+function sharedState() {
+  const root = globalThis;
+  if (!root.__veriyieldSolanaRpc) {
+    root.__veriyieldSolanaRpc = { buckets: new Map(), secret: null };
+  }
+  return root.__veriyieldSolanaRpc;
+}
+
+function proxySecret() {
+  const configured = process.env.SOLANA_RPC_PROXY_SECRET;
+  if (typeof configured === 'string') {
+    const trimmed = configured.trim();
+    // Ignore empty or short values instead of signing with a weak key.
+    if (trimmed.length >= 32) return trimmed;
+  }
+  const state = sharedState();
+  if (!state.secret) state.secret = randomBytes(32).toString('hex');
+  return state.secret;
+}
+
+function signPayload(payload) {
+  return createHmac('sha256', proxySecret()).update(payload).digest('base64url');
+}
+
+function issueToken() {
+  const payload = Buffer.from(JSON.stringify({
+    exp: Date.now() + SESSION_TTL_MS,
+    n: randomBytes(8).toString('hex'),
+  }), 'utf8').toString('base64url');
+  return `${payload}.${signPayload(payload)}`;
+}
+
+function verifyToken(token) {
+  if (typeof token !== 'string') return false;
+  const dot = token.indexOf('.');
+  if (dot <= 0 || dot !== token.lastIndexOf('.')) return false;
+  const payload = token.slice(0, dot);
+  const signature = token.slice(dot + 1);
+  let expected;
+  try {
+    expected = signPayload(payload);
+  } catch {
+    return false;
+  }
+  const actualBytes = Buffer.from(signature);
+  const expectedBytes = Buffer.from(expected);
+  if (actualBytes.length !== expectedBytes.length) return false;
+  if (!timingSafeEqual(actualBytes, expectedBytes)) return false;
+  let body;
+  try {
+    body = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+  } catch {
+    return false;
+  }
+  if (!body || typeof body.exp !== 'number' || !Number.isFinite(body.exp)) return false;
+  const now = Date.now();
+  if (body.exp <= now) return false;
+  if (body.exp > now + SESSION_TTL_MS + 60_000) return false;
+  return true;
+}
+
+function readCookie(request) {
+  const header = request.headers.get('cookie');
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const trimmed = part.trim();
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    if (trimmed.slice(0, eq) === COOKIE_NAME) return trimmed.slice(eq + 1);
+  }
+  return null;
+}
+
+function cookieIsSecure(request) {
+  const proto = (request.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+  if (proto === 'https') return true;
+  const hostname = (request.headers.get('host') || '').split(':')[0].toLowerCase();
+  // Browsers drop Secure cookies on http://localhost. Production (https) still sets Secure.
+  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]') return false;
+  return true;
+}
+
+function sessionCookie(request) {
+  const parts = [
+    `${COOKIE_NAME}=${issueToken()}`,
+    'HttpOnly',
+    'SameSite=Strict',
+    'Path=/api/solana-rpc',
+    `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+  ];
+  if (cookieIsSecure(request)) parts.push('Secure');
+  return parts.join('; ');
+}
+
+function jsonResponse(status, payload, extraHeaders) {
+  const headers = {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    ...extraHeaders,
+  };
   return new Response(typeof payload === 'string' ? payload : JSON.stringify(payload), {
     status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-store',
-    },
+    headers,
   });
 }
 
@@ -95,29 +190,50 @@ function leaksUpstream(text, hosts) {
   return hosts.some((host) => host && lower.includes(host));
 }
 
+function firstHeaderIp(value) {
+  if (!value) return '';
+  const ip = value.split(',')[0].trim();
+  return ip ? ip.slice(0, 128) : '';
+}
+
+// Vercel sets x-vercel-forwarded-for. Ignore client-supplied x-forwarded-for.
 function clientKey(request) {
-  const forwarded = request.headers.get('x-forwarded-for');
-  if (forwarded) {
-    const ip = forwarded.split(',')[0].trim();
-    if (ip) return ip.slice(0, 128);
-  }
-  const realIp = request.headers.get('x-real-ip');
-  if (realIp && realIp.trim()) return realIp.trim().slice(0, 128);
+  const vercelIp = firstHeaderIp(request.headers.get('x-vercel-forwarded-for'));
+  if (vercelIp) return vercelIp;
+  const realIp = firstHeaderIp(request.headers.get('x-real-ip'));
+  if (realIp) return realIp;
   return 'unknown';
 }
 
-function takeSlot(ip) {
-  const now = Date.now();
-  if (buckets.size > 2000) {
-    for (const [key, bucket] of buckets) {
-      if (now - bucket.windowStart >= WINDOW_MS && bucket.inFlight === 0) buckets.delete(key);
+function evictOldest(buckets) {
+  let oldestKey = null;
+  let oldestAt = Infinity;
+  for (const [key, bucket] of buckets) {
+    if (bucket.createdAt < oldestAt) {
+      oldestAt = bucket.createdAt;
+      oldestKey = key;
     }
   }
+  if (oldestKey != null) buckets.delete(oldestKey);
+}
+
+function takeSlot(ip) {
+  const buckets = sharedState().buckets;
+  const now = Date.now();
   let bucket = buckets.get(ip);
   if (!bucket || now - bucket.windowStart >= WINDOW_MS) {
-    bucket = { windowStart: now, count: 0, inFlight: 0 };
+    if (!bucket && buckets.size >= MAX_BUCKETS) evictOldest(buckets);
+    bucket = {
+      windowStart: now,
+      count: 0,
+      inFlight: bucket?.inFlight ?? 0,
+      createdAt: bucket?.createdAt ?? now,
+    };
     buckets.set(ip, bucket);
+    while (buckets.size > MAX_BUCKETS) evictOldest(buckets);
   }
+  bucket = buckets.get(ip);
+  if (!bucket) return null;
   if (bucket.count >= MAX_REQUESTS || bucket.inFlight >= MAX_IN_FLIGHT) return null;
   bucket.count += 1;
   bucket.inFlight += 1;
@@ -150,6 +266,17 @@ function isJsonContentType(value) {
   return value.split(';')[0].trim().toLowerCase() === 'application/json';
 }
 
+function tokenAccountsFilterOk(params) {
+  if (!Array.isArray(params) || params.length < 2) return false;
+  const filter = params[1];
+  if (!filter || typeof filter !== 'object' || Array.isArray(filter)) return false;
+  const keys = Object.keys(filter);
+  if (keys.length !== 1) return false;
+  if (keys[0] === 'programId') return TOKEN_PROGRAM_IDS.has(filter.programId);
+  if (keys[0] === 'mint') return typeof filter.mint === 'string' && BASE58_ADDRESS.test(filter.mint);
+  return false;
+}
+
 function normalizeCall(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   if (value.jsonrpc !== '2.0') return null;
@@ -161,10 +288,7 @@ function normalizeCall(value) {
   if (typeof id === 'string' && id.length > 128) return null;
   const params = value.params === undefined ? [] : value.params;
   if (!Array.isArray(params) || params.length > 4) return null;
-  if (value.method === 'getMultipleAccounts') {
-    const accounts = params[0];
-    if (accounts != null && (!Array.isArray(accounts) || accounts.length > MAX_ACCOUNTS)) return null;
-  }
+  if (value.method === 'getTokenAccountsByOwner' && !tokenAccountsFilterOk(params)) return null;
   return { jsonrpc: '2.0', id, method: value.method, params };
 }
 
@@ -277,22 +401,28 @@ async function forward(body, urls) {
   return null;
 }
 
+export async function GET(request) {
+  const slot = takeSlot(clientKey(request));
+  if (!slot) return rejected(429);
+  try {
+    if (!isSameOrigin(request)) return rejected(403);
+    return jsonResponse(200, { ok: true }, { 'set-cookie': sessionCookie(request) });
+  } finally {
+    releaseSlot(slot);
+  }
+}
+
 export async function POST(request) {
   if (!isJsonContentType(request.headers.get('content-type'))) return rejected(415);
   const declared = Number(request.headers.get('content-length') || 0);
   if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return rejected(413);
 
   const slot = takeSlot(clientKey(request));
-  if (!slot) {
-    return jsonResponse(429, {
-      jsonrpc: '2.0',
-      id: null,
-      error: { code: -32600, message: 'RPC request rejected' },
-    });
-  }
+  if (!slot) return rejected(429);
 
   try {
     if (!isSameOrigin(request)) return rejected(403);
+    if (!verifyToken(readCookie(request))) return rejected(403);
     const text = await readLimited(request.body, MAX_BODY_BYTES);
     if (text == null) return rejected(413);
     if (!text.trim()) return rejected(400);
@@ -315,10 +445,6 @@ export async function POST(request) {
   } finally {
     releaseSlot(slot);
   }
-}
-
-export function GET() {
-  return rejected(405);
 }
 
 export function PUT() {
