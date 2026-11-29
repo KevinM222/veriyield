@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { useAccount, useBalance, useChainId, useReadContracts } from 'wagmi';
-import { formatUnits } from 'viem';
+import { formatUnits, parseUnits } from 'viem';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Shield, Activity, TrendingUp, Zap, Wallet } from 'lucide-react';
 
@@ -81,10 +81,94 @@ const erc20Abi = [
   },
 ];
 
+function normalizeAmount(value) {
+  let normalized = String(value ?? '').trim();
+  if (normalized.startsWith('.')) normalized = `0${normalized}`;
+  if (normalized.endsWith('.')) normalized = normalized.slice(0, -1);
+  return normalized;
+}
+
+function amountShapeError(value) {
+  const trimmed = String(value ?? '').trim();
+  if (trimmed === '') return 'Enter an amount.';
+  if (trimmed.startsWith('-')) return 'Amount must be greater than zero.';
+  const normalized = normalizeAmount(trimmed);
+  if (!/^\d+(\.\d+)?$/.test(normalized)) return 'Enter a valid amount.';
+  if (/^0+(\.0+)?$/.test(normalized)) return 'Amount must be greater than zero.';
+  return '';
+}
+
+function formatBalance(raw, decimals) {
+  try {
+    const numeric = Number(formatUnits(raw, decimals));
+    if (!Number.isFinite(numeric)) return null;
+    if (numeric === 0) return '0';
+    const fixed = numeric.toFixed(4);
+    if (fixed === '0.0000') return '<0.0001';
+    return fixed;
+  } catch {
+    return null;
+  }
+}
+
+function queryChainId(queryKey) {
+  const params = queryKey?.[1];
+  if (!params || typeof params !== 'object') return undefined;
+  return params.chainId;
+}
+
+function sameBalances(left, right) {
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    const a = left[key];
+    const b = right[key];
+    if (!b || a.display !== b.display || a.ok !== b.ok || a.raw !== b.raw || a.decimals !== b.decimals) return false;
+  }
+  return true;
+}
+
+function validateAction({ kind, connected, supported, amount, loading, balance }) {
+  if (connected && !supported) return "This network isn't supported.";
+  const shape = amountShapeError(amount);
+  if (shape) return shape;
+  if (!connected) return `Connect a wallet to ${kind}.`;
+  if (loading) return 'Loading balance…';
+  if (!balance || !balance.ok || balance.raw == null) return 'Balance unavailable.';
+  try {
+    const raw = parseUnits(normalizeAmount(amount), balance.decimals);
+    if (raw <= 0n) return 'Amount must be greater than zero.';
+    if (raw > balance.raw) return 'Amount exceeds available balance.';
+  } catch {
+    return 'Enter a valid amount.';
+  }
+  return '';
+}
+
+function simulatedMessage(kind, amount, asset) {
+  const label = kind === 'deposit' ? 'deposit' : 'withdrawal';
+  return `Simulated ${label} of ${normalizeAmount(amount)} ${asset}. No transaction was sent because the vault is not deployed yet.`;
+}
+
 export default function Dashboard() {
-  const { address, isConnected } = useAccount();
-  const chainId = useChainId();
-  const { data: nativeBalance } = useBalance({ address });
+  const { address, isConnected, chainId: walletChainId } = useAccount();
+  const configChainId = useChainId();
+  // useChainId() only tracks chains in the wagmi config. On an unsupported
+  // network it stays on the last configured chain, so use the wallet chain.
+  const activeChainId = isConnected ? walletChainId : configChainId;
+  const networkSupported = activeChainId != null && Boolean(tokensByChain[activeChainId]);
+  const actionsBlocked = isConnected && !networkSupported;
+
+  const {
+    data: nativeBalance,
+    isError: nativeIsError,
+    isPlaceholderData: nativeIsPlaceholder,
+    queryKey: nativeQueryKey,
+  } = useBalance({
+    address,
+    ...(networkSupported ? { chainId: activeChainId } : {}),
+  });
   const [risk, setRisk] = useState('Balanced');
   const [showDeposit, setShowDeposit] = useState(false);
   const [showWithdraw, setShowWithdraw] = useState(false);
@@ -93,48 +177,152 @@ export default function Dashboard() {
   const [depositAmount, setDepositAmount] = useState('');
   const [depositAsset, setDepositAsset] = useState('');
   const [withdrawAmount, setWithdrawAmount] = useState('');
-  const [tokenBalances, setTokenBalances] = useState({});
+  const [balanceSnapshot, setBalanceSnapshot] = useState({
+    chainId: null,
+    status: 'idle',
+    bySymbol: {},
+  });
 
-  const chainTokens = tokensByChain[chainId] || [];
-  const availableAssets = chainTokens.map(t => t.symbol);
-
-  if (depositAsset === '' || !availableAssets.includes(depositAsset)) {
-    setDepositAsset(availableAssets[0] || 'USDC');
-  }
+  const chainTokens = networkSupported ? tokensByChain[activeChainId] : [];
+  const availableAssets = chainTokens.map((token) => token.symbol);
+  const selectedAsset = availableAssets.includes(depositAsset)
+    ? depositAsset
+    : (availableAssets[0] || '');
 
   const contracts = chainTokens
-    .filter(t => t.address)
-    .map(t => ({
-      address: t.address,
+    .filter((token) => token.address)
+    .map((token) => ({
+      address: token.address,
       abi: erc20Abi,
       functionName: 'balanceOf',
       args: [address],
+      chainId: activeChainId,
     }));
 
-  const { data: erc20Data } = useReadContracts({
+  const {
+    data: erc20Data,
+    isError: erc20IsError,
+    isPlaceholderData: erc20IsPlaceholder,
+    queryKey: erc20QueryKey,
+  } = useReadContracts({
     contracts,
-    query: { enabled: isConnected && !!address },
+    query: { enabled: Boolean(isConnected && address && networkSupported) },
   });
 
+  const nativeReadChainId = queryChainId(nativeQueryKey);
+  const erc20ReadChainId = queryChainId(erc20QueryKey);
+
   useEffect(() => {
-    if (!isConnected || !erc20Data) return;
-    const bals = {};
-    let i = 0;
-    chainTokens.forEach(token => {
+    if (!isConnected || !address || !networkSupported || activeChainId == null) {
+      setBalanceSnapshot((prev) => {
+        const nextChain = activeChainId ?? null;
+        if (prev.status === 'idle' && prev.chainId === nextChain && Object.keys(prev.bySymbol).length === 0) return prev;
+        return { chainId: nextChain, status: 'idle', bySymbol: {} };
+      });
+      return;
+    }
+
+    const tokens = tokensByChain[activeChainId] || [];
+    const erc20Tokens = tokens.filter((token) => token.address);
+    const nativeSettled = nativeReadChainId === activeChainId
+      && !nativeIsPlaceholder
+      && (nativeIsError || nativeBalance != null);
+    const erc20Settled = erc20Tokens.length === 0
+      || (erc20ReadChainId === activeChainId
+        && !erc20IsPlaceholder
+        && (erc20IsError || erc20Data != null));
+
+    if (!nativeSettled || !erc20Settled) {
+      setBalanceSnapshot((prev) => {
+        if (prev.chainId === activeChainId && prev.status === 'loading' && Object.keys(prev.bySymbol).length === 0) return prev;
+        return { chainId: activeChainId, status: 'loading', bySymbol: {} };
+      });
+      return;
+    }
+
+    const bySymbol = {};
+    let ercIndex = 0;
+    for (const token of tokens) {
       if (!token.address) {
-        bals[token.symbol] = nativeBalance ? parseFloat(nativeBalance.formatted).toFixed(4) : '0';
-      } else if (erc20Data[i]) {
-        const raw = erc20Data[i].result;
-        bals[token.symbol] = raw ? parseFloat(formatUnits(raw, token.decimals)).toFixed(4) : '0';
-        i++;
+        const raw = nativeBalance?.value;
+        const decimals = nativeBalance?.decimals ?? token.decimals;
+        const display = !nativeIsError && raw != null ? formatBalance(raw, decimals) : null;
+        bySymbol[token.symbol] = display == null
+          ? { display: 'unavailable', raw: null, decimals: token.decimals, ok: false }
+          : { display, raw, decimals, ok: true };
+        continue;
       }
+
+      const entry = erc20IsError ? undefined : erc20Data?.[ercIndex];
+      ercIndex += 1;
+      const raw = entry?.status === 'success' ? entry.result : undefined;
+      const display = raw != null ? formatBalance(raw, token.decimals) : null;
+      bySymbol[token.symbol] = display == null
+        ? { display: 'unavailable', raw: null, decimals: token.decimals, ok: false }
+        : { display, raw, decimals: token.decimals, ok: true };
+    }
+
+    setBalanceSnapshot((prev) => {
+      if (prev.chainId === activeChainId && prev.status === 'ready' && sameBalances(prev.bySymbol, bySymbol)) return prev;
+      return { chainId: activeChainId, status: 'ready', bySymbol };
     });
-    setTokenBalances(bals);
-  }, [erc20Data, nativeBalance, isConnected, chainTokens]);
+  }, [
+    activeChainId,
+    address,
+    erc20Data,
+    erc20IsError,
+    erc20IsPlaceholder,
+    erc20ReadChainId,
+    isConnected,
+    nativeBalance,
+    nativeIsError,
+    nativeIsPlaceholder,
+    nativeReadChainId,
+    networkSupported,
+  ]);
+
+  useEffect(() => {
+    const symbols = (tokensByChain[activeChainId] || []).map((token) => token.symbol);
+    if (symbols.length === 0) return;
+    setDepositAsset((current) => (symbols.includes(current) ? current : symbols[0]));
+  }, [activeChainId]);
+
+  const balancesReady = isConnected
+    && networkSupported
+    && balanceSnapshot.status === 'ready'
+    && balanceSnapshot.chainId === activeChainId;
+  const visibleBalances = balancesReady ? balanceSnapshot.bySymbol : {};
+  const balancesLoading = Boolean(isConnected && networkSupported && !balancesReady);
+  const selectedBalance = selectedAsset ? visibleBalances[selectedAsset] : undefined;
+
+  const depositError = validateAction({
+    kind: 'deposit',
+    connected: isConnected,
+    supported: networkSupported,
+    amount: depositAmount,
+    loading: balancesLoading,
+    balance: selectedBalance,
+  });
+  const withdrawError = validateAction({
+    kind: 'withdraw',
+    connected: isConnected,
+    supported: networkSupported,
+    amount: withdrawAmount,
+    loading: balancesLoading,
+    balance: selectedBalance,
+  });
 
   const displayBalance = isConnected && nativeBalance
     ? `${parseFloat(nativeBalance.formatted).toFixed(4)} ${nativeBalance.symbol}`
     : 'Connect wallet';
+
+  const availableText = !selectedAsset
+    ? ''
+    : !isConnected
+      ? '—'
+      : balancesLoading
+        ? '…'
+        : (selectedBalance?.display ?? 'unavailable');
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-950 via-gray-900 to-black text-white p-4 sm:p-6 max-w-7xl mx-auto">
@@ -197,57 +385,99 @@ export default function Dashboard() {
         <div className="flex flex-col sm:flex-row gap-4">
           <button
             type="button"
+            disabled={actionsBlocked}
             onClick={() => {
               setShowDeposit(!showDeposit);
               setShowWithdraw(false);
               setFeedback(showDeposit ? 'Deposit closed' : 'Deposit opened');
             }}
-            className="bg-gradient-to-r from-cyan-400 to-blue-500 text-black px-8 py-4 rounded-xl font-bold text-lg hover:opacity-90 transition shadow-lg shadow-cyan-500/30"
+            className="bg-gradient-to-r from-cyan-400 to-blue-500 text-black px-8 py-4 rounded-xl font-bold text-lg hover:opacity-90 transition shadow-lg shadow-cyan-500/30 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:opacity-40"
           >
             Deposit
           </button>
           <button
             type="button"
+            disabled={actionsBlocked}
             onClick={() => {
               setShowWithdraw(!showWithdraw);
               setShowDeposit(false);
               setFeedback(showWithdraw ? 'Withdraw closed' : 'Withdraw opened');
             }}
-            className="bg-gray-800 hover:bg-gray-700 px-8 py-4 rounded-xl font-bold text-lg transition border border-gray-600"
+            className="bg-gray-800 hover:bg-gray-700 px-8 py-4 rounded-xl font-bold text-lg transition border border-gray-600 disabled:cursor-not-allowed disabled:opacity-40"
           >
             Withdraw
           </button>
         </div>
 
-        {showDeposit && (
+        {actionsBlocked && (
+          <p className="mt-4 text-sm text-gray-300">This network isn&apos;t supported. Switch to a supported network to deposit or withdraw.</p>
+        )}
+
+        {showDeposit && !actionsBlocked && (
           <div className="mt-5 p-6 bg-gray-900/90 rounded-2xl border border-cyan-500/40 shadow-2xl">
             <h3 className="text-xl mb-4 font-semibold text-cyan-300">Deposit to SI Agent</h3>
             <label className="block mb-2 text-sm text-gray-300">Asset</label>
-            <select value={depositAsset} onChange={(e) => setDepositAsset(e.target.value)} className="w-full p-3 bg-gray-800 rounded-lg mb-4 text-white border border-cyan-500/30">
-              {availableAssets.map((asset) => (
-                <option key={asset} value={asset}>
-                  {asset} {tokenBalances[asset] ? `(${tokenBalances[asset]})` : ''}
-                </option>
-              ))}
+            <select value={selectedAsset} onChange={(e) => setDepositAsset(e.target.value)} className="w-full p-3 bg-gray-800 rounded-lg mb-4 text-white border border-cyan-500/30">
+              {availableAssets.map((asset) => {
+                const bal = visibleBalances[asset];
+                return (
+                  <option key={asset} value={asset}>
+                    {asset}{bal ? ` (${bal.display})` : ''}
+                  </option>
+                );
+              })}
             </select>
-            {tokenBalances[depositAsset] && (
-              <p className="text-sm text-cyan-400 mb-3">Available: {tokenBalances[depositAsset]} {depositAsset}</p>
+            {selectedAsset && (
+              <p className="text-sm text-cyan-400 mb-3">Available: {availableText} {selectedAsset}</p>
             )}
-            <input type="number" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} placeholder={`Amount (${depositAsset})`} className="w-full p-3 bg-gray-800 rounded-lg mb-4 text-white border border-cyan-500/30" />
+            <input type="number" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} placeholder={`Amount (${selectedAsset})`} className="w-full p-3 bg-gray-800 rounded-lg mb-4 text-white border border-cyan-500/30" />
+            {depositError && (
+              <p className="text-sm text-gray-300 -mt-2 mb-4">{depositError}</p>
+            )}
             <div className="flex gap-3">
               <button type="button" onClick={() => { setShowDeposit(false); setFeedback('Deposit cancelled'); }} className="flex-1 bg-gray-700 py-3 rounded-lg">Cancel</button>
-              <button type="button" onClick={() => { setShowDeposit(false); setFeedback(`Deposit of ${depositAmount || '0'} ${depositAsset} confirmed`); setDepositAmount(''); }} className="flex-1 bg-cyan-500 text-black py-3 rounded-lg font-semibold">Confirm</button>
+              <button
+                type="button"
+                disabled={Boolean(depositError)}
+                onClick={() => {
+                  if (depositError || !selectedAsset) return;
+                  setShowDeposit(false);
+                  setFeedback(simulatedMessage('deposit', depositAmount, selectedAsset));
+                  setDepositAmount('');
+                }}
+                className="flex-1 bg-cyan-500 text-black py-3 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Confirm
+              </button>
             </div>
           </div>
         )}
 
-        {showWithdraw && (
+        {showWithdraw && !actionsBlocked && (
           <div className="mt-5 p-6 bg-gray-900/90 rounded-2xl border border-gray-600 shadow-2xl">
             <h3 className="text-xl mb-4 font-semibold">Withdraw from SI Agent</h3>
-            <input type="number" value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} placeholder="Amount" className="w-full p-3 bg-gray-800 rounded-lg mb-4 text-white border border-gray-600" />
+            {selectedAsset && (
+              <p className="text-sm text-cyan-400 mb-3">Available: {availableText} {selectedAsset}</p>
+            )}
+            <input type="number" value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} placeholder={selectedAsset ? `Amount (${selectedAsset})` : 'Amount'} className="w-full p-3 bg-gray-800 rounded-lg mb-4 text-white border border-gray-600" />
+            {withdrawError && (
+              <p className="text-sm text-gray-300 -mt-2 mb-4">{withdrawError}</p>
+            )}
             <div className="flex gap-3">
               <button type="button" onClick={() => { setShowWithdraw(false); setFeedback('Withdraw cancelled'); }} className="flex-1 bg-gray-700 py-3 rounded-lg">Cancel</button>
-              <button type="button" onClick={() => { setShowWithdraw(false); setFeedback(`Withdraw of ${withdrawAmount || '0'} confirmed`); setWithdrawAmount(''); }} className="flex-1 bg-cyan-500 text-black py-3 rounded-lg font-semibold">Confirm</button>
+              <button
+                type="button"
+                disabled={Boolean(withdrawError)}
+                onClick={() => {
+                  if (withdrawError || !selectedAsset) return;
+                  setShowWithdraw(false);
+                  setFeedback(simulatedMessage('withdraw', withdrawAmount, selectedAsset));
+                  setWithdrawAmount('');
+                }}
+                className="flex-1 bg-cyan-500 text-black py-3 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Confirm
+              </button>
             </div>
           </div>
         )}
