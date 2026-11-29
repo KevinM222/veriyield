@@ -129,6 +129,25 @@ function sameBalances(left, right) {
   return true;
 }
 
+function portfolioListedHoldings(tokens, bySymbol) {
+  const held = [];
+  let anyFailed = false;
+  for (const token of tokens) {
+    const entry = bySymbol[token.symbol];
+    const failed = !entry || entry.ok !== true || typeof entry.raw !== 'bigint';
+    if (token.address == null) {
+      if (failed) anyFailed = true;
+      continue;
+    }
+    if (failed) {
+      anyFailed = true;
+      continue;
+    }
+    if (entry.raw > 0n) held.push({ symbol: token.symbol, display: entry.display });
+  }
+  return { held, anyFailed };
+}
+
 function validateAction({ kind, connected, supported, amount, loading, balance }) {
   if (connected && !supported) return "This network isn't supported.";
   const shape = amountShapeError(amount);
@@ -324,6 +343,10 @@ export default function Dashboard() {
         ? '…'
         : (selectedBalance?.display ?? 'unavailable');
 
+  const portfolioHoldings = balancesReady
+    ? portfolioListedHoldings(chainTokens, visibleBalances)
+    : null;
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-950 via-gray-900 to-black text-white p-4 sm:p-6 max-w-7xl mx-auto">
       <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">
@@ -344,11 +367,31 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
         <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Wallet size={20} /> Portfolio</h2>
-          <p className="text-3xl font-bold text-white">{displayBalance}</p>
+          {actionsBlocked ? (
+            <p className="text-sm text-gray-300">This network isn&apos;t supported. Switch to a supported network to see balances.</p>
+          ) : (
+            <p className="text-3xl font-bold text-white">{displayBalance}</p>
+          )}
+          {isConnected && networkSupported && (
+            balancesLoading ? (
+              <p className="text-sm text-gray-400 mt-3">…</p>
+            ) : (
+              <div className="mt-3 space-y-1">
+                {portfolioHoldings.held.map((token) => (
+                  <p key={token.symbol} className="text-sm text-gray-300">{token.display} {token.symbol}</p>
+                ))}
+                {portfolioHoldings.anyFailed ? (
+                  <p className="text-sm text-gray-400">Some balances unavailable</p>
+                ) : portfolioHoldings.held.length === 0 ? (
+                  <p className="text-sm text-gray-400">No listed tokens held on this network</p>
+                ) : null}
+              </div>
+            )
+          )}
           {isConnected && (
             <p className="text-emerald-400 text-sm mt-2 font-medium">Target ~8.4% APY <span className="text-gray-400 font-normal">(preview, not yet live)</span></p>
           )}
-          <p className="text-xs text-gray-400 mt-3">{isConnected ? 'Live balance' : 'Wallet not connected'}</p>
+          <p className="text-xs text-gray-400 mt-3">{!isConnected ? 'Wallet not connected' : actionsBlocked ? 'Unsupported network' : 'Live balance'}</p>
         </div>
 
         <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
