@@ -1,0 +1,177 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import {
+  MAX_ACTIVITY_ENTRIES,
+  activityStorageKey,
+  appendActivity,
+  clearActivityStorage,
+  emptyActivityState,
+  readAddressLog,
+  reduceActivity,
+  visibleEntries,
+  writeAddressLog,
+} from '../app/dashboard/_lib/activityLog.js';
+
+const ADDRESS_A = '0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa';
+const ADDRESS_B = '0xBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBb';
+const KEY_A = ADDRESS_A.toLowerCase();
+const KEY_B = ADDRESS_B.toLowerCase();
+
+function createStorage(seed = {}) {
+  const map = new Map(Object.entries(seed));
+  return {
+    get length() {
+      return map.size;
+    },
+    key(index) {
+      return [...map.keys()][index] ?? null;
+    },
+    getItem(key) {
+      return map.has(key) ? map.get(key) : null;
+    },
+    setItem(key, value) {
+      map.set(key, String(value));
+    },
+    removeItem(key) {
+      map.delete(key);
+    },
+  };
+}
+
+test('storage key is session-scoped and includes the lowercased address', () => {
+  assert.equal(activityStorageKey(ADDRESS_A), `veriyield.activity.v1.${KEY_A}`);
+  const hook = readFileSync(new URL('../app/dashboard/_lib/useActivityLog.js', import.meta.url), 'utf8');
+  const lib = readFileSync(new URL('../app/dashboard/_lib/activityLog.js', import.meta.url), 'utf8');
+  assert.equal(hook.includes('localStorage'), false);
+  assert.equal(lib.includes('localStorage'), false);
+  assert.equal(hook.includes('sessionStorage'), true);
+});
+
+test('a stored log never returns another address', () => {
+  const storage = createStorage();
+  writeAddressLog(KEY_A, [
+    { id: '1', timestamp: 1, event: 'Wallet connected', chainId: 8453, chain: 'Base', address: KEY_A, detail: '' },
+    { id: '2', timestamp: 2, event: 'Wallet connected', chainId: 1, chain: 'Ethereum', address: KEY_B, detail: '' },
+  ], storage);
+  const loaded = readAddressLog(ADDRESS_A, storage);
+  assert.equal(loaded.length, 1);
+  assert.equal(loaded[0].address, KEY_A);
+  assert.deepEqual(readAddressLog(ADDRESS_B, storage), []);
+});
+
+test('connecting, switching chains, and switching accounts stay address-scoped', () => {
+  let state = emptyActivityState();
+  state = reduceActivity(state, {
+    type: 'sync',
+    address: ADDRESS_A,
+    chainId: 8453,
+    stored: [],
+  }, 1_000);
+  assert.equal(state.entries.length, 1);
+  assert.equal(state.entries[0].event, 'Wallet connected');
+  assert.equal(state.entries[0].chain, 'Base');
+  assert.equal(state.entries[0].address, KEY_A);
+  assert.equal(state.entries.some((entry) => entry.event === 'Network switched'), false);
+
+  const again = reduceActivity(state, {
+    type: 'sync',
+    address: ADDRESS_A,
+    chainId: 8453,
+    stored: state.entries,
+  }, 2_000);
+  assert.equal(again, state);
+
+  state = reduceActivity(state, {
+    type: 'sync',
+    address: ADDRESS_A,
+    chainId: 1,
+    stored: state.entries,
+  }, 5_000);
+  assert.equal(state.entries[0].event, 'Network switched');
+  assert.equal(state.entries[0].chain, 'Ethereum');
+  assert.equal(state.entries.every((entry) => entry.address === KEY_A), true);
+
+  const switched = reduceActivity(state, {
+    type: 'sync',
+    address: ADDRESS_B,
+    chainId: 10,
+    stored: [],
+  }, 9_000);
+  assert.equal(switched.address, KEY_B);
+  assert.equal(switched.entries.length, 1);
+  assert.equal(switched.entries[0].event, 'Wallet connected');
+  assert.equal(switched.entries[0].chain, 'Optimism');
+  assert.equal(visibleEntries(switched, { isConnected: true, address: ADDRESS_A }).length, 0);
+  assert.equal(visibleEntries(switched, { isConnected: true, address: ADDRESS_B }).length, 1);
+  assert.equal(visibleEntries(switched, { isConnected: false, address: ADDRESS_B }).length, 0);
+});
+
+test('disconnect clears every address key and hides the log', () => {
+  const storage = createStorage({ 'other.setting': 'keep' });
+  writeAddressLog(KEY_A, [{ address: KEY_A }], storage);
+  writeAddressLog(KEY_B, [{ address: KEY_B }], storage);
+  let state = reduceActivity(emptyActivityState(), {
+    type: 'sync',
+    address: ADDRESS_A,
+    chainId: 137,
+    stored: [],
+  }, 1_000);
+  state = reduceActivity(state, { type: 'disconnect' });
+  assert.equal(state.address, null);
+  assert.deepEqual(state.entries, []);
+  clearActivityStorage(storage);
+  assert.equal(storage.getItem('other.setting'), 'keep');
+  assert.equal(storage.getItem(activityStorageKey(KEY_A)), null);
+  assert.equal(storage.getItem(activityStorageKey(KEY_B)), null);
+  assert.equal(visibleEntries(state, { isConnected: false, address: ADDRESS_A }).length, 0);
+});
+
+test('simulated actions and guardrail saves are explicit entries for that address', () => {
+  let state = reduceActivity(emptyActivityState(), {
+    type: 'sync',
+    address: ADDRESS_A,
+    chainId: 43114,
+    stored: [],
+  }, 1_000);
+  state = reduceActivity(state, {
+    type: 'log',
+    event: 'Simulated deposit',
+    detail: 'Simulated deposit of 1 USDC. No transaction was sent because the vault is not deployed yet.',
+  }, 5_000);
+  state = reduceActivity(state, {
+    type: 'log',
+    event: 'Simulated withdrawal',
+    detail: 'Simulated withdrawal of 0.5 AVAX. No transaction was sent because the vault is not deployed yet.',
+  }, 6_000);
+  state = reduceActivity(state, {
+    type: 'log',
+    event: 'Guardrails saved',
+    detail: 'Balanced, max exposure 30%. Saved on this device only.',
+  }, 7_000);
+  assert.deepEqual(state.entries.map((entry) => entry.event), [
+    'Guardrails saved',
+    'Simulated withdrawal',
+    'Simulated deposit',
+    'Wallet connected',
+  ]);
+  assert.match(state.entries[2].detail, /Simulated deposit/);
+  assert.match(state.entries[1].detail, /Simulated withdrawal/);
+  assert.equal(state.entries.every((entry) => entry.address === KEY_A), true);
+});
+
+test('identical events inside four seconds are not duplicated, and the log is capped', () => {
+  const once = appendActivity(KEY_A, [], { event: 'Wallet connected', chainId: 1 }, 1_000);
+  const twice = appendActivity(KEY_A, once, { event: 'Wallet connected', chainId: 1 }, 2_000);
+  assert.equal(twice, once);
+  let entries = [];
+  for (let index = 0; index < MAX_ACTIVITY_ENTRIES + 5; index += 1) {
+    entries = appendActivity(KEY_A, entries, {
+      event: 'Guardrails saved',
+      detail: `save ${index}`,
+      chainId: 1,
+    }, 10_000 + index * 5000);
+  }
+  assert.equal(entries.length, MAX_ACTIVITY_ENTRIES);
+  assert.equal(entries[0].detail, `save ${MAX_ACTIVITY_ENTRIES + 4}`);
+});
