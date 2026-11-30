@@ -11,7 +11,7 @@ export default function SolanaPage() {
       <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">
         <div>
           <h1 className="text-4xl sm:text-5xl font-extrabold bg-gradient-to-r from-cyan via-blue-200 to-purple-200 bg-clip-text text-transparent">VeriYield</h1>
-          <p className="text-sm text-cyan-300/70 mt-1">
+          <p className="text-sm text-cyan/70 mt-1">
             Solana mainnet
             <Link href="/dashboard" className="ml-3 whitespace-nowrap text-cyan hover:text-white">Dashboard</Link>
           </p>

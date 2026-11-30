@@ -13,6 +13,7 @@ import {
   isMobileUserAgent,
   pickMainnetAccount,
   preferredPinKey,
+  walletReconnectSuppressed,
 } from '../_lib/mobileWallet';
 import { connectLegacyInjected } from '../_lib/legacyInjectedWallet';
 
@@ -45,7 +46,7 @@ function WalletOption({ wallet, onConnected, onError }) {
           onError('Could not connect. Try again.');
         }
       }}
-      className="flex w-full items-center gap-3 rounded-xl border border-cyan-500/30 bg-gray-800 px-4 py-3 text-left font-medium text-white hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-60"
+      className="flex w-full items-center gap-3 rounded-xl border border-cyan/30 bg-gray-800 px-4 py-3 text-left font-medium text-white hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-60"
     >
       {icon ? (
         // Wallet icons are data URLs or arbitrary https images from the wallet.
@@ -104,11 +105,11 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="solana-wallet-title"
-        className="w-full max-w-md rounded-2xl border border-cyan-500/40 bg-gray-900/90 p-6 shadow-2xl"
+        className="w-full max-w-md rounded-2xl border border-cyan/40 bg-gray-900/90 p-6 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="mb-4 flex items-start justify-between gap-3">
-          <h2 id="solana-wallet-title" className="text-xl font-semibold text-cyan-300">Connect Solana wallet</h2>
+          <h2 id="solana-wallet-title" className="text-xl font-semibold text-cyan">Connect Solana wallet</h2>
           <button type="button" onClick={onClose} className="text-sm text-gray-400 hover:text-white">Close</button>
         </div>
         <div className="space-y-3">
@@ -136,17 +137,16 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
                   disabled={looking}
                   onClick={async () => {
                     if (looking) return;
+                    setError('');
                     try {
                       const account = await connectLegacyInjected(row.pin.key);
                       if (!account?.address) {
                         setError('Could not connect. Try again.');
-                        setProbe((value) => value + 1);
                         return;
                       }
                       onConnected(account);
                     } catch {
                       setError('Could not connect. Try again.');
-                      setProbe((value) => value + 1);
                     }
                   }}
                   className={undiscoveredRowClass}
@@ -193,46 +193,79 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
 const autoConnectAttempts = new Map();
 const appliedAutoConnects = new Set();
 
-function AutoConnectOnce({ marker, wallet, onConnected }) {
+function chooseAccount(accounts, preferredAddress) {
+  const list = Array.isArray(accounts) ? accounts : [];
+  if (preferredAddress) {
+    const match = list.find((item) => item?.address === preferredAddress);
+    if (match?.address) return match;
+  }
+  return pickMainnetAccount(list);
+}
+
+function AutoConnectOnce({ attemptKey, wallet, preferredAddress, onConnected }) {
   const [, connect] = useConnect(wallet);
   const onConnectedRef = useRef(onConnected);
   onConnectedRef.current = onConnected;
 
   useEffect(() => {
     let active = true;
-    let pending = autoConnectAttempts.get(marker);
+    let pending = autoConnectAttempts.get(attemptKey);
     if (!pending) {
       pending = Promise.resolve()
         .then(() => connect({ chains: [SOLANA_MAINNET_CHAIN] }))
-        .then((accounts) => pickMainnetAccount(accounts))
+        .then((accounts) => chooseAccount(accounts, preferredAddress))
         .catch(() => null);
-      autoConnectAttempts.set(marker, pending);
+      autoConnectAttempts.set(attemptKey, pending);
     }
     pending.then((account) => {
-      if (!active || !account?.address || appliedAutoConnects.has(marker)) return;
-      appliedAutoConnects.add(marker);
+      if (!active || !account?.address || appliedAutoConnects.has(attemptKey)) return;
+      appliedAutoConnects.add(attemptKey);
       onConnectedRef.current(account);
     });
     return () => {
       active = false;
     };
-  }, [connect, marker]);
+  }, [attemptKey, connect, preferredAddress]);
 
   return null;
 }
 
 export function SolanaWalletAutoConnect({ wallets, disabled, onConnected }) {
-  const [marker, setMarker] = useState(null);
+  const [target, setTarget] = useState(null);
 
   useEffect(() => {
-    setMarker(consumeWalletMarker());
+    const marker = consumeWalletMarker();
+    if (marker) {
+      setTarget({ key: marker, attemptKey: `marker:${marker}` });
+      return;
+    }
+    if (walletReconnectSuppressed()) return;
+    if (!isInWalletBrowser(navigator.userAgent)) return;
+    let saved = null;
+    try {
+      saved = window.localStorage.getItem(SOLANA_WALLET_STORAGE_KEY);
+    } catch {
+      saved = null;
+    }
+    const pin = preferredPinKey(saved);
+    if (!pin || typeof saved !== 'string') return;
+    const address = saved.slice(saved.indexOf(':') + 1);
+    if (!address) return;
+    setTarget({ key: pin, address, attemptKey: `reconnect:${pin}:${address}` });
   }, []);
 
   const wallet = useMemo(
-    () => (marker && !disabled ? findPinnedWallet(wallets, marker) : null),
-    [disabled, marker, wallets],
+    () => (target && !disabled ? findPinnedWallet(wallets, target.key) : null),
+    [disabled, target, wallets],
   );
 
-  if (!wallet) return null;
-  return <AutoConnectOnce marker={marker} wallet={wallet} onConnected={onConnected} />;
+  if (!wallet || !target) return null;
+  return (
+    <AutoConnectOnce
+      attemptKey={target.attemptKey}
+      wallet={wallet}
+      preferredAddress={target.address}
+      onConnected={onConnected}
+    />
+  );
 }

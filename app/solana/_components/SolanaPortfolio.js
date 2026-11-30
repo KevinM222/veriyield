@@ -67,8 +67,8 @@ export function SolanaPortfolio() {
   const tokensPartial = Boolean(snapshot) && splOk !== token2022Ok;
 
   return (
-    <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
-      <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400">
+    <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan/20 shadow-xl hover:shadow-cyan/20 transition-all duration-300">
+      <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan">
         <Wallet size={20} /> Solana Portfolio
       </h2>
       {sessionUnavailable ? (

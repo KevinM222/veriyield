@@ -141,6 +141,17 @@ export function arrangeWalletRows(wallets, {
   return rows;
 }
 
+// A disconnect in this page load must not be undone by the in-app reconnect.
+let reconnectSuppressed = false;
+
+export function suppressWalletReconnect() {
+  reconnectSuppressed = true;
+}
+
+export function walletReconnectSuppressed() {
+  return reconnectSuppressed;
+}
+
 // Survives React strict-mode remounts so a deep link prompts once per page load.
 let consumedMarker;
 

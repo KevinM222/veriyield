@@ -66,6 +66,19 @@ function rpcEndpoint() {
   return new URL('/api/solana-rpc', window.location.origin).href;
 }
 
+function sendRpcCookies() {
+  if (typeof window === 'undefined' || window.__veriyieldRpcFetch) return;
+  window.__veriyieldRpcFetch = true;
+  const realFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input?.url;
+    if (typeof url === 'string' && url.includes('/api/solana-rpc')) {
+      return realFetch(input, { ...init, credentials: 'include' });
+    }
+    return realFetch(input, init);
+  };
+}
+
 const SESSION_TIMEOUT_MS = 12_000;
 
 async function refreshSessionCookie() {
@@ -80,6 +93,7 @@ async function refreshSessionCookie() {
 
 export function SolanaProvider({ children }) {
   installWalletStandardGuard();
+  sendRpcCookies();
   const refreshSessionRef = useRef(async () => false);
   const [sessionStatus, setSessionStatus] = useState('pending');
   const rpc = useMemo(() => {
