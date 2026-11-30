@@ -471,7 +471,7 @@ export default function Dashboard() {
                 onChange={(e) => setDraftExposure(e.target.value)}
                 className="w-full p-2 bg-gray-700 rounded mb-2 text-white"
               />
-              <p className="text-xs text-gray-400 mb-3">Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche</p>
+              <p className="text-xs text-gray-400 mb-3">Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche, Robinhood Chain</p>
               <button
                 type="button"
                 onClick={() => {
@@ -486,7 +486,7 @@ export default function Dashboard() {
                   setShowGuardrails(false);
                   setFeedback(`Guardrails saved locally (simulated): ${draftRisk}, max exposure ${trimmed}%.`);
                 }}
-                className="w-full bg-cyan-500 text-black py-2 rounded-lg font-semibold"
+                className="w-full bg-cyan text-black py-2 rounded-lg font-semibold"
               >
                 Save
               </button>
@@ -559,7 +559,7 @@ export default function Dashboard() {
                   setFeedback(simulatedMessage('deposit', depositAmount, selectedAsset));
                   setDepositAmount('');
                 }}
-                className="flex-1 bg-cyan-500 text-black py-3 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex-1 bg-cyan text-black py-3 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Confirm
               </button>
@@ -588,7 +588,7 @@ export default function Dashboard() {
                   setFeedback(simulatedMessage('withdraw', withdrawAmount, selectedAsset));
                   setWithdrawAmount('');
                 }}
-                className="flex-1 bg-cyan-500 text-black py-3 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex-1 bg-cyan text-black py-3 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Confirm
               </button>
