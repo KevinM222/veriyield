@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0
 pragma solidity 0.8.28;
 
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
 import {IStrategyControl} from "./interfaces/IStrategyControl.sol";
 import {BaseConstants} from "./libraries/BaseConstants.sol";
 
 /// @title StrategyManagerLock
 /// @notice Permanent `management` for one TokenizedStrategy. There is no
 /// handoff, keeper, emergency admin, fee, pause, or arbitrary call.
-contract StrategyManagerLock {
+contract StrategyManagerLock is ReentrancyGuard {
     address public immutable OWNER;
     address public immutable DEPLOYER;
 
@@ -37,7 +39,7 @@ contract StrategyManagerLock {
         _;
     }
 
-    function commitStrategy(address strategy_) external {
+    function commitStrategy(address strategy_) external nonReentrant {
         if (msg.sender != DEPLOYER) revert NotDeployer();
         if (closed || strategy != address(0)) revert AlreadyClosed();
         if (strategy_ == address(0)) revert BadStrategy();
@@ -47,7 +49,7 @@ contract StrategyManagerLock {
     }
 
     /// @notice One-time accept. Clears pendingManagement inside TokenizedStrategy.
-    function acceptManagement() external {
+    function acceptManagement() external nonReentrant {
         if (msg.sender != DEPLOYER) revert NotDeployer();
         if (closed || accepted || strategy == address(0)) revert AlreadyAccepted();
         accepted = true;
@@ -62,13 +64,13 @@ contract StrategyManagerLock {
         emit ConfigurationClosed();
     }
 
-    function setProfitMaxUnlockTime(uint256 newUnlock) external onlyOwner {
+    function setProfitMaxUnlockTime(uint256 newUnlock) external nonReentrant onlyOwner {
         uint256 oldUnlock = IStrategyControl(strategy).profitMaxUnlockTime();
         IStrategyControl(strategy).setProfitMaxUnlockTime(newUnlock);
         emit UnlockTimeSet(oldUnlock, newUnlock);
     }
 
-    function setName(string calldata newName) external onlyOwner {
+    function setName(string calldata newName) external nonReentrant onlyOwner {
         IStrategyControl(strategy).setName(newName);
         emit NameSet(newName);
     }

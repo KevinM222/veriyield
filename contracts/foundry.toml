@@ -20,8 +20,8 @@ runs = 256
 max_test_rejects = 500_000
 
 [invariant]
-runs = 20
-depth = 15
+runs = 40
+depth = 25
 fail_on_revert = false
 
 # Dependency pins (also git submodules under lib/):

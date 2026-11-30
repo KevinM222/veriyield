@@ -33,15 +33,43 @@ contract LaunchTest is SystemTest {
         new PostDeployAssertions().assertAll(system);
     }
 
-    function test_roleBitsMatchNamedRoles() public pure {
-        assertEq(VaultRoles.TL72_ROLES, 7303);
-        assertEq(VaultRoles.TL48_ROLES, 256);
+    /// @dev Spec v1.1 names TL72's roles. Their bits OR to 7303.
+    /// The printed total 7431 is that mask with MAX_DEBT removed and
+    /// DEPOSIT_LIMIT added, so 7303 is the mask that matches the role list.
+    function test_tl72MaskMatchesNamedRolesAndOnChainGrants() public view {
+        uint256 named = VaultRoles.ADD_STRATEGY_MANAGER | VaultRoles.REVOKE_STRATEGY_MANAGER
+            | VaultRoles.FORCE_REVOKE_MANAGER | VaultRoles.MAX_DEBT_MANAGER | VaultRoles.MINIMUM_IDLE_MANAGER
+            | VaultRoles.PROFIT_UNLOCK_MANAGER | VaultRoles.DEBT_PURCHASER;
+
+        assertEq(named, 7303, "named TL72 bits");
+        assertEq(VaultRoles.TL72_ROLES, named);
+        assertEq(vault().roles(tl72), named, "TL72 on-chain grant");
+
+        assertEq(vault().roles(tl72) & VaultRoles.ADD_STRATEGY_MANAGER, VaultRoles.ADD_STRATEGY_MANAGER);
+        assertEq(vault().roles(tl72) & VaultRoles.REVOKE_STRATEGY_MANAGER, VaultRoles.REVOKE_STRATEGY_MANAGER);
+        assertEq(vault().roles(tl72) & VaultRoles.FORCE_REVOKE_MANAGER, VaultRoles.FORCE_REVOKE_MANAGER);
+        assertEq(vault().roles(tl72) & VaultRoles.MAX_DEBT_MANAGER, VaultRoles.MAX_DEBT_MANAGER);
+        assertEq(vault().roles(tl72) & VaultRoles.MINIMUM_IDLE_MANAGER, VaultRoles.MINIMUM_IDLE_MANAGER);
+        assertEq(vault().roles(tl72) & VaultRoles.PROFIT_UNLOCK_MANAGER, VaultRoles.PROFIT_UNLOCK_MANAGER);
+        assertEq(vault().roles(tl72) & VaultRoles.DEBT_PURCHASER, VaultRoles.DEBT_PURCHASER);
+
+        // 7431 = 7303 - 128 + 256. It cannot set max debt and can set the deposit limit.
+        assertEq(7431, named - VaultRoles.MAX_DEBT_MANAGER + VaultRoles.DEPOSIT_LIMIT_MANAGER);
+        assertEq(vault().roles(tl72) & VaultRoles.DEPOSIT_LIMIT_MANAGER, 0);
+        assertEq(vault().roles(tl72) & VaultRoles.FORBIDDEN, 0);
+        assertEq(vault().roles(tl72) & VaultRoles.EMERGENCY_MANAGER, 0);
+        assertEq(vault().roles(tl72) & VaultRoles.DEBT_MANAGER, 0);
+        assertEq(vault().roles(tl72) & VaultRoles.REPORTING_MANAGER, 0);
+
+        assertEq(vault().roles(tl48), VaultRoles.DEPOSIT_LIMIT_MANAGER);
+        assertEq(vault().roles(guardAddr), VaultRoles.DEBT_MANAGER);
+        assertEq(vault().roles(reporterAddr), VaultRoles.REPORTING_MANAGER);
+        assertEq(
+            vault().roles(gmAddr),
+            VaultRoles.EMERGENCY_MANAGER | VaultRoles.MAX_DEBT_MANAGER | VaultRoles.DEBT_MANAGER
+        );
         assertEq(VaultRoles.GUARDIAN_ROLES, 8384);
-        assertEq(VaultRoles.FORBIDDEN, 8 | 16 | 512);
-        // The printed 7431 mask is a different, worse set of bits.
-        assertTrue(VaultRoles.TL72_ROLES != 7431);
-        assertEq(7431 & VaultRoles.DEPOSIT_LIMIT_MANAGER, VaultRoles.DEPOSIT_LIMIT_MANAGER);
-        assertEq(7431 & VaultRoles.MAX_DEBT_MANAGER, 0);
+        assertEq(VaultRoles.TL48_ROLES, 256);
     }
 
     function test_roleBitsEnforcedByVault() public {

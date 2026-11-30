@@ -121,8 +121,9 @@ contract GuardianModule is ReentrancyGuard {
     function setGuardian(address newGuardian) external {
         if (msg.sender != TIMELOCK_72) revert NotTimelock();
         if (newGuardian == address(0) || newGuardian == OWNER_SAFE) revert BadTarget();
-        emit GuardianChanged(guardian, newGuardian);
+        address previous = guardian;
         guardian = newGuardian;
+        emit GuardianChanged(previous, newGuardian);
     }
 
     function pauseDeposits() external onlyGuardian {
@@ -145,7 +146,7 @@ contract GuardianModule is ReentrancyGuard {
         emit MaxDebtLowered(strategy, oldMax, newMax);
     }
 
-    function deallocate(address strategy, uint256 targetDebt, uint256 maxLossBps) external onlyGuardian nonReentrant {
+    function deallocate(address strategy, uint256 targetDebt, uint256 maxLossBps) external nonReentrant onlyGuardian {
         uint256 current = IYearnVault(VAULT).strategies(strategy).current_debt;
         if (targetDebt > current) revert NotLower();
         if (!IYearnVault(VAULT).isShutdown() && maxLossBps > BaseConstants.MAX_LOSS_BPS) revert LossTooHigh();
@@ -159,7 +160,7 @@ contract GuardianModule is ReentrancyGuard {
         emit StrategyShutdown(strategy);
     }
 
-    function emergencyWithdraw(address strategy, uint256 amount) external onlyGuardian nonReentrant {
+    function emergencyWithdraw(address strategy, uint256 amount) external nonReentrant onlyGuardian {
         if (IStrategyControl(strategy).emergencyAdmin() != address(this)) revert BadTarget();
         IStrategyControl(strategy).emergencyWithdraw(amount);
         emit EmergencyWithdraw(strategy, amount);
@@ -171,7 +172,7 @@ contract GuardianModule is ReentrancyGuard {
         emit TimelockOpCancelled(timelock, id);
     }
 
-    function shutdownVault() external onlyGuardian nonReentrant {
+    function shutdownVault() external nonReentrant onlyGuardian {
         if (twoKeyShutdown) revert TwoKeyOn();
         _shutdown(msg.sender, MODE_GUARDIAN);
     }
@@ -183,7 +184,7 @@ contract GuardianModule is ReentrancyGuard {
         emit ShutdownProposed(msg.sender, expiry);
     }
 
-    function confirmShutdown() external onlyOwner nonReentrant {
+    function confirmShutdown() external nonReentrant onlyOwner {
         uint256 expiry = shutdownProposalExpiry;
         if (expiry == 0 || block.timestamp > expiry) revert NoProposal();
         shutdownProposalExpiry = 0;

@@ -136,7 +136,7 @@ contract AllocatorGuard is ReentrancyGuard {
 
     /// @notice Absolute caps, the epoch budget, the cooldown, and the idle floor.
     /// Any change that lets more capital move, or move sooner, requires two-key shutdown.
-    function setParams(Params calldata next) external {
+    function setParams(Params calldata next) external nonReentrant {
         if (msg.sender != TIMELOCK) revert NotTimelock();
         if (next.strategy == address(0)) revert BadParams();
         if (next.capBps > BaseConstants.BPS || next.epochMoveBps > BaseConstants.BPS || next.minIdleBps > BaseConstants.BPS)

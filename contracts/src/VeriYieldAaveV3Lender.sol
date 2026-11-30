@@ -89,7 +89,8 @@ contract VeriYieldAaveV3Lender is BaseStrategy {
         if (amount == 0) return;
         // Aave reverts when cash is short. That is preferable to booking a
         // fake loss. Callers are limited by availableWithdrawLimit first.
-        lendingPool.withdraw(address(asset), amount, address(this));
+        uint256 freed = lendingPool.withdraw(address(asset), amount, address(this));
+        if (freed == 0) return;
     }
 
     function _harvestAndReport() internal override returns (uint256) {
