@@ -3,43 +3,39 @@
 // rendering and the exception replaces the page with the default error screen.
 const guardedWallets = new WeakMap();
 
-function readArray(read) {
-  try {
-    const value = read();
-    return Array.isArray(value) ? value : [];
-  } catch {
-    return [];
-  }
+function readProperty(target, prop) {
+  // Use the real wallet as `this`. A proxy receiver breaks class private fields.
+  return Reflect.get(target, prop, target);
 }
 
-function readFeatures(read) {
+function isAlreadySafe(wallet) {
   try {
-    const value = read();
-    if (value && typeof value === 'object') return value;
+    const features = readProperty(wallet, 'features');
+    return Array.isArray(readProperty(wallet, 'accounts'))
+      && Array.isArray(readProperty(wallet, 'chains'))
+      && Boolean(features)
+      && typeof features === 'object';
   } catch {
-    // Fall through to an empty feature map so discovery does not throw.
+    return false;
   }
-  return {};
 }
 
 export function guardWallet(wallet) {
   if (!wallet || (typeof wallet !== 'object' && typeof wallet !== 'function')) return wallet;
+  if (isAlreadySafe(wallet)) return wallet;
   const existing = guardedWallets.get(wallet);
   if (existing) return existing;
   const proxy = new Proxy(wallet, {
-    get(target, prop, receiver) {
-      if (prop === 'accounts' || prop === 'chains') {
-        return readArray(() => Reflect.get(target, prop, receiver));
-      }
-      if (prop === 'features') {
-        return readFeatures(() => Reflect.get(target, prop, receiver));
-      }
+    get(target, prop) {
+      let value;
       try {
-        const value = Reflect.get(target, prop, receiver);
-        return typeof value === 'function' ? value.bind(target) : value;
+        value = readProperty(target, prop);
       } catch {
-        return undefined;
+        value = undefined;
       }
+      if (prop === 'accounts' || prop === 'chains') return Array.isArray(value) ? value : [];
+      if (prop === 'features') return value && typeof value === 'object' ? value : {};
+      return typeof value === 'function' ? value.bind(target) : value;
     },
   });
   guardedWallets.set(wallet, proxy);

@@ -14,6 +14,7 @@ import {
   pickMainnetAccount,
   preferredPinKey,
 } from '../_lib/mobileWallet';
+import { connectLegacyInjected } from '../_lib/legacyInjectedWallet';
 
 const WALLET_PROBE_MS = 600;
 
@@ -133,8 +134,20 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
                   key={row.pin.key}
                   type="button"
                   disabled={looking}
-                  onClick={() => {
-                    if (!looking) setProbe((value) => value + 1);
+                  onClick={async () => {
+                    if (looking) return;
+                    try {
+                      const account = await connectLegacyInjected(row.pin.key);
+                      if (!account?.address) {
+                        setError('Could not connect. Try again.');
+                        setProbe((value) => value + 1);
+                        return;
+                      }
+                      onConnected(account);
+                    } catch {
+                      setError('Could not connect. Try again.');
+                      setProbe((value) => value + 1);
+                    }
                   }}
                   className={undiscoveredRowClass}
                 >
