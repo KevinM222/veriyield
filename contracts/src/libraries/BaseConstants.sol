@@ -37,7 +37,14 @@ library BaseConstants {
     uint256 internal constant PRICE_DECIMALS = 1e8;
     uint256 internal constant DEPEG_MIN = 98_000_000;
     uint256 internal constant DEPEG_MAX = 102_000_000;
-    uint256 internal constant STALENESS = 90_000;
+    /// @dev Base USDC/USD (`USDC_USD_FEED`) heartbeat. Confirmed in M3 from the
+    /// phase-3 aggregator's round history (median gap 86,418s, max 86,490s)
+    /// and from Chainlink's published 0.3% / 24h trigger. See M3_REPORT.md.
+    uint256 internal constant PRICE_HEARTBEAT = 86_400;
+    /// @dev One hour on top of the heartbeat. 90,000s total. The longest
+    /// observed gap was 86,490s, so this margin still covers it.
+    uint256 internal constant STALENESS_MARGIN = 1 hours;
+    uint256 internal constant STALENESS = PRICE_HEARTBEAT + STALENESS_MARGIN;
     uint256 internal constant SEQUENCER_GRACE = 1 hours;
     uint256 internal constant PAUSE_MAX = 14 days;
     uint256 internal constant SHUTDOWN_TTL = 7 days;

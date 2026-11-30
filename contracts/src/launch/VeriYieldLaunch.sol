@@ -156,7 +156,8 @@ contract VeriYieldLaunch {
         yearn.set_role(address(this), temp);
         yearn.set_deposit_limit(type(uint256).max, false);
         IERC20(BaseConstants.USDC).forceApprove(vault_, BaseConstants.SEED);
-        yearn.deposit(BaseConstants.SEED, BaseConstants.BURN);
+        uint256 seeded = yearn.deposit(BaseConstants.SEED, BaseConstants.BURN);
+        if (seeded != BaseConstants.SEED) revert SeedMissing();
         yearn.set_deposit_hook(hook_, false);
         yearn.add_strategy(strategy_, true);
         yearn.update_max_debt_for_strategy(strategy_, BaseConstants.AAVE_CAP_ABS);

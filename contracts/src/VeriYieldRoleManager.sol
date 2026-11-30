@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0
 pragma solidity 0.8.28;
 
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
 import {IYearnVault} from "./interfaces/IYearnVault.sol";
 import {BaseConstants} from "./libraries/BaseConstants.sol";
 import {VaultRoles} from "./libraries/VaultRoles.sol";
@@ -10,7 +12,7 @@ import {VaultRoles} from "./libraries/VaultRoles.sol";
 /// roles can never be granted. Emergency, debt, and reporting roles are pinned
 /// to the module addresses fixed at construction. There is no ownership transfer
 /// and no `transfer_role_manager` call.
-contract VeriYieldRoleManager {
+contract VeriYieldRoleManager is ReentrancyGuard {
     address public immutable OWNER;
     address public immutable DEPLOYER;
     address public immutable GUARDIAN_MODULE;
@@ -56,7 +58,7 @@ contract VeriYieldRoleManager {
         _;
     }
 
-    function commitVault(address vault_) external {
+    function commitVault(address vault_) external nonReentrant {
         if (msg.sender != DEPLOYER) revert NotDeployer();
         if (closed || vault != address(0)) revert AlreadyClosed();
         if (vault_ == address(0)) revert BadVault();
@@ -69,7 +71,7 @@ contract VeriYieldRoleManager {
     }
 
     /// @notice Accept the vault role-manager handoff and write the launch roles.
-    function acceptVaultRoleManager() external {
+    function acceptVaultRoleManager() external nonReentrant {
         if (msg.sender != DEPLOYER) revert NotDeployer();
         if (closed || accepted || vault == address(0)) revert AlreadyClosed();
         accepted = true;
@@ -78,7 +80,7 @@ contract VeriYieldRoleManager {
     }
 
     /// @notice Writes the launch role holders exactly once, then the deployer seals.
-    function grantLaunchRoles(address timelock48) external {
+    function grantLaunchRoles(address timelock48) external nonReentrant {
         if (msg.sender != DEPLOYER) revert NotDeployer();
         if (!accepted || closed || launchRolesSet) revert AlreadyClosed();
         if (timelock48 == address(0)) revert BadVault();
@@ -98,7 +100,7 @@ contract VeriYieldRoleManager {
         emit ConfigurationClosed();
     }
 
-    function setRole(address account, uint256 bits) external onlyOwner {
+    function setRole(address account, uint256 bits) external nonReentrant onlyOwner {
         _checkGrant(account, bits);
         if (account == GUARDIAN_MODULE && bits & VaultRoles.EMERGENCY_MANAGER == 0) {
             revert ForbiddenRole(VaultRoles.EMERGENCY_MANAGER);
@@ -107,13 +109,13 @@ contract VeriYieldRoleManager {
         emit RoleGranted(account, bits);
     }
 
-    function addRole(address account, uint256 bits) external onlyOwner {
+    function addRole(address account, uint256 bits) external nonReentrant onlyOwner {
         _checkGrant(account, bits);
         IYearnVault(vault).add_role(account, bits);
         emit RoleGranted(account, bits);
     }
 
-    function removeRole(address account, uint256 bits) external onlyOwner {
+    function removeRole(address account, uint256 bits) external nonReentrant onlyOwner {
         if (account == GUARDIAN_MODULE && bits & VaultRoles.EMERGENCY_MANAGER != 0) {
             revert ForbiddenRole(VaultRoles.EMERGENCY_MANAGER);
         }
@@ -121,11 +123,11 @@ contract VeriYieldRoleManager {
         emit RoleRemoved(account, bits);
     }
 
-    function setVaultName(string calldata newName) external onlyOwner {
+    function setVaultName(string calldata newName) external nonReentrant onlyOwner {
         IYearnVault(vault).setName(newName);
     }
 
-    function setVaultSymbol(string calldata newSymbol) external onlyOwner {
+    function setVaultSymbol(string calldata newSymbol) external nonReentrant onlyOwner {
         IYearnVault(vault).setSymbol(newSymbol);
     }
 

@@ -53,6 +53,14 @@ forge script script/DeployFork.s.sol --tc DeployFork
 Override with `BASE_RPC_URL`. The tests pin block `63924848` and fall back to
 latest if that block is no longer served.
 
+The checked-in invariant profile is 40 runs at depth 25. The million-call
+campaign is local and is not what CI runs:
+
+```bash
+FOUNDRY_INVARIANT_RUNS=1000 FOUNDRY_INVARIANT_DEPTH=1000 \
+  forge test --match-contract CampaignInvariantTest
+```
+
 ## Launch numbers
 
 Base USDC, cap 50,000, hook starts paused, 20% idle floor (10,000 USDC absolute),
