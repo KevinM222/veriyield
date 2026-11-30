@@ -4,8 +4,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { createDefaultRpcTransport, createSolanaRpcFromTransport } from '@solana/kit';
 import { SelectedWalletAccountContextProvider } from '@solana/react';
 import { installWalletStandardGuard } from '../_lib/guardWalletStandard';
-import { SOLANA_WALLET_STORAGE_KEY } from '../_lib/mobileWallet';
-import { SOLANA_MAINNET_CHAIN } from '../_lib/tokens';
+import { registerLegacyInjectedWallets } from '../_lib/legacyInjectedWallet';
+import { isSolanaMainnetChain, SOLANA_WALLET_STORAGE_KEY } from '../_lib/mobileWallet';
 
 const SolanaRpcContext = createContext(null);
 const SolanaSessionContext = createContext('pending');
@@ -28,7 +28,7 @@ export function walletSupportsMainnet(wallet) {
   return Boolean(
     wallet
     && Array.isArray(wallet.chains)
-    && wallet.chains.includes(SOLANA_MAINNET_CHAIN)
+    && wallet.chains.some((chain) => isSolanaMainnetChain(chain))
     && Array.isArray(wallet.features)
     && wallet.features.includes('standard:connect'),
   );
@@ -114,6 +114,21 @@ export function SolanaProvider({ children }) {
   useEffect(() => {
     refreshSessionRef.current = refreshSession;
   }, [refreshSession]);
+
+  useEffect(() => {
+    registerLegacyInjectedWallets();
+    const timer = window.setInterval(registerLegacyInjectedWallets, 400);
+    const stop = window.setTimeout(() => window.clearInterval(timer), 8000);
+    function onVisible() {
+      if (document.visibilityState === 'visible') registerLegacyInjectedWallets();
+    }
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(stop);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
 
   useEffect(() => {
     refreshSession();

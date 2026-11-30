@@ -48,9 +48,14 @@ export function isInWalletBrowser(userAgent, scope) {
   return false;
 }
 
+export function isSolanaMainnetChain(chain) {
+  const text = String(chain || '');
+  return text === SOLANA_MAINNET_CHAIN || /^solana:mainnet\b/i.test(text);
+}
+
 export function pickMainnetAccount(accounts) {
   const list = Array.isArray(accounts) ? accounts : [];
-  return list.find((item) => item?.chains?.includes(SOLANA_MAINNET_CHAIN)) || list[0] || null;
+  return list.find((item) => item?.chains?.some((chain) => isSolanaMainnetChain(chain))) || list[0] || null;
 }
 
 export function walletMarkerFromUrl(href) {
