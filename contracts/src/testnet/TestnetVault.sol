@@ -43,6 +43,9 @@ contract TestnetVault is ERC20 {
     error NotAllowed();
     error BadAmount();
     error Closed();
+    error TooMuchLoss();
+
+    uint256 internal constant MAX_BPS = 10_000;
 
     constructor(address asset_, address roleManager_, address factory_) ERC20("VeriYield USDC Testnet", "vyUSDC-test") {
         if (asset_ == address(0) || roleManager_ == address(0) || factory_ == address(0)) revert BadAmount();
@@ -115,8 +118,33 @@ contract TestnetVault is ERC20 {
         return shares * totalAssets() / supply;
     }
 
+    /// @notice Full share value. This does not simulate Aave liquidity.
     function maxWithdraw(address owner) external view returns (uint256) {
         return convertToAssets(balanceOf(owner));
+    }
+
+    function maxWithdraw(address owner, uint256) external view returns (uint256) {
+        return convertToAssets(balanceOf(owner));
+    }
+
+    function maxRedeem(address owner_) external view returns (uint256) {
+        return balanceOf(owner_);
+    }
+
+    function maxRedeem(address owner_, uint256) external view returns (uint256) {
+        return balanceOf(owner_);
+    }
+
+    function maxDeposit(address receiver) external view returns (uint256) {
+        if (shutdown) return 0;
+        if (depositHook == address(0)) return type(uint256).max;
+        return ITestnetHook(depositHook).available_deposit_limit(receiver);
+    }
+
+    function maxMint(address receiver) external view returns (uint256) {
+        if (shutdown) return 0;
+        if (depositHook == address(0)) return type(uint256).max;
+        return convertToShares(ITestnetHook(depositHook).available_deposit_limit(receiver));
     }
 
     function strategies(address who) external view returns (IYearnVault.StrategyParams memory) {
@@ -125,27 +153,60 @@ contract TestnetVault is ERC20 {
     }
 
     function deposit(uint256 assets, address receiver) external returns (uint256 shares) {
-        if (shutdown || assets == 0 || receiver == address(0)) revert BadAmount();
-        if (depositHook != address(0)) {
-            uint256 room = ITestnetHook(depositHook).available_deposit_limit(receiver);
-            if (assets > room) revert BadAmount();
-        }
         shares = convertToShares(assets);
-        if (shares == 0) revert BadAmount();
-        IERC20(asset).safeTransferFrom(msg.sender, address(this), assets);
-        idle += assets;
-        _mint(receiver, shares);
-        if (depositHook != address(0)) {
-            ITestnetHook(depositHook).post_deposit(msg.sender, receiver, assets, shares);
-        }
+        _deposit(assets, shares, receiver);
     }
 
-    function withdraw(uint256 assets, address receiver, address owner_, uint256) external returns (uint256) {
-        return _withdraw(assets, receiver, owner_);
+    /// @notice ERC-4626 mint. Returns the assets pulled in.
+    function mint(uint256 shares, address receiver) external returns (uint256 assets) {
+        assets = _convertToAssetsUp(shares);
+        _deposit(assets, shares, receiver);
     }
 
-    function redeem(uint256 shares, address receiver, address owner_, uint256) external returns (uint256) {
-        return _withdraw(convertToAssets(shares), receiver, owner_);
+    /// @dev Yearn's 3-arg withdraw. Default max_loss is 0 (no loss).
+    function withdraw(uint256 assets, address receiver, address owner_) external returns (uint256 shares) {
+        shares = _sharesUp(assets);
+        _exit(assets, shares, receiver, owner_, 0);
+    }
+
+    /// @notice Explicit max loss in basis points. 10_000 allows a 100% shortfall.
+    /// @return shares Shares burned. Same return as Yearn's withdraw.
+    function withdraw(uint256 assets, address receiver, address owner_, uint256 maxLoss)
+        external
+        returns (uint256 shares)
+    {
+        shares = _sharesUp(assets);
+        _exit(assets, shares, receiver, owner_, maxLoss);
+    }
+
+    /// @dev Yearn's 5-arg withdraw. The strategy list is ignored; this vault has one lender.
+    function withdraw(uint256 assets, address receiver, address owner_, uint256 maxLoss, address[] calldata)
+        external
+        returns (uint256 shares)
+    {
+        shares = _sharesUp(assets);
+        _exit(assets, shares, receiver, owner_, maxLoss);
+    }
+
+    /// @dev Yearn's 3-arg redeem. Default max_loss is 100% (MAX_BPS).
+    function redeem(uint256 shares, address receiver, address owner_) external returns (uint256 assets) {
+        assets = _exit(convertToAssets(shares), shares, receiver, owner_, MAX_BPS);
+    }
+
+    /// @notice Explicit max loss in basis points. Returns assets paid out, like Yearn redeem.
+    function redeem(uint256 shares, address receiver, address owner_, uint256 maxLoss)
+        external
+        returns (uint256 assets)
+    {
+        assets = _exit(convertToAssets(shares), shares, receiver, owner_, maxLoss);
+    }
+
+    /// @dev Yearn's 5-arg redeem. The strategy list is ignored.
+    function redeem(uint256 shares, address receiver, address owner_, uint256 maxLoss, address[] calldata)
+        external
+        returns (uint256 assets)
+    {
+        assets = _exit(convertToAssets(shares), shares, receiver, owner_, maxLoss);
     }
 
     function add_strategy(address strategy_, bool) external {
@@ -241,25 +302,61 @@ contract TestnetVault is ERC20 {
         futureRoleManager = address(0);
     }
 
-    function _withdraw(uint256 assets, address receiver, address owner_) internal returns (uint256) {
-        if (assets == 0 || receiver == address(0)) revert BadAmount();
-        uint256 shares = convertToShares(assets);
-        if (shares == 0 || shares > balanceOf(owner_)) revert BadAmount();
+    function _deposit(uint256 assets, uint256 shares, address receiver) internal {
+        if (shutdown || assets == 0 || shares == 0 || receiver == address(0)) revert BadAmount();
+        if (depositHook != address(0)) {
+            uint256 room = ITestnetHook(depositHook).available_deposit_limit(receiver);
+            if (assets > room) revert BadAmount();
+        }
+        IERC20(asset).safeTransferFrom(msg.sender, address(this), assets);
+        idle += assets;
+        _mint(receiver, shares);
+        if (depositHook != address(0)) {
+            ITestnetHook(depositHook).post_deposit(msg.sender, receiver, assets, shares);
+        }
+    }
+
+    /// @return assetsOut Assets actually paid. Reverts when the shortfall exceeds maxLoss.
+    function _exit(uint256 assets, uint256 shares, address receiver, address owner_, uint256 maxLoss)
+        internal
+        returns (uint256 assetsOut)
+    {
+        if (assets == 0 || shares == 0 || receiver == address(0) || maxLoss > MAX_BPS) revert BadAmount();
+        if (shares > balanceOf(owner_)) revert BadAmount();
         if (msg.sender != owner_) _spendAllowance(owner_, msg.sender, shares);
         uint256 fromIdle = assets > idle ? idle : assets;
         idle -= fromIdle;
         uint256 rest = assets - fromIdle;
-        if (rest > 0) {
-            uint256 got = ITestnetStrategy(strategy).withdraw(rest, address(this), address(this));
-            if (got < rest) revert BadAmount();
+        uint256 got;
+        if (rest > 0 && strategy != address(0)) {
+            try ITestnetStrategy(strategy).withdraw(rest, address(this), address(this)) returns (uint256 pulled) {
+                got = pulled;
+            } catch {
+                got = 0;
+            }
             if (got > debt) got = debt;
             debt -= got;
             params.current_debt = debt;
-            fromIdle += got;
         }
+        assetsOut = fromIdle + got;
+        uint256 shortfall = assets > assetsOut ? assets - assetsOut : 0;
+        if (shortfall > (assets * maxLoss) / MAX_BPS) revert TooMuchLoss();
         _burn(owner_, shares);
-        IERC20(asset).safeTransfer(receiver, fromIdle);
-        return fromIdle;
+        if (assetsOut > 0) IERC20(asset).safeTransfer(receiver, assetsOut);
+    }
+
+    function _sharesUp(uint256 assets) internal view returns (uint256) {
+        uint256 supply = totalSupply();
+        uint256 total = totalAssets();
+        if (supply == 0 || total == 0) return assets;
+        return (assets * supply + total - 1) / total;
+    }
+
+    function _convertToAssetsUp(uint256 shares) internal view returns (uint256) {
+        uint256 supply = totalSupply();
+        if (supply == 0) return shares;
+        uint256 total = totalAssets();
+        return (shares * total + supply - 1) / supply;
     }
 
     function _onlyManager(uint256 bit) internal view {

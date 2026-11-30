@@ -60,6 +60,15 @@ contract SepoliaForkTest is Test {
         vault.deposit(amount, payer);
         vm.stopPrank();
         assertEq(vault.balanceOf(payer), amount);
+        assertGt(vault.maxDeposit(payer), 0);
+        assertEq(vault.maxRedeem(payer), vault.balanceOf(payer));
+
+        vm.startPrank(payer);
+        IERC20(TestnetConstants.USDC).approve(address(vault), 100e6);
+        uint256 mintedAssets = vault.mint(100e6, payer);
+        vm.stopPrank();
+        assertEq(mintedAssets, 100e6);
+        assertEq(vault.balanceOf(payer), amount + 100e6);
 
         address strategy = system.strategy();
         address guard = system.allocatorGuard();
@@ -76,7 +85,9 @@ contract SepoliaForkTest is Test {
 
         vm.prank(payer);
         vault.withdraw(100e6, payer, payer, 0);
-        assertEq(IERC20(TestnetConstants.USDC).balanceOf(payer), 2_000e6 - amount + 100e6);
+        vm.prank(payer);
+        vault.redeem(50e6, payer, payer, 10_000);
+        assertEq(IERC20(TestnetConstants.USDC).balanceOf(payer), 2_000e6 - amount - 100e6 + 100e6 + 50e6);
 
         vm.prank(guardian);
         GuardianModule(gm).pauseDeposits();

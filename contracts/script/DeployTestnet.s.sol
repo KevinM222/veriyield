@@ -66,10 +66,7 @@ contract DeployTestnet is Script {
         console2.log("timelock48", system.timelock48());
         console2.log("timelock72", system.timelock72());
         console2.log("chain", block.chainid);
-        vm.writeFile(
-            "./deployments/base-sepolia.json",
-            new Manifest().write(block.chainid, broadcast, address(system))
-        );
+        vm.writeFile("./deployments/base-sepolia.json", new Manifest().write(block.chainid, broadcast, address(system)));
     }
 
     function _mint(address to, uint256 amount) internal {
@@ -86,6 +83,10 @@ contract Manifest {
     using Strings for address;
 
     function write(uint256 chainId, bool broadcast, address system_) external view returns (string memory) {
+        return string.concat(_assets(chainId, broadcast, system_), _roles(system_));
+    }
+
+    function _assets(uint256 chainId, bool broadcast, address system_) internal view returns (string memory) {
         TestnetSystem system = TestnetSystem(system_);
         return string.concat(
             '{"kind":"base-sepolia-testnet","chainId":',
@@ -105,9 +106,29 @@ contract Manifest {
             '","strategy":"',
             system.strategy().toHexString(),
             '","hook":"',
-            system.hook().toHexString(),
+            system.hook().toHexString()
+        );
+    }
+
+    function _roles(address system_) internal view returns (string memory) {
+        TestnetSystem system = TestnetSystem(system_);
+        return string.concat(
             '","sequencerBypass":"',
             system.sequencerBypass().toHexString(),
+            '","guardian":"',
+            system.guardian().toHexString(),
+            '","guardianModule":"',
+            system.guardianModule().toHexString(),
+            '","allocator":"',
+            system.allocator().toHexString(),
+            '","allocatorGuard":"',
+            system.allocatorGuard().toHexString(),
+            '","reporter":"',
+            system.reporter().toHexString(),
+            '","timelock48":"',
+            system.timelock48().toHexString(),
+            '","timelock72":"',
+            system.timelock72().toHexString(),
             '","note":"simulation addresses, not a live broadcast"}'
         );
     }
