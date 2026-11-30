@@ -199,6 +199,9 @@ export default function Dashboard() {
     ...(networkSupported ? { chainId: activeChainId } : {}),
   });
   const [risk, setRisk] = useState('Balanced');
+  const [maxExposure, setMaxExposure] = useState('30');
+  const [draftRisk, setDraftRisk] = useState('Balanced');
+  const [draftExposure, setDraftExposure] = useState('30');
   const [showDeposit, setShowDeposit] = useState(false);
   const [showWithdraw, setShowWithdraw] = useState(false);
   const [showGuardrails, setShowGuardrails] = useState(false);
@@ -341,9 +344,21 @@ export default function Dashboard() {
     balance: selectedBalance,
   });
 
-  const displayBalance = isConnected && nativeBalance
-    ? `${parseFloat(nativeBalance.formatted).toFixed(4)} ${nativeBalance.symbol}`
-    : 'Connect wallet';
+  const nativeToken = chainTokens.find((token) => token.address == null);
+  const nativeEntry = nativeToken ? visibleBalances[nativeToken.symbol] : undefined;
+  let displayBalance = 'Connect wallet';
+  if (isConnected) {
+    if (networkSupported && balancesLoading) {
+      displayBalance = '…';
+    } else if (nativeEntry) {
+      const symbol = nativeBalance?.symbol || nativeToken.symbol;
+      displayBalance = nativeEntry.ok ? `${nativeEntry.display} ${symbol}` : 'unavailable';
+    } else if (nativeBalance) {
+      displayBalance = `${parseFloat(nativeBalance.formatted).toFixed(4)} ${nativeBalance.symbol}`;
+    } else {
+      displayBalance = 'unavailable';
+    }
+  }
 
   const availableText = !selectedAsset
     ? ''
@@ -423,8 +438,13 @@ export default function Dashboard() {
           <button
             type="button"
             onClick={() => {
-              setShowGuardrails(!showGuardrails);
-              setFeedback(showGuardrails ? 'Guardrails closed' : 'Guardrails opened');
+              const opening = !showGuardrails;
+              if (opening) {
+                setDraftRisk(risk);
+                setDraftExposure(maxExposure);
+              }
+              setShowGuardrails(opening);
+              setFeedback(opening ? 'Guardrails opened' : 'Guardrails closed');
             }}
             className="mt-4 bg-cyan text-navy text-sm px-5 py-2 rounded-lg font-semibold transition hover:bg-white focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-navy"
           >
@@ -432,10 +452,44 @@ export default function Dashboard() {
           </button>
           {showGuardrails && (
             <div className="mt-4 p-4 bg-gray-800/90 rounded-xl text-sm border border-cyan-500/30">
+              <label className="block mb-1 text-gray-300">Risk Profile</label>
+              <select
+                value={draftRisk}
+                onChange={(e) => setDraftRisk(e.target.value)}
+                className="w-full p-2 bg-gray-700 rounded mb-2 text-white"
+              >
+                <option value="Conservative">Conservative</option>
+                <option value="Balanced">Balanced</option>
+                <option value="Aggressive">Aggressive</option>
+              </select>
               <label className="block mb-1 text-gray-300">Max Exposure (%)</label>
-              <input type="number" defaultValue={30} className="w-full p-2 bg-gray-700 rounded mb-2 text-white" />
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={draftExposure}
+                onChange={(e) => setDraftExposure(e.target.value)}
+                className="w-full p-2 bg-gray-700 rounded mb-2 text-white"
+              />
               <p className="text-xs text-gray-400 mb-3">Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche</p>
-              <button type="button" onClick={() => { setShowGuardrails(false); setFeedback('Guardrails saved'); }} className="w-full bg-cyan-500 text-black py-2 rounded-lg font-semibold">Save</button>
+              <button
+                type="button"
+                onClick={() => {
+                  const trimmed = draftExposure.trim();
+                  const numeric = Number(trimmed);
+                  if (!/^\d+(\.\d+)?$/.test(trimmed) || numeric < 0 || numeric > 100) {
+                    setFeedback('Enter a max exposure from 0 to 100.');
+                    return;
+                  }
+                  setRisk(draftRisk);
+                  setMaxExposure(trimmed);
+                  setShowGuardrails(false);
+                  setFeedback(`Guardrails saved locally (simulated): ${draftRisk}, max exposure ${trimmed}%.`);
+                }}
+                className="w-full bg-cyan-500 text-black py-2 rounded-lg font-semibold"
+              >
+                Save
+              </button>
             </div>
           )}
         </div>
