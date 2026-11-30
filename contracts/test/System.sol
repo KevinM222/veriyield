@@ -38,7 +38,8 @@ abstract contract SystemTest is Test {
 
     function setUp() public virtual {
         string memory rpc = vm.envOr("BASE_RPC_URL", string("https://mainnet.base.org"));
-        try vm.createSelectFork(rpc, FORK_BLOCK) {} catch {
+        try vm.createSelectFork(rpc, FORK_BLOCK) {}
+        catch {
             vm.createSelectFork(rpc);
         }
         require(block.chainid == BaseConstants.CHAIN_ID, "not base");

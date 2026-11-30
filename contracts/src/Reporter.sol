@@ -29,8 +29,10 @@ contract Reporter is ReentrancyGuard {
     }
 
     function reportStrategy(address strategy) external nonReentrant {
-        _pace(lastReport[strategy]);
         if (IYearnVault(VAULT).strategies(strategy).activation == 0) revert Inactive();
+        // A detected shortfall reports immediately. Healthy reports stay on the 12h cooldown.
+        // Illiquidity (Aave cash below book) is not a loss and does not take this path.
+        if (!_impaired(strategy)) _pace(lastReport[strategy]);
         lastReport[strategy] = block.timestamp;
         (uint256 profit, uint256 loss) = IStrategyControl(strategy).report();
         IYearnVault(VAULT).process_report(strategy);
@@ -50,6 +52,15 @@ contract Reporter is ReentrancyGuard {
         if (!ready) revert TendNotReady();
         IStrategyControl(strategy).tend();
         emit Tended(strategy);
+    }
+
+    /// @dev Compares a live estimate with the vault's booked debt. Dust of 1 unit is ignored.
+    function _impaired(address strategy) internal view returns (bool) {
+        (bool ok, bytes memory data) = strategy.staticcall(abi.encodeWithSignature("estimatedAssets()"));
+        if (!ok || data.length < 32) return false;
+        uint256 assets = abi.decode(data, (uint256));
+        uint256 debt = IYearnVault(VAULT).strategies(strategy).current_debt;
+        return debt > assets && debt - assets > 1;
     }
 
     function _pace(uint256 last) internal view {

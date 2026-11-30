@@ -101,7 +101,8 @@ contract PostDeployAssertions {
         _eq(vault.roles(s.guardianModule), VaultRoles.GUARDIAN_ROLES, "guardian roles");
         _eq(vault.roles(s.ownerSafe), 0, "owner has no vault role");
         _eq(vault.roles(s.guardian), 0, "guardian has no vault role");
-        _eq(VaultRoles.TL72_ROLES, 7303, "tl72 mask");
+        _eq(VaultRoles.SPEC_NAMED_TL72, 7303, "spec named tl72");
+        _eq(VaultRoles.TL72_ROLES, 3207, "granted tl72 mask");
         _eq(VaultRoles.GUARDIAN_ROLES, 8384, "guardian mask");
     }
 
@@ -122,6 +123,7 @@ contract PostDeployAssertions {
         if (hook.launchUnpaused()) revert AssertionFailed("hook should start paused");
         _eq(address(hook.priceFeed()), BaseConstants.USDC_USD_FEED, "price feed");
         _eq(address(hook.sequencerFeed()), BaseConstants.SEQUENCER_FEED, "sequencer");
+        if (hook.TESTNET_PROFILE()) revert AssertionFailed("testnet profile on mainnet launch");
 
         VeriYieldRoleManager rm = VeriYieldRoleManager(s.roleManager);
         _eq(rm.OWNER(), s.timelock72, "rm owner");

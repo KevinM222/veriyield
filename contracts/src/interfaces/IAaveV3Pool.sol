@@ -15,4 +15,7 @@ interface IAaveV3Pool {
     function getConfiguration(address asset) external view returns (ReserveConfigurationMap memory);
 
     function getVirtualUnderlyingBalance(address asset) external view returns (uint128);
+
+    /// @dev Unbacked shortfall for a reserve. Zero on deployments that omit it.
+    function getReserveDeficit(address asset) external view returns (uint256);
 }
