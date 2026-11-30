@@ -2,11 +2,11 @@
 
 **Verified SI Agents for Multi-Chain Yield**
 
-Autonomous Super Intelligence agents that manage capital with Chainlink-verified data, on-chain guardrails, and cross-chain execution via CCIP. (Preview, not yet live.)
+Preview, not yet live. Planned autonomous Super Intelligence agents to manage capital with Chainlink-verified data, on-chain guardrails, and cross-chain execution via CCIP.
 
 ## Branding
 - Tagline: Verified SI Agents for Multi-Chain Yield
-- Positioning: Chainlink-secured SI agents for autonomous multi-chain yield optimization. (Preview, not yet live.)
+- Positioning: Preview, not yet live. Planned Chainlink-secured SI agents for autonomous multi-chain yield optimization.
 
 ## Features Implemented
 - Dark theme dashboard

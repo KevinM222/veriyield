@@ -9,7 +9,7 @@ export default function Home() {
         </h1>
         <p className="text-xl sm:text-2xl mb-6 text-white">Verified SI Agents for Multi-Chain Yield</p>
         <p className="text-base sm:text-lg text-gray-300 mb-10 leading-relaxed">
-          Autonomous Super Intelligence agents that manage capital with Chainlink-verified data, on-chain guardrails, and cross-chain execution via CCIP. (Preview, not yet live.)
+          Preview, not yet live. Planned autonomous Super Intelligence agents to manage capital with Chainlink-verified data, on-chain guardrails, and cross-chain execution via CCIP.
         </p>
         <div className="grid w-full grid-cols-1 gap-4 sm:grid-flow-col sm:grid-cols-2 sm:grid-rows-2 sm:gap-x-8 sm:gap-y-3">
           <Link
