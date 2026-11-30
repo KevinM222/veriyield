@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { useAccount, useBalance, useChainId, useReadContracts } from 'wagmi';
+import { ChainlinkEthUsdLine } from './_lib/useChainlinkEthUsd';
 import { formatUnits, parseUnits } from 'viem';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Shield, Activity, TrendingUp, Zap, Wallet } from 'lucide-react';
@@ -391,7 +392,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* Chainlink Secured, CRE Verified, and APY are preview copy until real feeds and protocol integrations exist. */}
+      {/* CRE Verified and the APY line stay preview copy. The ETH/USD line is a live Chainlink read. */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
         <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Wallet size={20} /> Portfolio</h2>
@@ -428,6 +429,7 @@ export default function Dashboard() {
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Activity size={20} /> SI Agent</h2>
           <p className="text-2xl font-semibold text-cyan-300">Active (preview)</p>
           <p className="text-sm text-gray-300 mt-2">Monitoring • Chainlink Secured (preview)</p>
+          <ChainlinkEthUsdLine key={isConnected ? String(activeChainId) : 'disconnected'} chainId={activeChainId} connected={isConnected} />
           <p className="text-xs text-emerald-400 mt-3">CRE Verified</p>
           <p className="text-xs text-gray-400 mt-1">(preview, not yet live)</p>
         </div>
