@@ -175,3 +175,46 @@ test('identical events inside four seconds are not duplicated, and the log is ca
   assert.equal(entries.length, MAX_ACTIVITY_ENTRIES);
   assert.equal(entries[0].detail, `save ${MAX_ACTIVITY_ENTRIES + 4}`);
 });
+
+const DATA_FEED_IMPORTS = [
+  "import { useState, useEffect } from 'react';",
+  "import Link from 'next/link';",
+  "import { ConnectButton } from '@rainbow-me/rainbowkit';",
+  "import { useAccount, useBalance, useChainId, useReadContracts } from 'wagmi';",
+  "import { ChainlinkEthUsdLine } from './_lib/useChainlinkEthUsd';",
+  "import { formatUnits, parseUnits } from 'viem';",
+  "import { useChainlinkPrices, usdcPegStatus, formatUsd, usdNotional } from './_hooks/useChainlinkPrices';",
+  "import { hasAnyPriceFeed } from './_lib/chainlinkFeeds';",
+  "import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';",
+  "import { Shield, Activity, TrendingUp, Zap, Wallet } from 'lucide-react';",
+];
+
+const ACTIVITY_IMPORT = "import { ActivityLogList, useActivityLog } from './_lib/useActivityLog';";
+
+const DATA_FEED_MODULES = [
+  './_hooks/useChainlinkPrices',
+  './_lib/useChainlinkEthUsd',
+  './_lib/chainlinkFeeds',
+  './_lib/chainlinkEthUsd',
+  './_lib/aggregatorV3',
+  './_lib/validateRound',
+];
+
+test('activity-log import follows the data-feed imports and does not collide with those hooks', () => {
+  const page = readFileSync(new URL('../app/dashboard/page.js', import.meta.url), 'utf8');
+  const imports = page.split('\n').filter((line) => line.startsWith('import '));
+  assert.deepEqual(imports.slice(0, DATA_FEED_IMPORTS.length), DATA_FEED_IMPORTS);
+  assert.equal(imports[DATA_FEED_IMPORTS.length], ACTIVITY_IMPORT);
+  assert.equal(imports.length, DATA_FEED_IMPORTS.length + 1);
+
+  const activitySource = [
+    readFileSync(new URL('../app/dashboard/_lib/activityLog.js', import.meta.url), 'utf8'),
+    readFileSync(new URL('../app/dashboard/_lib/useActivityLog.js', import.meta.url), 'utf8'),
+  ].join('\n');
+  for (const specifier of DATA_FEED_MODULES) {
+    assert.equal(activitySource.includes(specifier), false);
+  }
+  assert.equal(/export function (useChainlinkPrices|ChainlinkEthUsdLine|hasAnyPriceFeed)\b/.test(activitySource), false);
+  assert.match(page, /const chainlink = useChainlinkPrices\(activeChainId\)/);
+  assert.match(page, /<ChainlinkEthUsdLine /);
+});
