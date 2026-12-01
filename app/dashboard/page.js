@@ -4,7 +4,10 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { useAccount, useBalance, useChainId, useReadContracts } from 'wagmi';
+import { ChainlinkEthUsdLine } from './_lib/useChainlinkEthUsd';
 import { formatUnits, parseUnits } from 'viem';
+import { useChainlinkPrices, usdcPegStatus, formatUsd, usdNotional } from './_hooks/useChainlinkPrices';
+import { hasAnyPriceFeed } from './_lib/chainlinkFeeds';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Shield, Activity, TrendingUp, Zap, Wallet } from 'lucide-react';
 
@@ -180,6 +183,32 @@ function simulatedMessage(kind, amount, asset) {
   return `Simulated ${label} of ${normalizeAmount(amount)} ${asset}. No transaction was sent because the vault is not deployed yet.`;
 }
 
+
+function priceStatusCopy(status) {
+  if (status === 'loading') return '…';
+  if (status === 'none') return 'no feed on this network';
+  if (status === 'stale') return 'stale';
+  if (status === 'unavailable') return 'unavailable';
+  return null;
+}
+
+function quoteToken(token, entry, chainlink) {
+  if (chainlink.status === 'loading') return { status: 'loading' };
+  const quote = chainlink.priceForSymbol(token.symbol);
+  if (quote.status === 'loading') return { status: 'loading', pair: quote.pair };
+  if (!entry || !entry.ok || entry.raw == null) {
+    return { status: quote.status === 'none' ? 'none' : (quote.status === 'live' ? 'unavailable' : (quote.status || 'unavailable')), pair: quote.pair };
+  }
+  if (quote.status !== 'live') return { status: quote.status || 'unavailable', pair: quote.pair };
+  const usd = usdNotional(entry.raw, entry.decimals, quote.answer, quote.decimals);
+  if (usd == null) return { status: 'unavailable', pair: quote.pair };
+  return { status: 'live', pair: quote.pair, usd, display: formatUsd(usd) };
+}
+
+function LiveFeedLabel() {
+  return <span className="text-xs text-gray-500">Chainlink Data Feeds</span>;
+}
+
 export default function Dashboard() {
   const { address, isConnected, chainId: walletChainId } = useAccount();
   const configChainId = useChainId();
@@ -187,6 +216,8 @@ export default function Dashboard() {
   // network it stays on the last configured chain, so use the wallet chain.
   const activeChainId = isConnected ? walletChainId : configChainId;
   const networkSupported = activeChainId != null && Boolean(tokensByChain[activeChainId]);
+  const chainlink = useChainlinkPrices(activeChainId);
+
   const actionsBlocked = isConnected && !networkSupported;
 
   const {
@@ -372,6 +403,30 @@ export default function Dashboard() {
     ? portfolioListedHoldings(chainTokens, visibleBalances)
     : null;
 
+  const pricesLoading = chainlink.status === 'loading';
+  const nativeQuote = nativeToken
+    ? quoteToken(nativeToken, nativeEntry, chainlink)
+    : { status: pricesLoading ? 'loading' : (hasAnyPriceFeed(activeChainId) ? 'unavailable' : 'none') };
+  const heldQuotes = (portfolioHoldings?.held || []).map((token) => {
+    const meta = chainTokens.find((item) => item.symbol === token.symbol);
+    const entry = visibleBalances[token.symbol];
+    return { ...token, quote: meta ? quoteToken(meta, entry, chainlink) : { status: 'none' } };
+  });
+  const usdParts = [];
+  if (balancesReady && nativeQuote.status === 'live') usdParts.push(nativeQuote.usd);
+  for (const row of heldQuotes) {
+    if (row.quote.status === 'live') usdParts.push(row.quote.usd);
+  }
+  const anyLiveUsd = usdParts.length > 0;
+  const anyMissingUsd = Boolean(balancesReady && (
+    (nativeToken && nativeEntry?.ok && nativeQuote.status !== 'live')
+    || heldQuotes.some((row) => row.quote.status !== 'live')
+  ));
+  const totalUsdDisplay = anyLiveUsd
+    ? formatUsd(usdParts.reduce((sum, value) => sum + value, 0))
+    : null;
+  const peg = usdcPegStatus(pricesLoading ? { status: 'loading' } : chainlink.usdcUsd);
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-950 via-gray-900 to-black text-white p-4 sm:p-6 max-w-7xl mx-auto">
       <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">
@@ -391,7 +446,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* Chainlink Secured, CRE Verified, and APY are preview copy until real feeds and protocol integrations exist. */}
+      {/* CRE Verified and the APY line stay preview copy. The ETH/USD line is a live Chainlink read. */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
         <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Wallet size={20} /> Portfolio</h2>
@@ -400,22 +455,60 @@ export default function Dashboard() {
           ) : (
             <p className="text-3xl font-bold text-white">{displayBalance}</p>
           )}
+          {!actionsBlocked && nativeQuote.status === 'live' && isConnected && (
+            <p className="text-sm text-gray-300 mt-1">
+              {nativeQuote.display}{' '}
+              <LiveFeedLabel />
+            </p>
+          )}
           {isConnected && networkSupported && (
             balancesLoading ? (
               <p className="text-sm text-gray-400 mt-3">…</p>
             ) : (
               <div className="mt-3 space-y-1">
-                {portfolioHoldings.held.map((token) => (
-                  <p key={token.symbol} className="text-sm text-gray-300">{token.display} {token.symbol}</p>
+                {heldQuotes.map((token) => (
+                  <p key={token.symbol} className="text-sm text-gray-300">
+                    {token.display} {token.symbol}
+                    {token.quote.status === 'live' ? (
+                      <>
+                        {' · '}{token.quote.display}{' '}
+                        <LiveFeedLabel />
+                      </>
+                    ) : (
+                      <>
+                        {' · '}
+                        <span className="text-gray-400">{priceStatusCopy(token.quote.status)}</span>
+                      </>
+                    )}
+                  </p>
                 ))}
                 {portfolioHoldings.anyFailed ? (
                   <p className="text-sm text-gray-400">Some balances unavailable</p>
                 ) : portfolioHoldings.held.length === 0 ? (
                   <p className="text-sm text-gray-400">No listed tokens held on this network</p>
                 ) : null}
+                {totalUsdDisplay ? (
+                  <p className="text-sm text-white mt-2">
+                    {anyMissingUsd ? 'Total USD (partial)' : 'Total USD'} {totalUsdDisplay}
+                    {anyLiveUsd ? <>{' '}<LiveFeedLabel /></> : null}
+                  </p>
+                ) : balancesReady && pricesLoading ? (
+                  <p className="text-sm text-gray-400 mt-2">Total USD …</p>
+                ) : balancesReady ? (
+                  <p className="text-sm text-gray-400 mt-2">
+                    Total USD {priceStatusCopy(hasAnyPriceFeed(activeChainId) ? 'unavailable' : 'none')}
+                  </p>
+                ) : null}
               </div>
             )
           )}
+          <p className="text-xs text-gray-300 mt-3">
+            {peg.live ? (
+              <>{peg.text}{' '}<LiveFeedLabel /></>
+            ) : (
+              <span className="text-gray-400">{peg.text}</span>
+            )}
+          </p>
           {activeChainId === ROBINHOOD_CHAIN_ID ? (
             <p className="text-xs text-gray-400 mt-2">Yield is not yet available on Robinhood Chain. USDG is Global Dollar. Tokenized stock assets are not supported or offered.</p>
           ) : isConnected ? (
@@ -428,6 +521,7 @@ export default function Dashboard() {
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Activity size={20} /> SI Agent</h2>
           <p className="text-2xl font-semibold text-cyan-300">Active (preview)</p>
           <p className="text-sm text-gray-300 mt-2">Monitoring • Chainlink Secured (preview)</p>
+          <ChainlinkEthUsdLine key={isConnected ? String(activeChainId) : 'disconnected'} chainId={activeChainId} connected={isConnected} />
           <p className="text-xs text-emerald-400 mt-3">CRE Verified</p>
           <p className="text-xs text-gray-400 mt-1">(preview, not yet live)</p>
         </div>
