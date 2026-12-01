@@ -1,0 +1,9 @@
+simulation-settings:
+  user-workflow:
+    workflow-name: "veriyield-usdc-peg-rate-sim"
+    # Not used in simulation. Do not deploy this workflow.
+    deployment-registry: "private"
+  workflow-artifacts:
+    workflow-path: "./main.ts"
+    config-path: "./config.simulation.json"
+    secrets-path: ""
