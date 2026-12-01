@@ -205,7 +205,11 @@ test('activity-log import follows the data-feed imports and does not collide wit
   const imports = page.split('\n').filter((line) => line.startsWith('import '));
   assert.deepEqual(imports.slice(0, DATA_FEED_IMPORTS.length), DATA_FEED_IMPORTS);
   assert.equal(imports[DATA_FEED_IMPORTS.length], ACTIVITY_IMPORT);
-  assert.equal(imports.length, DATA_FEED_IMPORTS.length + 1);
+  // PR #28's Aave rate and vault panel land in the same restore, after the activity import.
+  assert.deepEqual(imports.slice(DATA_FEED_IMPORTS.length + 1), [
+    "import { useAaveUsdcSupplyApy } from './_hooks/useAaveUsdcSupplyApy';",
+    "import { VaultOraclePanel } from './_components/VaultOraclePanel';",
+  ]);
 
   const activitySource = [
     readFileSync(new URL('../app/dashboard/_lib/activityLog.js', import.meta.url), 'utf8'),

@@ -7,12 +7,12 @@ import { useAccount, useBalance, useChainId, useReadContracts } from 'wagmi';
 import { ChainlinkEthUsdLine } from './_lib/useChainlinkEthUsd';
 import { formatUnits, parseUnits } from 'viem';
 import { useChainlinkPrices, usdcPegStatus, formatUsd, usdNotional } from './_hooks/useChainlinkPrices';
-import { useAaveUsdcSupplyApy } from './_hooks/useAaveUsdcSupplyApy';
-import { VaultOraclePanel } from './_components/VaultOraclePanel';
 import { hasAnyPriceFeed } from './_lib/chainlinkFeeds';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Shield, Activity, TrendingUp, Zap, Wallet } from 'lucide-react';
 import { ActivityLogList, useActivityLog } from './_lib/useActivityLog';
+import { useAaveUsdcSupplyApy } from './_hooks/useAaveUsdcSupplyApy';
+import { VaultOraclePanel } from './_components/VaultOraclePanel';
 
 const mockPerformance = [
   { day: 'Day 1', value: 10000 },
