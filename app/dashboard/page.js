@@ -7,6 +7,8 @@ import { useAccount, useBalance, useChainId, useReadContracts } from 'wagmi';
 import { ChainlinkEthUsdLine } from './_lib/useChainlinkEthUsd';
 import { formatUnits, parseUnits } from 'viem';
 import { useChainlinkPrices, usdcPegStatus, formatUsd, usdNotional } from './_hooks/useChainlinkPrices';
+import { useAaveUsdcSupplyApy } from './_hooks/useAaveUsdcSupplyApy';
+import { VaultOraclePanel } from './_components/VaultOraclePanel';
 import { hasAnyPriceFeed } from './_lib/chainlinkFeeds';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Shield, Activity, TrendingUp, Zap, Wallet } from 'lucide-react';
@@ -212,6 +214,7 @@ export default function Dashboard() {
   const activeChainId = isConnected ? walletChainId : configChainId;
   const networkSupported = activeChainId != null && Boolean(tokensByChain[activeChainId]);
   const chainlink = useChainlinkPrices(activeChainId);
+  const aaveApy = useAaveUsdcSupplyApy(activeChainId);
 
   const actionsBlocked = isConnected && !networkSupported;
   const activity = useActivityLog({
@@ -513,8 +516,12 @@ export default function Dashboard() {
           {activeChainId === ROBINHOOD_CHAIN_ID ? (
             <p className="text-xs text-gray-400 mt-2">Yield is not yet available on Robinhood Chain. USDG is Global Dollar. Tokenized stock assets are not supported or offered.</p>
           ) : isConnected ? (
-            <p className="text-emerald-400 text-sm mt-2 font-medium">Target ~8.4% APY <span className="text-gray-400 font-normal">(preview, not yet live. Not a guaranteed return.)</span></p>
+            <p className="text-emerald-400 text-sm mt-2 font-medium">Target ~8.4% APY <span className="text-gray-400 font-normal">(preview, not yet live. Not a guaranteed return. Not a vault earnings figure.)</span></p>
           ) : null}
+          <p className={`text-xs mt-2 ${aaveApy.status === 'live' ? 'text-gray-300' : 'text-gray-400'}`}>
+            {aaveApy.text}
+            {aaveApy.status === 'live' ? ' · sourced from Aave, not Chainlink, not vault earnings' : null}
+          </p>
           <p className="text-xs text-gray-400 mt-3">{!isConnected ? 'Wallet not connected' : actionsBlocked ? 'Unsupported network' : 'Live balance'}</p>
         </div>
 
@@ -590,6 +597,8 @@ export default function Dashboard() {
           )}
         </div>
       </div>
+
+      <VaultOraclePanel chainId={activeChainId} chainlink={chainlink} peg={peg} />
 
       <div className="mb-8">
         <div className="flex flex-col sm:flex-row gap-4">

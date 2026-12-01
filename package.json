@@ -11,7 +11,8 @@
     "start": "next start",
     "lint": "next lint",
     "test": "node --test tests/chainlinkEthUsd.test.js && vitest run",
-    "verify:feeds": "vite-node scripts/verify-chainlink-feeds.mjs"
+    "verify:feeds": "vite-node scripts/verify-chainlink-feeds.mjs",
+    "verify:aave": "vite-node scripts/verify-aave-usdc-apy.mjs"
   },
   "dependencies": {
     "@rainbow-me/rainbowkit": "^2.1.6",
