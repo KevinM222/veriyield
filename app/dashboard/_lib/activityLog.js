@@ -13,6 +13,7 @@ const CHAIN_LABELS = {
   137: 'Polygon',
   43114: 'Avalanche',
   4663: 'Robinhood Chain',
+  84532: 'Base Sepolia',
 };
 
 export function chainLabel(chainId) {

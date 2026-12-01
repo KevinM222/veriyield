@@ -209,6 +209,7 @@ test('activity-log import follows the data-feed imports and does not collide wit
   assert.deepEqual(imports.slice(DATA_FEED_IMPORTS.length + 1), [
     "import { useAaveUsdcSupplyApy } from './_hooks/useAaveUsdcSupplyApy';",
     "import { VaultOraclePanel } from './_components/VaultOraclePanel';",
+    "import { VaultActions } from './_components/VaultActions';",
   ]);
 
   const activitySource = [
