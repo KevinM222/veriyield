@@ -33,14 +33,17 @@ function sharedState() {
 }
 
 // A configured secret is used as-is. A short one is rejected, not replaced.
-// Production and preview require that secret. Local dev (VERCEL_ENV unset or
-// development) may use a random key that lives only in this process.
+// Production and preview require that secret. VERCEL=1 with no VERCEL_ENV fails
+// closed too. Local dev may use a random key that lives only in this process.
 function proxySecret() {
   const raw = process.env.SOLANA_RPC_PROXY_SECRET;
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
   if (trimmed.length >= 32) return trimmed;
   if (trimmed.length > 0) return null;
   const env = process.env.VERCEL_ENV;
+  // Vercel always sets VERCEL=1. If the environment name is missing, do not
+  // invent a process-local key on a hosted deployment.
+  if (process.env.VERCEL === '1' && !env) return null;
   if (env === 'production' || env === 'preview' || (env && env !== 'development')) return null;
   const state = sharedState();
   if (!state.secret) state.secret = randomBytes(32).toString('hex');
@@ -121,7 +124,8 @@ function sessionCookie(request) {
   const parts = [
     `${COOKIE_NAME}=${issueToken()}`,
     'HttpOnly',
-    'SameSite=Strict',
+    // Lax is still withheld on cross-site POST. Strict cookies are dropped by some in-app webviews.
+    'SameSite=Lax',
     'Path=/api/solana-rpc',
     `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
   ];
@@ -251,7 +255,7 @@ function releaseSlot(bucket) {
   bucket.inFlight = Math.max(0, bucket.inFlight - 1);
 }
 
-function isSameOrigin(request) {
+export function isSameOrigin(request, { requireOrigin = false } = {}) {
   const host = request.headers.get('host');
   if (!host) return false;
   const site = request.headers.get('sec-fetch-site');
@@ -266,8 +270,9 @@ function isSameOrigin(request) {
     }
     return parsed.host === host;
   }
-  // Chrome omits Origin on same-origin GET. Sec-Fetch-Site is the browser's
-  // same-origin signal for that request. A request with neither header is rejected.
+  // Chrome omits Origin on same-origin GET. That fallback is GET-only.
+  // POST must present a matching Origin so a missing Origin cannot pass on Sec-Fetch-Site alone.
+  if (requireOrigin) return false;
   return site === 'same-origin';
 }
 
@@ -433,7 +438,7 @@ export async function POST(request) {
   if (!slot) return rejected(429);
 
   try {
-    if (!isSameOrigin(request)) return rejected(403);
+    if (!isSameOrigin(request, { requireOrigin: true })) return rejected(403);
     if (!verifyToken(readCookie(request))) return rejected(403);
     const text = await readLimited(request.body, MAX_BODY_BYTES);
     if (text == null) return rejected(413);

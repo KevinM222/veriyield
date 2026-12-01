@@ -65,16 +65,16 @@ function addressFromKey(key) {
   return '';
 }
 
-function bytesFromKey(key) {
+export function bytesFromKey(key) {
   try {
-    if (key && typeof key.toBytes === 'function') {
-      const bytes = key.toBytes();
-      if (bytes instanceof Uint8Array) return bytes;
-    }
+    if (!key || typeof key.toBytes !== 'function') return null;
+    const bytes = key.toBytes();
+    if (!(bytes instanceof Uint8Array) || bytes.length !== 32) return null;
+    if (bytes.every((byte) => byte === 0)) return null;
+    return bytes;
   } catch {
-    // A display address is enough for a read-only connect.
+    return null;
   }
-  return new Uint8Array(32);
 }
 
 function createLegacyWallet(spec) {
@@ -94,10 +94,11 @@ function createLegacyWallet(spec) {
           const result = await provider.connect();
           const key = result?.publicKey || provider.publicKey;
           const address = addressFromKey(key);
-          if (!address) return { accounts: [] };
+          const publicKey = bytesFromKey(key);
+          if (!address || !publicKey) return { accounts: [] };
           const account = {
             address,
-            publicKey: bytesFromKey(key),
+            publicKey,
             chains: [SOLANA_MAINNET_CHAIN],
             features: [],
           };
