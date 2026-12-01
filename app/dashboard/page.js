@@ -10,6 +10,7 @@ import { useChainlinkPrices, usdcPegStatus, formatUsd, usdNotional } from './_ho
 import { hasAnyPriceFeed } from './_lib/chainlinkFeeds';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Shield, Activity, TrendingUp, Zap, Wallet } from 'lucide-react';
+import { ActivityLogList, useActivityLog } from './_lib/useActivityLog';
 
 const mockPerformance = [
   { day: 'Day 1', value: 10000 },
@@ -17,12 +18,6 @@ const mockPerformance = [
   { day: 'Day 14', value: 10280 },
   { day: 'Day 21', value: 10450 },
   { day: 'Day 30', value: 10620 },
-];
-
-const mockActivity = [
-  { time: '2h ago', action: 'Monitored yields across Base & Ethereum', detail: 'No rebalance needed. Chainlink Data Streams confirmed rates.' },
-  { time: '1d ago', action: 'Initialized SI Agent', detail: 'Risk profile set to Balanced. Guardrails active.' },
-  { time: '1d ago', action: 'Verified on-chain', detail: 'CRE consensus report submitted.' },
 ];
 
 const ROBINHOOD_CHAIN_ID = 4663;
@@ -210,7 +205,7 @@ function LiveFeedLabel() {
 }
 
 export default function Dashboard() {
-  const { address, isConnected, chainId: walletChainId } = useAccount();
+  const { address, isConnected, chainId: walletChainId, status } = useAccount();
   const configChainId = useChainId();
   // useChainId() only tracks chains in the wagmi config. On an unsupported
   // network it stays on the last configured chain, so use the wallet chain.
@@ -219,6 +214,12 @@ export default function Dashboard() {
   const chainlink = useChainlinkPrices(activeChainId);
 
   const actionsBlocked = isConnected && !networkSupported;
+  const activity = useActivityLog({
+    address,
+    chainId: isConnected ? activeChainId : null,
+    isConnected,
+    status,
+  });
 
   const {
     data: nativeBalance,
@@ -579,6 +580,7 @@ export default function Dashboard() {
                   setMaxExposure(trimmed);
                   setShowGuardrails(false);
                   setFeedback(`Guardrails saved locally (simulated): ${draftRisk}, max exposure ${trimmed}%.`);
+                  activity.log('Guardrails saved', `${draftRisk}, max exposure ${trimmed}%. Saved on this device only.`);
                 }}
                 className="w-full bg-cyan text-black py-2 rounded-lg font-semibold"
               >
@@ -649,8 +651,10 @@ export default function Dashboard() {
                 disabled={Boolean(depositError)}
                 onClick={() => {
                   if (depositError || !selectedAsset) return;
+                  const message = simulatedMessage('deposit', depositAmount, selectedAsset);
+                  activity.log('Simulated deposit', message);
                   setShowDeposit(false);
-                  setFeedback(simulatedMessage('deposit', depositAmount, selectedAsset));
+                  setFeedback(message);
                   setDepositAmount('');
                 }}
                 className="flex-1 bg-cyan text-black py-3 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
@@ -678,8 +682,10 @@ export default function Dashboard() {
                 disabled={Boolean(withdrawError)}
                 onClick={() => {
                   if (withdrawError || !selectedAsset) return;
+                  const message = simulatedMessage('withdraw', withdrawAmount, selectedAsset);
+                  activity.log('Simulated withdrawal', message);
                   setShowWithdraw(false);
-                  setFeedback(simulatedMessage('withdraw', withdrawAmount, selectedAsset));
+                  setFeedback(message);
                   setWithdrawAmount('');
                 }}
                 className="flex-1 bg-cyan text-black py-3 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
@@ -704,18 +710,7 @@ export default function Dashboard() {
         </ResponsiveContainer>
       </div>
 
-      <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl">
-        <h2 className="text-lg mb-4 text-cyan-400">Activity Log — Sample activity (not live)</h2>
-        <div className="space-y-4">
-          {mockActivity.map((item, i) => (
-            <div key={i} className="border-b border-gray-700/50 pb-3 last:border-0">
-              <p className="text-xs text-gray-500">{item.time}</p>
-              <p className="font-medium text-sm mt-1 text-white">{item.action}</p>
-              <p className="text-xs text-gray-400 mt-1">{item.detail}</p>
-            </div>
-          ))}
-        </div>
-      </div>
+      <ActivityLogList isConnected={isConnected} entries={activity.entries} />
     </div>
   );
 }
