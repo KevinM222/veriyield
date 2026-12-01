@@ -224,14 +224,16 @@ contract CampaignHandler is Test {
         seqStart = block.timestamp - 2 hours;
         vault = new CampaignVault();
         vault.role_manager_init(address(this));
-        gm = new GuardianModule(owner, guardian, address(vault), tl48, tl72, address(this));
-        hook = new OracleDepositHook(address(vault), address(gm), tl48);
+        gm = new GuardianModule(owner, guardian, address(vault), tl48, tl72, address(this), false, false);
+        hook = new OracleDepositHook(address(vault), address(gm), tl48, address(0), address(0), 0, false, false);
         gm.setHook(address(hook));
         gm.close();
         guard = new AllocatorGuard(address(vault), address(gm), tl72, allocator, strategy);
         vault.setStrategy(strategy);
         vault.setDepositHook(address(hook));
-        rm = new VeriYieldRoleManager(tl72, address(this), address(gm), address(guard), reporter);
+        rm = new VeriYieldRoleManager(
+            tl72, tl48, address(this), address(gm), address(guard), reporter, address(0), address(0)
+        );
         rm.commitVault(address(vault));
         vault.transfer_role_manager(address(rm));
         rm.acceptVaultRoleManager();
@@ -247,7 +249,20 @@ contract CampaignHandler is Test {
         vm.prank(tl48);
         hook.unpauseDeposits();
         vault.deposit(1_000e6, alice);
-        address[12] memory list = [alice, owner, guardian, allocator, tl48, tl72, reporter, strategy, address(gm), address(guard), address(rm), address(lock)];
+        address[12] memory list = [
+            alice,
+            owner,
+            guardian,
+            allocator,
+            tl48,
+            tl72,
+            reporter,
+            strategy,
+            address(gm),
+            address(guard),
+            address(rm),
+            address(lock)
+        ];
         for (uint256 i; i < list.length; ++i) {
             watched.push(list[i]);
         }

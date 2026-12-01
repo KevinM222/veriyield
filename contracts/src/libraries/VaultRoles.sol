@@ -21,13 +21,17 @@ library VaultRoles {
 
     uint256 internal constant FORBIDDEN = ACCOUNTANT_MANAGER | QUEUE_MANAGER | WITHDRAW_LIMIT_MANAGER;
 
-    /// @dev Named TL72 roles from spec section 3.2.
-    /// The spec's printed sum 7431 is not this mask: 7431 = these bits, minus
-    /// MAX_DEBT (128), plus DEPOSIT_LIMIT (256). Granting 7431 would let TL72
-    /// move the deposit limit and would stop it setting max debt. The named
-    /// roles are the safer reading, and they sum to 7303.
-    uint256 internal constant TL72_ROLES = ADD_STRATEGY_MANAGER | REVOKE_STRATEGY_MANAGER | FORCE_REVOKE_MANAGER
+    /// @dev Spec section 3.2 names these TL72 roles. Their OR is 7303.
+    /// The printed sum 7431 is that mask minus MAX_DEBT (128) plus DEPOSIT_LIMIT (256).
+    /// DEBT_PURCHASER stays in the named OR so the spec can be checked, but it is
+    /// not granted: Yearn `buy_debt` pays `min(debt, convertToAssets)` and cannot
+    /// be patched here. The role manager also rejects the bit for every holder.
+    uint256 internal constant SPEC_NAMED_TL72 = ADD_STRATEGY_MANAGER | REVOKE_STRATEGY_MANAGER | FORCE_REVOKE_MANAGER
         | MAX_DEBT_MANAGER | MINIMUM_IDLE_MANAGER | PROFIT_UNLOCK_MANAGER | DEBT_PURCHASER;
+
+    /// @dev What TL72 actually receives. 3207 = 7303 without DEBT_PURCHASER (4096).
+    uint256 internal constant TL72_ROLES = ADD_STRATEGY_MANAGER | REVOKE_STRATEGY_MANAGER | FORCE_REVOKE_MANAGER
+        | MAX_DEBT_MANAGER | MINIMUM_IDLE_MANAGER | PROFIT_UNLOCK_MANAGER;
 
     uint256 internal constant TL48_ROLES = DEPOSIT_LIMIT_MANAGER;
 

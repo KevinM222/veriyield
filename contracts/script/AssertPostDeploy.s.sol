@@ -35,23 +35,24 @@ contract AssertPostDeploy is Script {
     }
 
     function _check(VeriYieldLaunch launch) internal {
-        new PostDeployAssertions().assertAll(
-            PostDeployAssertions.System({
-                launch: address(launch),
-                ownerSafe: launch.ownerSafe(),
-                guardian: launch.guardian(),
-                allocator: launch.allocator(),
-                vault: launch.vault(),
-                strategy: launch.strategy(),
-                lock: launch.strategyLock(),
-                roleManager: launch.roleManager(),
-                hook: launch.hook(),
-                guard: launch.allocatorGuard(),
-                guardianModule: launch.guardianModule(),
-                reporter: launch.reporter(),
-                timelock48: launch.timelock48(),
-                timelock72: launch.timelock72()
-            })
-        );
+        new PostDeployAssertions()
+            .assertAll(
+                PostDeployAssertions.System({
+                    launch: address(launch),
+                    ownerSafe: launch.ownerSafe(),
+                    guardian: launch.guardian(),
+                    allocator: launch.allocator(),
+                    vault: launch.vault(),
+                    strategy: launch.strategy(),
+                    lock: launch.strategyLock(),
+                    roleManager: launch.roleManager(),
+                    hook: launch.hook(),
+                    guard: launch.allocatorGuard(),
+                    guardianModule: launch.guardianModule(),
+                    reporter: launch.reporter(),
+                    timelock48: launch.timelock48(),
+                    timelock72: launch.timelock72()
+                })
+            );
     }
 }

@@ -46,6 +46,11 @@ library BaseConstants {
     uint256 internal constant STALENESS_MARGIN = 1 hours;
     uint256 internal constant STALENESS = PRICE_HEARTBEAT + STALENESS_MARGIN;
     uint256 internal constant SEQUENCER_GRACE = 1 hours;
+    /// @dev The Base sequencer feed is checked for answer, startedAt, and
+    /// updatedAt == 0 or a future timestamp. A short max-age is not applied:
+    /// this feed often updates only when status changes. On 2026-11-30 the
+    /// mainnet feed's updatedAt was about 6 hours old while the sequencer had
+    /// been up for months. Base Sepolia has no code at this address.
     uint256 internal constant PAUSE_MAX = 14 days;
     uint256 internal constant SHUTDOWN_TTL = 7 days;
 

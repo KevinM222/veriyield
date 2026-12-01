@@ -17,8 +17,7 @@ import {IAaveV3Pool} from "./interfaces/IAaveV3Pool.sol";
 contract VeriYieldAaveV3Lender is BaseStrategy {
     using SafeERC20 for IERC20;
 
-    uint256 private constant SUPPLY_CAP_MASK =
-        0xFFFFFFFFFFFFFFFFFFFFFFFFFF000000000FFFFFFFFFFFFFFFFFFFFFFFFFFFFF;
+    uint256 private constant SUPPLY_CAP_MASK = 0xFFFFFFFFFFFFFFFFFFFFFFFFFF000000000FFFFFFFFFFFFFFFFFFFFFFFFFFFFF;
     uint256 private constant SUPPLY_CAP_BIT = 116;
     uint256 private constant PAUSED_BIT = 60;
     uint256 private constant FROZEN_BIT = 57;
@@ -38,8 +37,12 @@ contract VeriYieldAaveV3Lender is BaseStrategy {
 
         address listed = _aTokenFromPool();
         if (listed != address(aToken)) revert WrongAToken(listed);
+    }
 
-        IERC20(BaseConstants.USDC).forceApprove(BaseConstants.AAVE_POOL, type(uint256).max);
+    /// @notice Live aToken value plus idle, after any reserve deficit. Used by the
+    /// reporter to notice a loss without waiting for the 12h cooldown.
+    function estimatedAssets() external view returns (uint256) {
+        return _fairSupplied() + asset.balanceOf(address(this));
     }
 
     /// @inheritdoc BaseStrategy
@@ -80,7 +83,10 @@ contract VeriYieldAaveV3Lender is BaseStrategy {
     }
 
     function _deployFunds(uint256 amount) internal override {
+        // Exact approval for this supply, then clear it. No standing max allowance.
+        IERC20(address(asset)).forceApprove(address(lendingPool), amount);
         lendingPool.supply(address(asset), amount, address(this), 0);
+        IERC20(address(asset)).forceApprove(address(lendingPool), 0);
     }
 
     function _freeFunds(uint256 amount) internal override {
@@ -94,7 +100,22 @@ contract VeriYieldAaveV3Lender is BaseStrategy {
     }
 
     function _harvestAndReport() internal override returns (uint256) {
-        return aToken.balanceOf(address(this)) + asset.balanceOf(address(this));
+        return _fairSupplied() + asset.balanceOf(address(this));
+    }
+
+    /// @dev Pro-rata share of `getReserveDeficit` when the pool exposes it.
+    /// Utilization and cash are not treated as a deficit.
+    function _fairSupplied() internal view returns (uint256) {
+        uint256 book = aToken.balanceOf(address(this));
+        if (book == 0) return 0;
+        (bool ok, bytes memory data) =
+            address(lendingPool).staticcall(abi.encodeWithSignature("getReserveDeficit(address)", address(asset)));
+        if (!ok || data.length < 32) return book;
+        uint256 deficit = abi.decode(data, (uint256));
+        if (deficit == 0) return book;
+        uint256 supply = aToken.totalSupply();
+        if (supply == 0 || deficit >= supply) return 0;
+        return book * (supply - deficit) / supply;
     }
 
     function _emergencyWithdraw(uint256 amount) internal override {

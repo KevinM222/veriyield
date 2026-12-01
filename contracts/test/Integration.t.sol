@@ -137,17 +137,18 @@ contract IntegrationTest is SystemTest {
         vm.prank(owner);
         GuardianModule(gmAddr).enableTwoKeyShutdown();
         vm.prank(tl72);
-        AllocatorGuard(guardAddr).setParams(
-            AllocatorGuard.Params({
-                strategy: address(lossy),
-                approved: true,
-                capAbs: 8_000e6,
-                capBps: 8_000,
-                epochMoveBps: BaseConstants.EPOCH_MOVE_BPS,
-                cooldown: BaseConstants.COOLDOWN,
-                minIdleBps: BaseConstants.MIN_IDLE_BPS
-            })
-        );
+        AllocatorGuard(guardAddr)
+            .setParams(
+                AllocatorGuard.Params({
+                    strategy: address(lossy),
+                    approved: true,
+                    capAbs: 8_000e6,
+                    capBps: 8_000,
+                    epochMoveBps: BaseConstants.EPOCH_MOVE_BPS,
+                    cooldown: BaseConstants.COOLDOWN,
+                    minIdleBps: BaseConstants.MIN_IDLE_BPS
+                })
+            );
         vm.prank(tl72);
         vault().add_strategy(address(lossy), true);
         vm.prank(tl72);
@@ -234,7 +235,8 @@ contract IntegrationTest is SystemTest {
         bool saw;
         for (uint256 i = 0; i < logs.length; ++i) {
             if (logs[i].topics[0] != reported) continue;
-            (, , uint256 protocolFees, uint256 performanceFees) = abi.decode(logs[i].data, (uint256, uint256, uint256, uint256));
+            (,, uint256 protocolFees, uint256 performanceFees) =
+                abi.decode(logs[i].data, (uint256, uint256, uint256, uint256));
             assertEq(protocolFees, 0);
             assertEq(performanceFees, 0);
             saw = true;
