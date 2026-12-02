@@ -90,7 +90,7 @@ const onCronTrigger = (runtime: Runtime<Config>) => {
   const decimalsPromise = readView(runtime, client, config.usdcUsdFeed, decimalsData);
   const reservePromise = readView(runtime, client, config.aaveDataProvider, reserveData);
 
-  const latest = decodeFunctionResult({
+  const [, answer, , updatedAt] = decodeFunctionResult({
     abi: aggregatorV3Abi,
     functionName: "latestRoundData",
     data: bytesToHex(latestPromise.result().data),
@@ -100,18 +100,21 @@ const onCronTrigger = (runtime: Runtime<Config>) => {
     functionName: "decimals",
     data: bytesToHex(decimalsPromise.result().data),
   });
-  const reserve = decodeFunctionResult({
+  const reserveResult = decodeFunctionResult({
     abi: aaveDataProviderAbi,
     functionName: "getReserveData",
     data: bytesToHex(reservePromise.result().data),
   });
 
+  // viem returns multi-output results as tuples, not objects: liquidityRate is index 5.
+  const liquidityRate = reserveResult[5];
+
   const report = buildReport({
-    answer: latest.answer,
+    answer,
     decimals,
-    updatedAt: latest.updatedAt,
-    nowSeconds: Math.floor(Date.now() / 1000),
-    liquidityRate: reserve.liquidityRate,
+    updatedAt,
+    nowSeconds: Math.floor(runtime.now().getTime() / 1000),
+    liquidityRate,
     pegMin: config.pegMin,
     pegMax: config.pegMax,
     apyMin: config.apyMin,
@@ -123,7 +126,8 @@ const onCronTrigger = (runtime: Runtime<Config>) => {
     `USDC peg/rate verification: ${report.verdict} price=${report.peg.price} apy=${report.rate.apyPercent}% age=${report.freshness.ageSeconds}s`,
   );
 
-  return report;
+  // CRE handler results must be serializable; return the report as a JSON string.
+  return JSON.stringify(report);
 };
 
 const initWorkflow = (config: Config) => {
