@@ -1,8 +1,36 @@
 # Base Sepolia runbook
 
-The testnet profile is chain id **84532** only. It reverts on Base mainnet (8453), including a mainnet fork. `VERIYIELD_ALLOW_MAINNET` does not enable this script on mainnet. Do not broadcast it yourself until the steps below are done with a throwaway testnet key.
+The testnet profile is chain id **84532** only. It reverts on Base mainnet (8453), including a mainnet fork, whether or not `VERIYIELD_ALLOW_MAINNET` is set. Do not set that variable. Do not broadcast this script yourself until the steps below are done with a throwaway testnet key.
 
 Yearn VaultV3 and TokenizedStrategy are not deployed on Base Sepolia (the Base mainnet addresses have no code there). This profile deploys `TestnetVault` and `TestnetDirectAaveStrategy`, which supply the faucet USDC to the real Aave v3 pool. The mainnet lender is unchanged and still delegatecalls the Base TokenizedStrategy.
+
+## Why this is not a one-shot factory
+
+The first deploy script created `TestnetFactory`, whose runtime embedded the whole `TestnetSystem` creation code (vault, guardian module, hook, strategy, both timelocks, role manager, and the rest). A live broadcast to Base Sepolia aborted before sending anything:
+
+```text
+Error: TestnetFactory is above the contract size limit (55221 > 24576)
+```
+
+Measured creation code told the same story. `TestnetFactory` initcode was 55,253 bytes and `TestnetSystem` initcode was 54,268 bytes. Both are over the EIP-3860 cap of 49,152, and the factory runtime is over the EIP-170 cap of 24,576. Foundry's simulation does not enforce either limit, and neither did the fork test, so the failure showed up only against a real node.
+
+Raising Foundry's or Anvil's code-size limit does not make the transaction valid. The node will still reject it. The script therefore does not deploy a factory. The broadcasting EOA deploys each contract in its own transaction, then sends the wiring calls (roles, timelock canceller, hook, seed, handoff). Every deployed runtime must be <= 24,576 bytes and every creation transaction's initcode, constructor arguments included, must be <= 49,152 bytes. `test_deployFitsEip170AndEip3860` fails when that stops being true. Anvil enforces the same runtime cap by default (24,576); do not pass `--disable-code-size-limit`.
+
+Runtime and initcode (constructor arguments included) for this profile:
+
+| Contract | Runtime | Initcode |
+| --- | ---: | ---: |
+| `VeriYieldTimelock` (both) | 6,778 | 8,175 |
+| `TestnetVault` | 8,646 | 9,564 |
+| `GuardianModule` | 7,532 | 8,567 |
+| `TestnetSequencerBypass` | 479 | 546 |
+| `OracleDepositHook` | 3,534 | 4,806 |
+| `TestnetDirectAaveStrategy` | 3,090 | 3,719 |
+| `Reporter` | 2,732 | 3,012 |
+| `AllocatorGuard` | 4,657 | 5,634 |
+| `VeriYieldRoleManager` | 5,487 | 6,575 |
+
+`forge build --sizes` prints the creation code without constructor arguments. It also skips `GuardianModule`, because the public getter `testnetMode` is classified as a test function. The Solidity test is the check that includes that contract and the constructor arguments.
 
 ## Addresses confirmed with eth_call
 
@@ -20,40 +48,45 @@ There is no official L2 sequencer uptime feed on Base Sepolia. The Base mainnet 
 
 ## What you provide
 
-- A throwaway deployer key that has only Base Sepolia ETH. Pass it as `PRIVATE_KEY` in the environment for `forge script --broadcast`. It is never read from the repo and the script does not print it.
-- Sepolia ETH for gas. A faucet such as `https://www.alchemy.com/faucets/base-sepolia` or the Coinbase faucet.
+- A throwaway deployer key that has only Base Sepolia ETH. Pass it as `VERIYIELD_TESTNET_PRIVATE_KEY`, or as `PRIVATE_KEY` when the named variable is unset. The script reads it only for a broadcast and does not print it. It is never read from the repo.
+- That same deployer must hold the seed USDC. It is the temporary admin: it deploys every contract, grants the guardian module the timelock canceller role, renounces timelock admin, and seals the role manager. After the script, it has no admin role. It is not the owner unless you also pass it as `VERIYIELD_OWNER`.
+- Sepolia ETH for gas. A faucet such as `https://www.alchemy.com/faucets/base-sepolia` or the Coinbase faucet. There are many transactions (one per contract, plus the wiring calls).
 - Faucet USDC. The token owner is the only minter. Use the Aave Base Sepolia faucet UI, or on Basescan call `mint(address,uint256)` on the USDC as the owner. 10 USDC (`10000000` base units) covers the seed. The deployer must hold at least `VERIYIELD_SEED` (default 10 USDC) before broadcast.
+- Three distinct addresses: `VERIYIELD_OWNER`, `VERIYIELD_GUARDIAN`, `VERIYIELD_ALLOCATOR`. Any zero or any pair that is equal reverts `BadActors()`. Timelocks are 60 seconds on this profile. Deposits start open with a 1,000,000 USDC cap.
 
 ## Dry-run (no broadcast)
 
 From `contracts/`:
 
 ```bash
-forge script script/DeployTestnet.s.sol --tc DeployTestnet -vv
+forge script script/DeployTestnet.s.sol --tc DeployTestnet \
+  --fork-url https://sepolia.base.org -vv
 ```
 
-This forks `BASE_SEPOLIA_RPC_URL` (default `https://sepolia.base.org`), mints faucet USDC on the fork by impersonating the token owner, and deploys the system in simulation. It writes `contracts/deployments/base-sepolia.json` with `"broadcast": false`. Those addresses are not on the live network.
+This forks Base Sepolia, mints faucet USDC on the fork by impersonating the token owner, and runs the same deploy sequence from `makeAddr("sepolia-deployer")`. Nothing is sent. Forge's dry-run does not record those steps as broadcast transactions: a replay of broadcast transactions starts from a clean fork and would not see the cheatcode mint. It does not write `deployments/base-sepolia.json`. The committed file is a placeholder (`"broadcast": false`). Those addresses are not on the live network.
 
-The same path is covered by:
+Leaving out `--fork-url` does the same fork inside the script (`BASE_SEPOLIA_RPC_URL`, default `https://sepolia.base.org`), as long as the script is not already on chain 8453. A mainnet fork reverts `MainnetBlocked` before that switch.
+
+The same deploy, including the size caps, is covered by:
 
 ```bash
 forge test --match-contract SepoliaForkTest -vv
+forge test --match-contract TestnetDeployTest -vv
 ```
 
 ## Broadcast
 
 ```bash
-export PRIVATE_KEY=0x...            # throwaway testnet key only
-export VERIYIELD_OWNER=0x...        # owner Safe (or EOA) on Sepolia
+export VERIYIELD_TESTNET_PRIVATE_KEY=0x...   # or PRIVATE_KEY, throwaway testnet key only
+export VERIYIELD_OWNER=0x...                  # owner Safe (or EOA) on Sepolia
 export VERIYIELD_GUARDIAN=0x...
 export VERIYIELD_ALLOCATOR=0x...
 # optional: export VERIYIELD_SEED=10000000
 
-forge script script/DeployTestnet.s.sol --tc DeployTestnet \
-  --rpc-url https://sepolia.base.org --broadcast -vv
+forge script script/DeployTestnet.s.sol --tc DeployTestnet --rpc-url https://sepolia.base.org --broadcast
 ```
 
-One transaction approves the factory (the script sends it) and the next pulls the seed and deploys the vault, lender, hook, guardian, reporter, allocator guard, role manager, and both 60-second timelocks. Deposits start open with a 1,000,000 USDC cap. Do not set `VERIYIELD_ALLOW_MAINNET`.
+Do not set `VERIYIELD_ALLOW_MAINNET`. Do not point this command at chain 8453. A successful broadcast overwrites `contracts/deployments/base-sepolia.json` with `"broadcast": true` and the live addresses, including `roleManager`. A dry-run does not touch that file.
 
 ## After deploy
 
