@@ -13,6 +13,7 @@ import { Shield, Activity, TrendingUp, Zap, Wallet } from 'lucide-react';
 import { ActivityLogList, useActivityLog } from './_lib/useActivityLog';
 import { useAaveUsdcSupplyApy } from './_hooks/useAaveUsdcSupplyApy';
 import { VaultOraclePanel } from './_components/VaultOraclePanel';
+import { VaultActions } from './_components/VaultActions';
 
 const mockPerformance = [
   { day: 'Day 1', value: 10000 },
@@ -599,6 +600,12 @@ export default function Dashboard() {
       </div>
 
       <VaultOraclePanel chainId={activeChainId} chainlink={chainlink} peg={peg} />
+      <VaultActions
+        chainId={activeChainId}
+        address={address}
+        isConnected={isConnected}
+        onActivity={activity.log}
+      />
 
       <div className="mb-8">
         <div className="flex flex-col sm:flex-row gap-4">

@@ -1,10 +1,63 @@
 /**
- * Vault and OracleDepositHook addresses, filled only after the Vault bot
- * publishes a deployment on Base or Base Sepolia. Leave entries null so
- * the dashboard never calls an undeployed address.
+ * Vault and OracleDepositHook addresses. Base stays unpublished.
+ * Base Sepolia comes only from contracts/deployments/base-sepolia.json.
+ * That file is a dry-run until `broadcast` is true, and a dry-run address
+ * is never called.
  */
 
+import baseSepoliaManifest from "../../../contracts/deployments/base-sepolia.json";
+
 const ZERO = /^0x0{40}$/i;
+
+export const BASE_SEPOLIA_CHAIN_ID = 84532;
+export const TESTNET_VAULT_NOT_DEPLOYED = "Testnet vault not deployed yet";
+
+export function isConfiguredAddress(value) {
+  return typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value) && !ZERO.test(value);
+}
+
+/**
+ * Enable Base Sepolia vault actions only for a real broadcast whose
+ * vault and USDC addresses are present. Anything else stays inactive,
+ * including the committed dry-run manifest.
+ */
+export function readTestnetVaultDeployment(manifest = baseSepoliaManifest) {
+  const inactive = {
+    enabled: false,
+    label: TESTNET_VAULT_NOT_DEPLOYED,
+    chainId: BASE_SEPOLIA_CHAIN_ID,
+    vault: null,
+    usdc: null,
+    hook: null,
+    broadcast: false,
+  };
+  if (!manifest || typeof manifest !== "object") return inactive;
+  const broadcast = manifest.broadcast === true;
+  const chainId = Number(manifest.chainId);
+  const vault = isConfiguredAddress(manifest.vault) ? manifest.vault : null;
+  const usdc = isConfiguredAddress(manifest.usdc) ? manifest.usdc : null;
+  const hook = isConfiguredAddress(manifest.hook) ? manifest.hook : null;
+  if (
+    !broadcast
+    || manifest.kind !== "base-sepolia-testnet"
+    || chainId !== BASE_SEPOLIA_CHAIN_ID
+    || !vault
+    || !usdc
+  ) {
+    return { ...inactive, broadcast };
+  }
+  return {
+    enabled: true,
+    label: "Base Sepolia testnet vault",
+    chainId: BASE_SEPOLIA_CHAIN_ID,
+    vault,
+    usdc,
+    hook,
+    broadcast: true,
+  };
+}
+
+const publishedTestnet = readTestnetVaultDeployment();
 
 export const VAULT_DEPLOYMENTS = {
   8453: {
@@ -14,14 +67,10 @@ export const VAULT_DEPLOYMENTS = {
   },
   84532: {
     chainName: "Base Sepolia",
-    vault: null,
-    oracleDepositHook: null,
+    vault: publishedTestnet.enabled ? publishedTestnet.vault : null,
+    oracleDepositHook: publishedTestnet.enabled ? publishedTestnet.hook : null,
   },
 };
-
-export function isConfiguredAddress(value) {
-  return typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value) && !ZERO.test(value);
-}
 
 /**
  * @returns {{
