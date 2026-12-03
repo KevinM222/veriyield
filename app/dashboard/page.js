@@ -19,7 +19,7 @@ import { unsupportedNetworkCopy } from './_lib/vaultActions';
 import { portfolioTokensForChain } from './_lib/baseSepoliaPortfolio';
 import { withBaseSepoliaAaveTokens } from './_lib/baseSepoliaAaveTokens';
 import { BASE_SEPOLIA_CHAIN_ID } from './_lib/vaultDeployments';
-import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings } from './_lib/portfolioBalances';
+import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings, portfolioNativeSymbol } from './_lib/portfolioBalances';
 import { portfolioHeadline } from './_lib/statusCopy';
 import { VaultAccounting } from './_components/VaultAccounting';
 
@@ -398,15 +398,11 @@ export default function Dashboard() {
   const totalUsdDisplay = anyLiveUsd
     ? formatUsd(usdParts.reduce((sum, value) => sum + value, 0))
     : null;
-  const usdcEntry = visibleBalances.USDC;
-  const nativeIsZero = Boolean(nativeEntry?.ok && nativeEntry.raw === 0n);
   const displayBalance = portfolioHeadline({
     connected: isConnected,
     loading: Boolean(isConnected && portfolioSupported && balancesLoading),
     entry: nativeEntry,
-    symbol: nativeBalance?.symbol || nativeToken?.symbol || 'ETH',
-    totalUsd: nativeIsZero ? totalUsdDisplay : '',
-    usdcText: nativeIsZero && usdcEntry?.ok && usdcEntry.raw > 0n ? `${usdcEntry.display} USDC` : '',
+    symbol: portfolioNativeSymbol(nativeToken?.symbol, nativeBalance?.symbol),
   });
   const portfolioStatusText = !isConnected
     ? 'Wallet not connected'

@@ -32,17 +32,17 @@ describe('portfolio balance labels', () => {
       connected: true,
       loading: false,
       entry: readyZero,
-      symbol: 'ETH',
+      symbol: 'POL',
       totalUsd: '$7,500.00',
       usdcText: '7500 USDC',
-    })).toBe('$7,500.00');
+    })).toBe('0 POL');
     expect(portfolioHeadline({
       connected: true,
       loading: false,
       entry: readyZero,
       symbol: 'ETH',
       usdcText: '7500 USDC',
-    })).toBe('7500 USDC');
+    })).toBe('0 ETH');
     expect(portfolioHeadline({ connected: true, loading: false, entry: readyOne, symbol: 'ETH', totalUsd: '$7,500.00' })).toBe('1.0000 ETH');
   });
 

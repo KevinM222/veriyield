@@ -117,8 +117,8 @@ export function deriveFirstRunSteps(input = {}) {
   const approvalInLog = hasEvent(entries, "USDC approval");
   // A cleared log must not undo a deposit, activity, or redeem that already happened.
   const redeemed = hasEvent(entries, "Redeem") || remembered.redeem === true;
-  const holdsShares = shares != null && shares > 0n;
-  const holdsUsdc = usdc != null && usdc > 0n;
+  const holdsShares = onSepolia && shares != null && shares > 0n;
+  const holdsUsdc = onSepolia && usdc != null && usdc > 0n;
   const deposited = depositInLog || holdsShares || redeemed || remembered.deposit === true;
   const activitySeen = depositInLog || redeemed || remembered.activity === true || holdsShares;
   const obtainedUsdc = holdsUsdc || deposited;
@@ -199,7 +199,7 @@ export function deriveFirstRunSteps(input = {}) {
       depositStep.detail = `USDC allowance for the vault: ${formatTokenAmount(allowance)}. ${depositStep.detail}`;
     }
   }
-  if (depositStep && depositStep.status === "done" && shares != null) {
+  if (depositStep && depositStep.status === "done" && onSepolia && shares != null) {
     depositStep.detail = `You hold ${formatTokenAmount(shares)} shares from a deposit.`;
   }
 
@@ -217,13 +217,13 @@ export function deriveFirstRunSteps(input = {}) {
   }
 
   const redeemStep = steps.find((step) => step.id === "redeem");
-  if (redeemStep && (redeemed || (ready && shares != null))) {
+  if (redeemStep && (redeemed || (onSepolia && shares != null))) {
     const sharesLine = `Vault shares: ${formatTokenAmount(shares)}.`;
     const loss = "The default is 10 bps, the cap is 100 bps, and 10000 bps is not allowed.";
     // A redeem that just landed still has the previous share balance until the
     // refetch returns. Keep the done sentence, and wait for the fresh read
-    // before quoting a share count.
-    const sharesAreFresh = shares != null && input.sharesFresh !== false;
+    // before quoting a share count. A balance from another chain is not quoted.
+    const sharesAreFresh = onSepolia && shares != null && input.sharesFresh !== false;
     if (redeemed) {
       redeemStep.detail = sharesAreFresh ? `${sharesLine} Redeemed. ${loss}` : `Redeemed. ${loss}`;
     } else if (shares === 0n) redeemStep.detail = `${sharesLine} Withdraw and redeem stay off until a deposit confirms. ${loss}`;

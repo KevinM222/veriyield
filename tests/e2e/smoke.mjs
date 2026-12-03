@@ -262,6 +262,15 @@ async function typeAmount(page, placeholder, value) {
   await input.type(value);
 }
 
+async function replaceAmount(page, placeholder, value) {
+  await page.waitForSelector(`input[placeholder="${placeholder}"]`, { timeout: 15000 });
+  await page.$eval(`input[placeholder="${placeholder}"]`, (node, next) => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(node, next);
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+  }, value);
+}
+
 test('landing page does not prompt a wallet and links both dashboards', { timeout: 60000 }, async () => {
   const session = await openSession();
   try {
@@ -732,12 +741,197 @@ test('a rejected vault prompt is shown once and clears on the next action', { ti
   }
 });
 
+async function portfolioHeadlineText(page) {
+  return page.evaluate(() => {
+    const heading = [...document.querySelectorAll('h2')].find((node) => node.textContent.trim() === 'Portfolio');
+    const line = heading?.parentElement?.querySelector('p');
+    return (line?.innerText || '').replace(/\s+/g, ' ').trim();
+  });
+}
+
+async function simulatedAssets(page) {
+  const opened = await page.evaluate(() => {
+    const button = [...document.querySelectorAll('button')].find((node) => (
+      node.className.includes('px-8') && node.textContent.trim() === 'Deposit' && !node.disabled
+    ));
+    if (!button) return false;
+    button.click();
+    return true;
+  });
+  if (!opened) return null;
+  await page.waitForSelector('select option', { timeout: 10000 });
+  const assets = await page.$$eval('select option', (nodes) => nodes.map((node) => node.textContent.trim()));
+  await page.evaluate(() => {
+    const cancel = [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Cancel');
+    cancel?.click();
+  });
+  return assets;
+}
+
+test('portfolio shows the native balance and only deposit tokens the wallet holds', { timeout: 90000 }, async () => {
+  const session = await openSession();
+  try {
+    session.scenario.nativeWei = 0n;
+    session.scenario.tokenBalances.set('0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', 2_500_000n);
+    await goto(session.page, '/dashboard');
+    await connect(session.page);
+    await expectText(session.page, '2.5000 USDC');
+    const ethereum = await portfolioHeadlineText(session.page);
+    if (ethereum !== '0 ETH') throw new Error(`Ethereum headline was ${JSON.stringify(ethereum)}`);
+    const held = await pageText(session.page);
+    if (held.includes('This wallet holds none of the listed deposit tokens')) {
+      throw new Error('a wallet holding USDC was shown as empty');
+    }
+
+    await chooseChain(session.page, 137);
+    await expectText(session.page, '0 POL');
+    await expectText(session.page, 'This wallet holds none of the listed deposit tokens on this network.');
+    const polygon = await portfolioHeadlineText(session.page);
+    if (polygon !== '0 POL') throw new Error(`Polygon headline was ${JSON.stringify(polygon)}`);
+    const cleared = await pageText(session.page);
+    if (cleared.includes('2.5000 USDC')) throw new Error('Polygon still showed the Ethereum USDC balance');
+    if (cleared.includes('MATIC') || cleared.includes('WMATIC')) throw new Error('Polygon used a MATIC name');
+    const assets = await simulatedAssets(session.page);
+    if (!assets?.some((label) => label.startsWith('POL'))) throw new Error(`POL missing from ${assets}`);
+    if (!assets?.some((label) => label.startsWith('WPOL'))) throw new Error(`WPOL missing from ${assets}`);
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('switching chains updates tokens, the vault panel, and the checklist', { timeout: 120000 }, async () => {
+  const session = await openSession();
+  const markers = [
+    { id: 8453, headline: '1.0000 ETH', asset: 'cbBTC', text: 'Target ~8.4% APY' },
+    { id: 1, headline: '1.0000 ETH', asset: 'LINK', text: 'Target ~8.4% APY' },
+    { id: 42161, headline: '1.0000 ETH', asset: 'ARB', text: 'Target ~8.4% APY' },
+    { id: 10, headline: '1.0000 ETH', asset: 'OP', text: 'Target ~8.4% APY' },
+    { id: 137, headline: '1.0000 POL', asset: 'WPOL', text: 'Target ~8.4% APY' },
+    { id: 43114, headline: '1.0000 AVAX', asset: 'WAVAX', text: 'Target ~8.4% APY' },
+    { id: 4663, headline: '1.0000 ETH', asset: 'USDG', text: 'Yield is not yet available on Robinhood Chain' },
+    { id: 84532, headline: '1.0000 ETH', asset: 'vyUSDC-test', text: 'This wallet is on Base Sepolia.' },
+  ];
+  try {
+    session.scenario.shares = 1_500_000n;
+    session.scenario.shareValue = 1_500_000n;
+    session.scenario.usdcBalance = 2_000_000n;
+    fundFaucet(session.scenario);
+    await goto(session.page, '/dashboard');
+    await connect(session.page, { chainId: '0x14a34' });
+    await expectText(session.page, 'You hold 1.5 shares from a deposit.');
+    await expectText(session.page, '1.5000 vyUSDC-test');
+    await expectText(session.page, 'Illustrative sample (30d)');
+    let previousAsset = 'vyUSDC-test';
+    for (const marker of markers) {
+      await chooseChain(session.page, marker.id);
+      const hex = `0x${marker.id.toString(16)}`;
+      await session.page.waitForFunction(
+        (expected) => window.__veriyieldMock.chainId === expected,
+        { timeout: 15000 },
+        hex,
+      );
+      await expectText(session.page, marker.headline);
+      await expectText(session.page, marker.text);
+      await expectText(session.page, 'Illustrative sample (30d)');
+      const headline = await portfolioHeadlineText(session.page);
+      if (headline !== marker.headline) throw new Error(`chain ${marker.id} headline was ${JSON.stringify(headline)}`);
+      const body = await pageText(session.page);
+      if (body.includes('EVM Chains')) throw new Error(`chain ${marker.id} introduced EVM Chains wording`);
+      if (marker.id === 84532) {
+        if (body.includes('Target ~8.4% APY')) throw new Error('Base Sepolia showed the mainnet preview APY');
+        if (!body.includes('1.5000 vyUSDC-test')) throw new Error('Base Sepolia dropped the vault share balance');
+        if (body.includes('USDG')) throw new Error('Base Sepolia still listed USDG');
+      } else if (body.includes('You hold 1.5 shares from a deposit.') || body.includes('1.5000 vyUSDC-test')) {
+        throw new Error(`chain ${marker.id} kept a Base Sepolia share balance`);
+      }
+      if (body.includes('This wallet is on Base Sepolia.') && marker.id !== 84532) {
+        throw new Error(`chain ${marker.id} still said the wallet was on Base Sepolia`);
+      }
+      let assets = null;
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        assets = await simulatedAssets(session.page);
+        if (marker.id === 84532 || assets?.some((label) => label.startsWith(marker.asset))) break;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      if (marker.id === 84532) {
+        if (assets) throw new Error('Base Sepolia opened the simulated deposit menu');
+      } else if (!assets?.some((label) => label.startsWith(marker.asset))) {
+        throw new Error(`chain ${marker.id} options were ${JSON.stringify(assets)}`);
+      } else if (previousAsset && assets.some((label) => label.startsWith(previousAsset))) {
+        throw new Error(`chain ${marker.id} still listed ${previousAsset}`);
+      }
+      previousAsset = marker.asset;
+    }
+    const chainButtons = await session.page.$$eval('[data-testid="rk-chain-button"]', (nodes) => nodes.length);
+    if (chainButtons !== 1) throw new Error(`expected one chain button, saw ${chainButtons}`);
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('vault buttons explain disconnected, wrong network, and a zero USDC balance', { timeout: 90000 }, async () => {
+  const session = await openSession();
+  try {
+    await goto(session.page, '/dashboard');
+    await expectText(session.page, 'Connect a wallet, then choose Base Sepolia');
+    await typeAmount(session.page, 'USDC amount', '1');
+    await session.page.waitForFunction(() => {
+      const input = document.querySelector('input[placeholder="USDC amount"]');
+      return input && input.value === '1' && !document.body.innerText.includes('Vault limit is still loading.');
+    }, { timeout: 10000 });
+    const disconnected = await vaultButtons(session.page, 'Deposit');
+    if (!disconnected?.[0]?.disabled) throw new Error(`disconnected deposit was ${JSON.stringify(disconnected)}`);
+
+    await connect(session.page);
+    await expectText(session.page, 'Choose Base Sepolia in the network dropdown');
+    await typeAmount(session.page, 'USDC amount', '1');
+    await session.page.waitForFunction(() => !document.body.innerText.includes('Vault limit is still loading.'), { timeout: 10000 });
+    const wrong = await vaultButtons(session.page, 'Deposit');
+    if (!wrong?.[0]?.disabled || wrong[0].text !== 'Deposit') {
+      throw new Error(`wrong-network deposit was ${JSON.stringify(wrong)}`);
+    }
+
+    await session.page.evaluate(() => { window.__veriyieldMock.chainId = '0x1'; });
+    session.scenario.usdcBalance = 0n;
+    session.scenario.allowance = 0n;
+    session.scenario.shares = 0n;
+    session.scenario.maxDeposit = 100_000_000n;
+    session.scenario.maxWithdraw = 0n;
+    session.scenario.maxRedeem = 0n;
+    await chooseChain(session.page, 84532);
+    await expectText(session.page, 'Vault shares: 0');
+    await expectText(session.page, 'Wallet USDC: 0 USDC');
+    await replaceAmount(session.page, 'USDC amount', '1');
+    await expectText(session.page, 'Amount is above your balance.');
+    const deposit = await vaultButtons(session.page, 'Deposit');
+    if (!deposit || deposit[0].text !== 'Deposit' || !deposit[0].disabled) {
+      throw new Error(`zero-balance deposit was ${JSON.stringify(deposit)}`);
+    }
+    await replaceAmount(session.page, 'Shares', '1');
+    await expectText(session.page, 'No vault shares yet.');
+    const redeem = await vaultButtons(session.page, 'Redeem');
+    if (!redeem || redeem.some((button) => !button.disabled)) {
+      throw new Error(`zero-share redeem was ${JSON.stringify(redeem)}`);
+    }
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
 test('Solana shows Coming soon on disabled deposit and withdraw', { timeout: 60000 }, async () => {
   const session = await openSession();
   try {
     await goto(session.page, '/solana');
     await expectText(session.page, 'Coming soon');
     await expectText(session.page, 'Deposit and withdraw stay off.');
+    await expectText(session.page, 'USD Coin');
+    await expectText(session.page, 'Jito Staked SOL');
+    await expectText(session.page, 'Jupiter');
+    const solanaText = await pageText(session.page);
+    if (solanaText.includes('MATIC')) throw new Error('Solana token list included MATIC');
     const buttons = await session.page.$$eval('button', (nodes) => nodes
       .filter((node) => node.textContent.trim() === 'Coming soon')
       .map((node) => ({ disabled: node.disabled })));

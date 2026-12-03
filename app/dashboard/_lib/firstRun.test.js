@@ -169,6 +169,27 @@ describe("deriveFirstRunSteps", () => {
     expect(redeemed.steps.every((item) => item.status === "done")).toBe(true);
   });
 
+  it("does not keep a Sepolia share count after the wallet leaves that chain", () => {
+    const model = base({
+      connected: true,
+      address: ADDRESS,
+      chainId: 137,
+      readStatus: "ready",
+      usdcBalance: 2_000_000n,
+      shares: 1_500_000n,
+      sharesFresh: true,
+      activityEntries: [{ event: "Deposit" }, { event: "Redeem" }],
+    });
+    expect(step(model, "network").status).toBe("current");
+    expect(step(model, "network").detail).not.toMatch(/This wallet is on Base Sepolia/);
+    expect(step(model, "deposit").detail).not.toMatch(/1\.5/);
+    expect(step(model, "deposit").detail).not.toMatch(/shares from a deposit/);
+    expect(step(model, "redeem").detail).not.toMatch(/1\.5/);
+    expect(step(model, "redeem").detail).not.toMatch(/Vault shares:/);
+    expect(step(model, "usdc").detail).not.toMatch(/Wallet USDC on Base Sepolia/);
+    expect(step(model, "redeem").detail).toMatch(/Redeemed/);
+  });
+
   it("keeps a finished redeem marked done if the wallet leaves Base Sepolia", () => {
     const model = base({
       connected: true,

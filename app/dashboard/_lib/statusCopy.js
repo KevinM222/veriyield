@@ -38,12 +38,11 @@ function isReadyBalance(entry) {
   );
 }
 
-export function portfolioHeadline({ connected, loading, entry, symbol, totalUsd, usdcText }) {
+export function portfolioHeadline({ connected, loading, entry, symbol }) {
   if (!connected) return 'Connect wallet';
   if (loading) return LOADING_MARK;
   if (!isReadyBalance(entry)) return UNAVAILABLE_LABEL;
-  if (entry.raw === 0n && totalUsd) return totalUsd;
-  if (entry.raw === 0n && usdcText) return usdcText;
+  // A zero native balance stays visible. USD totals and other tokens render beside it.
   return symbol ? `${entry.display} ${symbol}` : entry.display;
 }
 
