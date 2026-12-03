@@ -8,8 +8,16 @@
     "noEmit": true,
     "esModuleInterop": true,
     "isolatedModules": true,
-    "types": ["vitest/globals"],
+    "types": [
+      "vitest/globals"
+    ],
     "resolveJsonModule": true
   },
-  "include": ["./**/*.ts"]
+  "include": [
+    "./**/*.ts"
+  ],
+  "exclude": [
+    "./**/*_spec.ts",
+    "node_modules"
+  ]
 }

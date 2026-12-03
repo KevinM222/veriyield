@@ -5,7 +5,11 @@
  * - `monitor` (config.simulation.json, target simulation-settings): Chainlink USDC/USD, ETH/USD and
  *   native-token feeds on six chains, L2 sequencer uptime on Base/Arbitrum/OP, and Aave V3 USDC
  *   supply APY. Each chain is ONE Multicall3 aggregate3 read (CRE allows 15 EVM reads per run).
- * - `sepolia` (config.sepolia.json, target sepolia-settings): Base Sepolia testnet vault health.
+ * - `sepolia` (config.sepolia.json, target sepolia-settings): Base Sepolia testnet vault health,
+ *   strategy wiring and backing, in ONE Multicall3 read.
+ *
+ * Optional `alerting` (OFF in every committed config) POSTs a failing report to a user-owned relay
+ * through the CRE HTTP capability. Disabled means no HTTP call is ever made.
  *
  * Every read is isolated: a failed read becomes a failing check with a clear detail; it never
  * aborts the run or hides other results.
@@ -13,20 +17,26 @@
 import {
   CronCapability,
   EVMClient,
+  HTTPClient,
+  type HTTPSendRequester,
   LAST_FINALIZED_BLOCK_NUMBER,
   Runner,
+  bytesToBase64,
   bytesToHex,
+  consensusIdenticalAggregation,
   encodeCallMsg,
   getNetwork,
   handler,
   type Runtime,
 } from "@chainlink/cre-sdk";
-import { type Address, decodeFunctionResult, encodeFunctionData, parseAbi, zeroAddress } from "viem";
+import { type Address, zeroAddress } from "viem";
+import { ackFromStatus, type AlertDelivery, type AlertRequest, planAlert } from "./alerting";
 import { configSchema, type Config, type MonitorConfig, type SepoliaConfig } from "./config";
 import { buildMonitorReport, chainCalls, decodeChain, type ChainReadings } from "./monitor";
-import { aggregatorV3Abi, decodeAggregate3, encodeAggregate3, failure } from "./multicall";
+import { decodeAggregate3, encodeAggregate3, failure } from "./multicall";
 import type { CheckEntry } from "./report";
 import { buildVaultReport } from "./vaultReport";
+import { decodeSepolia, sepoliaCalls, sepoliaInputs } from "./sepolia";
 
 function evmClientFor(chainName: string): EVMClient {
   const network = getNetwork({ chainFamily: "evm", chainSelectorName: chainName });
@@ -81,104 +91,71 @@ const runMonitor = (runtime: Runtime<Config>, cfg: MonitorConfig) => {
     }
   });
 
-  const report = buildMonitorReport(cfg, readings, Math.floor(runtime.now().getTime() / 1000));
+  const nowSeconds = Math.floor(runtime.now().getTime() / 1000);
+  const report = buildMonitorReport(cfg, readings, nowSeconds);
   for (const c of report.chains) runtime.log(`chain ${c.label} (${c.chainId}): ${c.passed}/${c.total} passed, severity ${c.severity}`);
   logReport(runtime, "VeriYield Chainlink monitor", report);
   // CRE handler results must be serializable; return the report as a JSON string.
-  return JSON.stringify(report);
+  return JSON.stringify({ ...report, alertDelivery: deliverAlert(runtime, "monitor", report, nowSeconds) });
 };
-
-const vaultAbi = parseAbi([
-  // All four exist in contracts/src/testnet/TestnetVault.sol (totalSupply is inherited from OpenZeppelin ERC20).
-  "function asset() view returns (address)",
-  "function totalAssets() view returns (uint256)",
-  "function totalSupply() view returns (uint256)",
-  "function isShutdown() view returns (bool)",
-]);
-
-type VaultFn = "asset" | "totalAssets" | "totalSupply" | "isShutdown";
-type Pending = { result: () => { data: Uint8Array } } | undefined;
 
 const runSepolia = (runtime: Runtime<Config>, cfg: SepoliaConfig) => {
-  const errors: Partial<Record<VaultFn | "feed", string>> = {};
-  let client: EVMClient | undefined;
+  // One Multicall3 aggregate3 read for the feed, vault, strategy and token balances.
+  const calls = sepoliaCalls(cfg);
+  let decoded;
   try {
-    client = evmClientFor(cfg.chainName);
+    const client = evmClientFor(cfg.chainName);
+    const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(calls)).result();
+    decoded = decodeSepolia(decodeAggregate3(bytesToHex(reply.data), calls.length));
   } catch (e) {
-    const msg = errText(e);
-    for (const k of ["feed", "asset", "totalAssets", "totalSupply", "isShutdown"] as const) errors[k] = msg;
+    decoded = decodeSepolia(null, errText(e));
   }
-  const start = (to: string, data: `0x${string}`): Pending => (client ? readView(runtime, client, to, data) : undefined);
-
-  const latestP = start(cfg.usdcUsdFeed, encodeFunctionData({ abi: aggregatorV3Abi, functionName: "latestRoundData" }));
-  const decimalsP = start(cfg.usdcUsdFeed, encodeFunctionData({ abi: aggregatorV3Abi, functionName: "decimals" }));
-  const vaultP = Object.fromEntries(
-    (["asset", "totalAssets", "totalSupply", "isShutdown"] as const).map((fn) => [
-      fn,
-      start(cfg.vault.vault, encodeFunctionData({ abi: vaultAbi, functionName: fn })),
-    ]),
-  ) as Record<VaultFn, Pending>;
-
-  let answer: bigint | null = null;
-  let updatedAt: bigint | null = null;
-  let decimals: number | null = null;
-  if (!errors.feed) {
-    try {
-      const [, a, , u] = decodeFunctionResult({
-        abi: aggregatorV3Abi,
-        functionName: "latestRoundData",
-        data: bytesToHex(latestP!.result().data),
-      });
-      decimals = Number(decodeFunctionResult({ abi: aggregatorV3Abi, functionName: "decimals", data: bytesToHex(decimalsP!.result().data) }));
-      answer = a;
-      updatedAt = u;
-    } catch (e) {
-      errors.feed = errText(e);
-    }
-  }
-
-  const readVault = <T>(fn: VaultFn): T | null => {
-    if (errors[fn]) return null;
-    try {
-      return decodeFunctionResult({ abi: vaultAbi, functionName: fn, data: bytesToHex(vaultP[fn]!.result().data) }) as T;
-    } catch (e) {
-      errors[fn] = errText(e);
-      return null;
-    }
-  };
-  const asset = readVault<string>("asset");
-  const totalAssets = readVault<bigint>("totalAssets");
-  const totalSupply = readVault<bigint>("totalSupply");
-  const isShutdown = readVault<boolean>("isShutdown");
-
-  const report = buildVaultReport({
-    feed: {
-      answer,
-      decimals,
-      updatedAt,
-      maxAgeSeconds: cfg.feedHeartbeatSeconds + cfg.stalenessMarginSeconds,
-      error: errors.feed,
-    },
-    nowSeconds: Math.floor(runtime.now().getTime() / 1000),
-    pegMin: cfg.pegMin,
-    pegMax: cfg.pegMax,
-    vault: {
-      asset,
-      expectedAsset: cfg.vault.expectedAsset,
-      totalAssets,
-      totalSupply,
-      isShutdown,
-      errors,
-      sharePriceMin: cfg.vault.sharePriceMin,
-      sharePriceMax: cfg.vault.sharePriceMax,
-    },
-  });
-
+  const nowSeconds = Math.floor(runtime.now().getTime() / 1000);
+  const report = buildVaultReport(sepoliaInputs(cfg, decoded, nowSeconds));
   logReport(runtime, "VeriYield Base Sepolia vault verification", report);
-  return JSON.stringify(report);
+  return JSON.stringify({ ...report, alertDelivery: deliverAlert(runtime, "sepolia", report, nowSeconds) });
 };
 
-const onCronTrigger = (runtime: Runtime<Config>) => {
+/** POST one alert to the configured relay; every node must reach the same small acknowledgement. */
+const postAlert = (sender: HTTPSendRequester, request: AlertRequest): string => {
+  const response = sender
+    .sendRequest({
+      url: request.url,
+      method: request.method,
+      multiHeaders: Object.fromEntries(Object.entries(request.headers).map(([k, v]) => [k, { values: [v] }])),
+      body: bytesToBase64(new TextEncoder().encode(request.bodyText)),
+      cacheSettings: request.cacheSettings,
+    })
+    .result();
+  return ackFromStatus(response.statusCode);
+};
+
+const deliverAlert = (
+  runtime: Runtime<Config>,
+  profile: string,
+  report: Parameters<typeof planAlert>[2],
+  nowSeconds: number,
+): AlertDelivery => {
+  const plan = planAlert(runtime.config.alerting, profile, report, nowSeconds);
+  if (!plan.send) return { status: plan.status, detail: plan.reason };
+  try {
+    const ack = new HTTPClient()
+      .sendRequest(runtime, postAlert, consensusIdenticalAggregation<string>())(plan.request)
+      .result();
+    const delivery: AlertDelivery = ack === "accepted"
+      ? { status: "sent", detail: `relay accepted ${plan.payload.severity} alert ${plan.payload.dedupeKey.slice(0, 10)}` }
+      : { status: "failed", detail: `relay ${ack}` };
+    runtime.log(`alert delivery: ${delivery.status} (${delivery.detail})`);
+    return delivery;
+  } catch (e) {
+    // Delivery problems never fail the run or hide the report.
+    const delivery: AlertDelivery = { status: "failed", detail: errText(e) };
+    runtime.log(`alert delivery: failed (${delivery.detail})`);
+    return delivery;
+  }
+};
+
+export const onCronTrigger = (runtime: Runtime<Config>) => {
   const config = runtime.config;
   if (config.sepolia) return runSepolia(runtime, config.sepolia);
   if (config.monitor) return runMonitor(runtime, config.monitor);

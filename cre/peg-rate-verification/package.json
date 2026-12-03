@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "vitest run",
+    "test:handler": "bun test ./handler_spec.ts",
     "verify:sources": "node ../scripts/verify-sources.mjs"
   },
   "dependencies": {
