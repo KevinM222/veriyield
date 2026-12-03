@@ -5,7 +5,9 @@ A [Chainlink Runtime Environment](https://docs.chain.link/cre) workflow that, on
 - the official **Base USDC/USD Data Feed** (`0x7e860098F58bBFC8648a4311b374B1D669a2bc6B`, 8 decimals, 86400s heartbeat)
 - the official **Aave V3 Base** USDC supply rate (`getReserveData` → `liquidityRate`, compounded with ray math)
 
-It then builds a verification report: USDC peg deviation against a 0.98–1.02 band, feed freshness (heartbeat + 1 hour), and a sanity bound on the Aave supply APY (0–25%). This is **not** a vault earnings figure, and it does **not** change the dashboard “CRE Verified” preview label.
+It also reads the official **Base ETH/USD Data Feed** (`0x50015f8b17fb2C290Dde41fDc246ed0dcEE93a8b`, 8 decimals, 1200s heartbeat — the Standard Proxy listed on the Shared SVR row) and the **Base L2 sequencer uptime feed** (`0xBCF85224fc0756B9Fa45aA7892530B47e10b6433`; answer 0 = up, 1 = down).
+
+It then builds a verification report with five named checks: USDC peg deviation against a 0.98–1.02 band, USDC feed freshness (heartbeat + 1 hour), a sanity bound on the Aave supply APY (0–25%), ETH/USD freshness and positivity (heartbeat + 1 hour), and the sequencer being up with a 1 hour grace period after `startedAt`. The result has per-check `checks[]` entries and a plain `summary` line such as `PASS: 5/5 checks passed`. This is **not** a vault earnings figure, and it does **not** change the dashboard “CRE Verified” preview label.
 
 **Do not deploy this workflow to a DON. Do not broadcast transactions. This directory is for `cre workflow simulate` and unit tests only.**
 
@@ -62,9 +64,13 @@ Official docs: `cre workflow simulate` requires a CRE account and a logged-in CL
 
 The `simulation-settings` target uses `https://mainnet.base.org` (no API key). The cron schedule in `config.simulation.json` is every 15 minutes; during simulation the trigger fires once.
 
+## Deploy access
+
+See [docs/cre-deploy-access.md](../docs/cre-deploy-access.md) for how to check and request CRE deploy access. Nothing here deploys until Kevin says so.
+
 ## Layout
 
 - `project.yaml` — simulation target and public Base RPC
 - `peg-rate-verification/main.ts` — CRE cron workflow (EVM reads + report)
 - `peg-rate-verification/report.ts` — pure peg / APY / freshness checks
-- `peg-rate-verification/config.simulation.json` — official Base feed and Aave V3 addresses
+- `peg-rate-verification/config.simulation.json` — official Base feed (USDC/USD, ETH/USD, sequencer uptime) and Aave V3 addresses

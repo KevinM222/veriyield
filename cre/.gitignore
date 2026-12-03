@@ -8,3 +8,5 @@ peg-rate-verification/dist/
 **/*.wasm
 **/binary.wasm
 wasm/
+.cre_build_tmp.*
+bun.lock

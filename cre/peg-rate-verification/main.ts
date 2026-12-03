@@ -36,6 +36,10 @@ const configSchema = z.object({
   feedHeartbeatSeconds: z.number(),
   stalenessMarginSeconds: z.number(),
   cronSchedule: z.string(),
+  ethUsdFeed: z.string(),
+  ethUsdHeartbeatSeconds: z.number(),
+  sequencerUptimeFeed: z.string(),
+  sequencerGracePeriodSeconds: z.number(),
 });
 
 type Config = z.infer<typeof configSchema>;
@@ -77,29 +81,43 @@ const onCronTrigger = (runtime: Runtime<Config>) => {
   const config = runtime.config;
   const client = evmClientFor(config.chainName);
 
-  const latestData = encodeFunctionData({ abi: aggregatorV3Abi, functionName: "latestRoundData" });
-  const decimalsData = encodeFunctionData({ abi: aggregatorV3Abi, functionName: "decimals" });
-  const reserveData = encodeFunctionData({
-    abi: aaveDataProviderAbi,
-    functionName: "getReserveData",
-    args: [config.usdc as Address],
+  // Queue latestRoundData + decimals reads for an AggregatorV3 feed (resolved later with .result()).
+  const feedCalls = (feed: string) => ({
+    latest: readView(runtime, client, feed, encodeFunctionData({ abi: aggregatorV3Abi, functionName: "latestRoundData" })),
+    decimals: readView(runtime, client, feed, encodeFunctionData({ abi: aggregatorV3Abi, functionName: "decimals" })),
   });
+  const decodeFeed = (calls: ReturnType<typeof feedCalls>) => {
+    const [, answer, startedAt, updatedAt] = decodeFunctionResult({
+      abi: aggregatorV3Abi,
+      functionName: "latestRoundData",
+      data: bytesToHex(calls.latest.result().data),
+    });
+    const decimals = decodeFunctionResult({
+      abi: aggregatorV3Abi,
+      functionName: "decimals",
+      data: bytesToHex(calls.decimals.result().data),
+    });
+    return { answer, startedAt, updatedAt, decimals };
+  };
 
   // Start independent reads together, then resolve.
-  const latestPromise = readView(runtime, client, config.usdcUsdFeed, latestData);
-  const decimalsPromise = readView(runtime, client, config.usdcUsdFeed, decimalsData);
-  const reservePromise = readView(runtime, client, config.aaveDataProvider, reserveData);
+  const usdcCalls = feedCalls(config.usdcUsdFeed);
+  const ethCalls = feedCalls(config.ethUsdFeed);
+  const seqCalls = feedCalls(config.sequencerUptimeFeed);
+  const reservePromise = readView(
+    runtime,
+    client,
+    config.aaveDataProvider,
+    encodeFunctionData({
+      abi: aaveDataProviderAbi,
+      functionName: "getReserveData",
+      args: [config.usdc as Address],
+    }),
+  );
 
-  const [, answer, , updatedAt] = decodeFunctionResult({
-    abi: aggregatorV3Abi,
-    functionName: "latestRoundData",
-    data: bytesToHex(latestPromise.result().data),
-  });
-  const decimals = decodeFunctionResult({
-    abi: aggregatorV3Abi,
-    functionName: "decimals",
-    data: bytesToHex(decimalsPromise.result().data),
-  });
+  const usdc = decodeFeed(usdcCalls);
+  const eth = decodeFeed(ethCalls);
+  const seq = decodeFeed(seqCalls);
   const reserveResult = decodeFunctionResult({
     abi: aaveDataProviderAbi,
     functionName: "getReserveData",
@@ -108,23 +126,36 @@ const onCronTrigger = (runtime: Runtime<Config>) => {
 
   // viem returns multi-output results as tuples, not objects: liquidityRate is index 5.
   const liquidityRate = reserveResult[5];
+  const maxAge = (heartbeat: number) => heartbeat + config.stalenessMarginSeconds;
 
   const report = buildReport({
-    answer,
-    decimals,
-    updatedAt,
+    answer: usdc.answer,
+    decimals: usdc.decimals,
+    updatedAt: usdc.updatedAt,
     nowSeconds: Math.floor(runtime.now().getTime() / 1000),
     liquidityRate,
     pegMin: config.pegMin,
     pegMax: config.pegMax,
     apyMin: config.apyMin,
     apyMax: config.apyMax,
-    maxAgeSeconds: config.feedHeartbeatSeconds + config.stalenessMarginSeconds,
+    maxAgeSeconds: maxAge(config.feedHeartbeatSeconds),
+    ethUsd: {
+      answer: eth.answer,
+      decimals: eth.decimals,
+      updatedAt: eth.updatedAt,
+      maxAgeSeconds: maxAge(config.ethUsdHeartbeatSeconds),
+    },
+    sequencer: {
+      answer: seq.answer,
+      startedAt: seq.startedAt,
+      graceSeconds: config.sequencerGracePeriodSeconds,
+    },
   });
 
-  runtime.log(
-    `USDC peg/rate verification: ${report.verdict} price=${report.peg.price} apy=${report.rate.apyPercent}% age=${report.freshness.ageSeconds}s`,
-  );
+  runtime.log(`VeriYield Base verification — ${report.summary}`);
+  for (const check of report.checks) {
+    runtime.log(`  [${check.status.toUpperCase()}] ${check.name}: ${check.detail}`);
+  }
 
   // CRE handler results must be serializable; return the report as a JSON string.
   return JSON.stringify(report);

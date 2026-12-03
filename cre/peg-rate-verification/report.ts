@@ -101,6 +101,51 @@ export function checkFreshness(updatedAt: unknown, nowSeconds: unknown, maxAgeSe
   };
 }
 
+/** Sequencer uptime feed: answer 0 = up, 1 = down; wait out a grace period after it comes back. */
+export const SEQUENCER_UP = 0n;
+
+export function checkSequencer(answer: unknown, startedAt: unknown, nowSeconds: unknown, graceSeconds: unknown) {
+  const ans = asBigInt(answer);
+  const started = asBigInt(startedAt);
+  const now = asBigInt(nowSeconds);
+  const grace = asBigInt(graceSeconds);
+  if (ans == null || started == null || now == null || grace == null || grace < 0n) {
+    return { status: "fail" as const, up: false, reason: "invalid-round" as const, secondsSinceUp: null as number | null };
+  }
+  if (ans !== SEQUENCER_UP) {
+    return { status: "fail" as const, up: false, reason: "sequencer-down" as const, secondsSinceUp: null };
+  }
+  // startedAt of 0 means the feed has no valid round yet; a future startedAt is not trusted either.
+  if (started === 0n || started > now + 60n) {
+    return { status: "fail" as const, up: true, reason: "invalid-round" as const, secondsSinceUp: null };
+  }
+  const since = started > now ? 0n : now - started;
+  if (since <= grace) {
+    return { status: "fail" as const, up: true, reason: "grace-period" as const, secondsSinceUp: Number(since) };
+  }
+  return { status: "pass" as const, up: true, reason: "ok" as const, secondsSinceUp: Number(since) };
+}
+
+/** A plain USD price feed (e.g. ETH/USD): must be positive and fresh. */
+export function checkUsdFeed(answer: unknown, decimals: unknown, updatedAt: unknown, nowSeconds: unknown, maxAgeSeconds: unknown) {
+  const price = scaleAnswer(answer, decimals);
+  const freshness = checkFreshness(updatedAt, nowSeconds, maxAgeSeconds);
+  const priceOk = price != null && price > 0;
+  const ok = priceOk && freshness.status === "pass";
+  return {
+    status: ok ? ("pass" as const) : ("fail" as const),
+    price,
+    positive: priceOk,
+    freshness,
+  };
+}
+
+export type CheckEntry = {
+  name: string;
+  status: "pass" | "fail";
+  detail: string;
+};
+
 export type VerificationInputs = {
   answer: unknown;
   decimals: unknown;
@@ -112,6 +157,9 @@ export type VerificationInputs = {
   apyMin: number;
   apyMax: number;
   maxAgeSeconds: number;
+  /** Optional extra checks; omitted ones are not reported. */
+  ethUsd?: { answer: unknown; decimals: unknown; updatedAt: unknown; maxAgeSeconds: number };
+  sequencer?: { answer: unknown; startedAt: unknown; graceSeconds: number };
 };
 
 export type VerificationReport = {
@@ -120,7 +168,15 @@ export type VerificationReport = {
   peg: ReturnType<typeof checkPeg>;
   rate: ReturnType<typeof checkSupplyApy>;
   freshness: ReturnType<typeof checkFreshness>;
+  ethUsd?: ReturnType<typeof checkUsdFeed>;
+  sequencer?: ReturnType<typeof checkSequencer>;
+  /** One entry per check, in a fixed order, for easy reading and logging. */
+  checks: CheckEntry[];
+  /** Plain one-line summary, e.g. "PASS: 5/5 checks passed". */
+  summary: string;
 };
+
+const fmt = (n: number | null | undefined, digits: number) => (n == null ? "n/a" : n.toFixed(digits));
 
 export function buildReport(input: VerificationInputs): VerificationReport {
   const price = scaleAnswer(input.answer, input.decimals);
@@ -128,6 +184,65 @@ export function buildReport(input: VerificationInputs): VerificationReport {
   const apy = rayToSupplyApy(input.liquidityRate);
   const rate = checkSupplyApy(apy, { min: input.apyMin, max: input.apyMax });
   const freshness = checkFreshness(input.updatedAt, input.nowSeconds, input.maxAgeSeconds);
-  const ok = peg.status === "pass" && rate.status === "pass" && freshness.status === "pass";
-  return { ok, verdict: ok ? "pass" : "fail", peg, rate, freshness };
+
+  const checks: CheckEntry[] = [
+    {
+      name: "usdc-peg",
+      status: peg.status,
+      detail: `USDC/USD ${fmt(peg.price, 6)} (deviation ${fmt(peg.deviationBps, 2)} bps, band ${input.pegMin}-${input.pegMax})`,
+    },
+    {
+      name: "usdc-feed-freshness",
+      status: freshness.status,
+      detail: `USDC/USD feed updated ${freshness.ageSeconds ?? "n/a"}s ago (max ${input.maxAgeSeconds}s)`,
+    },
+    {
+      name: "aave-usdc-supply-apy",
+      status: rate.status,
+      detail: `Aave V3 USDC supply APY ${fmt(rate.apyPercent, 3)}% (sanity ${input.apyMin * 100}-${input.apyMax * 100}%)`,
+    },
+  ];
+
+  let ethUsd: VerificationReport["ethUsd"];
+  if (input.ethUsd) {
+    ethUsd = checkUsdFeed(
+      input.ethUsd.answer,
+      input.ethUsd.decimals,
+      input.ethUsd.updatedAt,
+      input.nowSeconds,
+      input.ethUsd.maxAgeSeconds,
+    );
+    checks.push({
+      name: "eth-usd-feed",
+      status: ethUsd.status,
+      detail: `ETH/USD ${fmt(ethUsd.price, 2)}, updated ${ethUsd.freshness.ageSeconds ?? "n/a"}s ago (max ${input.ethUsd.maxAgeSeconds}s)`,
+    });
+  }
+
+  let sequencer: VerificationReport["sequencer"];
+  if (input.sequencer) {
+    sequencer = checkSequencer(
+      input.sequencer.answer,
+      input.sequencer.startedAt,
+      input.nowSeconds,
+      input.sequencer.graceSeconds,
+    );
+    const state =
+      sequencer.reason === "ok"
+        ? `up for ${sequencer.secondsSinceUp}s (grace ${input.sequencer.graceSeconds}s)`
+        : sequencer.reason === "grace-period"
+          ? `back up only ${sequencer.secondsSinceUp}s ago, still inside the ${input.sequencer.graceSeconds}s grace period`
+          : sequencer.reason === "sequencer-down"
+            ? "reported DOWN"
+            : "returned an invalid round";
+    checks.push({ name: "base-sequencer-uptime", status: sequencer.status, detail: `Base sequencer ${state}` });
+  }
+
+  const passed = checks.filter((c) => c.status === "pass").length;
+  const ok = passed === checks.length;
+  const failed = checks.filter((c) => c.status === "fail").map((c) => c.name);
+  const summary = ok
+    ? `PASS: ${passed}/${checks.length} checks passed`
+    : `FAIL: ${passed}/${checks.length} checks passed (failed: ${failed.join(", ")})`;
+  return { ok, verdict: ok ? "pass" : "fail", peg, rate, freshness, ethUsd, sequencer, checks, summary };
 }
