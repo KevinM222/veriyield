@@ -141,3 +141,53 @@ Runtime and initcode (constructor arguments included) for this profile:
 | USDC/USD proxy | `0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165` | description `USDC / USD`, 8 decimals |
 
 The verify script prints the current `updatedAt`, the age, and `maxDeposit`. Those numbers move. Do not treat an old round as the live one.
+
+## v2 redeploy (NOT YET RUN)
+
+The v2 source is not deployed. This section is not a broadcast. Do not run it. `deployments/base-sepolia.json` stays the live v1 manifest until Kevin replaces it on purpose. A v2 broadcast deploys a new system. It does not upgrade the vault at `0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2`. The dashboard keeps calling v1 until that file changes.
+
+v2, relative to the live vault:
+
+- `TestnetVault` emits `Deposit`, `Withdraw`, and `Reported`.
+- `TestnetDirectAaveStrategy.report` returns the change against booked debt. `Reporter` emits that profit and loss. A gain and a loss are not both non-zero.
+- The strategy's `emergencyAdmin` is the guardian module. The guardian can call `shutdownStrategy` and `emergencyWithdraw`. A stranger cannot. Shutdown blocks new supplies. Withdrawals still pay, including USDC already pulled out of Aave.
+- Chain 8453 still reverts.
+- The user surface is unchanged: 4-arg `withdraw` and `redeem`, `maxDeposit`, `maxWithdraw`, `maxRedeem`, `decimals` 6, `pricePerShare`, `totalAssets`, and `convertToAssets`.
+- A broadcast reverts unless `VERIYIELD_OWNER`, `VERIYIELD_GUARDIAN`, `VERIYIELD_ALLOCATOR`, and `VERIYIELD_PROPOSER2` are set, non-zero, and different from each other and from the deployer. `VERIYIELD_PROPOSER2` is a proposer and executor on both 60-second timelocks. It is not an admin. The owner is not the deployer.
+
+When that broadcast is actually run, `script/DeployTestnet.s.sol` overwrites `contracts/deployments/base-sepolia.json` with `"broadcast": true` and new addresses. Every deployed address changes. Update these keys from the script log, and do not keep the v1 values:
+
+| Manifest key | v1 today | After a v2 broadcast |
+| --- | --- | --- |
+| `vault` | `0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2` | new `TestnetVault` |
+| `strategy` | `0x901A7B8633E3D5B90781bB80E4ed6f5eceF7EBFD` | new strategy, `emergencyAdmin` = new guardian module |
+| `hook` | `0x0F7e0f9725E1c7F30dEF1b30a55A39385dCE1B33` | new hook |
+| `sequencerBypass` | `0xE7b4754Bb19d213437795bF3B6586d6D7d4F5989` | new bypass |
+| `guardian` | `0xb1d573Af3cD813530858E675a977DC9D29E51d89` | `VERIYIELD_GUARDIAN` |
+| `guardianModule` | `0x1f4cA4499D382624F80C6CBb8670F9CeeE1B8B1C` | new module |
+| `allocator` | `0x269fF19bF193aF132cE31f906C94FeBb25383A4c` | `VERIYIELD_ALLOCATOR` |
+| `allocatorGuard` | `0xc0ce57d45B5028fA982ddd9683069F5830b711E5` | new guard |
+| `reporter` | `0x57bE0545518eA564DEe1e359719e7541fD701C3a` | new reporter |
+| `roleManager` | `0xe060e40BE440690A3E5C75D2Aaaf714740985132` | new role manager |
+| `timelock48` | `0x2E4EF8b0c529e67D14ff08D324c2b3abE5fe643f` | new 60-second timelock |
+| `timelock72` | `0xebfa105406cf8856A2a7147Cf4e1F13350261c8e` | new 60-second timelock |
+| `proposer2` | absent | `VERIYIELD_PROPOSER2` |
+
+`usdc`, `aavePool`, `aUsdc`, and `usdcUsdFeed` stay the same external addresses. The v1 vault is not migrated. Shares and Aave deposits there stay where they are until someone redeems them on v1.
+
+**Not yet run.** From `contracts/`, only when a new system is intended:
+
+```bash
+# VERIYIELD_TESTNET_PRIVATE_KEY is already in the environment.
+# It is the deployer only, not the owner, and it is never written into the repo.
+export VERIYIELD_OWNER=0x...                # different from the deployer
+export VERIYIELD_GUARDIAN=0x...
+export VERIYIELD_ALLOCATOR=0x...
+export VERIYIELD_PROPOSER2=0x...            # different from deployer, owner, guardian, allocator
+# optional: export VERIYIELD_SEED=10000000
+
+forge script script/DeployTestnet.s.sol --tc DeployTestnet \
+  --rpc-url https://sepolia.base.org --broadcast
+```
+
+Do not set `VERIYIELD_ALLOW_MAINNET`. Do not point this command at chain 8453.

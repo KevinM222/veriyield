@@ -5,6 +5,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
 import {IAaveV3Pool} from "../interfaces/IAaveV3Pool.sol";
+import {TestnetVault} from "./TestnetVault.sol";
 
 /// @title TestnetDirectAaveStrategy
 /// @notice Minimum Aave lender for Base Sepolia.
@@ -19,12 +20,20 @@ contract TestnetDirectAaveStrategy {
     IERC20 public immutable asset;
     IAaveV3Pool public immutable pool;
     IERC20 public immutable aToken;
+    /// @dev Guardian module. Immutable. Only this address can shut the strategy down or pull Aave funds.
+    address public immutable emergencyAdmin;
+    bool public shutdown;
 
     error OnlyVault();
     error WrongAsset();
+    error NotEmergencyAdmin();
+    error StrategyShutdown();
 
-    constructor(address vault_, address asset_, address pool_, address aToken_) {
-        if (vault_ == address(0) || asset_ == address(0) || pool_ == address(0) || aToken_ == address(0)) {
+    constructor(address vault_, address asset_, address pool_, address aToken_, address emergencyAdmin_) {
+        if (
+            vault_ == address(0) || asset_ == address(0) || pool_ == address(0) || aToken_ == address(0)
+                || emergencyAdmin_ == address(0)
+        ) {
             revert WrongAsset();
         }
         if (block.chainid == 8453) revert WrongAsset();
@@ -32,9 +41,15 @@ contract TestnetDirectAaveStrategy {
         asset = IERC20(asset_);
         pool = IAaveV3Pool(pool_);
         aToken = IERC20(aToken_);
+        emergencyAdmin = emergencyAdmin_;
+    }
+
+    function isShutdown() external view returns (bool) {
+        return shutdown;
     }
 
     function deposit(uint256 assets, address receiver) external returns (uint256) {
+        if (shutdown) revert StrategyShutdown();
         if (msg.sender != vault || receiver != vault) revert OnlyVault();
         asset.safeTransferFrom(msg.sender, address(this), assets);
         asset.forceApprove(address(pool), assets);
@@ -45,10 +60,30 @@ contract TestnetDirectAaveStrategy {
 
     function withdraw(uint256 assets, address receiver, address) external returns (uint256) {
         if (msg.sender != vault) revert OnlyVault();
+        uint256 loose = asset.balanceOf(address(this));
+        uint256 fromLoose = assets > loose ? loose : assets;
+        if (fromLoose > 0) asset.safeTransfer(receiver, fromLoose);
+        uint256 rest = assets - fromLoose;
+        if (rest == 0) return fromLoose;
         uint256 book = aToken.balanceOf(address(this));
-        if (assets > book) assets = book;
-        if (assets == 0) return 0;
-        return pool.withdraw(address(asset), assets, receiver);
+        if (rest > book) rest = book;
+        if (rest == 0) return fromLoose;
+        return fromLoose + pool.withdraw(address(asset), rest, receiver);
+    }
+
+    function shutdownStrategy() external {
+        if (msg.sender != emergencyAdmin) revert NotEmergencyAdmin();
+        shutdown = true;
+    }
+
+    /// @notice Pull Aave USDC onto this strategy. The vault's withdraw pays that balance out.
+    /// Only the guardian module. A shutdown is not required, matching the module's call order.
+    function emergencyWithdraw(uint256 amount) external {
+        if (msg.sender != emergencyAdmin) revert NotEmergencyAdmin();
+        uint256 book = aToken.balanceOf(address(this));
+        if (amount > book) amount = book;
+        if (amount == 0) return;
+        pool.withdraw(address(asset), amount, address(this));
     }
 
     function estimatedAssets() external view returns (uint256) {
@@ -59,14 +94,14 @@ contract TestnetDirectAaveStrategy {
         return _fair() + asset.balanceOf(address(this));
     }
 
-    /// @dev Reporter calls this and emits the return values in `Reported`.
-    /// `profit` is the live balance, not the gain since the last report.
-    /// Balances stay put. TestnetVault ignores this return and books the real
-    /// delta from {estimatedAssets} inside `process_report`.
+    /// @dev Reporter emits these values in {Reporter.Reported}. The numbers are
+    /// the change versus the vault's booked debt, not the whole live balance.
+    /// Balances stay put. {TestnetVault.process_report} books the same delta.
     function report() external view returns (uint256 profit, uint256 loss) {
         uint256 live = _fair() + asset.balanceOf(address(this));
-        profit = live;
-        loss = 0;
+        uint256 booked = TestnetVault(vault).strategies(address(this)).current_debt;
+        if (live >= booked) profit = live - booked;
+        else loss = booked - live;
     }
 
     function _fair() internal view returns (uint256) {
