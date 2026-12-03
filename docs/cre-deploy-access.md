@@ -54,7 +54,8 @@ cre workflow simulate peg-rate-verification \
 - `--target simulation-settings` picks the target defined in `project.yaml` and the workflow's `workflow.yaml`.
 - `--trigger-index 0` runs the first (and only) trigger, the cron trigger, once.
 - Do **not** add `--broadcast`. That flag sends real transactions to a test network. This workflow only reads data.
-- It uses a public Base RPC listed in `project.yaml`. No private key or secret is needed.
+- `simulation-settings` is the mainnet monitor: 37 read-only checks on Ethereum, Base, Arbitrum, OP Mainnet, Polygon and Avalanche, using the public RPCs listed in `project.yaml`. No private key or secret is needed.
+- A healthy run ends with `PASS: 37/37 checks passed (severity ok)`. Anything else prints the failed checks and an `ALERT [CRITICAL]` or `ALERT [WARNING]` line.
 
 To check the live Base Sepolia testnet vault instead (also read-only, public RPC `https://sepolia.base.org`), use the other target:
 
@@ -65,7 +66,9 @@ cre workflow simulate peg-rate-verification \
   --trigger-index 0
 ```
 
-Both targets are simulation-only. Neither one deploys anything.
+A healthy run ends with `PASS: 6/6 checks passed (severity ok)`.
+
+Both targets are simulation-only. Neither one deploys anything. What each check means is in [cre/README.md](../cre/README.md), and every address with its source is in [cre-feeds.md](cre-feeds.md).
 
 ### 4. Deploy access is gated by CRE Early Access
 
@@ -104,12 +107,12 @@ The current workflow's `workflow.yaml` carries the note "Do not deploy this work
 
 Nothing below has been done, and none of it should be done until Kevin says go.
 
-1. **Confirm the plan.** Decide that a deployed workflow is worth having. Today the workflow only reads and reports; a deployed one would run on a schedule (`config.*.json` says every 15 minutes) and nothing in this repo consumes its output yet.
+1. **Confirm the plan.** Decide that a deployed workflow is worth having. Today the workflow only reads and reports; a deployed one would run on a schedule (`config.*.json` says every 15 minutes) and nothing in this repo consumes its output yet. Decide where alerts should go (for example an HTTP webhook); that would be a separate, reviewed change.
 2. **Run `cre whoami`** and confirm you are signed in as the VeriYield organization (`cre login` if not). Deploy Access currently reads "Not enabled".
-3. **Run `cre account access` yourself** (an interactive prompt). It submits the Early Access request, which asks you to describe your use case. Suggested description: a read-only workflow that monitors Chainlink USDC/USD and ETH/USD feeds, the Base L2 sequencer, Aave V3 USDC supply rate and the VeriYield testnet vault, and reports pass/fail with alert severity.
+3. **Run `cre account access` yourself** (an interactive prompt). It submits the Early Access request, which asks you to describe your use case. Suggested description: a read-only workflow that monitors Chainlink USDC/USD, ETH/USD and native-token feeds on six chains, the Base/Arbitrum/OP sequencer uptime feeds, Aave V3 USDC supply rates and the VeriYield Base Sepolia testnet vault, and reports pass/fail with alert severity.
 4. **Wait for Chainlink to approve**, then run `cre whoami` again. Deploy Access should show as enabled.
 5. **Choose a registry** (Kevin's call): the Chainlink-hosted *private* registry needs no wallet, RPC URL or gas but is beta and must be enabled for the organization; the *onchain* registry needs a linked funded wallet (`cre account link-key`) and an RPC URL for each chain.
-6. **Re-run both simulations** (mainnet and Sepolia targets, no `--broadcast`) and confirm they still pass.
+6. **Re-run both simulations** (mainnet and Sepolia targets, no `--broadcast`) and confirm they still pass. Also run `npm run verify:sources` in `cre/peg-rate-verification` to re-check every address against Chainlink's and Aave's published lists.
 7. **Add a real deploy target.** Today's `workflow.yaml` targets carry a "do not deploy" note and a registry setting marked "not used in simulation". A deploy target needs a deliberate choice of registry (step 5) and, for the Sepolia vault, the final addresses from the Vault bot's committed manifest in place of the ones taken from its report.
 8. **Only then** run `cre workflow deploy`, and `cre workflow activate` if Kevin approves activation.
 
