@@ -40,8 +40,8 @@ The wallet also needs a little Base Sepolia ETH for gas.
 ## Checklist
 
 1. Set `NEXT_PUBLIC_WC_PROJECT_ID` before starting the app. README Getting Started (line 33) says to put a project ID from https://dashboard.reown.com in `.env.local`. The app reads that env var in `app/providers.js`. Do not commit the ID.
-2. Connect a wallet and switch it to Base Sepolia. The portfolio card and the old Deposit and Withdraw buttons say "Base Sepolia testnet: use the Testnet vault panel". Those old simulated buttons stay disabled. Use the Testnet vault panel under them.
-3. Mint Aave mock USDC to that same account. Open https://app.aave.com/faucet, turn testnet mode on, choose Base Sepolia, and mint USDC. The token is the Aave mock USDC in the table above. `mint` on that token is owner-only, so the wallet cannot mint it by calling the contract. The Aave faucet mints this same USDC.
+2. Connect a wallet and choose Base Sepolia in the network dropdown at the top of the page. The portfolio card and the old Deposit and Withdraw buttons say "Base Sepolia testnet: use the Testnet vault panel". Those old simulated buttons stay disabled. Use the Testnet vault panel under them.
+3. Get a little Base Sepolia ETH for gas, then mint Aave mock USDC to that same account. Follow "Get Aave test USDC" below. `mint` on that token is owner-only, so the wallet cannot mint it by calling the contract. The Aave faucet, with Test Mode on, mints this same USDC. Do not use faucet.circle.com.
 4. In the Testnet vault panel, deposit a small amount. Approve USDC if the wallet asks, then confirm the deposit. Stay on Base Sepolia and on the same account until both wallet prompts finish.
 5. Check the activity log for the USDC approval and the deposit. Each line names the transaction hash.
 6. Redeem. Aave rounding can revert a withdraw of the exact amount you deposited (`BadAmount`). A withdraw above the vault max is labeled with the smaller amount that will be sent. On the Redeem card, Redeem all uses every share with the max loss shown on that card (default 10 bps, cap 100 bps, never 10000). Expect slightly less USDC back than you deposited. If a withdraw reverts, raise max loss slightly, up to 100 bps, or use Redeem all.
@@ -103,12 +103,17 @@ This ETH is testnet ETH. It is not mainnet ETH.
 
 ### 3. Get Aave test USDC
 
-1. Open the Aave faucet: https://app.aave.com/faucet
-2. Switch the market to **Base Sepolia**.
-3. Connect the same wallet.
-4. Mint **USDC**.
+Aave's site is separate from this app, so it asks you to connect the same wallet again. That is expected.
 
-The token that arrives is `0xba50Cd2A20f6DA35D788639E581bca8d0B5d4D5f`. If the wallet balance stays blank, import that address with **6 decimals**. Do not send Circle USDC, and do not bridge assets from another chain. Ten to one hundred test USDC is enough for a first deposit.
+1. Get Base Sepolia ETH for gas first (the faucets in the previous section).
+2. Open https://app.aave.com and sign in with the same wallet.
+3. In Aave **Settings**, turn **Test Mode** on. A link cannot turn that on. With Test Mode off, the faucet page stays on a mainnet market and its Faucet button leaves the site for https://faucet.circle.com/.
+4. Then open https://app.aave.com/faucet/?marketName=proto_base_sepolia_v3 . The page title should read **Base Sepolia Faucet**. The Faucet control on the USDC row should be an in-app mint, not a link to Circle.
+5. Click **Faucet** on the USDC row and confirm in the wallet. Aave mints a fixed 10,000 test USDC per click, then waits about one hour. The tokens have no cash value.
+
+Do not use https://faucet.circle.com/ or a Circle or Coinbase "20 USDC" faucet. That mints a different test token (`0x036CbD53842c5426634e7929541eC2318f3dCF7e`). This vault will not accept it.
+
+The token this vault accepts is Aave mock USDC `0xba50Cd2A20f6DA35D788639E581bca8d0B5d4D5f` (6 decimals), the `usdc` field of `contracts/deployments/base-sepolia.json`. Check it on BaseScan: https://sepolia.basescan.org/address/0xba50Cd2A20f6DA35D788639E581bca8d0B5d4D5f . If the wallet balance looks blank, import that address with **6 decimals**. Do not bridge assets from another chain.
 
 ### 4. Open the dashboard vault panel
 
@@ -116,7 +121,7 @@ Start the app and open `/dashboard`. Connect the wallet.
 
 The panel titled **Testnet vault** is the live vault. Its line reads "Base Sepolia USDC vault. Amounts use 6 decimals. Nothing here runs on any other network."
 
-If the wallet is on another chain, the panel shows **Switch to Base Sepolia**. Use that button and wait until the panel shows balances.
+If the wallet is on another chain, the panel says to choose **Base Sepolia** in the network dropdown at the top of the page. There is no separate switch button. Wait until the panel shows balances.
 
 The large Deposit and Withdraw buttons under the panel are not this vault. On Base Sepolia they stay disabled, and the note says "Base Sepolia testnet: use the Testnet vault panel". Ignore them.
 

@@ -181,8 +181,11 @@ describe("VaultPanelView", () => {
       maxWithdraw: 0n,
       maxRedeem: 0n,
     }));
-    expect(zero).toContain("0 test USDC");
-    expect(zero).toContain("https://app.aave.com/faucet");
+    expect(zero).toContain("0 vault USDC");
+    expect(zero).toContain("https://app.aave.com/faucet/?marketName=proto_base_sepolia_v3");
+    expect(zero).toContain("faucet.circle.com");
+    expect(zero).toContain("Test Mode");
+    expect((zero.match(/app\.aave\.com\/faucet/g) || []).length).toBe(1);
     expect(zero).toContain("No vault shares yet.");
     allDisabled(zero, "Deposit");
     allDisabled(zero, "Redeem");

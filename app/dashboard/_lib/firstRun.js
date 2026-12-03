@@ -1,8 +1,24 @@
-import { BASE_SEPOLIA_CHAIN_ID } from "./vaultDeployments";
+import { BASE_SEPOLIA_CHAIN_ID, readTestnetVaultDeployment } from "./vaultDeployments";
 import { formatTokenAmount } from "./vaultActions";
 
-/** Aave faucet from docs/sepolia-first-run.md. Turn testnet mode on and choose Base Sepolia. */
-export const AAVE_BASE_SEPOLIA_FAUCET_URL = "https://app.aave.com/faucet";
+/** Aave faucet once Test Mode is on. Query params do not turn Test Mode on. */
+export const AAVE_BASE_SEPOLIA_FAUCET_URL = "https://app.aave.com/faucet/?marketName=proto_base_sepolia_v3";
+
+export const AAVE_FAUCET_LINK_LABEL = "Aave Base Sepolia faucet";
+
+/** Manifest USDC the vault accepts. Not hardcoded a second time. */
+export function vaultUsdcAddress() {
+  const usdc = readTestnetVaultDeployment().usdc;
+  return typeof usdc === "string" ? usdc : "";
+}
+
+export function testUsdcFaucetDetail() {
+  const token = vaultUsdcAddress();
+  const tokenLine = token
+    ? `The vault token is Aave mock USDC ${token} (6 decimals). If the balance looks blank, import that address with 6 decimals.`
+    : "The vault token is the Aave mock USDC in the Base Sepolia deployment (6 decimals).";
+  return `Get Base Sepolia ETH for gas first. Aave asks you to connect the same wallet again. That is expected. In Aave Settings, turn Test Mode on first. Confirm the page says Base Sepolia Faucet. Click Faucet on the USDC row and confirm in your wallet. Do not use faucet.circle.com or a Circle or Coinbase 20 USDC faucet. That mints a different token this vault will not accept. ${tokenLine}`;
+}
 
 export const FIRST_RUN_DISMISS_KEY = "veriyield.firstRun.dismissed.v1";
 
@@ -24,9 +40,9 @@ const STEPS = [
   {
     id: "usdc",
     title: "Get test USDC",
-    detail: "Open the Aave faucet, turn testnet mode on, choose Base Sepolia, and mint USDC. Test USDC has no monetary value.",
+    detail: testUsdcFaucetDetail(),
     href: AAVE_BASE_SEPOLIA_FAUCET_URL,
-    hrefLabel: "Aave Base Sepolia faucet",
+    hrefLabel: AAVE_FAUCET_LINK_LABEL,
   },
   {
     id: "deposit",
@@ -138,7 +154,7 @@ export function deriveFirstRunSteps(input = {}) {
   } else if (usdcStep && ready && usdc != null) {
     const line = `Wallet USDC on Base Sepolia: ${formatTokenAmount(usdc)}.`;
     usdcStep.detail = usdc === 0n && usdcStep.status !== "done"
-      ? `${line} Open the Aave faucet, turn testnet mode on, choose Base Sepolia, and mint USDC. Test USDC has no monetary value.`
+      ? `${line} ${testUsdcFaucetDetail()}`
       : line;
   }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readTestnetVaultDeployment } from "./vaultDeployments";
 import {
   AAVE_BASE_SEPOLIA_FAUCET_URL,
   BASE_SEPOLIA_DROPDOWN_HINT,
@@ -8,6 +9,8 @@ import {
   firstRunSummary,
   readFirstRunDismissed,
   shortAddress,
+  testUsdcFaucetDetail,
+  vaultUsdcAddress,
   writeFirstRunDismissed,
 } from "./firstRun";
 
@@ -218,7 +221,13 @@ describe("deriveFirstRunSteps", () => {
       shares: 0n,
     });
     expect(step(empty, "usdc").detail).toMatch(/Wallet USDC on Base Sepolia: 0\./);
-    expect(step(empty, "usdc").href).toBe(AAVE_BASE_SEPOLIA_FAUCET_URL);
+    expect(step(empty, "usdc").href).toBe("https://app.aave.com/faucet/?marketName=proto_base_sepolia_v3");
+    expect(step(empty, "usdc").detail).toMatch(/Test Mode/);
+    expect(step(empty, "usdc").detail).toMatch(/faucet\.circle\.com/);
+    expect(step(empty, "usdc").detail).toContain(vaultUsdcAddress());
+    expect(vaultUsdcAddress()).toBe(readTestnetVaultDeployment().usdc);
+    expect(testUsdcFaucetDetail()).toMatch(/Base Sepolia ETH for gas/);
+    expect(testUsdcFaucetDetail()).toMatch(/same wallet again/);
     expect(step(empty, "deposit").detail).toMatch(/USDC allowance for the vault: 0\./);
     expect(step(empty, "deposit").statusLabel).toBe("To do");
     expect(step(empty, "activity").detail).toMatch(/No deposit is in the activity log yet/);

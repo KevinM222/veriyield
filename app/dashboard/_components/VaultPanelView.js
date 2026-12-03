@@ -213,7 +213,7 @@ export function VaultPanelView({
       {showFaucet ? (
         <p className="text-sm text-gray-300 mb-3 break-words">
           <a href={state.faucetUrl} target="_blank" rel="noreferrer" className={`inline-flex min-h-11 items-center text-cyan underline break-all ${focusRing}`}>
-            Aave Base Sepolia faucet
+            {state.faucetLabel || "Aave Base Sepolia faucet"}
           </a>
         </p>
       ) : null}

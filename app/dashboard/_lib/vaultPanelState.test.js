@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dryRunVaultManifest, injectedVaultManifest } from "../../../tests/fixtures/baseSepoliaManifests";
-import { AAVE_BASE_SEPOLIA_FAUCET_URL } from "./firstRun";
+import { readTestnetVaultDeployment } from "./vaultDeployments";
 import { NETWORK_CHANGED_MESSAGE, testnetVaultGate } from "./vaultActions";
 import { PHASE_LABEL, VAULT_COPY, deriveVaultPanelState, sepoliaTxUrl } from "./vaultPanelState";
 
@@ -131,7 +131,11 @@ describe("deriveVaultPanelState", () => {
     });
     expect(zeroUsdc.id).toBe("zero-usdc");
     expect(zeroUsdc.copy).toBe(VAULT_COPY.zeroUsdc);
-    expect(zeroUsdc.faucetUrl).toBe(AAVE_BASE_SEPOLIA_FAUCET_URL);
+    expect(zeroUsdc.copy).toMatch(/Test Mode/);
+    expect(zeroUsdc.copy).toMatch(/faucet\.circle\.com/);
+    expect(zeroUsdc.copy).toContain(readTestnetVaultDeployment().usdc);
+    expect(zeroUsdc.faucetUrl).toBe("https://app.aave.com/faucet/?marketName=proto_base_sepolia_v3");
+    expect(zeroUsdc.faucetLabel).toBe("Aave Base Sepolia faucet");
     expect(zeroUsdc.notices.map((notice) => notice.id)).toEqual(["no-shares"]);
     expect(zeroUsdc.buttons.deposit.enabled).toBe(false);
     expect(zeroUsdc.buttons.redeem.enabled).toBe(false);

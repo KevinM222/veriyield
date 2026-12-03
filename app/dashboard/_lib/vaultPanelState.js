@@ -1,4 +1,9 @@
-import { AAVE_BASE_SEPOLIA_FAUCET_URL, BASE_SEPOLIA_DROPDOWN_HINT } from "./firstRun";
+import {
+  AAVE_BASE_SEPOLIA_FAUCET_URL,
+  AAVE_FAUCET_LINK_LABEL,
+  BASE_SEPOLIA_DROPDOWN_HINT,
+  testUsdcFaucetDetail,
+} from "./firstRun";
 import {
   BASE_SEPOLIA_CHAIN_ID,
   NETWORK_CHANGED_MESSAGE,
@@ -20,7 +25,7 @@ export const VAULT_COPY = {
   inactiveDetail: "Deposit and withdraw stay off until a broadcast deployment is published for Base Sepolia.",
   loading: "Reading vault balances…",
   readError: "The vault balances could not be read. Try again.",
-  zeroUsdc: "This wallet has 0 test USDC on Base Sepolia. Open the Aave faucet, turn testnet mode on, choose Base Sepolia, and mint USDC.",
+  zeroUsdc: `This wallet has 0 vault USDC on Base Sepolia. ${testUsdcFaucetDetail()}`,
   noShares: "No vault shares yet. Redeem stays off until a deposit confirms.",
   paused: "Deposits are unavailable. The vault may be paused, or the USDC price feed is stale, so the deposit limit is 0.",
   retry: "Retry",
@@ -164,7 +169,7 @@ export function deriveVaultPanelState(input = {}) {
       id: "zero-usdc",
       text: VAULT_COPY.zeroUsdc,
       href: AAVE_BASE_SEPOLIA_FAUCET_URL,
-      hrefLabel: "Aave Base Sepolia faucet",
+      hrefLabel: AAVE_FAUCET_LINK_LABEL,
     });
   }
   if (readyBalances && shares === 0n) {
@@ -242,5 +247,6 @@ export function deriveVaultPanelState(input = {}) {
     },
     buttons,
     faucetUrl: AAVE_BASE_SEPOLIA_FAUCET_URL,
+    faucetLabel: AAVE_FAUCET_LINK_LABEL,
   };
 }
