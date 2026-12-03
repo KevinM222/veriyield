@@ -65,6 +65,13 @@ export function formatUiAmount(value) {
   return `${grouped}.${rounded.toString().padStart(4, '0')}`;
 }
 
+function rateText(value) {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return String(value);
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  return /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text) ? text : null;
+}
+
 function tokenByMint(tokens) {
   const map = new Map();
   for (const token of tokens || []) {
@@ -114,6 +121,8 @@ export function selectProducts(reserves, vaultStats, tokens, options = {}) {
       tokenName: token.name || token.symbol,
       tvl,
       supplyApy: formatRate(row.supplyApy),
+      supplyApyDecimal: rateText(row.supplyApy),
+      decimals: token.decimals,
     });
   }
 
@@ -130,6 +139,8 @@ export function selectProducts(reserves, vaultStats, tokens, options = {}) {
       tokenName: token.name || token.symbol,
       tvl,
       supplyApy: formatRate(row?.apy?.total),
+      supplyApyDecimal: rateText(row?.apy?.total),
+      decimals: token.decimals,
     });
   }
   vaultCandidates.sort((left, right) => right.tvl - left.tvl);
@@ -154,8 +165,11 @@ export function selectProducts(reserves, vaultStats, tokens, options = {}) {
       symbol: row.symbol,
       tokenName: row.tokenName,
       name: productName(row, duplicates),
+      decimals: row.decimals,
       supplyApy: row.supplyApy,
+      supplyApyDecimal: row.supplyApyDecimal,
       tvlUsd: formatUsd(row.tvl),
+      tvlNumber: row.tvl,
     }))
     .sort((left, right) => {
       const symbolOrder = (order.get(left.symbol) ?? 99) - (order.get(right.symbol) ?? 99);
@@ -202,6 +216,7 @@ export function positionFromHistory(reserve, history) {
     symbol,
     name: `${symbol} lend`,
     deposited,
+    depositedExact: typeof last?.tokenAmount === 'string' ? last.tokenAmount.trim() : null,
     valueUsd: formatUsd(last?.usdAmount),
     earnedUsd: formatUsd(last?.cumulativeInterestEarnedUsd),
   };
@@ -218,7 +233,8 @@ export function earnPositions(positions, vaultStats, tokens) {
     const perShare = asNumber(vault?.tokensPerShare);
     const sharePrice = asNumber(vault?.sharePrice);
     if (!vault || shares == null || shares <= 0 || perShare == null) continue;
-    const deposited = formatUiAmount(plainDecimal(shares * perShare));
+    const depositedExact = plainDecimal(shares * perShare);
+    const deposited = formatUiAmount(depositedExact);
     if (!deposited) continue;
     const token = known.get(vault.token);
     const symbol = token?.symbol || 'Earn';
@@ -228,6 +244,7 @@ export function earnPositions(positions, vaultStats, tokens) {
       symbol,
       name: token ? `${symbol} earn` : `Earn · ${shortenAddress(position.vaultAddress)}`,
       deposited,
+      depositedExact,
       valueUsd: sharePrice == null ? null : formatUsd(plainDecimal(shares * sharePrice)),
       earnedUsd: null,
     });

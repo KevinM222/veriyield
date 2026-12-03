@@ -1,9 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSelectedWalletAccount } from '@solana/react';
 import { formatUpdatedAt } from '../_lib/format';
+import { isStale, viewProducts } from '../_lib/kaminoPlan';
+import { SolanaDepositPlan } from './SolanaDepositPlan';
 
 async function loadKamino(address) {
   const query = address ? `?wallet=${encodeURIComponent(address)}` : '';
@@ -19,50 +21,31 @@ async function loadKamino(address) {
 function Skeleton() {
   return (
     <div className="mt-3 space-y-2" aria-hidden="true">
-      <div className="h-11 animate-pulse rounded-lg bg-gray-800" />
-      <div className="h-11 animate-pulse rounded-lg bg-gray-800" />
-      <div className="h-11 animate-pulse rounded-lg bg-gray-800" />
+      <div className="h-11 animate-pulse rounded-lg bg-gray-800 motion-reduce:animate-none" />
+      <div className="h-11 animate-pulse rounded-lg bg-gray-800 motion-reduce:animate-none" />
+      <div className="h-11 animate-pulse rounded-lg bg-gray-800 motion-reduce:animate-none" />
     </div>
   );
 }
 
-function ProductRow({ product }) {
-  return (
-    <div className="flex min-h-11 items-center justify-between gap-3 border-b border-gray-700/50 py-2">
-      <div className="min-w-0">
-        <p className="font-medium text-white">{product.name}</p>
-        <p className="truncate text-xs text-gray-400">{product.tokenName} · {product.kind}</p>
-      </div>
-      <div className="shrink-0 text-right">
-        <p className="font-mono text-sm text-gray-200">{product.supplyApy || 'Rate unavailable'}</p>
-        <p className="text-xs text-gray-400">{product.tvlUsd ? `${product.tvlUsd} TVL` : 'TVL unavailable'}</p>
-      </div>
-    </div>
-  );
-}
-
-function PositionRow({ position }) {
-  return (
-    <div className="flex min-h-11 flex-wrap items-center justify-between gap-3 border-b border-gray-700/50 py-2">
-      <div className="min-w-0">
-        <p className="font-medium text-white">{position.name}</p>
-        <p className="text-xs text-gray-400">{position.kind}</p>
-      </div>
-      <div className="min-w-0 text-right">
-        <p className="font-mono text-sm text-gray-200">{position.deposited} {position.symbol}</p>
-        <p className="text-xs text-gray-400">Value {position.valueUsd || 'unavailable'}</p>
-        <p className="text-xs text-gray-400">Earned {position.earnedUsd || 'unavailable'}</p>
-      </div>
-    </div>
-  );
-}
+const controlClass = 'min-h-11 rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan';
 
 export function SolanaKamino() {
   const [selectedAccount] = useSelectedWalletAccount();
   const [mounted, setMounted] = useState(false);
+  const [kind, setKind] = useState('all');
+  const [symbol, setSymbol] = useState('all');
+  const [sort, setSort] = useState('apy');
+  const [selectedId, setSelectedId] = useState('');
+  const [now, setNow] = useState(0);
+
   useEffect(() => {
     setMounted(true);
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
   }, []);
+
   const address = mounted ? selectedAccount?.address : undefined;
   const query = useQuery({
     queryKey: ['kamino', address || 'public'],
@@ -73,34 +56,51 @@ export function SolanaKamino() {
   });
   const data = query.data;
   const updatedLabel = formatUpdatedAt(data?.updatedAt);
+  const stale = isStale(data?.updatedAt, now);
   const loading = !data && (query.isPending || query.isFetching) && !query.isRefetching;
   const failed = query.isError && !data;
+  const products = useMemo(
+    () => viewProducts(data?.products, { kind, symbol, sort }),
+    [data?.products, kind, symbol, sort],
+  );
+  const symbols = useMemo(() => {
+    const seen = [];
+    for (const product of data?.products || []) {
+      if (product?.symbol && !seen.includes(product.symbol)) seen.push(product.symbol);
+    }
+    return seen;
+  }, [data?.products]);
+  const selected = (data?.products || []).find((product) => `${product.kind}:${product.id}` === selectedId) || null;
 
   return (
-    <section className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan/20 shadow-xl">
+    <section className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan/20 shadow-xl" aria-labelledby="kamino-heading">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg text-cyan">Yield (Kamino)</h2>
+        <h2 id="kamino-heading" className="text-lg text-cyan">Yield (Kamino)</h2>
         <button
           type="button"
           onClick={() => query.refetch()}
           disabled={query.isFetching}
-          className="min-h-11 shrink-0 rounded-lg border border-gray-600 bg-gray-800 px-4 text-sm font-semibold text-white transition hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-40"
+          className="min-h-11 shrink-0 rounded-lg border border-gray-600 bg-gray-800 px-4 text-sm font-semibold text-white transition hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
         >
           {query.isFetching ? 'Refreshing…' : 'Refresh'}
         </button>
       </div>
       <p className="text-sm text-gray-300">
-        Supply rates are informational, variable, and not guaranteed. This page does not deposit, withdraw, or sign.
+        Supply rates are informational, variable, and not guaranteed. Lending and vault rates move with utilization. This is not financial advice, and this page does not deposit, withdraw, or sign.
       </p>
-      {updatedLabel ? <p className="mt-2 text-xs text-gray-400">Last updated {updatedLabel}</p> : null}
+      <p role="status" aria-live="polite" className="mt-2 text-xs text-gray-400">
+        {updatedLabel ? `Last updated ${updatedLabel}. ` : ''}
+        {stale ? 'Rates may be stale. Refresh to read them again.' : ''}
+        {loading ? 'Loading Kamino rates.' : ''}
+      </p>
       {loading ? <Skeleton /> : null}
       {failed ? (
-        <div className="mt-4">
+        <div className="mt-4" role="alert">
           <p className="text-sm text-gray-300">Kamino rates could not be loaded.</p>
           <button
             type="button"
             onClick={() => query.refetch()}
-            className="mt-3 min-h-11 rounded-lg bg-cyan px-5 text-sm font-semibold text-navy shadow-lg shadow-cyan/40 transition hover:bg-white"
+            className="mt-3 min-h-11 rounded-lg bg-cyan px-5 text-sm font-semibold text-navy shadow-lg shadow-cyan/40 transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-navy"
           >
             Retry
           </button>
@@ -109,19 +109,71 @@ export function SolanaKamino() {
       {!loading && !failed && data ? (
         <>
           {data.partial ? (
-            <p className="mt-3 text-sm text-gray-400">Some Kamino figures are unavailable.</p>
+            <p className="mt-3 text-sm text-gray-400" role="status">Some Kamino figures are unavailable.</p>
           ) : null}
+          <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Filter by lend or earn">
+            {[['all', 'All'], ['Lend', 'Lend'], ['Earn', 'Earn']].map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={kind === value}
+                onClick={() => setKind(value)}
+                className={`min-h-11 rounded-lg px-4 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan ${kind === value ? 'bg-cyan text-navy' : 'border border-gray-600 bg-gray-800 text-white'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <label className="min-w-0 flex-1 text-xs text-gray-400">
+              Token
+              <select aria-label="Filter by token" value={symbol} onChange={(event) => setSymbol(event.target.value)} className={`${controlClass} mt-1 w-full`}>
+                <option value="all">All tokens</option>
+                {symbols.map((item) => <option key={item} value={item}>{item}</option>)}
+              </select>
+            </label>
+            <label className="min-w-0 flex-1 text-xs text-gray-400">
+              Sort
+              <select aria-label="Sort products" value={sort} onChange={(event) => setSort(event.target.value)} className={`${controlClass} mt-1 w-full`}>
+                <option value="apy">Highest APY</option>
+                <option value="tvl">Highest TVL</option>
+                <option value="token">Token</option>
+              </select>
+            </label>
+          </div>
           <h3 className="mt-4 text-sm font-semibold uppercase tracking-wide text-gray-400">Lend and earn</h3>
-          {data.products?.length ? (
+          {products.length ? (
             <div className="mt-2">
-              {data.products.map((product) => <ProductRow key={`${product.kind}:${product.id}`} product={product} />)}
+              {products.map((product) => {
+                const key = `${product.kind}:${product.id}`;
+                const pressed = key === selectedId;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={pressed}
+                    onClick={() => setSelectedId(key)}
+                    className={`flex min-h-11 w-full items-center justify-between gap-3 border-b border-gray-700/50 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan ${pressed ? 'bg-cyan/10' : ''}`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block font-medium text-white">{product.name}</span>
+                      <span className="block truncate text-xs text-gray-400">{product.tokenName} · {product.kind}</span>
+                    </span>
+                    <span className="shrink-0 text-right">
+                      <span className="block font-mono text-sm text-gray-200">{product.supplyApy || 'Rate unavailable'}</span>
+                      <span className="block text-xs text-gray-400">{product.tvlUsd ? `${product.tvlUsd} TVL` : 'TVL unavailable'}</span>
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           ) : (
-            <p className="mt-2 text-sm text-gray-300">No listed Kamino rates for the hand-checked tokens right now.</p>
+            <p className="mt-2 text-sm text-gray-300">No products match this filter.</p>
           )}
           <p className="mt-3 text-xs text-gray-400">
             Hand-checked tokens only: USDC, USDT, PYUSD, USD1, JitoSOL, mSOL, and JUP. Other Kamino markets stay hidden. The largest earn vault for each token is shown when its TVL is material.
           </p>
+          <SolanaDepositPlan product={selected} positions={data.positions} />
           <h3 className="mt-5 text-sm font-semibold uppercase tracking-wide text-gray-400">Your position</h3>
           {data.positionState === 'disconnected' ? (
             <p className="mt-2 text-sm text-gray-300">Connect a wallet to see a Kamino position.</p>
@@ -133,13 +185,25 @@ export function SolanaKamino() {
             <div className="mt-3 rounded-xl border border-gray-700 bg-gray-900/70 p-4">
               <p className="text-sm font-medium text-white">No Kamino position yet</p>
               <p className="mt-2 text-sm text-gray-300">
-                This wallet has no Kamino lend deposit or earn-vault balance in this read. Deposit stays off on this page.
+                This wallet has no Kamino lend deposit or earn-vault balance in this read. Sending a deposit stays off.
               </p>
             </div>
           ) : null}
           {data.positionState === 'ready' ? (
             <div className="mt-2">
-              {data.positions.map((position) => <PositionRow key={position.id} position={position} />)}
+              {(data.positions || []).map((position) => (
+                <div key={position.id} className="flex min-h-11 flex-wrap items-center justify-between gap-3 border-b border-gray-700/50 py-2">
+                  <div className="min-w-0">
+                    <p className="font-medium text-white">{position.name}</p>
+                    <p className="text-xs text-gray-400">{position.kind}</p>
+                  </div>
+                  <div className="min-w-0 text-right">
+                    <p className="font-mono text-sm text-gray-200">{position.deposited} {position.symbol}</p>
+                    <p className="text-xs text-gray-400">Value {position.valueUsd || 'unavailable'}</p>
+                    <p className="text-xs text-gray-400">Earned {position.earnedUsd || 'unavailable'}</p>
+                  </div>
+                </div>
+              ))}
               {data.earnInterestUsd ? (
                 <p className="mt-3 text-sm text-gray-300">Interest earned across earn vaults: {data.earnInterestUsd}</p>
               ) : null}

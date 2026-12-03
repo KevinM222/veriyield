@@ -20,9 +20,9 @@ function displayAmount(raw, decimals) {
 function TokenSkeleton() {
   return (
     <div className="mt-3 space-y-2" aria-hidden="true">
-      <div className="h-11 animate-pulse rounded-lg bg-gray-800" />
-      <div className="h-11 animate-pulse rounded-lg bg-gray-800" />
-      <div className="h-11 animate-pulse rounded-lg bg-gray-800" />
+      <div className="h-11 animate-pulse rounded-lg bg-gray-800 motion-reduce:animate-none" />
+      <div className="h-11 animate-pulse rounded-lg bg-gray-800 motion-reduce:animate-none" />
+      <div className="h-11 animate-pulse rounded-lg bg-gray-800 motion-reduce:animate-none" />
     </div>
   );
 }
