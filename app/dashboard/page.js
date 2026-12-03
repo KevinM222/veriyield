@@ -14,6 +14,7 @@ import { ActivityLogList, useActivityLog } from './_lib/useActivityLog';
 import { useAaveUsdcSupplyApy } from './_hooks/useAaveUsdcSupplyApy';
 import { VaultOraclePanel } from './_components/VaultOraclePanel';
 import { VaultActions } from './_components/VaultActions';
+import { FirstRunChecklist } from './_components/FirstRunChecklist';
 import { unsupportedNetworkCopy } from './_lib/vaultActions';
 
 const mockPerformance = [
@@ -162,9 +163,9 @@ function portfolioListedHoldings(tokens, bySymbol) {
 
 function validateAction({ kind, connected, supported, amount, loading, balance }) {
   if (connected && !supported) return "This network isn't supported.";
+  if (!connected) return `Connect a wallet to ${kind}.`;
   const shape = amountShapeError(amount);
   if (shape) return shape;
-  if (!connected) return `Connect a wallet to ${kind}.`;
   if (loading) return 'Loading balance…';
   if (!balance || !balance.ok || balance.raw == null) return 'Balance unavailable.';
   try {
@@ -187,7 +188,7 @@ function priceStatusCopy(status) {
   if (status === 'loading') return '…';
   if (status === 'none') return 'no feed on this network';
   if (status === 'stale') return 'stale';
-  if (status === 'unavailable') return 'unavailable';
+  if (status === 'unavailable') return 'Unavailable';
   return null;
 }
 
@@ -317,7 +318,7 @@ export default function Dashboard() {
         const decimals = nativeBalance?.decimals ?? token.decimals;
         const display = !nativeIsError && raw != null ? formatBalance(raw, decimals) : null;
         bySymbol[token.symbol] = display == null
-          ? { display: 'unavailable', raw: null, decimals: token.decimals, ok: false }
+          ? { display: 'Unavailable', raw: null, decimals: token.decimals, ok: false }
           : { display, raw, decimals, ok: true };
         continue;
       }
@@ -327,7 +328,7 @@ export default function Dashboard() {
       const raw = entry?.status === 'success' ? entry.result : undefined;
       const display = raw != null ? formatBalance(raw, token.decimals) : null;
       bySymbol[token.symbol] = display == null
-        ? { display: 'unavailable', raw: null, decimals: token.decimals, ok: false }
+        ? { display: 'Unavailable', raw: null, decimals: token.decimals, ok: false }
         : { display, raw, decimals: token.decimals, ok: true };
     }
 
@@ -387,13 +388,11 @@ export default function Dashboard() {
   if (isConnected) {
     if (networkSupported && balancesLoading) {
       displayBalance = '…';
-    } else if (nativeEntry) {
+    } else if (nativeEntry?.ok && typeof nativeEntry.raw === 'bigint') {
       const symbol = nativeBalance?.symbol || nativeToken.symbol;
-      displayBalance = nativeEntry.ok ? `${nativeEntry.display} ${symbol}` : 'unavailable';
-    } else if (nativeBalance) {
-      displayBalance = `${parseFloat(nativeBalance.formatted).toFixed(4)} ${nativeBalance.symbol}`;
+      displayBalance = `${nativeEntry.display} ${symbol}`;
     } else {
-      displayBalance = 'unavailable';
+      displayBalance = 'Unavailable';
     }
   }
 
@@ -403,7 +402,7 @@ export default function Dashboard() {
       ? '—'
       : balancesLoading
         ? '…'
-        : (selectedBalance?.display ?? 'unavailable');
+        : (selectedBalance?.ok && typeof selectedBalance.raw === 'bigint' ? selectedBalance.display : 'Unavailable');
 
   const portfolioHoldings = balancesReady
     ? portfolioListedHoldings(chainTokens, visibleBalances)
@@ -434,32 +433,48 @@ export default function Dashboard() {
   const peg = usdcPegStatus(pricesLoading ? { status: 'loading' } : chainlink.usdcUsd);
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-gray-900 to-black text-white p-4 sm:p-6 max-w-7xl mx-auto">
-      <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">
+    <div className="dashboard-shell min-h-screen min-w-0 overflow-x-clip bg-gradient-to-br from-slate-950 via-gray-900 to-black text-white p-4 sm:p-6 max-w-7xl mx-auto">
+      <header className="sticky top-0 z-30 -mx-4 mb-8 flex flex-col gap-4 bg-slate-950/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:items-center sm:justify-between sm:bg-transparent sm:px-0 sm:py-0">
         <div>
-          <h1 className="text-4xl sm:text-5xl font-extrabold bg-gradient-to-r from-cyan via-blue-200 to-purple-200 bg-clip-text text-transparent">VeriYield</h1>
-          <p className="text-sm text-cyan-300/70 mt-1">
+          <h1 className="text-4xl sm:text-5xl font-extrabold bg-gradient-to-r from-cyan via-blue-200 to-purple-200 bg-clip-text text-transparent break-words">VeriYield</h1>
+          <p className="text-sm text-cyan-300/70 mt-1 break-words">
             Verified SI Agents for Multi-Chain Yield
-            <Link href="/solana" className="ml-3 whitespace-nowrap text-cyan hover:text-white">Solana Dashboard</Link>
+            <Link href="/solana" className="ml-3 inline-flex min-h-11 items-center whitespace-nowrap text-cyan hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan">Solana Dashboard</Link>
           </p>
         </div>
-        <ConnectButton />
+        <div className="max-w-full min-w-0">
+          <ConnectButton />
+        </div>
       </header>
 
+      <FirstRunChecklist
+        connected={isConnected}
+        address={address}
+        chainId={activeChainId}
+        activityEntries={activity.entries}
+      />
+
       {feedback && (
-        <div className="mb-6 p-4 bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-300 rounded-xl text-sm border border-cyan-500/40 flex items-center gap-2">
+        <div role="status" aria-live="polite" className="mb-6 p-4 bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-300 rounded-xl text-sm border border-cyan-500/40 flex items-center gap-2">
           <Zap size={16} /> {feedback}
         </div>
       )}
 
       {/* CRE Verified and the APY line stay preview copy. The ETH/USD line is a live Chainlink read. */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
-        <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
+        <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Wallet size={20} /> Portfolio</h2>
           {actionsBlocked ? (
             <p className="text-sm text-gray-300">{unsupportedNetworkCopy(activeChainId, "This network isn't supported. Switch to a supported network to see balances.")}</p>
           ) : (
-            <p className="text-3xl font-bold text-white">{displayBalance}</p>
+            <p className="text-3xl font-bold text-white" aria-busy={displayBalance === '…' ? 'true' : undefined}>
+              {displayBalance === '…' ? (
+                <>
+                  <span className="inline-block h-9 w-40 max-w-full animate-pulse rounded-md bg-slate-700/80 align-middle" aria-hidden="true" />
+                  <span className="sr-only">{displayBalance}</span>
+                </>
+              ) : displayBalance}
+            </p>
           )}
           {!actionsBlocked && nativeQuote.status === 'live' && isConnected && (
             <p className="text-sm text-gray-300 mt-1">
@@ -489,9 +504,9 @@ export default function Dashboard() {
                   </p>
                 ))}
                 {portfolioHoldings.anyFailed ? (
-                  <p className="text-sm text-gray-400">Some balances unavailable</p>
-                ) : portfolioHoldings.held.length === 0 ? (
-                  <p className="text-sm text-gray-400">No listed tokens held on this network</p>
+                  <p role="status" aria-live="polite" className="text-sm text-gray-400">Some balances are unavailable.</p>
+                ) : portfolioHoldings.held.length === 0 && !(nativeEntry?.ok && nativeEntry.raw > 0n) ? (
+                  <p role="status" aria-live="polite" className="text-sm text-gray-400">This wallet holds none of the listed deposit tokens on this network.</p>
                 ) : null}
                 {totalUsdDisplay ? (
                   <p className="text-sm text-white mt-2">
@@ -524,10 +539,10 @@ export default function Dashboard() {
             {aaveApy.text}
             {aaveApy.status === 'live' ? ' · sourced from Aave, not Chainlink, not vault earnings' : null}
           </p>
-          <p className="text-xs text-gray-400 mt-3">{!isConnected ? 'Wallet not connected' : actionsBlocked ? unsupportedNetworkCopy(activeChainId, 'Unsupported network') : 'Live balance'}</p>
+          <p role="status" aria-live="polite" className="text-xs text-gray-400 mt-3">{!isConnected ? 'Wallet not connected' : actionsBlocked ? unsupportedNetworkCopy(activeChainId, 'Unsupported network') : balancesLoading ? 'Loading balance…' : nativeEntry?.ok ? 'Live balance' : 'Unavailable'}</p>
         </div>
 
-        <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
+        <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Activity size={20} /> SI Agent</h2>
           <p className="text-2xl font-semibold text-cyan-300">Not running yet — &quot;Active&quot; is preview only</p>
           <p className="text-sm text-gray-300 mt-2">Not monitoring • &quot;Chainlink Secured&quot; is preview only</p>
@@ -536,7 +551,7 @@ export default function Dashboard() {
           <p className="text-xs text-gray-400 mt-1">(preview, not yet live)</p>
         </div>
 
-        <div className="bg-slate-700 p-6 rounded-2xl border-2 border-slate-200 shadow-xl hover:border-white transition-all duration-300">
+        <div className="min-w-0 bg-slate-700 p-6 rounded-2xl border-2 border-slate-200 shadow-xl hover:border-white transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Shield size={20} /> Risk Profile</h2>
           <p className="text-2xl font-semibold">{risk}</p>
           <button
@@ -560,7 +575,7 @@ export default function Dashboard() {
               <select
                 value={draftRisk}
                 onChange={(e) => setDraftRisk(e.target.value)}
-                className="w-full p-2 bg-gray-700 rounded mb-2 text-white"
+                className="w-full min-h-11 p-2 text-base bg-gray-700 rounded mb-2 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
               >
                 <option value="Conservative">Conservative</option>
                 <option value="Balanced">Balanced</option>
@@ -568,12 +583,11 @@ export default function Dashboard() {
               </select>
               <label className="block mb-1 text-gray-300">Max Exposure (%)</label>
               <input
-                type="number"
-                min={0}
-                max={100}
+                type="text"
+                inputMode="decimal"
                 value={draftExposure}
                 onChange={(e) => setDraftExposure(e.target.value)}
-                className="w-full p-2 bg-gray-700 rounded mb-2 text-white"
+                className="w-full min-h-11 p-2 text-base bg-gray-700 rounded mb-2 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
               />
               <p className="text-xs text-gray-400 mb-3">Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche, Robinhood Chain</p>
               <button
@@ -630,7 +644,7 @@ export default function Dashboard() {
               setShowDeposit(false);
               setFeedback(showWithdraw ? 'Withdraw closed' : 'Withdraw opened');
             }}
-            className="bg-gray-800 hover:bg-gray-700 px-8 py-4 rounded-xl font-bold text-lg transition border border-gray-600 disabled:cursor-not-allowed disabled:opacity-40"
+            className="min-h-11 bg-gray-800 hover:bg-gray-700 px-8 py-4 rounded-xl font-bold text-lg transition border border-gray-600 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
           >
             Withdraw
           </button>
@@ -644,7 +658,7 @@ export default function Dashboard() {
           <div className="mt-5 p-6 bg-gray-900/90 rounded-2xl border border-cyan-500/40 shadow-2xl">
             <h3 className="text-xl mb-4 font-semibold text-cyan-300">Deposit to SI Agent (simulated — vault not deployed)</h3>
             <label className="block mb-2 text-sm text-gray-300">Asset</label>
-            <select value={selectedAsset} onChange={(e) => setDepositAsset(e.target.value)} className="w-full p-3 bg-gray-800 rounded-lg mb-4 text-white border border-cyan-500/30">
+            <select value={selectedAsset} onChange={(e) => setDepositAsset(e.target.value)} className="w-full min-h-11 p-3 text-base bg-gray-800 rounded-lg mb-4 text-white border border-cyan-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan">
               {availableAssets.map((asset) => {
                 const bal = visibleBalances[asset];
                 return (
@@ -657,9 +671,9 @@ export default function Dashboard() {
             {selectedAsset && (
               <p className="text-sm text-cyan-400 mb-3">Available: {availableText} {selectedAsset}</p>
             )}
-            <input type="number" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} placeholder={`Amount (${selectedAsset})`} className="w-full p-3 bg-gray-800 rounded-lg mb-4 text-white border border-cyan-500/30" />
+            <input aria-label={selectedAsset ? `Deposit amount (${selectedAsset})` : 'Deposit amount'} type="text" inputMode="decimal" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} placeholder={`Amount (${selectedAsset})`} className="w-full min-h-11 p-3 text-base bg-gray-800 rounded-lg mb-4 text-white border border-cyan-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan" />
             {depositError && (
-              <p className="text-sm text-gray-300 -mt-2 mb-4">{depositError}</p>
+              <p role="status" aria-live="polite" className="text-sm text-gray-300 -mt-2 mb-4">{depositError}</p>
             )}
             <div className="flex gap-3">
               <button type="button" onClick={() => { setShowDeposit(false); setFeedback('Deposit cancelled'); }} className="flex-1 bg-gray-700 py-3 rounded-lg">Cancel</button>
@@ -674,9 +688,10 @@ export default function Dashboard() {
                   setFeedback(message);
                   setDepositAmount('');
                 }}
+                aria-label={depositError === 'Loading balance…' ? 'Loading balance before you deposit.' : !isConnected ? 'Connect a wallet to deposit.' : 'Confirm deposit'}
                 className="flex-1 bg-cyan text-black py-3 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Confirm
+                {depositError === 'Loading balance…' ? 'Loading balance…' : !isConnected ? 'Connect wallet' : 'Confirm'}
               </button>
             </div>
           </div>
@@ -688,9 +703,9 @@ export default function Dashboard() {
             {selectedAsset && (
               <p className="text-sm text-cyan-400 mb-3">Available: {availableText} {selectedAsset}</p>
             )}
-            <input type="number" value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} placeholder={selectedAsset ? `Amount (${selectedAsset})` : 'Amount'} className="w-full p-3 bg-gray-800 rounded-lg mb-4 text-white border border-gray-600" />
+            <input aria-label={selectedAsset ? `Withdraw amount (${selectedAsset})` : 'Withdraw amount'} type="text" inputMode="decimal" value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} placeholder={selectedAsset ? `Amount (${selectedAsset})` : 'Amount'} className="w-full min-h-11 p-3 text-base bg-gray-800 rounded-lg mb-4 text-white border border-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan" />
             {withdrawError && (
-              <p className="text-sm text-gray-300 -mt-2 mb-4">{withdrawError}</p>
+              <p role="status" aria-live="polite" className="text-sm text-gray-300 -mt-2 mb-4">{withdrawError}</p>
             )}
             <div className="flex gap-3">
               <button type="button" onClick={() => { setShowWithdraw(false); setFeedback('Withdraw cancelled'); }} className="flex-1 bg-gray-700 py-3 rounded-lg">Cancel</button>
@@ -705,9 +720,10 @@ export default function Dashboard() {
                   setFeedback(message);
                   setWithdrawAmount('');
                 }}
+                aria-label={withdrawError === 'Loading balance…' ? 'Loading balance before you withdraw.' : !isConnected ? 'Connect a wallet to withdraw.' : 'Confirm withdrawal'}
                 className="flex-1 bg-cyan text-black py-3 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Confirm
+                {withdrawError === 'Loading balance…' ? 'Loading balance…' : !isConnected ? 'Connect wallet' : 'Confirm'}
               </button>
             </div>
           </div>
@@ -717,6 +733,7 @@ export default function Dashboard() {
       <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
         <h2 className="text-lg mb-2 text-cyan-400">Illustrative sample (30d) — not account performance</h2>
         <p className="text-xs text-gray-400 mb-4">Hypothetical sample data. Not past or future results, not account performance, and not a guaranteed return. This sample index is not a return and is not the ~8.4% APY target.</p>
+        <div className="w-full min-w-0 overflow-hidden">
         <ResponsiveContainer width="100%" height={220}>
           <LineChart data={mockPerformance}>
             <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
@@ -726,6 +743,7 @@ export default function Dashboard() {
             <Line type="monotone" dataKey="value" name="Sample index (not a return)" stroke="#22d3ee" strokeWidth={3} dot={{ fill: '#22d3ee', r: 5 }} />
           </LineChart>
         </ResponsiveContainer>
+        </div>
       </div>
 
       <ActivityLogList isConnected={isConnected} entries={activity.entries} />

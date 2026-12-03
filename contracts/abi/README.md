@@ -36,13 +36,13 @@ Other differences: the testnet vault applies a report immediately (no 5-day prof
 
 ## `deployments/base-sepolia.json`
 
-Written by `script/DeployTestnet.s.sol` only when `forge script` is run with `--broadcast`. A dry-run does not touch the file. The committed file is a placeholder (`broadcast` is false) from an earlier simulation. Those addresses are not a live deployment. A real broadcast overwrites the file and sets `broadcast` to true. It also writes `roleManager`, which the placeholder does not have.
+The committed file is the live Base Sepolia deployment (`"broadcast": true`, chain id 84532). `script/VerifyLiveSepolia.s.sol` and `script/verify-live-sepolia.sh` read it and check those addresses on https://sepolia.base.org. They do not broadcast.
 
 | Key | Meaning |
 | --- | --- |
 | `kind` | `"base-sepolia-testnet"`. |
 | `chainId` | `84532`. |
-| `broadcast` | `true` only after a real `forge script --broadcast`. |
+| `broadcast` | `true` for this live deployment. |
 | `usdc` | Faucet USDC. |
 | `aavePool` | Aave v3 pool. |
 | `aUsdc` | aBasSepUSDC. |
@@ -51,12 +51,12 @@ Written by `script/DeployTestnet.s.sol` only when `forge script` is run with `--
 | `strategy` | `TestnetDirectAaveStrategy`. |
 | `hook` | `OracleDepositHook`. Pair with `OracleDepositHook.json`. |
 | `sequencerBypass` | `TestnetSequencerBypass`. Not used on mainnet. |
-| `guardian` | Guardian key passed into the deploy. |
+| `guardian` | Guardian address. An EOA on this deployment. |
 | `guardianModule` | `GuardianModule`. Pair with `GuardianModule.json`. |
-| `allocator` | Allocator key passed into the deploy. |
+| `allocator` | Allocator address. An EOA on this deployment. |
 | `allocatorGuard` | `AllocatorGuard`. |
 | `reporter` | `Reporter`. |
-| `roleManager` | `VeriYieldRoleManager`. Written by a broadcast. The committed placeholder does not have this key. |
+| `roleManager` | `VeriYieldRoleManager`. |
 | `timelock48` | 60-second timelock (deposit limit, hook). |
 | `timelock72` | 60-second timelock (roles, guardian rotation). |
-| `note` | States that a `broadcast: false` file is a simulation. |
+| `note` | States that the file is the live Base Sepolia broadcast. |
