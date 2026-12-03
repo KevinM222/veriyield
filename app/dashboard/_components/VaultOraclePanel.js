@@ -3,8 +3,16 @@
 import { oracleHealth } from "../_lib/oracleHealth";
 import { useVaultHookState } from "../_hooks/useVaultHookState";
 
-function Line({ children, muted }) {
-  return <p className={`text-xs ${muted ? "text-gray-400" : "text-gray-300"}`}>{children}</p>;
+function Line({ children, muted, live }) {
+  return (
+    <p
+      className={`text-xs ${muted ? "text-gray-400" : "text-gray-300"}`}
+      role={live ? "status" : undefined}
+      aria-live={live ? "polite" : undefined}
+    >
+      {children}
+    </p>
+  );
 }
 
 export function VaultOraclePanel({ chainId, chainlink, peg }) {
@@ -20,15 +28,15 @@ export function VaultOraclePanel({ chainId, chainlink, peg }) {
           {deployment.status === "not_deployed" ? " — waiting on a Vault bot deployment" : null}
         </Line>
         {enabled && hook?.status === "live" ? (
-          <Line>
-            Hook cap {hook.cap != null ? hook.cap.toString() : "—"}
+          <Line live>
+            Hook cap {hook.cap != null ? hook.cap.toString() : "Unavailable"}
             {hook.launchUnpaused === false ? " · deposits not unpaused" : null}
             {hook.pausedUntil != null && hook.pausedUntil > 0n ? " · pause window set" : null}
           </Line>
         ) : enabled && hook?.status === "loading" ? (
-          <Line muted>Hook state …</Line>
+          <Line muted live>Loading hook state…</Line>
         ) : enabled && hook?.status === "unavailable" ? (
-          <Line muted>Hook state unavailable</Line>
+          <Line muted live>Hook state is unavailable.</Line>
         ) : null}
         <Line muted={health.peg.status !== "live"}>
           {health.peg.text}

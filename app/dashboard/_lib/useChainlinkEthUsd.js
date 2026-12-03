@@ -65,5 +65,14 @@ export function useChainlinkEthUsd(chainId, connected) {
 
 export function ChainlinkEthUsdLine({ chainId, connected }) {
   const view = useChainlinkEthUsd(chainId, connected);
-  return <p className="text-sm text-gray-300 mt-2">{view.text}</p>;
+  const announce = view.status !== 'live';
+  return (
+    <p
+      className="text-sm text-gray-300 mt-2"
+      role={announce ? 'status' : undefined}
+      aria-live={announce ? 'polite' : undefined}
+    >
+      {view.text}
+    </p>
+  );
 }

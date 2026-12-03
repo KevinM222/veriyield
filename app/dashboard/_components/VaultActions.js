@@ -23,6 +23,7 @@ import {
   vaultUserAbi,
   vaultWrite,
 } from "../_lib/vaultActions";
+import { bigintReadLabel, humanizeWalletError } from "../_lib/statusCopy";
 
 const PHASE_LABEL = {
   approve: "Approve USDC in your wallet…",
@@ -38,12 +39,6 @@ const PHASE_LABEL = {
 function pickBigint(data, index) {
   const entry = data?.[index];
   return entry && entry.status === "success" && typeof entry.result === "bigint" ? entry.result : null;
-}
-
-function limitLabel(limit, unit) {
-  if (limit == null) return "…";
-  if (limit === 0n) return "Unavailable";
-  return `${formatTokenAmount(limit)} ${unit}`;
 }
 
 function actionBlocker(text, parsed, limit, balance) {
@@ -98,7 +93,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     ];
   }, [address, canRead, gate.usdc, gate.vault]);
 
-  const { data, refetch, isError } = useReadContracts({
+  const { data, refetch, isError, isPlaceholderData } = useReadContracts({
     contracts: reads,
     query: { enabled: canRead, refetchInterval: 20_000 },
   });
@@ -122,8 +117,32 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       : [],
     query: { enabled: canRead && shares != null },
   });
-  const shareValue = canRead ? pickBigint(shareValueQuery.data, 0) : null;
   const refetchShares = shareValueQuery.refetch;
+  const readsPending = Boolean(isPlaceholderData) || !Array.isArray(data);
+  const readsFailed = Boolean(isError) && !Array.isArray(data) && !isPlaceholderData;
+  function labeledRead(index, options = {}) {
+    return bigintReadLabel(readsPending ? undefined : data[index], {
+      queryError: readsFailed,
+      hasData: !readsPending,
+      format: formatTokenAmount,
+      ...options,
+    });
+  }
+  let shareValueText = "…";
+  if (readsFailed) {
+    shareValueText = "Unavailable";
+  } else if (!readsPending && data[2]?.status === "success" && typeof data[2].result === "bigint") {
+    const sharePending = Boolean(shareValueQuery.isPlaceholderData) || !Array.isArray(shareValueQuery.data);
+    const shareFailed = Boolean(shareValueQuery.isError) && sharePending && !shareValueQuery.isPlaceholderData;
+    shareValueText = bigintReadLabel(sharePending ? undefined : shareValueQuery.data[0], {
+      queryError: shareFailed,
+      hasData: !sharePending,
+      format: formatTokenAmount,
+      unit: "USDC",
+    });
+  } else if (!readsPending) {
+    shareValueText = "Unavailable";
+  }
   const refreshReads = useCallback(async () => {
     try {
       await Promise.all([refetch(), refetchShares()]);
@@ -284,9 +303,9 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
         <p className="text-sm text-gray-300">{gate.label}</p>
         <p className="text-xs text-gray-400 mt-2">Deposit and withdraw stay off until a broadcast deployment is published for Base Sepolia.</p>
         <div className="mt-4 flex flex-col sm:flex-row gap-3">
-          <button type="button" disabled className="bg-slate-700 text-slate-100 px-4 py-2 rounded-lg cursor-not-allowed opacity-60">Deposit</button>
-          <button type="button" disabled className="bg-slate-700 text-slate-100 px-4 py-2 rounded-lg cursor-not-allowed opacity-60">Withdraw</button>
-          <button type="button" disabled className="bg-slate-700 text-slate-100 px-4 py-2 rounded-lg cursor-not-allowed opacity-60">Redeem</button>
+          <button type="button" disabled aria-label="Deposit unavailable until the Base Sepolia vault is deployed" className="bg-slate-700 text-slate-100 px-4 py-2 rounded-lg cursor-not-allowed opacity-60">Deposit</button>
+          <button type="button" disabled aria-label="Withdraw unavailable until the Base Sepolia vault is deployed" className="bg-slate-700 text-slate-100 px-4 py-2 rounded-lg cursor-not-allowed opacity-60">Withdraw</button>
+          <button type="button" disabled aria-label="Redeem unavailable until the Base Sepolia vault is deployed" className="bg-slate-700 text-slate-100 px-4 py-2 rounded-lg cursor-not-allowed opacity-60">Redeem</button>
         </div>
       </section>
     );
@@ -298,15 +317,25 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       <p className="text-xs text-gray-400 mb-3">Base Sepolia USDC vault. Amounts use 6 decimals. Nothing here runs on any other network.</p>
 
       {!isConnected && (
-        <p className="text-sm text-gray-300 mb-3">Connect a wallet, then switch to Base Sepolia.</p>
+        <p role="status" aria-live="polite" className="text-sm text-gray-300 mb-3">Connect a wallet, then switch to Base Sepolia.</p>
       )}
       {isConnected && !onSepolia && (
         <div className="mb-3">
-          <p className="text-sm text-gray-300 mb-2">Use the network button to switch to Base Sepolia.</p>
+          <p role="status" aria-live="polite" className="text-sm text-gray-300 mb-2">Use the network button to switch to Base Sepolia.</p>
           <button
             type="button"
             disabled={busy}
-            onClick={() => switchChain({ chainId: BASE_SEPOLIA_CHAIN_ID })}
+            aria-busy={isSwitching}
+            aria-label={isSwitching ? "Switching to Base Sepolia" : "Switch to Base Sepolia"}
+            onClick={() => switchChain(
+              { chainId: BASE_SEPOLIA_CHAIN_ID },
+              {
+                onError(error) {
+                  setTone("error");
+                  setMessage(humanizeWalletError(error));
+                },
+              },
+            )}
             className="bg-cyan text-black px-4 py-2 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
           >
             {isSwitching ? "Switching to Base Sepolia…" : "Switch to Base Sepolia"}
@@ -315,13 +344,13 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       )}
 
       {canRead && (
-        <div className="space-y-1 mb-4">
-          <p className="text-sm text-gray-300">Wallet USDC: {usdcBalance == null ? (isError ? "Unavailable" : "…") : `${formatTokenAmount(usdcBalance)} USDC`}</p>
-          <p className="text-sm text-gray-300">Vault shares: {shares == null ? (isError ? "Unavailable" : "…") : formatTokenAmount(shares)}</p>
-          <p className="text-sm text-gray-300">Share value: {shareValue == null ? "…" : `${formatTokenAmount(shareValue)} USDC`}</p>
-          <p className="text-xs text-gray-400">Deposit limit: {limitLabel(maxDeposit, "USDC")}</p>
-          <p className="text-xs text-gray-400">Withdraw limit: {limitLabel(maxWithdraw, "USDC")}</p>
-          <p className="text-xs text-gray-400">Redeem limit: {limitLabel(maxRedeem, "shares")}</p>
+        <div className="space-y-1 mb-4" role="status" aria-live="polite" aria-busy={readsPending}>
+          <p className="text-sm text-gray-300">Wallet USDC: {labeledRead(0, { unit: "USDC" })}</p>
+          <p className="text-sm text-gray-300">Vault shares: {labeledRead(2)}</p>
+          <p className="text-sm text-gray-300">Share value: {shareValueText}</p>
+          <p className="text-xs text-gray-400">Deposit limit: {labeledRead(3, { unit: "USDC", zeroMeansUnavailable: true })}</p>
+          <p className="text-xs text-gray-400">Withdraw limit: {labeledRead(4, { unit: "USDC", zeroMeansUnavailable: true })}</p>
+          <p className="text-xs text-gray-400">Redeem limit: {labeledRead(5, { unit: "shares", zeroMeansUnavailable: true })}</p>
         </div>
       )}
 
@@ -382,9 +411,9 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
         />
       </div>
 
-      {phase ? <p className="text-sm text-cyan-300 mt-3">{PHASE_LABEL[phase]}</p> : null}
+      {phase ? <p role="status" aria-live="polite" aria-busy="true" className="text-sm text-cyan-300 mt-3">{PHASE_LABEL[phase]}</p> : null}
       {message ? (
-        <p className={`text-sm mt-3 ${tone === "error" ? "text-amber-200" : "text-gray-300"}`}>{message}</p>
+        <p role={tone === "error" ? "alert" : "status"} aria-live={tone === "error" ? "assertive" : "polite"} className={`text-sm mt-3 ${tone === "error" ? "text-amber-200" : "text-gray-300"}`}>{message}</p>
       ) : null}
     </section>
   );
@@ -415,6 +444,8 @@ function ActionField({
       <input
         type="text"
         inputMode="decimal"
+        aria-label={placeholder || title}
+        aria-invalid={Boolean(hint)}
         value={text}
         onChange={(event) => onText(event.target.value)}
         placeholder={placeholder}
@@ -427,6 +458,7 @@ function ActionField({
           <input
             type="text"
             inputMode="numeric"
+            aria-label={lossLabel}
             value={lossValue}
             onChange={(event) => onLoss(event.target.value)}
             disabled={Boolean(pending)}
@@ -436,12 +468,13 @@ function ActionField({
       ) : null}
       {lossNote ? <p className="text-xs text-gray-500 mt-1">{lossNote}</p> : null}
       {extraNote ? <p className="text-xs text-gray-500 mt-1">{extraNote}</p> : null}
-      {hint ? <p className="text-xs text-gray-300 mt-2">{hint}</p> : null}
+      {hint ? <p id={`vault-${title}-hint`} role="status" aria-live="polite" className="text-xs text-gray-300 mt-2">{hint}</p> : null}
       <div className="mt-3 flex gap-2">
         {onMax ? (
           <button
             type="button"
             disabled={maxDisabled}
+            aria-label={maxLabel || "Max"}
             onClick={onMax}
             className="px-3 bg-slate-700 text-white py-2 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
           >
@@ -451,6 +484,9 @@ function ActionField({
         <button
           type="button"
           disabled={disabled}
+          aria-busy={Boolean(pending)}
+          aria-label={pending || label}
+          aria-describedby={hint ? `vault-${title}-hint` : undefined}
           onClick={onSubmit}
           className="flex-1 bg-cyan text-black py-2 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
         >
