@@ -270,7 +270,7 @@ describe("VaultPanelView", () => {
   });
 
   it("prints a wallet rejection once", () => {
-    const rejected = "You rejected the request in your wallet. Nothing was sent.";
+    const rejected = "Cancelled in your wallet. Nothing was sent.";
     const html = htmlFor(state({
       outcome: { ok: false, message: rejected },
     }), {

@@ -253,7 +253,7 @@ describe("deriveVaultPanelState", () => {
   });
 
   it("shows a wallet rejection once and clears it when the next action starts", () => {
-    const rejected = "You rejected the request in your wallet. Nothing was sent.";
+    const rejected = "Cancelled in your wallet. Nothing was sent.";
     const shown = reduceVaultNotice(null, { type: "flow-error", message: rejected, hash: "" });
     expect(shown.message).toBe(rejected);
     expect(shown.outcome.message).toBe(rejected);

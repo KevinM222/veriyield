@@ -13,6 +13,7 @@ import {
   confirmedActivityTxUrl,
   formatPositionStats,
   formatUsdcAmount,
+  formatUsdcCap,
   vaultStatusCopy,
 } from "./positionReadout";
 
@@ -28,6 +29,9 @@ describe("6-decimal USDC position math", () => {
     expect(formatUsdcAmount(ONE_AND_HALF)).toBe("1.5");
     expect(formatUsdcAmount(1_000_001n)).toBe("1.000001");
     expect(formatUsdcAmount(1_000_010n)).toBe("1.00001");
+    expect(formatUsdcCap(1_000_000_000_000n)).toBe("1,000,000 USDC");
+    expect(formatUsdcCap(1_500_000n)).toBe("1.5 USDC");
+    expect(formatUsdcCap(null)).toBe("Unavailable");
     expect(formatUsdcAmount(10_000_000n)).toBe("10");
   });
 

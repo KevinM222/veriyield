@@ -135,7 +135,10 @@ describe("deriveFirstRunSteps", () => {
     });
     expect(step(sharesOnly, "usdc").status).toBe("done");
     expect(step(sharesOnly, "deposit").status).toBe("done");
-    expect(sharesOnly.currentId).toBe("activity");
+    expect(step(sharesOnly, "deposit").detail).toBe("You hold 1 shares from a deposit.");
+    expect(step(sharesOnly, "activity").status).toBe("done");
+    expect(step(sharesOnly, "activity").detail).toMatch(/this device only/);
+    expect(sharesOnly.currentId).toBe("redeem");
 
     const deposited = base({
       connected: true,
@@ -218,6 +221,10 @@ describe("deriveFirstRunSteps", () => {
     }
     const clicking = base({ status: "connecting", userConnect: true });
     expect(step(clicking, "connect").title).toBe(CONNECTING_TITLE);
+    const afterProbe = base({ status: "connecting", probeSettled: true });
+    expect(step(afterProbe, "connect").title).toBe(CONNECTING_TITLE);
+    const duringProbe = base({ status: "connecting", probeSettled: false });
+    expect(step(duringProbe, "connect").title).toBe("Connect a wallet");
     const restoring = base({ status: "reconnecting", connector: { id: "injected" } });
     expect(step(restoring, "connect").title).toBe(CONNECTING_TITLE);
   });
@@ -252,7 +259,7 @@ describe("deriveFirstRunSteps", () => {
     expect(step(empty, "usdc").detail).toMatch(/faucet\.circle\.com/);
     expect(step(empty, "usdc").detail).toContain(vaultUsdcAddress());
     expect(vaultUsdcAddress()).toBe(readTestnetVaultDeployment().usdc);
-    expect(testUsdcFaucetDetail()).toMatch(/Base Sepolia ETH for gas/);
+    expect(testUsdcFaucetDetail()).toMatch(/Base Sepolia ETH for gas first, unless your wallet sponsors gas/);
     expect(testUsdcFaucetDetail()).toMatch(/same wallet again/);
     expect(step(empty, "deposit").detail).toMatch(/USDC allowance for the vault: 0\./);
     expect(step(empty, "deposit").statusLabel).toBe("To do");
@@ -272,7 +279,9 @@ describe("deriveFirstRunSteps", () => {
     expect(step(funded, "usdc").status).toBe("done");
     expect(step(funded, "usdc").detail).toBe("Wallet USDC on Base Sepolia: 2.");
     expect(step(funded, "deposit").status).toBe("done");
-    expect(step(funded, "deposit").detail).toMatch(/USDC allowance for the vault: 5\./);
+    expect(step(funded, "deposit").detail).toBe("You hold 1 shares from a deposit.");
+    expect(step(funded, "activity").status).toBe("done");
+    expect(step(funded, "activity").detail).toMatch(/this device only/);
     expect(step(funded, "redeem").detail).toMatch(/Vault shares: 1\./);
   });
 

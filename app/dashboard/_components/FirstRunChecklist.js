@@ -32,6 +32,7 @@ function pickBigint(data, index) {
 export function FirstRunChecklist({ connected, address, chainId, status, activityEntries, connector }) {
   const connectors = useConnectors();
   const [userConnect, setUserConnect] = useState(false);
+  const [connectPhase, setConnectPhase] = useState("startup");
   useEffect(() => {
     const onMessage = (message) => {
       if (message?.type === "connecting") setUserConnect(true);
@@ -41,6 +42,14 @@ export function FirstRunChecklist({ connected, address, chainId, status, activit
       for (const item of connectors) item.emitter?.off?.("message", onMessage);
     };
   }, [connectors]);
+  useEffect(() => {
+    setConnectPhase((phase) => {
+      if (phase === "settled") return phase;
+      if (status === "connecting" || status === "reconnecting") return "probing";
+      if (phase === "probing" && (status === "disconnected" || status === "connected")) return "settled";
+      return phase;
+    });
+  }, [status]);
   const gate = testnetVaultGate();
   const onSepolia = chainId === BASE_SEPOLIA_CHAIN_ID;
   const canRead = Boolean(gate.enabled && connected && onSepolia && address);
@@ -95,6 +104,7 @@ export function FirstRunChecklist({ connected, address, chainId, status, activit
     status,
     connector,
     userConnect,
+    probeSettled: connectPhase === "settled",
     gateEnabled: gate.enabled,
     readStatus,
     usdcBalance: canRead && !pending ? pickBigint(data, 0) : null,
@@ -151,7 +161,7 @@ export function FirstRunChecklist({ connected, address, chainId, status, activit
   const summary = firstRunSummary(model);
 
   return (
-    <section aria-labelledby="first-run-title" className="min-w-0 mb-8 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl">
+    <section aria-labelledby="first-run-title" data-connect-phase={connectPhase} className="min-w-0 mb-8 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h2 id="first-run-title" className="text-sm text-cyan-400">First run on Base Sepolia</h2>

@@ -292,6 +292,12 @@ test('dashboard checklist starts disconnected and does not request a wallet', { 
     await goto(session.page, '/dashboard');
     await expectText(session.page, '1. Now');
     await expectText(session.page, 'Connect a wallet');
+    const mainCount = await session.page.$$eval('main', (nodes) => nodes.length);
+    if (mainCount < 1) throw new Error('dashboard has no main landmark');
+    const missingAlt = await session.page.$$eval('img', (nodes) => nodes.filter((node) => !node.hasAttribute('alt')).length);
+    if (missingAlt) throw new Error(`dashboard images missing alt: ${missingAlt}`);
+    const favicon = await fetch(`${BASE_URL}/favicon.ico`);
+    if (!favicon.ok) throw new Error(`favicon.ico returned ${favicon.status}`);
     await expectText(session.page, 'Connect a wallet, then choose Base Sepolia');
     await new Promise((resolve) => setTimeout(resolve, 800));
     const settled = await pageText(session.page);
@@ -319,6 +325,7 @@ test('RainbowKit connect moves the checklist through connecting and connected', 
   try {
     await goto(session.page, '/dashboard');
     await expectText(session.page, 'Connect a wallet');
+    await session.page.waitForSelector('[data-connect-phase="settled"]', { timeout: 20000 });
     await connect(session.page, { delay: 1500 });
     await expectText(session.page, 'Connecting… check your wallet');
     await expectText(session.page, 'Wallet connected');
@@ -375,6 +382,7 @@ test('the one network dropdown lists every chain and switching updates the page'
     await chooseChain(session.page, 84532);
     await expectText(session.page, 'This wallet is on Base Sepolia.');
     await expectText(session.page, 'Sequencer check bypassed on Base Sepolia');
+    await expectText(session.page, 'Hook cap 1,000,000,000 USDC');
     await expectText(session.page, 'USDC/USD $1.00');
     await expectText(session.page, 'Aave V3 USDC supply rate (live)');
     await expectText(session.page, '"CRE Verified" is preview only');
@@ -478,6 +486,10 @@ test('Base Sepolia position is pending, then a nonzero position enables deposit,
     await expectText(session.page, 'Share value: 1.5 USDC');
     await expectText(session.page, 'Wallet USDC: 2 USDC');
     await expectText(session.page, '4. Done');
+    await expectText(session.page, 'You hold 1.5 shares from a deposit.');
+    await expectText(session.page, '5. Done');
+    await expectText(session.page, 'kept on this device only');
+    await expectText(session.page, '6. Now');
     await expectText(session.page, '1.0000 ETH');
     for (const token of FAUCET) {
       await expectText(session.page, `1.0000 ${token.symbol}`);
@@ -488,6 +500,7 @@ test('Base Sepolia position is pending, then a nonzero position enables deposit,
     if (settled.includes('WPOL') || /\bPOL\b/.test(settled)) {
       throw new Error('Base Sepolia portfolio listed a Polygon token');
     }
+    if (settled.includes('Live balance')) throw new Error('portfolio still shows Live balance');
     const deposit = await vaultButtons(session.page, 'Deposit');
     const withdraw = await vaultButtons(session.page, 'Withdraw');
     const redeem = await vaultButtons(session.page, 'Redeem');
@@ -651,7 +664,7 @@ test('clearing the activity log keeps finished checklist steps done', { timeout:
 
 test('a rejected vault prompt is shown once and clears on the next action', { timeout: 90000 }, async () => {
   const session = await openSession();
-  const rejected = 'You rejected the request in your wallet. Nothing was sent.';
+  const rejected = 'Cancelled in your wallet. Nothing was sent.';
   try {
     session.scenario.usdcBalance = 5_000_000n;
     session.scenario.allowance = 0n;

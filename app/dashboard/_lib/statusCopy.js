@@ -7,7 +7,7 @@ export const EMPTY_DEPOSIT_TOKENS = 'This wallet holds none of the listed deposi
 export const SOME_BALANCES_UNAVAILABLE = 'Some balances are unavailable.';
 export const CONNECT_WALLET_BALANCES = 'Connect a wallet to see token balances.';
 
-export const WALLET_REJECTED = 'You rejected the request in your wallet. Nothing was sent.';
+export const WALLET_REJECTED = 'Cancelled in your wallet. Nothing was sent.';
 export const WALLET_FUNDS = 'This wallet does not have enough funds for this transaction.';
 export const WALLET_RPC = 'The network request failed. Try again.';
 export const WALLET_FAILED = 'The transaction could not be completed.';
@@ -38,10 +38,12 @@ function isReadyBalance(entry) {
   );
 }
 
-export function portfolioHeadline({ connected, loading, entry, symbol }) {
+export function portfolioHeadline({ connected, loading, entry, symbol, totalUsd, usdcText }) {
   if (!connected) return 'Connect wallet';
   if (loading) return LOADING_MARK;
   if (!isReadyBalance(entry)) return UNAVAILABLE_LABEL;
+  if (entry.raw === 0n && totalUsd) return totalUsd;
+  if (entry.raw === 0n && usdcText) return usdcText;
   return symbol ? `${entry.display} ${symbol}` : entry.display;
 }
 

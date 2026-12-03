@@ -20,6 +20,7 @@ import { portfolioTokensForChain } from './_lib/baseSepoliaPortfolio';
 import { withBaseSepoliaAaveTokens } from './_lib/baseSepoliaAaveTokens';
 import { BASE_SEPOLIA_CHAIN_ID } from './_lib/vaultDeployments';
 import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings } from './_lib/portfolioBalances';
+import { portfolioHeadline } from './_lib/statusCopy';
 import { VaultAccounting } from './_components/VaultAccounting';
 
 const mockPerformance = [
@@ -355,17 +356,6 @@ export default function Dashboard() {
 
   const nativeToken = chainTokens.find((token) => token.address == null);
   const nativeEntry = nativeToken ? visibleBalances[nativeToken.symbol] : undefined;
-  let displayBalance = 'Connect wallet';
-  if (isConnected) {
-    if (portfolioSupported && balancesLoading) {
-      displayBalance = '…';
-    } else if (nativeEntry?.ok && typeof nativeEntry.raw === 'bigint') {
-      const symbol = nativeBalance?.symbol || nativeToken.symbol;
-      displayBalance = `${nativeEntry.display} ${symbol}`;
-    } else {
-      displayBalance = 'Unavailable';
-    }
-  }
 
   const availableText = !selectedAsset
     ? ''
@@ -408,10 +398,29 @@ export default function Dashboard() {
   const totalUsdDisplay = anyLiveUsd
     ? formatUsd(usdParts.reduce((sum, value) => sum + value, 0))
     : null;
+  const usdcEntry = visibleBalances.USDC;
+  const nativeIsZero = Boolean(nativeEntry?.ok && nativeEntry.raw === 0n);
+  const displayBalance = portfolioHeadline({
+    connected: isConnected,
+    loading: Boolean(isConnected && portfolioSupported && balancesLoading),
+    entry: nativeEntry,
+    symbol: nativeBalance?.symbol || nativeToken?.symbol || 'ETH',
+    totalUsd: nativeIsZero ? totalUsdDisplay : '',
+    usdcText: nativeIsZero && usdcEntry?.ok && usdcEntry.raw > 0n ? `${usdcEntry.display} USDC` : '',
+  });
+  const portfolioStatusText = !isConnected
+    ? 'Wallet not connected'
+    : !portfolioSupported
+      ? unsupportedNetworkCopy(activeChainId, 'Unsupported network')
+      : balancesLoading
+        ? 'Loading balance…'
+        : nativeEntry?.ok
+          ? ''
+          : 'Unavailable';
   const peg = usdcPegStatus(pricesLoading ? { status: 'loading' } : chainlink.usdcUsd);
 
   return (
-    <div className="dashboard-shell min-h-screen min-w-0 overflow-x-clip bg-gradient-to-br from-slate-950 via-gray-900 to-black text-white p-4 sm:p-6 max-w-7xl mx-auto">
+    <main className="dashboard-shell min-h-screen min-w-0 overflow-x-clip bg-gradient-to-br from-slate-950 via-gray-900 to-black text-white p-4 sm:p-6 max-w-7xl mx-auto">
       <header className="sticky top-0 z-30 -mx-4 mb-8 flex flex-col gap-4 bg-slate-950/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:items-center sm:justify-between sm:bg-transparent sm:px-0 sm:py-0">
         <div>
           <h1 className="text-4xl sm:text-5xl font-extrabold bg-gradient-to-r from-cyan via-blue-200 to-purple-200 bg-clip-text text-transparent break-words">VeriYield</h1>
@@ -517,7 +526,9 @@ export default function Dashboard() {
             {aaveApy.text}
             {aaveApy.status === 'live' ? ' · sourced from Aave, not Chainlink, not vault earnings' : null}
           </p>
-          <p role="status" aria-live="polite" className="text-xs text-gray-400 mt-3">{!isConnected ? 'Wallet not connected' : !portfolioSupported ? unsupportedNetworkCopy(activeChainId, 'Unsupported network') : balancesLoading ? 'Loading balance…' : nativeEntry?.ok ? 'Live balance' : 'Unavailable'}</p>
+          {portfolioStatusText ? (
+            <p role="status" aria-live="polite" className="text-xs text-gray-400 mt-3">{portfolioStatusText}</p>
+          ) : null}
         </div>
 
         <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
@@ -726,6 +737,6 @@ export default function Dashboard() {
       </div>
 
       <ActivityLogList isConnected={isConnected} entries={activity.entries} onClear={activity.clear} />
-    </div>
+    </main>
   );
 }
