@@ -6,6 +6,7 @@ import {
   PRICE_REFETCH_MS,
   ethUsdLine,
   feedForChain,
+  networkPriceFeedLine,
   readDecimals,
   readRoundFields,
 } from './chainlinkEthUsd';
@@ -63,8 +64,14 @@ export function useChainlinkEthUsd(chainId, connected) {
   });
 }
 
-export function ChainlinkEthUsdLine({ chainId, connected }) {
-  const view = useChainlinkEthUsd(chainId, connected);
+export function ChainlinkEthUsdLine({ chainId, connected, usdcPeg }) {
+  const eth = useChainlinkEthUsd(chainId, connected);
+  const view = networkPriceFeedLine({
+    chainId,
+    connected,
+    ethLine: eth,
+    usdcPeg,
+  });
   const announce = view.status !== 'live';
   return (
     <p

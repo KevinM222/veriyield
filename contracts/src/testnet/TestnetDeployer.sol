@@ -36,6 +36,8 @@ struct TestnetDeployment {
     address timelock72;
     address sequencerBypass;
     address priceFeed;
+    /// @dev Second timelock proposer. Zero on the original testnet deploy path.
+    address proposer2;
 }
 
 /// @title TestnetDeployer
@@ -73,21 +75,39 @@ abstract contract TestnetDeployer {
     /// that is the signer. In a test that is the contract executing this function.
     function _deploy(address actor, address ownerSafe_, address guardian_, address allocator_, uint256 seed_)
         internal
-        returns (TestnetDeployment memory d)
+        returns (TestnetDeployment memory)
     {
+        return _deploy(actor, ownerSafe_, guardian_, allocator_, seed_, address(0));
+    }
+
+    /// @dev `proposer2` is granted proposer and executor on both timelocks when set.
+    /// Zero keeps the single-owner path used by the original tests.
+    function _deploy(
+        address actor,
+        address ownerSafe_,
+        address guardian_,
+        address allocator_,
+        uint256 seed_,
+        address proposer2_
+    ) internal returns (TestnetDeployment memory d) {
         if (block.chainid == BaseConstants.CHAIN_ID) revert MainnetBlocked();
         if (block.chainid != TestnetConstants.CHAIN_ID && block.chainid != 31337) revert WrongChain(block.chainid);
         if (ownerSafe_ == address(0) || guardian_ == address(0) || allocator_ == address(0)) revert BadActors();
         if (ownerSafe_ == guardian_ || ownerSafe_ == allocator_ || guardian_ == allocator_) revert BadActors();
+        if (
+            proposer2_ != address(0)
+                && (proposer2_ == actor || proposer2_ == ownerSafe_ || proposer2_ == guardian_ || proposer2_ == allocator_)
+        ) revert BadActors();
         if (seed_ == 0 || IERC20(TestnetConstants.USDC).balanceOf(actor) < seed_) revert SeedMissing();
 
         d.deployer = actor;
         d.ownerSafe = ownerSafe_;
         d.guardian = guardian_;
         d.allocator = allocator_;
+        d.proposer2 = proposer2_;
         d.priceFeed = TestnetConstants.USDC_USD_FEED;
 
-        (d.timelock48, d.timelock72) = _timelocks(ownerSafe_, actor);
+        (d.timelock48, d.timelock72) = _timelocks(ownerSafe_, actor, proposer2_);
         d.vault = address(new TestnetVault(TestnetConstants.USDC, actor, FACTORY_MARKER));
         d.guardianModule = _guardian(ownerSafe_, guardian_, d.vault, d.timelock48, d.timelock72, actor);
         _grantCanceller(d.timelock48, d.guardianModule, actor);
@@ -111,7 +131,7 @@ abstract contract TestnetDeployer {
 
         d.strategy = address(
             new TestnetDirectAaveStrategy(
-                d.vault, TestnetConstants.USDC, TestnetConstants.AAVE_POOL, TestnetConstants.AUSDC
+                d.vault, TestnetConstants.USDC, TestnetConstants.AAVE_POOL, TestnetConstants.AUSDC, d.guardianModule
             )
         );
         d.reporter = address(new Reporter(d.vault));
@@ -139,14 +159,33 @@ abstract contract TestnetDeployer {
         external
         returns (TestnetDeployment memory)
     {
-        return _deploy(actor, ownerSafe_, guardian_, allocator_, seed_);
+        return _deploy(actor, ownerSafe_, guardian_, allocator_, seed_, address(0));
     }
 
-    function _timelocks(address ownerSafe_, address admin) internal returns (address tl48, address tl72) {
-        address[] memory proposers = new address[](1);
+    function deployFor(
+        address actor,
+        address ownerSafe_,
+        address guardian_,
+        address allocator_,
+        uint256 seed_,
+        address proposer2_
+    ) external returns (TestnetDeployment memory) {
+        return _deploy(actor, ownerSafe_, guardian_, allocator_, seed_, proposer2_);
+    }
+
+    function _timelocks(address ownerSafe_, address admin, address proposer2_)
+        internal
+        returns (address tl48, address tl72)
+    {
+        uint256 count = proposer2_ == address(0) ? 1 : 2;
+        address[] memory proposers = new address[](count);
+        address[] memory executors = new address[](count);
         proposers[0] = ownerSafe_;
-        address[] memory executors = new address[](1);
         executors[0] = ownerSafe_;
+        if (count == 2) {
+            proposers[1] = proposer2_;
+            executors[1] = proposer2_;
+        }
         tl48 =
             address(new VeriYieldTimelock(TestnetConstants.DELAY, proposers, executors, admin, TestnetConstants.DELAY));
         tl72 =

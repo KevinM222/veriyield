@@ -189,7 +189,7 @@ export function deriveVaultPanelState(input = {}) {
   const buttons = {
     deposit: buttonState({
       enabled: canRead && !busy && !depositBlocker,
-      label: depositNeedsApproval ? "Approve and deposit" : "Deposit",
+      label: depositNeedsApproval ? "Approve USDC" : "Deposit",
       pending: depositPending,
       hint: depositHint,
     }),
@@ -304,4 +304,34 @@ export function deriveVaultPanelState(input = {}) {
     faucetUrl: AAVE_BASE_SEPOLIA_FAUCET_URL,
     faucetLabel: AAVE_FAUCET_LINK_LABEL,
   };
+}
+
+/**
+ * Panel notice for one user action. Starting an action drops the previous
+ * message. A wallet or validation error is one string, not a second copy.
+ */
+export function reduceVaultNotice(_state, event) {
+  if (!event || event.type === "start") {
+    return { message: "", tone: "", outcome: null };
+  }
+  if (event.type === "local-error") {
+    return { message: event.message || "", tone: "error", outcome: null };
+  }
+  if (event.type === "flow-error") {
+    const message = event.message || "";
+    return {
+      message,
+      tone: "error",
+      outcome: { ok: false, message, hash: event.hash || "" },
+    };
+  }
+  if (event.type === "flow-ok") {
+    const message = event.message || "";
+    return {
+      message,
+      tone: "ok",
+      outcome: { ok: true, message, hash: event.hash || "" },
+    };
+  }
+  return { message: "", tone: "", outcome: null };
 }

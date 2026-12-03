@@ -1,4 +1,8 @@
 import { SEQUENCER_FEEDS } from "./chainlinkFeeds";
+import { BASE_SEPOLIA_CHAIN_ID } from "./vaultDeployments";
+
+/** Base Sepolia has no Chainlink L2 sequencer feed. The vault hook bypasses that check. */
+export const BASE_SEPOLIA_SEQUENCER_COPY = "Sequencer check bypassed on Base Sepolia. No Chainlink L2 sequencer feed applies here.";
 
 function freshnessLabel(quote) {
   if (!quote || quote.status === "loading") return { text: "USDC/USD …", status: "loading" };
@@ -14,6 +18,9 @@ function freshnessLabel(quote) {
 }
 
 export function sequencerHealth(chainId, chainlink) {
+  if (Number(chainId) === BASE_SEPOLIA_CHAIN_ID) {
+    return { text: BASE_SEPOLIA_SEQUENCER_COPY, status: "bypassed" };
+  }
   const hasFeed = chainId != null && Boolean(SEQUENCER_FEEDS[chainId]);
   if (!hasFeed) {
     return { text: "No L2 sequencer feed on this network", status: "none" };
@@ -33,4 +40,30 @@ export function oracleHealth(chainId, chainlink, peg) {
     sequencer: sequencerHealth(chainId, chainlink),
     freshness: freshnessLabel(chainlink?.usdcUsd),
   };
+}
+
+/**
+ * Peg and freshness are the same sentence while the feed is loading, stale,
+ * missing, or unavailable. The card shows that sentence once.
+ */
+export function oracleStatusLines(health) {
+  const peg = health?.peg || { text: "", status: "loading" };
+  const sequencer = health?.sequencer || { text: "", status: "none" };
+  const freshness = health?.freshness || { text: "", status: "loading" };
+  const lines = [
+    { id: "peg", text: peg.text, muted: peg.status !== "live" },
+    {
+      id: "sequencer",
+      text: sequencer.text,
+      muted: sequencer.status !== "live" && sequencer.status !== "none" && sequencer.status !== "bypassed",
+    },
+  ];
+  if (freshness.text && freshness.text !== peg.text) {
+    lines.push({
+      id: "freshness",
+      text: freshness.text,
+      muted: freshness.status !== "live",
+    });
+  }
+  return lines;
 }

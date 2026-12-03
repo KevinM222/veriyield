@@ -45,6 +45,10 @@ contract TestnetVault is ERC20 {
     error Closed();
     error TooMuchLoss();
 
+    event Deposit(address indexed sender, address indexed receiver, uint256 assets, uint256 shares);
+    event Withdraw(address indexed sender, address indexed receiver, address indexed owner, uint256 assets, uint256 shares);
+    event Reported(uint256 profit, uint256 loss);
+
     uint256 internal constant MAX_BPS = 10_000;
 
     constructor(address asset_, address roleManager_, address factory_) ERC20("VeriYield USDC Testnet", "vyUSDC-test") {
@@ -264,6 +268,7 @@ contract TestnetVault is ERC20 {
         params.current_debt = live;
         params.last_report = block.timestamp;
         debt = live;
+        emit Reported(profit, loss);
     }
 
     function shutdown_vault() external {
@@ -319,6 +324,7 @@ contract TestnetVault is ERC20 {
         if (depositHook != address(0)) {
             ITestnetHook(depositHook).post_deposit(msg.sender, receiver, assets, shares);
         }
+        emit Deposit(msg.sender, receiver, assets, shares);
     }
 
     /// @return assetsOut Assets actually paid. Reverts when the shortfall exceeds maxLoss.
@@ -351,6 +357,7 @@ contract TestnetVault is ERC20 {
         if (shortfall > (assets * maxLoss) / MAX_BPS) revert TooMuchLoss();
         _burn(owner_, shares);
         if (assetsOut > 0) IERC20(asset).safeTransfer(receiver, assetsOut);
+        emit Withdraw(msg.sender, receiver, owner_, assetsOut, shares);
     }
 
     function _sharesUp(uint256 assets) internal view returns (uint256) {

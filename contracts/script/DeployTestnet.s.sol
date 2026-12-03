@@ -19,8 +19,10 @@ import {TestnetDeployment, TestnetDeployer} from "../src/testnet/TestnetDeployer
 ///
 /// Broadcast is refused on every chain except 84532, and refused on 8453 even when
 /// VERIYIELD_ALLOW_MAINNET is set. A broadcast also reverts unless
-/// VERIYIELD_OWNER, VERIYIELD_GUARDIAN, and VERIYIELD_ALLOCATOR are set, non-zero,
-/// and different from the broadcasting deployer. Dry-runs and tests still fall
+/// VERIYIELD_OWNER, VERIYIELD_GUARDIAN, VERIYIELD_ALLOCATOR, and
+/// VERIYIELD_PROPOSER2 are set, non-zero, and different from each other and from
+/// the broadcasting deployer. The second address is a proposer and executor on
+/// both timelocks. It is not an admin. Dry-runs and tests still fall
 /// back to labeled addresses. The private key is
 /// read from VERIYIELD_TESTNET_PRIVATE_KEY, or PRIVATE_KEY if that is unset, and
 /// only while broadcasting. It is never logged. The manifest is written only on
@@ -48,6 +50,7 @@ contract DeployTestnet is Script, TestnetDeployer {
         }
 
         (address ownerSafe, address guardian_, address allocator_) = _actors(broadcasting);
+        address proposer2 = _proposer(broadcasting);
         uint256 seed = vm.envOr("VERIYIELD_SEED", TestnetConstants.SEED);
 
         address payer;
@@ -55,10 +58,11 @@ contract DeployTestnet is Script, TestnetDeployer {
             uint256 key = _broadcastKey();
             payer = vm.addr(key);
             _checkBroadcastActors(payer, ownerSafe, guardian_, allocator_);
+            _checkSecondProposer(payer, ownerSafe, guardian_, allocator_, proposer2);
             if (IERC20(TestnetConstants.USDC).balanceOf(payer) < seed) revert SeedMissing();
             // One transaction per `new` and per wiring call. The signer is `payer`.
             vm.startBroadcast(key);
-            system = _deploy(payer, ownerSafe, guardian_, allocator_, seed);
+            system = _deploy(payer, ownerSafe, guardian_, allocator_, seed, proposer2);
             vm.stopBroadcast();
         } else {
             // Dry-run does not call startBroadcast. Forge would replay those
@@ -67,7 +71,7 @@ contract DeployTestnet is Script, TestnetDeployer {
             payer = makeAddr("sepolia-deployer");
             _mint(payer, seed);
             vm.startPrank(payer);
-            system = _deploy(payer, ownerSafe, guardian_, allocator_, seed);
+            system = _deploy(payer, ownerSafe, guardian_, allocator_, seed, proposer2);
             vm.stopPrank();
         }
 
@@ -81,6 +85,7 @@ contract DeployTestnet is Script, TestnetDeployer {
         console2.log("guardianModule", system.guardianModule);
         console2.log("timelock48", system.timelock48);
         console2.log("timelock72", system.timelock72);
+        console2.log("proposer2", system.proposer2);
         console2.log("chain", block.chainid);
 
         if (broadcasting) {
@@ -110,6 +115,17 @@ contract DeployTestnet is Script, TestnetDeployer {
         }
     }
 
+    /// @notice Second timelock proposer. Broadcast requires the env var.
+    /// A dry-run uses it when set and otherwise falls back to a labeled address.
+    function proposerFor(bool broadcasting_) external returns (address) {
+        return _proposer(broadcasting_);
+    }
+
+    function _proposer(bool broadcasting_) internal returns (address proposer2) {
+        if (broadcasting_) return _requiredActor("VERIYIELD_PROPOSER2");
+        return vm.envOr("VERIYIELD_PROPOSER2", makeAddr("proposer2"));
+    }
+
     function _requiredActor(string memory key) internal view returns (address who) {
         if (!vm.envExists(key)) revert ActorsRequired();
         try vm.envAddress(key) returns (address parsed) {
@@ -135,6 +151,30 @@ contract DeployTestnet is Script, TestnetDeployer {
         if (
             ownerSafe == address(0) || guardian_ == address(0) || allocator_ == address(0) || ownerSafe == payer
                 || guardian_ == payer || allocator_ == payer
+        ) revert ActorsRequired();
+    }
+
+    /// @notice The second proposer is distinct from the deployer and the other actors.
+    function checkSecondProposer(
+        address payer,
+        address ownerSafe,
+        address guardian_,
+        address allocator_,
+        address proposer2
+    ) external pure {
+        _checkSecondProposer(payer, ownerSafe, guardian_, allocator_, proposer2);
+    }
+
+    function _checkSecondProposer(
+        address payer,
+        address ownerSafe,
+        address guardian_,
+        address allocator_,
+        address proposer2
+    ) internal pure {
+        if (
+            proposer2 == address(0) || proposer2 == payer || proposer2 == ownerSafe || proposer2 == guardian_
+                || proposer2 == allocator_
         ) revert ActorsRequired();
     }
 
@@ -200,6 +240,8 @@ contract DeployTestnet is Script, TestnetDeployer {
             system.timelock48.toHexString(),
             '","timelock72":"',
             system.timelock72.toHexString(),
+            '","proposer2":"',
+            system.proposer2.toHexString(),
             '","note":"live Base Sepolia broadcast"}'
         );
     }

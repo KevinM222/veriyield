@@ -20,7 +20,7 @@ import {
   vaultUserAbi,
   vaultWrite,
 } from "../_lib/vaultActions";
-import { deriveVaultPanelState } from "../_lib/vaultPanelState";
+import { deriveVaultPanelState, reduceVaultNotice } from "../_lib/vaultPanelState";
 import { bigintReadLabel } from "../_lib/statusCopy";
 import {
   classifyContractRead,
@@ -29,6 +29,7 @@ import {
 } from "../_lib/positionReadout";
 import { VaultPanelView } from "./VaultPanelView";
 import { useDepositLimitReason } from "../_hooks/useDepositLimitReason";
+import { bindRefetchOnWindowFocus, notifyVaultReads } from "../_lib/vaultReads";
 
 function pickBigint(data, index) {
   const entry = data?.[index];
@@ -89,7 +90,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
 
   const { data, refetch, isError, isPlaceholderData } = useReadContracts({
     contracts: reads,
-    query: { enabled: canRead, refetchInterval: 20_000 },
+    query: { enabled: canRead, refetchInterval: 20_000, refetchOnWindowFocus: true },
   });
 
   const usdcBalance = canRead ? pickBigint(data, 0) : null;
@@ -148,8 +149,14 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       await Promise.all([refetch(), refetchShares()]);
     } catch {
       // A failed read must not hide the transaction message.
+    } finally {
+      notifyVaultReads();
     }
   }, [refetch, refetchShares]);
+
+  useEffect(() => bindRefetchOnWindowFocus(typeof window === "undefined" ? null : window, () => {
+    void refreshReads();
+  }), [refreshReads]);
 
   useEffect(() => {
     if (!phase || chainId === BASE_SEPOLIA_CHAIN_ID) return;
@@ -159,23 +166,26 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   const busy = Boolean(phase);
   const withdrawParsed = parseTokenAmount(withdrawText);
 
+  function showNotice(next) {
+    setMessage(next.message);
+    setTone(next.tone);
+    setOutcome(next.outcome);
+  }
+
   async function execute(kind, write, amountLabel, approveLabel, needsApprove, approveAmount) {
     if (!gate.enabled || !canRead || !address || busy) return;
     if (!write?.ok) {
-      setTone("error");
-      setMessage(write?.error || "Transaction failed.");
+      showNotice(reduceVaultNotice(null, { type: "local-error", message: write?.error || "Transaction failed." }));
       return;
     }
     if (!publicClient) {
-      setTone("error");
-      setMessage("Transaction failed.");
+      showNotice(reduceVaultNotice(null, { type: "local-error", message: "Transaction failed." }));
       return;
     }
 
     const flowToken = flowTokenRef.current + 1;
     flowTokenRef.current = flowToken;
-    setMessage("");
-    setOutcome(null);
+    showNotice(reduceVaultNotice(null, { type: "start" }));
     let submittedHash = "";
     const result = await runVaultFlow({
       kind,
@@ -213,41 +223,35 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     });
     if (flowTokenRef.current !== flowToken) return;
     if (result.ok) {
-      setTone("ok");
-      setMessage(result.message);
-      setOutcome({ ok: true, message: result.message, hash: submittedHash });
+      showNotice(reduceVaultNotice(null, { type: "flow-ok", message: result.message, hash: submittedHash }));
       if (kind === "deposit") setDepositText("");
       if (kind === "withdraw") setWithdrawText("");
       if (kind === "redeem") setRedeemText("");
       return;
     }
-    setTone("error");
-    setMessage(result.error);
-    setOutcome({ ok: false, message: result.error, hash: submittedHash });
+    showNotice(reduceVaultNotice(null, { type: "flow-error", message: result.error, hash: submittedHash }));
   }
 
   async function runWrite(kind, text, lossText, limit, balance) {
     if (!gate.enabled || !canRead || !address || busy) return;
+    showNotice(reduceVaultNotice(null, { type: "start" }));
     const parsed = parseTokenAmount(text, USDC_DECIMALS);
     const blocker = kind === "withdraw"
       ? withdrawFieldBlocker(text, parsed, limit)
       : actionBlocker(text, parsed, limit, balance);
     if (blocker) {
-      setTone("error");
-      setMessage(blocker);
+      showNotice(reduceVaultNotice(null, { type: "local-error", message: blocker }));
       return;
     }
     if (kind === "deposit" && allowance == null) {
-      setTone("error");
-      setMessage("USDC allowance is unavailable.");
+      showNotice(reduceVaultNotice(null, { type: "local-error", message: "USDC allowance is unavailable." }));
       return;
     }
     let assets = parsed.amount;
     if (kind === "withdraw") {
       const clamped = clampWithdrawAssets(parsed.amount, limit);
       if (!clamped.ok) {
-        setTone("error");
-        setMessage(clamped.error);
+        showNotice(reduceVaultNotice(null, { type: "local-error", message: clamped.error }));
         return;
       }
       assets = clamped.assets;
@@ -273,6 +277,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
 
   async function runRedeemAll() {
     if (!gate.enabled || !canRead || !address || busy) return;
+    showNotice(reduceVaultNotice(null, { type: "start" }));
     const write = redeemMaxShares({
       shares,
       maxRedeem,
@@ -281,8 +286,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       maxLoss: redeemLoss,
     });
     if (!write.ok) {
-      setTone("error");
-      setMessage(write.error);
+      showNotice(reduceVaultNotice(null, { type: "local-error", message: write.error }));
       return;
     }
     await execute(

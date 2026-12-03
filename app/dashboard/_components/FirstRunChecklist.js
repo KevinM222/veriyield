@@ -1,14 +1,20 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useReadContracts } from "wagmi";
+import { useConnectors, useReadContracts } from "wagmi";
 import {
   browserLocalStorage,
   deriveFirstRunSteps,
+  emptyFirstRunProgress,
   firstRunSummary,
+  mergeFirstRunProgress,
+  progressFromSteps,
   readFirstRunDismissed,
+  readFirstRunProgress,
   writeFirstRunDismissed,
+  writeFirstRunProgress,
 } from "../_lib/firstRun";
+import { subscribeVaultReads } from "../_lib/vaultReads";
 import {
   BASE_SEPOLIA_CHAIN_ID,
   erc20Abi,
@@ -23,11 +29,36 @@ function pickBigint(data, index) {
   return entry && entry.status === "success" && typeof entry.result === "bigint" ? entry.result : null;
 }
 
-export function FirstRunChecklist({ connected, address, chainId, status, activityEntries }) {
+export function FirstRunChecklist({ connected, address, chainId, status, activityEntries, connector }) {
+  const connectors = useConnectors();
+  const [userConnect, setUserConnect] = useState(false);
+  const [connectPhase, setConnectPhase] = useState("startup");
+  useEffect(() => {
+    const onMessage = (message) => {
+      if (message?.type === "connecting") setUserConnect(true);
+    };
+    for (const item of connectors) item.emitter?.on?.("message", onMessage);
+    return () => {
+      for (const item of connectors) item.emitter?.off?.("message", onMessage);
+    };
+  }, [connectors]);
+  useEffect(() => {
+    setConnectPhase((phase) => {
+      if (phase === "settled") return phase;
+      if (status === "connecting" || status === "reconnecting") return "probing";
+      if (phase === "probing" && (status === "disconnected" || status === "connected")) return "settled";
+      return phase;
+    });
+  }, [status]);
   const gate = testnetVaultGate();
   const onSepolia = chainId === BASE_SEPOLIA_CHAIN_ID;
   const canRead = Boolean(gate.enabled && connected && onSepolia && address);
   const [dismissed, setDismissed] = useState(null);
+  const [memory, setMemory] = useState({ address: "", progress: emptyFirstRunProgress() });
+  const addressKey = typeof address === "string" ? address.toLowerCase() : "";
+  const remembered = memory.address === addressKey
+    ? memory.progress
+    : readFirstRunProgress(browserLocalStorage(), addressKey);
 
   useEffect(() => {
     setDismissed(readFirstRunDismissed(browserLocalStorage()));
@@ -44,10 +75,17 @@ export function FirstRunChecklist({ connected, address, chainId, status, activit
     ];
   }, [address, canRead, gate.usdc, gate.vault]);
 
-  const { data, isError, isPlaceholderData } = useReadContracts({
+  const { data, isError, isFetching, isPlaceholderData, refetch } = useReadContracts({
     contracts: reads,
-    query: { enabled: canRead, refetchInterval: 20_000 },
+    query: {
+      enabled: canRead,
+      refetchInterval: 20_000,
+      // Visibility changes still refetch. A wallet popup only fires window focus.
+      refetchOnWindowFocus: true,
+    },
   });
+
+  useEffect(() => subscribeVaultReads(() => { void refetch(); }), [refetch]);
 
   const pending = Boolean(isPlaceholderData) || !Array.isArray(data);
   const failed = Boolean(isError) && !Array.isArray(data) && !isPlaceholderData;
@@ -64,13 +102,40 @@ export function FirstRunChecklist({ connected, address, chainId, status, activit
     address,
     chainId,
     status,
+    connector,
+    userConnect,
+    probeSettled: connectPhase === "settled",
     gateEnabled: gate.enabled,
     readStatus,
     usdcBalance: canRead && !pending ? pickBigint(data, 0) : null,
     allowance: canRead && !pending ? pickBigint(data, 1) : null,
     shares: canRead && !pending ? pickBigint(data, 2) : null,
     activityEntries,
+    remembered,
+    sharesFresh: !isFetching,
   });
+  const live = progressFromSteps(model);
+  const depositDone = live.deposit;
+  const activityDone = live.activity;
+  const redeemDone = live.redeem;
+
+  useEffect(() => {
+    if (!addressKey) return undefined;
+    const stored = readFirstRunProgress(browserLocalStorage(), addressKey);
+    const next = mergeFirstRunProgress(stored, {
+      deposit: depositDone,
+      activity: activityDone,
+      redeem: redeemDone,
+    });
+    if (
+      next.deposit === stored.deposit
+      && next.activity === stored.activity
+      && next.redeem === stored.redeem
+    ) return undefined;
+    writeFirstRunProgress(browserLocalStorage(), addressKey, next);
+    setMemory({ address: addressKey, progress: next });
+    return undefined;
+  }, [addressKey, depositDone, activityDone, redeemDone]);
 
   function remember(next) {
     writeFirstRunDismissed(browserLocalStorage(), next);
@@ -96,7 +161,7 @@ export function FirstRunChecklist({ connected, address, chainId, status, activit
   const summary = firstRunSummary(model);
 
   return (
-    <section aria-labelledby="first-run-title" className="min-w-0 mb-8 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl">
+    <section aria-labelledby="first-run-title" data-connect-phase={connectPhase} className="min-w-0 mb-8 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h2 id="first-run-title" className="text-sm text-cyan-400">First run on Base Sepolia</h2>

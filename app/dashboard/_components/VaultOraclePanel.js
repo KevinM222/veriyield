@@ -1,7 +1,7 @@
 "use client";
 
-import { oracleHealth } from "../_lib/oracleHealth";
-import { TESTNET_VAULT_LIVE, vaultStatusCopy } from "../_lib/positionReadout";
+import { oracleHealth, oracleStatusLines } from "../_lib/oracleHealth";
+import { TESTNET_VAULT_LIVE, formatUsdcCap, vaultStatusCopy } from "../_lib/positionReadout";
 import { useVaultHookState } from "../_hooks/useVaultHookState";
 
 function Line({ children, muted, live }) {
@@ -19,6 +19,7 @@ function Line({ children, muted, live }) {
 export function VaultOraclePanel({ chainId, chainlink, peg }) {
   const { deployment, hook, enabled } = useVaultHookState(chainId);
   const health = oracleHealth(chainId, chainlink, peg);
+  const statusLines = oracleStatusLines(health);
   const statusCopy = vaultStatusCopy(chainId, deployment.status);
 
   return (
@@ -32,7 +33,7 @@ export function VaultOraclePanel({ chainId, chainlink, peg }) {
         {statusCopy.pointer ? <Line>{statusCopy.pointer}</Line> : null}
         {enabled && hook?.status === "live" ? (
           <Line live>
-            Hook cap {hook.cap != null ? hook.cap.toString() : "Unavailable"}
+            Hook cap {formatUsdcCap(hook.cap)}
             {hook.launchUnpaused === false ? " · deposits not unpaused" : null}
             {hook.pausedUntil != null && hook.pausedUntil > 0n ? " · pause window set" : null}
           </Line>
@@ -41,16 +42,12 @@ export function VaultOraclePanel({ chainId, chainlink, peg }) {
         ) : enabled && hook?.status === "unavailable" ? (
           <Line muted live>Hook state is unavailable.</Line>
         ) : null}
-        <Line muted={health.peg.status !== "live"}>
-          {health.peg.text}
-          {health.peg.live && health.peg.inBand === false ? " · oracle would block a depeg" : null}
-        </Line>
-        <Line muted={health.sequencer.status !== "live" && health.sequencer.status !== "none"}>
-          {health.sequencer.text}
-        </Line>
-        <Line muted={health.freshness.status !== "live"}>
-          {health.freshness.text}
-        </Line>
+        {statusLines.map((line) => (
+          <Line key={line.id} muted={line.muted}>
+            {line.text}
+            {line.id === "peg" && health.peg.live && health.peg.inBand === false ? " · oracle would block a depeg" : null}
+          </Line>
+        ))}
         {!enabled ? (
           <Line muted>{TESTNET_VAULT_LIVE}</Line>
         ) : null}

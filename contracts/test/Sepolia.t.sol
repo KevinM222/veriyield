@@ -52,7 +52,7 @@ abstract contract TestnetChecks is Test, TestnetDeployer {
         _fit("guardianModule", d.guardianModule, _guardianInit(d));
         _fit("sequencerBypass", d.sequencerBypass, type(TestnetSequencerBypass).creationCode);
         _fit("hook", d.hook, _hookInit(d));
-        _fit("strategy", d.strategy, _strategyInit(d.vault));
+        _fit("strategy", d.strategy, _strategyInit(d));
         _fit("reporter", d.reporter, bytes.concat(type(Reporter).creationCode, abi.encode(d.vault)));
         _fit("allocatorGuard", d.allocatorGuard, _guardInit(d));
         _fit("roleManager", d.roleManager, _roleManagerInit(d));
@@ -102,10 +102,12 @@ abstract contract TestnetChecks is Test, TestnetDeployer {
         );
     }
 
-    function _strategyInit(address vault) internal pure returns (bytes memory) {
+    function _strategyInit(TestnetDeployment memory d) internal pure returns (bytes memory) {
         return bytes.concat(
             type(TestnetDirectAaveStrategy).creationCode,
-            abi.encode(vault, TestnetConstants.USDC, TestnetConstants.AAVE_POOL, TestnetConstants.AUSDC)
+            abi.encode(
+                d.vault, TestnetConstants.USDC, TestnetConstants.AAVE_POOL, TestnetConstants.AUSDC, d.guardianModule
+            )
         );
     }
 
@@ -178,6 +180,8 @@ abstract contract TestnetChecks is Test, TestnetDeployer {
         assertEq(TestnetDirectAaveStrategy(d.strategy).vault(), d.vault);
         assertEq(address(TestnetDirectAaveStrategy(d.strategy).pool()), TestnetConstants.AAVE_POOL);
         assertEq(address(TestnetDirectAaveStrategy(d.strategy).aToken()), TestnetConstants.AUSDC);
+        assertEq(TestnetDirectAaveStrategy(d.strategy).emergencyAdmin(), d.guardianModule);
+        assertFalse(TestnetDirectAaveStrategy(d.strategy).isShutdown());
 
         _assertTimelock(d.timelock48, d);
         _assertTimelock(d.timelock72, d);
@@ -234,10 +238,39 @@ contract TestnetDeployTest is TestnetChecks {
         new TestnetVault(TestnetConstants.USDC, address(this), FACTORY_MARKER);
         vm.expectRevert(TestnetDirectAaveStrategy.WrongAsset.selector);
         new TestnetDirectAaveStrategy(
-            address(this), TestnetConstants.USDC, TestnetConstants.AAVE_POOL, TestnetConstants.AUSDC
+            address(this), TestnetConstants.USDC, TestnetConstants.AAVE_POOL, TestnetConstants.AUSDC, address(1)
         );
         vm.expectRevert(OracleDepositHook.TestnetOnMainnet.selector);
         new OracleDepositHook(address(1), address(2), address(3), address(4), address(5), 1, true, true);
+    }
+
+    function test_secondProposerIsGrantedOnBothTimelocks() public {
+        address owner = makeAddr("owner");
+        address guardian = makeAddr("guardian");
+        address allocator = makeAddr("allocator");
+        address proposer2 = makeAddr("proposer2");
+        uint256 seed = TestnetConstants.SEED;
+        _etchFaucet(address(this), seed);
+
+        TestnetDeployment memory system = _deploy(address(this), owner, guardian, allocator, seed, proposer2);
+        _assertSecondProposer(system.timelock48, owner, proposer2, address(this));
+        _assertSecondProposer(system.timelock72, owner, proposer2, address(this));
+
+        vm.expectRevert(BadActors.selector);
+        this.deployFor(address(this), owner, guardian, allocator, seed, owner);
+        vm.expectRevert(BadActors.selector);
+        this.deployFor(address(this), owner, guardian, allocator, seed, address(this));
+    }
+
+    function _assertSecondProposer(address timelock, address owner, address proposer2, address deployer) internal view {
+        TimelockController tl = TimelockController(payable(timelock));
+        assertTrue(tl.hasRole(tl.PROPOSER_ROLE(), owner));
+        assertTrue(tl.hasRole(tl.PROPOSER_ROLE(), proposer2));
+        assertTrue(tl.hasRole(tl.EXECUTOR_ROLE(), proposer2));
+        assertTrue(tl.hasRole(tl.CANCELLER_ROLE(), proposer2));
+        assertFalse(tl.hasRole(tl.DEFAULT_ADMIN_ROLE(), proposer2));
+        assertFalse(tl.hasRole(tl.DEFAULT_ADMIN_ROLE(), deployer));
+        assertFalse(tl.hasRole(tl.DEFAULT_ADMIN_ROLE(), owner));
     }
 
     function _etchFaucet(address to, uint256 amount) internal {
@@ -308,6 +341,32 @@ contract DeployTestnetGuardTest is Test {
         vm.expectRevert(DeployTestnet.ActorsRequired.selector);
         script.checkBroadcastActors(address(4), address(0), address(2), address(3));
         script.checkBroadcastActors(address(4), address(1), address(2), address(3));
+    }
+
+    function test_broadcastRequiresASecondProposerDistinctFromTheDeployer() public {
+        DeployTestnet script = new DeployTestnet();
+        vm.expectRevert(DeployTestnet.ActorsRequired.selector);
+        script.proposerFor(true);
+
+        vm.setEnv("VERIYIELD_PROPOSER2", "0x0000000000000000000000000000000000000004");
+        assertEq(script.proposerFor(true), address(4));
+        assertEq(script.proposerFor(false), address(4));
+
+        vm.setEnv("VERIYIELD_PROPOSER2", "0x0000000000000000000000000000000000000000");
+        vm.expectRevert(DeployTestnet.ActorsRequired.selector);
+        script.proposerFor(true);
+
+        vm.expectRevert(DeployTestnet.ActorsRequired.selector);
+        script.checkSecondProposer(address(9), address(1), address(2), address(3), address(0));
+        vm.expectRevert(DeployTestnet.ActorsRequired.selector);
+        script.checkSecondProposer(address(9), address(1), address(2), address(3), address(9));
+        vm.expectRevert(DeployTestnet.ActorsRequired.selector);
+        script.checkSecondProposer(address(9), address(1), address(2), address(3), address(1));
+        vm.expectRevert(DeployTestnet.ActorsRequired.selector);
+        script.checkSecondProposer(address(9), address(1), address(2), address(3), address(2));
+        vm.expectRevert(DeployTestnet.ActorsRequired.selector);
+        script.checkSecondProposer(address(9), address(1), address(2), address(3), address(3));
+        script.checkSecondProposer(address(9), address(1), address(2), address(3), address(4));
     }
 }
 
