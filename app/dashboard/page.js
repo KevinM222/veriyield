@@ -14,6 +14,7 @@ import { ActivityLogList, useActivityLog } from './_lib/useActivityLog';
 import { useAaveUsdcSupplyApy } from './_hooks/useAaveUsdcSupplyApy';
 import { VaultOraclePanel } from './_components/VaultOraclePanel';
 import { VaultActions } from './_components/VaultActions';
+import { unsupportedNetworkCopy } from './_lib/vaultActions';
 
 const mockPerformance = [
   { day: 'Day 1', value: 10000 },
@@ -456,7 +457,7 @@ export default function Dashboard() {
         <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Wallet size={20} /> Portfolio</h2>
           {actionsBlocked ? (
-            <p className="text-sm text-gray-300">This network isn&apos;t supported. Switch to a supported network to see balances.</p>
+            <p className="text-sm text-gray-300">{unsupportedNetworkCopy(activeChainId, "This network isn't supported. Switch to a supported network to see balances.")}</p>
           ) : (
             <p className="text-3xl font-bold text-white">{displayBalance}</p>
           )}
@@ -523,7 +524,7 @@ export default function Dashboard() {
             {aaveApy.text}
             {aaveApy.status === 'live' ? ' · sourced from Aave, not Chainlink, not vault earnings' : null}
           </p>
-          <p className="text-xs text-gray-400 mt-3">{!isConnected ? 'Wallet not connected' : actionsBlocked ? 'Unsupported network' : 'Live balance'}</p>
+          <p className="text-xs text-gray-400 mt-3">{!isConnected ? 'Wallet not connected' : actionsBlocked ? unsupportedNetworkCopy(activeChainId, 'Unsupported network') : 'Live balance'}</p>
         </div>
 
         <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
@@ -636,7 +637,7 @@ export default function Dashboard() {
         </div>
 
         {actionsBlocked && (
-          <p className="mt-4 text-sm text-gray-300">This network isn&apos;t supported. Switch to a supported network to deposit or withdraw.</p>
+          <p className="mt-4 text-sm text-gray-300">{unsupportedNetworkCopy(activeChainId, "This network isn't supported. Switch to a supported network to deposit or withdraw.")}</p>
         )}
 
         {showDeposit && !actionsBlocked && (
