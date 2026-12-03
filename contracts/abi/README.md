@@ -36,7 +36,7 @@ Other differences: the testnet vault applies a report immediately (no 5-day prof
 
 ## `deployments/base-sepolia.json`
 
-Written by `script/DeployTestnet.s.sol`. The committed file is a dry-run (`broadcast` is false). Those addresses are not a live deployment. A broadcast overwrites the file.
+Written by `script/DeployTestnet.s.sol` only when `forge script` is run with `--broadcast`. A dry-run does not touch the file. The committed file is a placeholder (`broadcast` is false) from an earlier simulation. Those addresses are not a live deployment. A real broadcast overwrites the file and sets `broadcast` to true. It also writes `roleManager`, which the placeholder does not have.
 
 | Key | Meaning |
 | --- | --- |
@@ -56,6 +56,7 @@ Written by `script/DeployTestnet.s.sol`. The committed file is a dry-run (`broad
 | `allocator` | Allocator key passed into the deploy. |
 | `allocatorGuard` | `AllocatorGuard`. |
 | `reporter` | `Reporter`. |
+| `roleManager` | `VeriYieldRoleManager`. Written by a broadcast. The committed placeholder does not have this key. |
 | `timelock48` | 60-second timelock (deposit limit, hook). |
 | `timelock72` | 60-second timelock (roles, guardian rotation). |
 | `note` | States that a `broadcast: false` file is a simulation. |
