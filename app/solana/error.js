@@ -15,7 +15,7 @@ export default function SolanaError({ reset }) {
         <button
           type="button"
           onClick={() => reset()}
-          className="mt-5 bg-cyan text-navy text-sm px-5 py-2.5 rounded-xl font-semibold shadow-lg shadow-cyan/40 transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-navy"
+          className="mt-5 min-h-11 bg-cyan text-navy text-sm px-5 py-2.5 rounded-xl font-semibold shadow-lg shadow-cyan/40 transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-navy"
         >
           Retry
         </button>

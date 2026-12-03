@@ -3,7 +3,8 @@ import test from 'node:test';
 import { bytesFromKey } from '../app/solana/_lib/legacyInjectedWallet.js';
 import { arrangeWalletRows, isSolanaMainnetChain } from '../app/solana/_lib/mobileWallet.js';
 import { sumListedBalances } from '../app/solana/_lib/holdings.js';
-import { formatAmount } from '../app/solana/_lib/format.js';
+import { formatAmount, formatDisplayAmount, formatUpdatedAt } from '../app/solana/_lib/format.js';
+import { portfolioStatusLine, showFundingHints } from '../app/solana/_lib/portfolioStatus.js';
 import { SOLANA_TOKENS } from '../app/solana/_lib/tokens.js';
 
 function request(headers) {
@@ -60,6 +61,21 @@ test('sumListedBalances keeps a positive listed mint and skips the rest', () => 
   assert.equal(rows[0].token.symbol, 'USDC');
   assert.equal(rows[0].raw, 2500000n);
   assert.equal(formatAmount(rows[0].raw, usdc.decimals), '2.5000');
+  assert.equal(formatDisplayAmount(9300003432460337n, 9), '9,300,003.4325');
+  assert.equal(formatDisplayAmount(1n, 9), '<0.0001');
+  assert.equal(formatUpdatedAt(0), '');
+  assert.equal(formatUpdatedAt(Number.NaN), '');
+});
+
+test('an empty connected wallet explains that the page is read-only', () => {
+  const line = portfolioStatusLine({ solRaw: 0n, listedCount: 0, balancesReady: true });
+  assert.equal(line, 'Wallet connected. Read-only. No SOL or listed tokens yet.');
+  assert.equal(showFundingHints({ solRaw: 0n, listedCount: 0, balancesReady: true }), true);
+  assert.equal(showFundingHints({ solRaw: 1n, listedCount: 0, balancesReady: true }), false);
+  assert.equal(
+    portfolioStatusLine({ solRaw: 1n, listedCount: 1, balancesReady: true }),
+    'Wallet connected. Read-only.',
+  );
 });
 
 test('hosted runtime without VERCEL_ENV does not mint a session', async () => {
