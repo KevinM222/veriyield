@@ -66,7 +66,7 @@ cre workflow simulate peg-rate-verification \
   --trigger-index 0
 ```
 
-A healthy run ends with `PASS: 9/9 checks passed (severity ok)`.
+A healthy run ends with `PASS: 20/20 checks passed (severity ok)`.
 
 Both targets are simulation-only. Neither one deploys anything. What each check means is in [cre/README.md](../cre/README.md), what to do when one fails is in [cre-alert-runbook.md](cre-alert-runbook.md), and every address with its source is in [cre-feeds.md](cre-feeds.md).
 
@@ -112,7 +112,7 @@ Nothing below has been done, and none of it should be done until Kevin says go.
 3. **Run `cre account access` yourself** (an interactive prompt). It submits the Early Access request, which asks you to describe your use case. Suggested description: a read-only workflow that monitors Chainlink USDC/USD, ETH/USD and native-token feeds on six chains (including cross-chain divergence), the Base/Arbitrum/OP sequencer uptime feeds, Aave V3 USDC supply rates and the VeriYield Base Sepolia testnet vault's backing, and reports pass/fail with alert severity to a team-owned alert relay.
 4. **Wait for Chainlink to approve**, then run `cre whoami` again. Deploy Access should show as enabled.
 5. **Choose a registry** (Kevin's call): the Chainlink-hosted *private* registry needs no wallet, RPC URL or gas but is beta and must be enabled for the organization; the *onchain* registry needs a linked funded wallet (`cre account link-key`) and an RPC URL for each chain.
-6. **Re-run both simulations** (mainnet and Sepolia targets, no `--broadcast`) and confirm they still pass. Also run `npm run verify:sources` in `cre/peg-rate-verification` to re-check every address against Chainlink's and Aave's published lists.
+6. **Run `npm run predeploy`** in `cre/peg-rate-verification`. It runs every gate in one command (static checks, tsc, unit and handler tests, address re-verification against Chainlink/Aave sources, `cre whoami`, and both real simulations) and must end with `ALL 13 GATES PASSED`. See [cre-predeploy.md](cre-predeploy.md). It never deploys. `npm run monitor:report` gives the human-readable status.
 7. **Add a real deploy target.** Today's `workflow.yaml` targets carry a "do not deploy" note and a registry setting marked "not used in simulation". A deploy target needs a deliberate choice of registry (step 5) and, for the Sepolia vault, the final addresses from the Vault bot's committed manifest in place of the ones taken from its report.
 8. **Only then** run `cre workflow deploy`, and `cre workflow activate` if Kevin approves activation.
 

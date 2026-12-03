@@ -23,6 +23,10 @@ jobs:
           node-version: 22
       - name: Install
         run: npm ci --no-audit --no-fund
+      # Static gates from the pre-deploy script: no secrets, no deploy commands, alerting off,
+      # config addresses equal the Vault manifest. No network, no CRE login.
+      - name: Pre-deploy static gates
+        run: node ../scripts/predeploy-check.mjs --offline
       - name: Typecheck
         run: npx tsc --noEmit -p .
       - name: Unit tests

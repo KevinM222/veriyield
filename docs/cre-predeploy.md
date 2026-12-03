@@ -1,0 +1,34 @@
+# CRE pre-deploy check
+
+`npm run predeploy` (in `cre/peg-rate-verification`) answers one question: is the CRE monitor in a state worth asking Kevin to deploy? It never deploys, never runs `cre account access`, never passes `--broadcast`, and touches no secrets. A pass only means "ready for Kevin's go / no-go".
+
+```bash
+cd cre/peg-rate-verification
+npm ci
+npm run predeploy             # all gates; needs network and `cre login`; about 25s
+npm run predeploy -- --offline   # static gates only; no network, no login (CI runs this)
+npm run predeploy -- --skip-sims # everything except the two simulations
+```
+
+## Gates
+
+| Group | Gate | Fails when |
+| --- | --- | --- |
+| static | `secrets-scan` | any tracked file under `cre/` has a private-key-shaped 64-hex value, a PEM key, a key assigned a value (`CRE_API_KEY=...`), a token-shaped string, a Slack/Discord webhook URL, or a real `.env` / `secrets.yaml` / `.pem` file (`.env.example` is fine) |
+| static | `no-deploy-commands` | `package.json` or any CI workflow contains `cre workflow deploy/activate/delete`, `cre account access`, `cre account link-key`, `cre secrets create` or `--broadcast` |
+| static | `workflow-yaml-do-not-deploy` | a target in `workflow.yaml` lacks the "Do not deploy" note |
+| static | `alerting-off` | alerting is enabled or carries a relay URL in a committed config |
+| static | `addresses-match-manifest` | any of 14 config addresses (vault, strategy, hook, aUSDC, feed, guardian, guardian module, allocator, allocator guard, reporter, role manager, both timelocks) differs from `contracts/deployments/base-sepolia.json`, or the manifest is not chain 84532 |
+| static | `config-sanity` | a feed source is not a docs.chain.link page, the Aave source is not the Aave address book, a cron is not six fields, or the chain count exceeds CRE's 15 reads |
+| build | `typecheck (tsc)` | `npx tsc --noEmit -p .` reports errors |
+| build | `unit tests (vitest)` | any vitest test fails |
+| build | `handler tests (bun)` | `bun test ./handler_spec.ts` fails (the real handler on the CRE SDK test runtime) |
+| sources | `addresses vs official docs` | any feed, sequencer or Aave address no longer matches Chainlink's reference data directory, the L2 sequencer page or the Aave address book (`npm run verify:sources`) |
+| cre | `cre whoami` | the CLI is missing or not signed in (it also prints the Deploy Access state; "Not enabled" is expected and does not fail) |
+| sims | `simulation-settings`, `sepolia-settings` | a real simulation does not return a clean pass with the expected check count (39 and 20) and alert delivery `disabled` |
+
+The script ends with `ALL 13 GATES PASSED.` (6 when `--offline`) or `NOT READY: ... gate(s) failed: <names>` and exits 1. CI runs the offline gates on every PR that touches `cre/`.
+
+## What this does not decide
+
+Passing does not mean deploying is a good idea. Still Kevin's decisions (see [cre-deploy-access.md](cre-deploy-access.md)): whether to request Deploy Access, which registry, who runs the alert relay, and the go/no-go. For a plain-English picture of the current state, run `npm run monitor:report`.

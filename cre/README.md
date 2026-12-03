@@ -9,7 +9,7 @@ One workflow (`peg-rate-verification/`), two targets:
 | Target | Config | What it checks |
 | --- | --- | --- |
 | `simulation-settings` | `config.simulation.json` (`monitor` profile) | 39 checks on six mainnets: Chainlink USDC/USD, ETH/USD and native-token feeds; L2 sequencer uptime on Base, Arbitrum and OP Mainnet; Aave V3 USDC supply APY; cross-chain USDC/USD and ETH/USD divergence |
-| `sepolia-settings` | `config.sepolia.json` (`sepolia` profile) | 9 checks on the live Base Sepolia testnet vault: its USDC/USD feed, vault state, vault -> strategy -> aUSDC wiring, and whether real backing covers the booked assets |
+| `sepolia-settings` | `config.sepolia.json` (`sepolia` profile) | 20 checks on the live Base Sepolia testnet vault: its USDC/USD feed, vault state, vault -> strategy -> aUSDC wiring, backing, plus read-only coverage of the deposit hook, guardian module, allocator guard and reporter |
 
 Every address and its source is listed in [docs/cre-feeds.md](../docs/cre-feeds.md). What each failing check means and what to do about it: [docs/cre-alert-runbook.md](../docs/cre-alert-runbook.md).
 
@@ -64,7 +64,27 @@ All six chains are on the tenant's supported list (`cre workflow supported-chain
 | `vault-backing`: vault cash (`usdc.balanceOf(vault)`) + `strategy.totalAssets()` covers the booked `vault.totalAssets()` (1 bps tolerance) | critical |
 | `vault-unreported-yield`: backing exceeds booked assets by at most 100 bps (the share price is not lagging Aave accrual); also reports aUSDC accrued over `vault.totalDebt()` | warning |
 
-All 14 Sepolia reads (feed, vault, strategy, token balances) go through one Multicall3 `aggregate3` call with `allowFailure`, so a revert fails only the checks that use it. On 3 Dec 2026 the vault held 6,000,001 idle + 4,000,002 in Aave against 10,000,000 booked: backing +0.002 bps, i.e. 2 units of Aave interest not yet reported.
+### Governance coverage (guardian, allocator guard, reporter, hook)
+
+Eleven more checks read the contracts that guard the vault. They use a second Multicall3 call (31 sub-calls), so the Sepolia profile uses 2 of CRE's 15 reads. If that call fails, only these 11 checks fail. Every function exists in `contracts/src` and was confirmed live with `eth_call` on `https://sepolia.base.org`.
+
+| Check | Severity if it fails | What it verifies |
+| --- | --- | --- |
+| `hook-wiring` | critical | `hook.VAULT()`, `hook.GUARDIAN_MODULE()`, `hook.TIMELOCK()` (48h) and `vault.deposit_hook()` match the manifest |
+| `guardian-wiring` | critical | guardian module's `VAULT`, `guardian`, `hook`, `TIMELOCK_48/72` match; `hookSet()` and `closed()` are true |
+| `allocator-wiring` | critical | allocator guard's `VAULT`, `GUARDIAN_MODULE`, `TIMELOCK` (72h) match; `allocators(allocator)` is true; the strategy is active on the vault |
+| `reporter-roles-wiring` | critical | `reporter.VAULT()` and `vault.role_manager()` match |
+| `deposits-paused` | critical | `launchUnpaused` is true and no guardian pause (`pausedUntil`) is active |
+| `shutdown-flags` | critical | `shutdownAt` is 0 and `shutdownConfirmed` is false (reports whether two-key mode is on) |
+| `deposit-capacity` | warning | cap utilization (`totalAssets`/`cap`) below 8000 bps and `available_deposit_limit` above zero |
+| `allocator-params` | critical | the strategy is approved and no allocator-guard limit is **looser** than the pinned values in `governance.allocatorExpected` (`capAbs`, `capBps`, `epochMoveBps`, `cooldown`, `minIdleBps`); this is how a loosened guard gets noticed |
+| `allocator-caps` | critical | the strategy's debt is within `capAbs`, `capBps` of `totalAssets` and the vault's `max_debt` |
+| `allocator-idle-floor` | warning | idle cash is at least `minIdleBps` of `totalAssets` |
+| `reporter-freshness` | warning | the vault's `last_report` for the strategy is under 48h old |
+
+The pinned `allocatorExpected` values are the live limits read on 3 Dec 2026; raising them in `config.sepolia.json` is the deliberate way to accept a governance change. Addresses (`governance` block) are copied from the manifest and `config.test.ts` fails on drift.
+
+All 14 vault/feed reads (feed, vault, strategy, token balances) go through one Multicall3 `aggregate3` call with `allowFailure`, so a revert fails only the checks that use it. On 3 Dec 2026 the vault held 6,000,001 idle + 4,000,002 in Aave against 10,000,000 booked: backing +0.002 bps, i.e. 2 units of Aave interest not yet reported.
 
 The addresses in `config.sepolia.json` are copied from `contracts/deployments/base-sepolia.json`, the Vault bot's committed live manifest (PR #40). `config.test.ts` fails if they drift apart, so when the vault is redeployed, update the manifest and copy the new addresses. The vault functions read (`asset`, `totalAssets`, `totalSupply`, `isShutdown`, `strategy`, `totalIdle`, `totalDebt`) exist in `contracts/src/testnet/TestnetVault.sol` (`totalSupply` comes from the OpenZeppelin ERC20 base); the strategy functions (`totalAssets`, `aToken`, `vault`) exist in `contracts/src/testnet/TestnetDirectAaveStrategy.sol`; `balanceOf` is standard ERC20. There is no sequencer check on Sepolia because no sequencer feed exists there. Each vault read is isolated too: a failed read fails its own check with the error.
 
@@ -79,6 +99,21 @@ The workflow returns a JSON string:
 - Mainnet only: `chains[]` (per-chain `passed`/`total`/`severity`), plus the legacy `peg`, `rate`, `freshness`, `ethUsd` and `sequencer` objects for the primary chain (Base), kept so older consumers keep working
 - Sepolia only: `feed`, `vault` and `backing` detail objects
 - `alertDelivery`: `{ status, detail }`, where status is `disabled` (the committed default), `not-needed`, `below-threshold`, `sent` or `failed`
+
+## Health summary for humans: `npm run monitor:report`
+
+```bash
+cd cre/peg-rate-verification
+npm run monitor:report
+```
+
+Runs both real simulations (read-only) and prints a one-screen plain-English summary: overall status (HEALTHY / NEEDS ATTENTION / ACTION NEEDED), the key numbers (USDC and ETH spread across chains, sequencers, Aave APY range, vault backing, deposits open, cap used, strategy share, last report age), each failing check with a one-line meaning and a pointer to the runbook, and **what changed since the last run**. Exit code 0 = healthy, 1 = warnings, 2 = critical or could not run. Flags: `--json`, `--no-history`, `--monitor-config <file>` / `--sepolia-config <file>` (local failure-injection copies), `--from-logs <dir>` (summarize saved `monitor.log` / `sepolia.log`).
+
+The "since last run" comparison is done by this helper, not by the workflow: CRE callbacks are stateless ("there is no persistent state between executions", [CRE docs](https://docs.chain.link/cre)), and the CRE docs/skill offer no storage capability, so a trend layer inside the workflow would have to call an external store. The helper keeps the last result in `cre/monitor-history/last.json` (git-ignored; never overwritten by runs that use injected configs). Trend inside a deployed workflow would need a relay you own that stores history; that is out of scope here.
+
+## Pre-deploy check: `npm run predeploy`
+
+One command that says whether the monitor is in a state worth asking Kevin about. See [docs/cre-predeploy.md](../docs/cre-predeploy.md). `npm run predeploy -- --offline` runs only the static gates (CI does this). It never deploys.
 
 ## Alert delivery (off by default)
 
@@ -141,6 +176,10 @@ Install the CLI with `curl -sSL https://app.chain.link/cre/install.sh | bash` (d
 - `peg-rate-verification/vaultReport.ts`: Sepolia vault checks, strategy wiring and backing checks
 - `peg-rate-verification/sepolia.ts`: the Sepolia Multicall3 batch (14 reads) and its isolated decoding
 - `peg-rate-verification/alerting.ts`: alert decision, payload, dedupe key and HTTP request (pure)
+- `peg-rate-verification/governance.ts`: the governance multicall (31 reads), isolated decoding and the 11 governance checks
+- `scripts/monitor-report.mjs`, `scripts/lib/summary.mjs`, `scripts/lib/runSim.mjs`: `npm run monitor:report`
+- `scripts/predeploy-check.mjs`, `scripts/lib/gates.mjs`: `npm run predeploy`
+- `peg-rate-verification/scripts.test.mjs`, `fixtures/real-*.json`: tests for the scripts, using real simulation results
 - `peg-rate-verification/handler_spec.ts`: bun end-to-end tests on the CRE SDK test runtime
 - `peg-rate-verification/fixtures.sepolia.ts`: live Sepolia state as Multicall3 results, shared by tests
 - `peg-rate-verification/config.simulation.json`, `config.sepolia.json`: target configs

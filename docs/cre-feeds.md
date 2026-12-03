@@ -74,6 +74,20 @@ Read from `contracts/deployments/base-sepolia.json` (the Vault bot's committed l
 | OracleDepositHook (reference only, not read) | `0x0f7e0f9725e1c7f30def1b30a55a39385dce1b33` |
 | aUSDC (`vault-strategy-wiring`; `balanceOf(strategy)` for accrual) | `0x10f1a9d11cdf50041f3f8cb7191cbe2f31750acc` |
 
+Governance contracts (all from the same manifest; read by the 11 governance checks via a second Multicall3 call):
+
+| Item | Address |
+| --- | --- |
+| Guardian module (`GuardianModule.sol`) | `0x1f4ca4499d382624f80c6cbb8670f9ceee1b8b1c` |
+| Guardian (the module's `guardian()`) | `0xb1d573af3cd813530858e675a977dc9d29e51d89` |
+| Allocator guard (`AllocatorGuard.sol`) | `0xc0ce57d45b5028fa982ddd9683069f5830b711e5` |
+| Allocator | `0x269ff19bf193af132ce31f906c94febb25383a4c` |
+| Reporter (`Reporter.sol`) | `0x57be0545518ea564dee1e359719e7541fd701c3a` |
+| Role manager | `0xe060e40be440690a3e5c75d2aaaf714740985132` |
+| Timelock 48h / 72h | `0x2e4ef8b0c529e67d14ff08d324c2b3abe5fe643f` / `0xebfa105406cf8856a2a7147cf4e1f13350261c8e` |
+
+Governance functions read (all view): hook `VAULT`, `GUARDIAN_MODULE`, `TIMELOCK`, `cap`, `launchUnpaused`, `pausedUntil`, `available_deposit_limit` (OracleDepositHook.sol); guardian module `VAULT`, `TIMELOCK_48`, `TIMELOCK_72`, `guardian`, `hook`, `hookSet`, `closed`, `twoKeyShutdown`, `shutdownAt`, `shutdownConfirmed` (GuardianModule.sol); allocator guard `VAULT`, `GUARDIAN_MODULE`, `TIMELOCK`, `allocators`, `configs`, `epochMoveBps`, `cooldown`, `minIdleBps` (AllocatorGuard.sol); reporter `VAULT` (Reporter.sol); vault `strategies`, `deposit_hook`, `role_manager`, `totalAssets`, `totalIdle` (TestnetVault.sol).
+
 Functions read on Sepolia: vault `asset`, `totalAssets`, `totalSupply`, `isShutdown`, `strategy`, `totalIdle`, `totalDebt` (TestnetVault.sol); strategy `totalAssets`, `aToken`, `vault` (TestnetDirectAaveStrategy.sol); ERC20 `balanceOf` on the mock USDC (vault cash) and aUSDC (strategy position).
 
 No sequencer uptime feed exists on Base Sepolia, so there is no sequencer check there.

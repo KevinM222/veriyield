@@ -44,6 +44,19 @@ Testnet only: no real funds. These alerts are a rehearsal for the mainnet vault.
 | `vault-backing` | critical | Vault cash + `strategy.totalAssets()` is below the booked `totalAssets()` by more than 1 bps | Depositors are owed more than exists. Possible causes: Aave loss, a strategy accounting bug, or funds moved out. Do not add more debt to the strategy. Compare `aUSDC.balanceOf(strategy)` with `totalDebt` in the detail. The vault's `process_report(strategy)` books the loss so the share price is honest; that is a role-holder transaction to decide on deliberately, not automatically. |
 | `vault-unreported-yield` | warning | Real backing is more than 100 bps above booked `totalAssets` | Aave interest has accrued but `process_report` has not been called, so the share price is stale (new depositors get it cheaply, leavers get too little). Call `process_report(strategy)` from the role holder when convenient. The detail's "aUSDC accrued over booked debt" is the amount waiting to be booked. |
 
+### Governance checks (Sepolia)
+
+| Check | Severity | What it means | What to do |
+| --- | --- | --- | --- |
+| `hook-wiring` / `guardian-wiring` / `allocator-wiring` / `reporter-roles-wiring` | critical | A contract no longer points at its counterpart as the manifest says (wrong vault, hook, guardian, timelock, role manager), the guardian module is not closed, or the allocator/strategy is not active | Treat as serious until explained. The detail names the exact field. If a redeploy or deliberate change happened, update the manifest and config in a PR; if not, check recent role-holder and timelock transactions before anything else. |
+| `deposits-paused` | critical | Deposits are blocked: the guardian paused them (`pausedUntil` in the future) or the timelock never opened them (`launchUnpaused` false) | Confirm the guardian meant it. An expected pause: note it and let it expire. Unexpected: find who called `pauseFor`. Deposits resume when the pause expires. |
+| `shutdown-flags` | critical | `shutdownAt` or `shutdownConfirmed` is set on the guardian module | A shutdown was recorded. Confirm it was intended; it is not reversible by this monitor. Also see `vault-not-shutdown`. |
+| `deposit-capacity` | warning | Utilization is at or above 8000 bps of the cap, or the hook's `available_deposit_limit` is zero | Zero limit with no pause usually means the hook's own price or sequencer check is failing (check `sepolia-usdc-*`), or the cap is reached. Raising the cap is a timelock decision, not an emergency. |
+| `allocator-params` | critical | The strategy is unapproved, or an allocator-guard limit is **looser** than the pinned `governance.allocatorExpected` (bigger cap or epoch move, shorter cooldown, lower idle floor) | Someone changed the guard (or the config pin is stale). Check the timelock's executed operations. If the change was approved, raise the pin in `config.sepolia.json` in a PR; if not, escalate to the owner Safe/guardian. |
+| `allocator-caps` | critical | The strategy's debt is above `capAbs`, above `capBps` of `totalAssets`, or above the vault's `max_debt` | The allocation is outside its limits. Do not allocate more; decide whether to deallocate. Compare with `allocator-params` (a loosened cap would show there first). |
+| `allocator-idle-floor` | warning | Idle cash is below the allocator guard's `minIdleBps` of `totalAssets` | Withdrawals may be constrained. Normal after a large deposit that was allocated, or after yield; rebalance within the guard's limits. |
+| `reporter-freshness` | warning | The strategy has not been reported on the vault for more than 48h | Aave interest is accruing but not booked. Anyone can call `Reporter.reportStrategy(strategy)` (rate-limited by contract; healthy reports are paced to 12h). A keeper bot would automate this; none exists on testnet. |
+
 ## Read failures
 
 | Symptom | Meaning | What to do |
