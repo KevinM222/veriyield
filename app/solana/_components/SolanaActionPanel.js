@@ -7,10 +7,6 @@ const ROADMAP = [
     title: 'Withdraw',
     detail: 'Move a position back to this wallet.',
   },
-  {
-    title: 'Yield via Kamino',
-    detail: 'A later view of a Kamino position. This page is not connected to Kamino.',
-  },
 ];
 
 export function SolanaActionPanel() {
@@ -23,7 +19,7 @@ export function SolanaActionPanel() {
         </span>
       </div>
       <p className="text-sm text-gray-300">
-        Deposit, withdraw, and yield stay off. This page does not sign or send a transaction.
+        Deposit and withdraw stay off. The Kamino section above is view-only. This page does not sign or send a transaction.
       </p>
       <ul className="mt-4 space-y-3">
         {ROADMAP.map((item) => (
