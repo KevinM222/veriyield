@@ -1,17 +1,243 @@
 {
-  "chainName": "ethereum-mainnet-base-1",
-  "usdcUsdFeed": "0x7e860098F58bBFC8648a4311b374B1D669a2bc6B",
-  "aaveDataProvider": "0x0F43731EB8d45A581f4a36DD74F5f358bc90C73A",
-  "usdc": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-  "pegMin": 0.98,
-  "pegMax": 1.02,
-  "apyMin": 0,
-  "apyMax": 0.25,
-  "feedHeartbeatSeconds": 86400,
-  "stalenessMarginSeconds": 3600,
+  "_note": "Mainnet multi-chain monitor (target simulation-settings). Every address has a `source`; run `node ../scripts/verify-sources.mjs` to re-check them against Chainlink's data and the Aave address book. Simulation only; do not deploy.",
   "cronSchedule": "0 */15 * * * *",
-  "ethUsdFeed": "0x50015f8b17fb2C290Dde41fDc246ed0dcEE93a8b",
-  "ethUsdHeartbeatSeconds": 1200,
-  "sequencerUptimeFeed": "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433",
-  "sequencerGracePeriodSeconds": 3600
+  "monitor": {
+    "primaryChain": "base",
+    "apyMin": 0,
+    "apyMax": 0.25,
+    "stalenessMarginSeconds": 3600,
+    "sequencerGracePeriodSeconds": 3600,
+    "chains": [
+      {
+        "id": "ethereum",
+        "label": "Ethereum",
+        "chainName": "ethereum-mainnet",
+        "chainId": 1,
+        "multicall3": "0xcA11bde05977b3631167028862bE2a173976CA11",
+        "feeds": [
+          {
+            "pair": "USDC/USD",
+            "kind": "stablecoin",
+            "address": "0x8fFfFfd4AfB6115b954Bd326cbe7B4BA576818f6",
+            "decimals": 8,
+            "heartbeatSeconds": 82800,
+            "minPrice": 0.98,
+            "maxPrice": 1.02,
+            "source": "https://docs.chain.link/data-feeds/price-feeds/addresses?network=ethereum (RDD mainnet, path usdc-usd)"
+          },
+          {
+            "pair": "ETH/USD",
+            "kind": "asset",
+            "address": "0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419",
+            "decimals": 8,
+            "heartbeatSeconds": 3600,
+            "minPrice": 100,
+            "maxPrice": 100000,
+            "source": "https://docs.chain.link/data-feeds/price-feeds/addresses?network=ethereum (RDD mainnet, path eth-usd)"
+          }
+        ],
+        "aave": {
+          "dataProvider": "0x0a16f2FCC0D44FaE41cc54e079281D84A363bECD",
+          "usdc": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+          "source": "https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV3Ethereum.sol (AAVE_PROTOCOL_DATA_PROVIDER, USDC_UNDERLYING)"
+        }
+      },
+      {
+        "id": "base",
+        "label": "Base",
+        "chainName": "ethereum-mainnet-base-1",
+        "chainId": 8453,
+        "multicall3": "0xcA11bde05977b3631167028862bE2a173976CA11",
+        "feeds": [
+          {
+            "pair": "USDC/USD",
+            "kind": "stablecoin",
+            "address": "0x7e860098F58bBFC8648a4311b374B1D669a2bc6B",
+            "decimals": 8,
+            "heartbeatSeconds": 86400,
+            "minPrice": 0.98,
+            "maxPrice": 1.02,
+            "source": "https://docs.chain.link/data-feeds/price-feeds/addresses?network=base (RDD ethereum-mainnet-base-1, path usdc-usd)"
+          },
+          {
+            "pair": "ETH/USD",
+            "kind": "asset",
+            "address": "0x50015f8b17fb2C290Dde41fDc246ed0dcEE93a8b",
+            "decimals": 8,
+            "heartbeatSeconds": 1200,
+            "minPrice": 100,
+            "maxPrice": 100000,
+            "source": "https://docs.chain.link/data-feeds/price-feeds/addresses?network=base (RDD ethereum-mainnet-base-1, path eth-usd-shared-svr-2)"
+          }
+        ],
+        "sequencerUptimeFeed": "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433",
+        "sequencerSource": "https://docs.chain.link/data-feeds/l2-sequencer-feeds",
+        "aave": {
+          "dataProvider": "0x0F43731EB8d45A581f4a36DD74F5f358bc90C73A",
+          "usdc": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "source": "https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV3Base.sol (AAVE_PROTOCOL_DATA_PROVIDER, USDC_UNDERLYING)"
+        }
+      },
+      {
+        "id": "arbitrum",
+        "label": "Arbitrum",
+        "chainName": "ethereum-mainnet-arbitrum-1",
+        "chainId": 42161,
+        "multicall3": "0xcA11bde05977b3631167028862bE2a173976CA11",
+        "feeds": [
+          {
+            "pair": "USDC/USD",
+            "kind": "stablecoin",
+            "address": "0x50834F3163758fcC1Df9973b6e91f0F0F0434aD3",
+            "decimals": 8,
+            "heartbeatSeconds": 255,
+            "minPrice": 0.98,
+            "maxPrice": 1.02,
+            "source": "https://docs.chain.link/data-feeds/price-feeds/addresses?network=arbitrum (RDD ethereum-mainnet-arbitrum-1, path usdc-usd)"
+          },
+          {
+            "pair": "ETH/USD",
+            "kind": "asset",
+            "address": "0x639Fe6ab55C921f74e7fac1ee960C0B6293ba612",
+            "decimals": 8,
+            "heartbeatSeconds": 1755,
+            "minPrice": 100,
+            "maxPrice": 100000,
+            "source": "https://docs.chain.link/data-feeds/price-feeds/addresses?network=arbitrum (RDD ethereum-mainnet-arbitrum-1, path eth-usd)"
+          }
+        ],
+        "sequencerUptimeFeed": "0xFdB631F5EE196F0ed6FAa767959853A9F217697D",
+        "sequencerSource": "https://docs.chain.link/data-feeds/l2-sequencer-feeds",
+        "aave": {
+          "dataProvider": "0x243Aa95cAC2a25651eda86e80bEe66114413c43b",
+          "usdc": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+          "source": "https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV3Arbitrum.sol (AAVE_PROTOCOL_DATA_PROVIDER, USDCn_UNDERLYING)"
+        }
+      },
+      {
+        "id": "optimism",
+        "label": "OP Mainnet",
+        "chainName": "ethereum-mainnet-optimism-1",
+        "chainId": 10,
+        "multicall3": "0xcA11bde05977b3631167028862bE2a173976CA11",
+        "feeds": [
+          {
+            "pair": "USDC/USD",
+            "kind": "stablecoin",
+            "address": "0x16a9FA2FDa030272Ce99B29CF780dFA30361E0f3",
+            "decimals": 8,
+            "heartbeatSeconds": 86400,
+            "minPrice": 0.98,
+            "maxPrice": 1.02,
+            "source": "https://docs.chain.link/data-feeds/price-feeds/addresses?network=optimism (RDD ethereum-mainnet-optimism-1, path usdc-usd)"
+          },
+          {
+            "pair": "ETH/USD",
+            "kind": "asset",
+            "address": "0x13e3Ee699D1909E989722E753853AE30b17e08c5",
+            "decimals": 8,
+            "heartbeatSeconds": 1200,
+            "minPrice": 100,
+            "maxPrice": 100000,
+            "source": "https://docs.chain.link/data-feeds/price-feeds/addresses?network=optimism (RDD ethereum-mainnet-optimism-1, path eth-usd)"
+          }
+        ],
+        "sequencerUptimeFeed": "0x371EAD81c9102C9BF4874A9075FFFf170F2Ee389",
+        "sequencerSource": "https://docs.chain.link/data-feeds/l2-sequencer-feeds",
+        "aave": {
+          "dataProvider": "0x243Aa95cAC2a25651eda86e80bEe66114413c43b",
+          "usdc": "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85",
+          "source": "https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV3Optimism.sol (AAVE_PROTOCOL_DATA_PROVIDER, USDCn_UNDERLYING)"
+        }
+      },
+      {
+        "id": "polygon",
+        "label": "Polygon",
+        "chainName": "polygon-mainnet",
+        "chainId": 137,
+        "multicall3": "0xcA11bde05977b3631167028862bE2a173976CA11",
+        "feeds": [
+          {
+            "pair": "USDC/USD",
+            "kind": "stablecoin",
+            "address": "0xfE4A8cc5b5B2366C1B58Bea3858e81843581b2F7",
+            "decimals": 8,
+            "heartbeatSeconds": 27,
+            "minPrice": 0.98,
+            "maxPrice": 1.02,
+            "source": "https://docs.chain.link/data-feeds/price-feeds/addresses?network=polygon (RDD matic-mainnet, path usdc-usd)"
+          },
+          {
+            "pair": "ETH/USD",
+            "kind": "asset",
+            "address": "0xF9680D99D6C9589e2a93a78A04A279e509205945",
+            "decimals": 8,
+            "heartbeatSeconds": 27,
+            "minPrice": 100,
+            "maxPrice": 100000,
+            "source": "https://docs.chain.link/data-feeds/price-feeds/addresses?network=polygon (RDD matic-mainnet, path eth-usd)"
+          },
+          {
+            "pair": "POL/USD",
+            "kind": "asset",
+            "address": "0xAB594600376Ec9fD91F8e885dADF0CE036862dE0",
+            "decimals": 8,
+            "heartbeatSeconds": 27,
+            "minPrice": 0.01,
+            "maxPrice": 100,
+            "source": "https://docs.chain.link/data-feeds/price-feeds/addresses?network=polygon (RDD matic-mainnet, path matic-usd)"
+          }
+        ],
+        "aave": {
+          "dataProvider": "0x243Aa95cAC2a25651eda86e80bEe66114413c43b",
+          "usdc": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+          "source": "https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV3Polygon.sol (AAVE_PROTOCOL_DATA_PROVIDER, USDCn_UNDERLYING)"
+        }
+      },
+      {
+        "id": "avalanche",
+        "label": "Avalanche",
+        "chainName": "avalanche-mainnet",
+        "chainId": 43114,
+        "multicall3": "0xcA11bde05977b3631167028862bE2a173976CA11",
+        "feeds": [
+          {
+            "pair": "USDC/USD",
+            "kind": "stablecoin",
+            "address": "0xF096872672F44d6EBA71458D74fe67F9a77a23B9",
+            "decimals": 8,
+            "heartbeatSeconds": 86400,
+            "minPrice": 0.98,
+            "maxPrice": 1.02,
+            "source": "https://docs.chain.link/data-feeds/price-feeds/addresses?network=avalanche (RDD avalanche-mainnet, path usdc-usd)"
+          },
+          {
+            "pair": "ETH/USD",
+            "kind": "asset",
+            "address": "0x976B3D034E162d8bD72D6b9C989d545b839003b0",
+            "decimals": 8,
+            "heartbeatSeconds": 86400,
+            "minPrice": 100,
+            "maxPrice": 100000,
+            "source": "https://docs.chain.link/data-feeds/price-feeds/addresses?network=avalanche (RDD avalanche-mainnet, path eth-usd)"
+          },
+          {
+            "pair": "AVAX/USD",
+            "kind": "asset",
+            "address": "0x0A77230d17318075983913bC2145DB16C7366156",
+            "decimals": 8,
+            "heartbeatSeconds": 120,
+            "minPrice": 0.5,
+            "maxPrice": 10000,
+            "source": "https://docs.chain.link/data-feeds/price-feeds/addresses?network=avalanche (RDD avalanche-mainnet, path avax-usd)"
+          }
+        ],
+        "aave": {
+          "dataProvider": "0x243Aa95cAC2a25651eda86e80bEe66114413c43b",
+          "usdc": "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E",
+          "source": "https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV3Avalanche.sol (AAVE_PROTOCOL_DATA_PROVIDER, USDC_UNDERLYING)"
+        }
+      }
+    ]
+  }
 }

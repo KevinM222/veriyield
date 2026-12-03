@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "verify:sources": "node ../scripts/verify-sources.mjs"
   },
   "dependencies": {
     "@chainlink/cre-sdk": "^1.23.0",
