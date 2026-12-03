@@ -15,7 +15,8 @@ export const FORBIDDEN_MAX_LOSS_BPS = 10_000n;
 export const NETWORK_CHANGED_MESSAGE = "Network changed during the transaction. Switch back to Base Sepolia and try again.";
 export const CHAIN_ACCOUNT_MISMATCH_MESSAGE = "Switch back to Base Sepolia and the same account, then retry.";
 export const WITHDRAW_REVERT_HINT = "If it reverts, raise max loss slightly (max 100 bps).";
-export const WITHDRAW_ROUNDING_HINT = "Rounding may return slightly less than the amount deposited. Max redeems all shares.";
+export const WITHDRAW_ROUNDING_HINT = "Rounding may return slightly less than the amount deposited.";
+export const REDEEM_ALL_HINT = "Redeem all uses every share with the max loss shown here.";
 export const BASE_SEPOLIA_PANEL_NOTICE = "Base Sepolia testnet: use the Testnet vault panel";
 
 const KEEP = new Map([
@@ -225,6 +226,12 @@ export function clampWithdrawAssets(amount, maxWithdraw) {
   return { ok: true, assets: maxWithdraw, clamped: true };
 }
 
+export function withdrawSubmitLabel(amount, maxWithdraw) {
+  const clamped = clampWithdrawAssets(amount, maxWithdraw);
+  if (!clamped.ok || !clamped.clamped) return "Withdraw";
+  return `Withdraw ${formatTokenAmount(clamped.assets)} USDC`;
+}
+
 export function redeemMaxShares({ shares, maxRedeem, receiver, owner, maxLoss } = {}) {
   if (typeof maxRedeem !== "bigint") return { ok: false, error: "Vault limit is still loading." };
   if (maxRedeem === 0n) return { ok: false, error: "Unavailable" };
@@ -291,6 +298,42 @@ export async function runVaultFlow(input) {
 
   let outcome = { ok: false, error: "Transaction failed.", refreshEvents };
 
+  async function readReceipt(hash) {
+    try {
+      const receipt = await input.waitForReceipt(hash);
+      return { receipt: receipt ?? null, error: null };
+    } catch (error) {
+      return { receipt: null, error };
+    }
+  }
+
+  // A receipt is the result of a write that already left the wallet.
+  // Chain changes after that point do not rewrite a success into a failure.
+  function applyReceipt(kind, hash, label, receipt) {
+    if (!receipt || typeof receipt.status !== "string") return null;
+    if (receipt.status !== "success") {
+      return {
+        ok: false,
+        error: kind === "withdraw"
+          ? `Transaction failed. ${WITHDRAW_REVERT_HINT}`
+          : "Transaction failed.",
+      };
+    }
+    const copy = realActivityCopy(kind, label, hash);
+    if (copy) input.onActivity?.(copy.event, copy.detail);
+    return {
+      ok: true,
+      error: "",
+      message: copy ? `${copy.event} confirmed.` : "Transaction confirmed.",
+    };
+  }
+
+  function missingReceipt(waited) {
+    if (switched()) return { ok: false, error: NETWORK_CHANGED_MESSAGE, refreshEvents };
+    if (waited.error) throw waited.error;
+    return { ok: false, error: "Transaction failed.", refreshEvents };
+  }
+
   async function attempt() {
     if (switched()) return { ok: false, error: NETWORK_CHANGED_MESSAGE, refreshEvents };
 
@@ -307,18 +350,18 @@ export async function runVaultFlow(input) {
       if (!approve.submit) return { ok: false, error: approve.error, refreshEvents };
       input.onPhase?.("approve");
       const approveHash = await input.writeContract(approve.request);
-      const switchedDuringPrompt = switched();
-      if (!switchedDuringPrompt) input.onPhase?.("approve-pending");
-      const approveReceipt = await input.waitForReceipt(approveHash);
+      if (!switched()) input.onPhase?.("approve-pending");
+      const waited = await readReceipt(approveHash);
       await refresh("approve-receipt");
-      if (switchedDuringPrompt || switched()) {
-        return { ok: false, error: NETWORK_CHANGED_MESSAGE, refreshEvents };
-      }
-      if (approveReceipt?.status !== "success") {
-        return { ok: false, error: "Transaction failed.", refreshEvents };
-      }
-      const approval = realActivityCopy("approve", input.approveLabel || input.amountLabel, approveHash);
-      if (approval) input.onActivity?.(approval.event, approval.detail);
+      const approved = applyReceipt(
+        "approve",
+        approveHash,
+        input.approveLabel || input.amountLabel,
+        waited.receipt,
+      );
+      if (approved && !approved.ok) return { ...approved, refreshEvents };
+      if (!approved) return missingReceipt(waited);
+      if (switched()) return { ok: false, error: NETWORK_CHANGED_MESSAGE, refreshEvents };
     }
 
     if (switched()) return { ok: false, error: NETWORK_CHANGED_MESSAGE, refreshEvents };
@@ -335,30 +378,15 @@ export async function runVaultFlow(input) {
     if (!main.submit) return { ok: false, error: main.error, refreshEvents };
     input.onPhase?.(input.kind);
     const hash = await input.writeContract(main.request);
-    const switchedDuringMain = switched();
-    if (!switchedDuringMain) input.onPhase?.(`${input.kind}-pending`);
-    const receipt = await input.waitForReceipt(hash);
-    if (switchedDuringMain || switched()) {
-      return { ok: false, error: NETWORK_CHANGED_MESSAGE, refreshEvents };
+    if (!switched()) input.onPhase?.(`${input.kind}-pending`);
+    const waited = await readReceipt(hash);
+    const settled = applyReceipt(input.kind, hash, input.amountLabel, waited.receipt);
+    if (settled?.ok) {
+      await refresh("success");
+      return { ...settled, refreshEvents };
     }
-    if (receipt?.status !== "success") {
-      return {
-        ok: false,
-        error: input.kind === "withdraw"
-          ? `Transaction failed. ${WITHDRAW_REVERT_HINT}`
-          : "Transaction failed.",
-        refreshEvents,
-      };
-    }
-    const copy = realActivityCopy(input.kind, input.amountLabel, hash);
-    if (copy) input.onActivity?.(copy.event, copy.detail);
-    await refresh("success");
-    return {
-      ok: true,
-      error: "",
-      message: copy ? `${copy.event} confirmed.` : "Transaction confirmed.",
-      refreshEvents,
-    };
+    if (settled) return { ...settled, refreshEvents };
+    return missingReceipt(waited);
   }
 
   try {
@@ -377,7 +405,8 @@ export async function runVaultFlow(input) {
       };
     }
   } finally {
-    input.onPhase?.("");
+    const stillOwned = typeof input.ownsFlow !== "function" || input.ownsFlow();
+    if (stillOwned) input.onPhase?.("");
     await refresh("finally");
   }
 

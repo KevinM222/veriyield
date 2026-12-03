@@ -13,8 +13,10 @@ import {
   WITHDRAW_REVERT_HINT,
   buildChainWrite,
   canSubmitAmount,
+  REDEEM_ALL_HINT,
   clampWithdrawAssets,
   formatTokenAmount,
+  withdrawSubmitLabel,
   parseTokenAmount,
   realActivityCopy,
   redeemMaxShares,
@@ -276,6 +278,28 @@ describe("Base Sepolia network copy", () => {
     expect(source).toContain("const actionsBlocked = isConnected && !networkSupported");
     expect(source).not.toMatch(/84532\s*:/);
   });
+
+  it("puts Redeem all on the redeem card and shows a clamped withdraw on the button", () => {
+    const panel = readFileSync(new URL("../_components/VaultActions.js", import.meta.url), "utf8");
+    expect(panel).toContain('maxLabel="Redeem all"');
+    expect(panel).toContain("maxLoss: redeemLoss");
+    expect(panel).toContain("withdrawSubmitLabel");
+    expect(panel).not.toContain("runMaxRedeem");
+    expect(REDEEM_ALL_HINT).toMatch(/max loss shown here/);
+  });
+
+  it("says the live vault is not the dry-run address in the committed manifest", () => {
+    const doc = readFileSync(new URL("../../../docs/sepolia-first-run.md", import.meta.url), "utf8");
+    expect(doc).toContain("0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2");
+    expect(doc).toContain("0x901A7B8633E3D5B90781bB80E4ed6f5eceF7EBFD");
+    expect(doc).toContain("0x6129b261728db5ee7af211c9ce2004e3f3800f87");
+    expect(doc).toContain("0x69b639b7b5f30f4d5bba639c9806e09779fcafe0");
+    expect(doc).toMatch(/dry run/i);
+    expect(doc).toMatch(/Vault owner/);
+    expect(baseSepoliaManifest.broadcast).toBe(false);
+    expect(baseSepoliaManifest.vault).toBe("0x6129b261728db5ee7af211c9ce2004e3f3800f87");
+    expect(baseSepoliaManifest.strategy).toBe("0x69b639b7b5f30f4d5bba639c9806e09779fcafe0");
+  });
 });
 
 describe("withdraw rounding", () => {
@@ -296,9 +320,12 @@ describe("withdraw rounding", () => {
     expect(write.args).toEqual([1_500_000n, OWNER, OWNER, 0n]);
     expect(write.args).toHaveLength(4);
     expect(write.args[3]).not.toBe(FORBIDDEN_MAX_LOSS_BPS);
+    expect(withdrawSubmitLabel(2_000_000n, 1_500_000n)).toBe("Withdraw 1.5 USDC");
+    expect(withdrawSubmitLabel(1_000_000n, 1_500_000n)).toBe("Withdraw");
+    expect(withdrawSubmitLabel(1n, 0n)).toBe("Withdraw");
   });
 
-  it("redeems all shares on Max with the 4-arg call and a 10 bps max loss", () => {
+  it("redeems all shares with the visible max loss on the 4-arg call", () => {
     const maxed = redeemMaxShares({
       shares: 80n,
       maxRedeem: 100n,
@@ -312,6 +339,27 @@ describe("withdraw rounding", () => {
     expect(maxed.args).toHaveLength(4);
     expect(REDEEM_DEFAULT_MAX_LOSS_BPS).toBe(10n);
     expect(maxed.args[3]).not.toBe(FORBIDDEN_MAX_LOSS_BPS);
+    expect(redeemMaxShares({
+      shares: 80n,
+      maxRedeem: 100n,
+      receiver: OWNER,
+      owner: OWNER,
+      maxLoss: "0",
+    }).args[3]).toBe(0n);
+    expect(redeemMaxShares({
+      shares: 80n,
+      maxRedeem: 100n,
+      receiver: OWNER,
+      owner: OWNER,
+      maxLoss: "25",
+    }).args[3]).toBe(25n);
+    expect(redeemMaxShares({
+      shares: 80n,
+      maxRedeem: 100n,
+      receiver: OWNER,
+      owner: OWNER,
+      maxLoss: "100",
+    }).ok).toBe(true);
 
     const capped = redeemMaxShares({
       shares: 100n,
@@ -427,8 +475,10 @@ describe("vault transaction flow", () => {
   it("does not submit the next transaction after the chain changes", async () => {
     let chain = 84532;
     const names = [];
+    const activity = [];
     const duringWait = await runVaultFlow(flowInput({
       chainId: () => chain,
+      onActivity: (event) => activity.push(event),
       writeContract: async (request) => {
         names.push(request.functionName);
         return HASH;
@@ -439,6 +489,7 @@ describe("vault transaction flow", () => {
       },
     }));
     expect(names).toEqual(["approve"]);
+    expect(activity).toEqual(["USDC approval"]);
     expect(duringWait.ok).toBe(false);
     expect(duringWait.error).toBe(NETWORK_CHANGED_MESSAGE);
     expect(duringWait.refreshEvents).toContain("approve-receipt");
@@ -490,6 +541,98 @@ describe("vault transaction flow", () => {
     expect(result.ok).toBe(false);
     expect(result.error).toBe(NETWORK_CHANGED_MESSAGE);
     expect(result.refreshEvents).toContain("finally");
+  });
+
+  it("reports a successful receipt after a chain switch and logs the activity", async () => {
+    let chain = 84532;
+    const activity = [];
+    const result = await runVaultFlow(flowInput({
+      needsApprove: false,
+      chainId: () => chain,
+      onActivity: (event, detail) => activity.push({ event, detail }),
+      waitForReceipt: async () => {
+        chain = 1;
+        return { status: "success" };
+      },
+    }));
+    expect(result.ok).toBe(true);
+    expect(result.error).toBe("");
+    expect(result.message).toBe("Deposit confirmed.");
+    expect(activity).toHaveLength(1);
+    expect(activity[0].event).toBe("Deposit");
+    expect(activity[0].detail).toContain(HASH);
+  });
+
+  it("uses the network-changed message only when no receipt exists", async () => {
+    let chain = 84532;
+    const activity = [];
+    const names = [];
+    const missing = await runVaultFlow(flowInput({
+      needsApprove: false,
+      chainId: () => chain,
+      onActivity: (event) => activity.push(event),
+      writeContract: async (request) => {
+        names.push(request.functionName);
+        return HASH;
+      },
+      waitForReceipt: async () => {
+        chain = 1;
+        throw new Error("receipt missing");
+      },
+    }));
+    expect(names).toEqual(["deposit"]);
+    expect(activity).toEqual([]);
+    expect(missing.ok).toBe(false);
+    expect(missing.error).toBe(NETWORK_CHANGED_MESSAGE);
+
+    const blocked = [];
+    const beforeWrite = await runVaultFlow(flowInput({
+      needsApprove: false,
+      chainId: () => 1,
+      writeContract: async (request) => {
+        blocked.push(request.functionName);
+        return HASH;
+      },
+    }));
+    expect(blocked).toEqual([]);
+    expect(beforeWrite.ok).toBe(false);
+    expect(beforeWrite.error).toBe(NETWORK_CHANGED_MESSAGE);
+
+    let revertedChain = 84532;
+    const reverted = await runVaultFlow(flowInput({
+      needsApprove: false,
+      chainId: () => revertedChain,
+      waitForReceipt: async () => {
+        revertedChain = 1;
+        return { status: "reverted" };
+      },
+    }));
+    expect(reverted.ok).toBe(false);
+    expect(reverted.error).toBe("Transaction failed.");
+  });
+
+  it("clears the phase only while this flow still owns it", async () => {
+    const ownedPhases = [];
+    await runVaultFlow(flowInput({
+      needsApprove: false,
+      ownsFlow: () => true,
+      onPhase: (phase) => ownedPhases.push(phase),
+    }));
+    expect(ownedPhases.at(-1)).toBe("");
+
+    const stalePhases = [];
+    let owned = true;
+    await runVaultFlow(flowInput({
+      needsApprove: false,
+      ownsFlow: () => owned,
+      onPhase: (phase) => stalePhases.push(phase),
+      writeContract: async () => {
+        owned = false;
+        return HASH;
+      },
+    }));
+    expect(stalePhases).toContain("deposit");
+    expect(stalePhases).not.toContain("");
   });
 
   it("adds the max-loss hint when a withdraw reverts", async () => {

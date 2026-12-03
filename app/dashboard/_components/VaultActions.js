@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePublicClient, useReadContracts, useSwitchChain, useWriteContract } from "wagmi";
 import {
   BASE_SEPOLIA_CHAIN_ID,
-  NETWORK_CHANGED_MESSAGE,
+  REDEEM_ALL_HINT,
   REDEEM_DEFAULT_MAX_LOSS_BPS,
   USDC_DECIMALS,
   WITHDRAW_DEFAULT_MAX_LOSS_BPS,
@@ -18,6 +18,7 @@ import {
   redeemMaxShares,
   runVaultFlow,
   selectMaxLoss,
+  withdrawSubmitLabel,
   testnetVaultGate,
   vaultUserAbi,
   vaultWrite,
@@ -133,10 +134,6 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
 
   useEffect(() => {
     if (!phase || chainId === BASE_SEPOLIA_CHAIN_ID) return;
-    flowTokenRef.current += 1;
-    setPhase("");
-    setTone("error");
-    setMessage(NETWORK_CHANGED_MESSAGE);
     void refreshReads();
   }, [chainId, phase, refreshReads]);
 
@@ -181,7 +178,11 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       args: write.args,
       chainId: () => chainIdRef.current,
       isAborted: () => flowTokenRef.current !== flowToken,
-      onPhase: setPhase,
+      ownsFlow: () => flowTokenRef.current === flowToken,
+      onPhase: (next) => {
+        if (flowTokenRef.current !== flowToken) return;
+        setPhase(next);
+      },
       writeContract: (request) => writeContractAsync({
         address: request.address,
         abi: request.functionName === "approve" ? erc20Abi : vaultUserAbi,
@@ -194,6 +195,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       refreshReads,
       onActivity,
     });
+    if (flowTokenRef.current !== flowToken) return;
     if (result.ok) {
       setTone("ok");
       setMessage(result.message);
@@ -251,13 +253,14 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     );
   }
 
-  async function runMaxRedeem() {
+  async function runRedeemAll() {
     if (!gate.enabled || !canRead || !address || busy) return;
     const write = redeemMaxShares({
       shares,
       maxRedeem,
       receiver: address,
       owner: address,
+      maxLoss: redeemLoss,
     });
     if (!write.ok) {
       setTone("error");
@@ -355,10 +358,8 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
           lossNote="Default 0 bps. 10000 bps is not allowed."
           disabled={!canRead || busy || Boolean(withdrawBlocker) || !withdrawLossChoice.ok}
           pending={phase.startsWith("withdraw") ? PHASE_LABEL[phase] : ""}
-          label="Withdraw"
+          label={withdrawParsed.ok ? withdrawSubmitLabel(withdrawParsed.amount, maxWithdraw) : "Withdraw"}
           onSubmit={() => runWrite("withdraw", withdrawText, withdrawLoss, maxWithdraw, undefined)}
-          onMax={runMaxRedeem}
-          maxDisabled={!canRead || busy || shares == null || shares <= 0n || maxRedeem == null || maxRedeem <= 0n}
         />
         <ActionField
           title="Redeem"
@@ -369,11 +370,15 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
           lossLabel="Max loss (bps)"
           lossValue={redeemLoss}
           onLoss={setRedeemLoss}
+          extraNote={REDEEM_ALL_HINT}
           lossNote={`Default ${REDEEM_DEFAULT_MAX_LOSS_BPS.toString()} bps (0.10%). 10000 bps is not allowed.`}
           disabled={!canRead || busy || Boolean(redeemBlocker) || !redeemLossChoice.ok}
           pending={phase.startsWith("redeem") ? PHASE_LABEL[phase] : ""}
           label="Redeem"
           onSubmit={() => runWrite("redeem", redeemText, redeemLoss, maxRedeem, shares)}
+          onMax={runRedeemAll}
+          maxLabel="Redeem all"
+          maxDisabled={!canRead || busy || !redeemLossChoice.ok || shares == null || shares <= 0n || maxRedeem == null || maxRedeem <= 0n}
         />
       </div>
 
@@ -401,6 +406,7 @@ function ActionField({
   label,
   onSubmit,
   onMax,
+  maxLabel,
   maxDisabled,
 }) {
   return (
@@ -439,7 +445,7 @@ function ActionField({
             onClick={onMax}
             className="px-3 bg-slate-700 text-white py-2 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
           >
-            Max
+            {maxLabel || "Max"}
           </button>
         ) : null}
         <button
