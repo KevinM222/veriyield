@@ -13,17 +13,19 @@ export const WALLET_RPC = 'The network request failed. Try again.';
 export const WALLET_FAILED = 'The transaction could not be completed.';
 export const WALLET_CHAIN_MISMATCH = 'Switch back to Base Sepolia and the same account, then retry.';
 export const WALLET_BAD_AMOUNT = 'The vault rejected this amount because of rounding (BadAmount). Withdraw a little less, raise max loss up to 100 bps, or redeem all shares. 10000 bps is not allowed.';
+export const WALLET_TOO_MUCH_LOSS = 'The vault rejected this withdrawal because the shortfall is above max loss (TooMuchLoss). A 0 bps withdraw can be 1 wei short at Aave. Redeem all at the default 10 bps completes. 10000 bps is not allowed.';
 export const WALLET_PAUSED = 'The vault is paused, so this action is unavailable.';
 export const WALLET_CHAIN_NOT_ADDED = "Your wallet doesn't have Base Sepolia yet (chain id 84532).";
 export const WALLET_SWITCH_NOT_APPROVED = "Your wallet didn't approve Base Sepolia. Turn on testnets in your wallet and reconnect, or choose another wallet.";
 
 const REJECTED = /user rejected|user denied|denied transaction|action_rejected|userrejected|\b4001\b/i;
-const UNRECOGNIZED_CHAIN = /unrecognized chain|\b4902\b/i;
+const UNRECOGNIZED_CHAIN = /unrecognized chain/i;
 const ADD_CHAIN_FAILED = /wallet_addethereumchain|missing or invalid\. request\(\)/i;
 const FUNDS = /insufficient funds|exceeds the balance of the account/i;
 const RPC = /http request failed|failed to fetch|network error|timed out|timeout|econnrefused|rate limit|too many requests|rpc request failed|\b429\b|\b503\b/i;
 const CHAIN_MISMATCH = /ConnectorChainMismatchError|ChainMismatchError|chain mismatch|connector account not found|ConnectorAccountNotFoundError/i;
 const BAD_AMOUNT = /BadAmount/i;
+const TOO_MUCH_LOSS = /TooMuchLoss/i;
 const PAUSED = /EnforcedPause|ExpectedPause|Pausable|\bpaused?\b/i;
 
 function isReadyBalance(entry) {
@@ -138,6 +140,25 @@ function pushErrorPart(parts, value) {
   if (typeof value === 'string' || typeof value === 'number') parts.push(String(value));
 }
 
+function isChainNotAddedCode(value) {
+  return value === 4902 || value === '4902';
+}
+
+// Only the EIP-1193 code field counts. A 4902 that shows up inside a
+// message, a larger number, or an amount is a different error.
+function hasChainNotAddedCode(error) {
+  const seen = new Set();
+  let current = error;
+  for (let depth = 0; current && depth < 6; depth += 1) {
+    if (typeof current !== 'object') return false;
+    if (seen.has(current)) return false;
+    seen.add(current);
+    if (isChainNotAddedCode(current.code)) return true;
+    current = current.cause;
+  }
+  return false;
+}
+
 export function humanizeWalletError(error) {
   const parts = [];
   const seen = new Set();
@@ -158,13 +179,14 @@ export function humanizeWalletError(error) {
     current = current.cause;
   }
   const blob = parts.join(' ');
-  // 4902 is often wrapped in UserRejectedRequestError. Check it before the
-  // rejection name, or "Unrecognized chain" becomes "Transaction rejected."
-  if (UNRECOGNIZED_CHAIN.test(blob)) return WALLET_CHAIN_NOT_ADDED;
+  // 4902 is often wrapped in UserRejectedRequestError. Check the code field
+  // and the unrecognized-chain phrase before the rejection name.
+  if (hasChainNotAddedCode(error) || UNRECOGNIZED_CHAIN.test(blob)) return WALLET_CHAIN_NOT_ADDED;
   if (ADD_CHAIN_FAILED.test(blob)) return WALLET_SWITCH_NOT_APPROVED;
   if (CHAIN_MISMATCH.test(blob)) return WALLET_CHAIN_MISMATCH;
   if (REJECTED.test(blob)) return WALLET_REJECTED;
   if (FUNDS.test(blob)) return WALLET_FUNDS;
+  if (TOO_MUCH_LOSS.test(blob)) return WALLET_TOO_MUCH_LOSS;
   if (BAD_AMOUNT.test(blob)) return WALLET_BAD_AMOUNT;
   if (PAUSED.test(blob)) return WALLET_PAUSED;
   if (RPC.test(blob)) return WALLET_RPC;

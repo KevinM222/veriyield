@@ -1,0 +1,37 @@
+import { describe, expect, it } from "vitest";
+import { getAddress } from "viem";
+import baseSepoliaManifest from "../../../contracts/deployments/base-sepolia.json";
+import { STALENESS_MARGIN_SECONDS } from "./validateRound";
+import {
+  getPriceFeed,
+  hasAnyPriceFeed,
+  sequencerAddress,
+} from "./chainlinkFeeds";
+import { oracleHealth } from "./oracleHealth";
+import { usdcPegStatus } from "../_hooks/useChainlinkPrices";
+
+describe("Base Sepolia USDC/USD feed", () => {
+  it("uses the manifest feed, a 24h heartbeat, and no Chainlink sequencer feed", () => {
+    const feed = getPriceFeed(84532, "USDC/USD");
+    expect(feed).not.toBeNull();
+    expect(feed.address).toBe(getAddress(baseSepoliaManifest.usdcUsdFeed));
+    expect(baseSepoliaManifest.usdcUsdFeed.toLowerCase()).toBe("0xd30e2101a97dcbaebcbc04f14c3f624e67a35165");
+    expect(feed.heartbeat).toBe(86_400);
+    expect(feed.heartbeat + STALENESS_MARGIN_SECONDS).toBe(90_000);
+    expect(hasAnyPriceFeed(84532)).toBe(true);
+    expect(sequencerAddress(84532)).toBeNull();
+  });
+
+  it("lets the oracle card quote USDC/USD once the feed is present", () => {
+    const peg = usdcPegStatus({ status: "live", price: 0.99963457, pair: "USDC/USD" });
+    const health = oracleHealth(84532, {
+      status: "ready",
+      usdcUsd: { status: "live", updatedAt: 1_796_299_055, pair: "USDC/USD" },
+      sequencerOk: true,
+    }, peg);
+    expect(health.peg.text).toMatch(/USDC\/USD/);
+    expect(health.peg.text).not.toMatch(/not available/);
+    expect(health.freshness.status).toBe("live");
+    expect(health.sequencer.text).toBe("No L2 sequencer feed on this network");
+  });
+});

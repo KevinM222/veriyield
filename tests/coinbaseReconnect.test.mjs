@@ -194,6 +194,27 @@ test('the first Coinbase connect still drops the chain id and a restore does not
   assert.equal(restored.chainId, 1);
 });
 
+test('a provider failure clears the listener cache so a later reconnect can attach', async () => {
+  const provider = createProvider(base.id);
+  let calls = 0;
+  const connector = {
+    async getProvider() {
+      calls += 1;
+      if (calls === 1) throw new Error('provider down');
+      return provider;
+    },
+    onAccountsChanged() {},
+    onChainChanged() {},
+    onDisconnect() {},
+  };
+  await assert.rejects(() => attachRestoredProviderListeners(connector), /provider down/);
+  assert.equal(connector.__vyListeners, undefined);
+  await attachRestoredProviderListeners(connector);
+  assert.equal(provider.listenerCount('chainChanged'), 1);
+  assert.equal(provider.listenerCount('accountsChanged'), 1);
+  assert.equal(provider.listenerCount('disconnect'), 1);
+});
+
 test('providers.js keeps the chain order and a transport for every chain, including Base Sepolia', () => {
   const source = readFileSync(new URL('../app/providers.js', import.meta.url), 'utf8');
   const reconnect = readFileSync(new URL('../app/coinbaseReconnect.js', import.meta.url), 'utf8');
@@ -208,6 +229,7 @@ test('providers.js keeps the chain order and a transport for every chain, includ
   assert.match(reconnect, /parameters\?\.isReconnecting/);
   assert.match(reconnect, /delete rest\.chainId/);
   assert.match(reconnect, /attachRestoredProviderListeners/);
+  assert.match(source, /noteExternalChainChange/);
   assert.equal(baseSepolia.id, 84532);
   assert.equal(baseSepolia.rpcUrls.default.http[0], 'https://sepolia.base.org');
   assert.equal(baseSepolia.blockExplorers.default.url, 'https://sepolia.basescan.org');

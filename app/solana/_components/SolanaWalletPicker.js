@@ -15,6 +15,7 @@ import {
   preferredPinKey,
   walletReconnectSuppressed,
 } from '../_lib/mobileWallet';
+import { noWalletMessage, walletOpenMessage, walletReconnectMessage } from '../_lib/connectCopy';
 import { connectLegacyInjected } from '../_lib/legacyInjectedWallet';
 
 const WALLET_PROBE_MS = 600;
@@ -166,7 +167,7 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
                   className={undiscoveredRowClass}
                 >
                   <span>{row.pin.label}</span>
-                  <span>Open in app</span>
+                  <span>Open in {row.pin.label}</span>
                 </a>
               );
             }
@@ -183,7 +184,7 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
         {error ? <p className="mt-4 text-sm text-gray-300">{error}</p> : null}
         <p className="mt-4 text-xs text-gray-500">Wallets that support Solana mainnet are listed. Phantom and Solflare stay at the top.</p>
         {showMobileHint ? (
-          <p className="mt-4 text-xs text-gray-500">On a phone, this page opens inside the wallet app to connect.</p>
+          <p className="mt-4 text-xs text-gray-400">{noWalletMessage()}</p>
         ) : null}
       </div>
     </div>
@@ -254,7 +255,7 @@ export function SolanaWalletAutoConnect({ wallets, disabled, onConnected, onStat
     const marker = consumeWalletMarker();
     if (marker) {
       walletKey = marker;
-      onStatusRef.current?.('Connecting…');
+      onStatusRef.current?.(walletOpenMessage(marker));
       setTarget({ key: marker, attemptKey: `marker:${marker}`, status: 'Connecting…' });
     } else if (!walletReconnectSuppressed() && isInWalletBrowser(navigator.userAgent)) {
       let saved = null;
@@ -267,7 +268,7 @@ export function SolanaWalletAutoConnect({ wallets, disabled, onConnected, onStat
       const address = typeof saved === 'string' ? saved.slice(saved.indexOf(':') + 1) : '';
       if (pin && address) {
         walletKey = pin;
-        onStatusRef.current?.('Reconnecting…');
+        onStatusRef.current?.(walletReconnectMessage(pin));
         setTarget({ key: pin, address, attemptKey: `reconnect:${pin}:${address}`, status: 'Reconnecting…' });
       }
     }

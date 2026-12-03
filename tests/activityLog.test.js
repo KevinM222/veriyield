@@ -207,12 +207,12 @@ test('identical events inside four seconds are not duplicated, and the log is ca
 });
 
 const DATA_FEED_IMPORTS = [
-  "import { useState, useEffect } from 'react';",
+  "import { useState, useEffect, useMemo } from 'react';",
   "import Link from 'next/link';",
   "import { ConnectButton } from '@rainbow-me/rainbowkit';",
   "import { useAccount, useBalance, useChainId, useReadContracts } from 'wagmi';",
   "import { ChainlinkEthUsdLine } from './_lib/useChainlinkEthUsd';",
-  "import { formatUnits, parseUnits } from 'viem';",
+  "import { parseUnits } from 'viem';",
   "import { useChainlinkPrices, usdcPegStatus, formatUsd, usdNotional } from './_hooks/useChainlinkPrices';",
   "import { hasAnyPriceFeed } from './_lib/chainlinkFeeds';",
   "import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';",
@@ -243,6 +243,10 @@ test('activity-log import follows the data-feed imports and does not collide wit
     "import { FirstRunChecklist } from './_components/FirstRunChecklist';",
     "import { unsupportedNetworkCopy } from './_lib/vaultActions';",
     "import { portfolioTokensForChain } from './_lib/baseSepoliaPortfolio';",
+    "import { withBaseSepoliaAaveTokens } from './_lib/baseSepoliaAaveTokens';",
+    "import { BASE_SEPOLIA_CHAIN_ID } from './_lib/vaultDeployments';",
+    "import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings } from './_lib/portfolioBalances';",
+    "import { VaultAccounting } from './_components/VaultAccounting';",
   ]);
 
   const activitySource = [

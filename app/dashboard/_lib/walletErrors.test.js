@@ -9,6 +9,7 @@ import {
   WALLET_PAUSED,
   WALLET_REJECTED,
   WALLET_RPC,
+  WALLET_TOO_MUCH_LOSS,
   humanizeWalletError,
 } from "./statusCopy";
 import {
@@ -70,6 +71,31 @@ describe("humanizeWalletError", () => {
     expect(added).not.toBe(WALLET_REJECTED);
 
     expect(humanizeWalletError({ code: 4001, message: "User rejected the request." })).toBe(WALLET_REJECTED);
+  });
+
+  it("does not treat an unrelated 4902 as an unrecognized chain", () => {
+    expect(humanizeWalletError({ message: "budget code 4902 was unrelated" })).toBe(WALLET_FAILED);
+    expect(humanizeWalletError({ code: 14902, message: "numeric 14902" })).toBe(WALLET_FAILED);
+    expect(humanizeWalletError({ message: "overflow 49021" })).toBe(WALLET_FAILED);
+    expect(humanizeWalletError({
+      code: 4902,
+      message: "User rejected the request.",
+    })).toBe(WALLET_CHAIN_NOT_ADDED);
+    expect(humanizeWalletError({
+      message: "Unrecognized chain id",
+      cause: { details: "see note 4902" },
+    })).toBe(WALLET_CHAIN_NOT_ADDED);
+  });
+
+  it("names TooMuchLoss the way it names BadAmount", () => {
+    const named = humanizeWalletError({ message: "execution reverted: TooMuchLoss()" });
+    expect(named).toBe(WALLET_TOO_MUCH_LOSS);
+    expect(named).toMatch(/TooMuchLoss/);
+    expect(named).toMatch(/0 bps/);
+    expect(named).toMatch(/10 bps/);
+    expect(named).not.toMatch(/0x/);
+    expect(txFailureMessage({ message: "execution reverted: TooMuchLoss()" })).toBe(WALLET_TOO_MUCH_LOSS);
+    expect(withdrawFailureMessage({ message: "execution reverted: TooMuchLoss()" })).toBe(WALLET_TOO_MUCH_LOSS);
   });
 
   it("stays the source for flow errors, with unnamed reverts on the existing flow string", () => {

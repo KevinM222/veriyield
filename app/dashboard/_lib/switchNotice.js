@@ -37,6 +37,10 @@ export function reduceSwitchNotice(state, event) {
     };
   }
   if (event.type === "success") return IDLE;
+  if (event.type === "externalChain") {
+    if (state.phase === "error" && state.text === SWITCH_CANCELLED) return IDLE;
+    return state;
+  }
   if (event.type === "error") {
     return { phase: "error", text: switchFailureCopy(event.error), started: 0 };
   }
@@ -88,6 +92,14 @@ export function createSwitchNotice({
       if (timer) cancel(timer);
       timer = null;
       emit(reduceSwitchNotice(state, { type: "error", error }));
+    },
+    noteExternalChainChange() {
+      const next = reduceSwitchNotice(state, { type: "externalChain" });
+      if (next === state) return;
+      generation += 1;
+      if (timer) cancel(timer);
+      timer = null;
+      emit(next);
     },
   };
 }

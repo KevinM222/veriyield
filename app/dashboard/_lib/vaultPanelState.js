@@ -32,6 +32,60 @@ export const VAULT_COPY = {
   explorer: "View transaction on BaseScan",
 };
 
+export const FEED_STALE_AFTER_SECONDS = 90_000n;
+
+export const DEPOSIT_LIMIT_COPY = {
+  paused: "Deposits are paused. The pause window is still in the future.",
+  stale: "Deposits are unavailable because the USDC/USD price is older than 25 hours.",
+  cap: "Deposits are unavailable because the vault is at its deposit cap.",
+  unknown: "Deposits are unavailable.",
+};
+
+/**
+ * Why maxDeposit is 0. Pause is checked before a stale feed, and a stale
+ * feed before a full cap, matching the deposit hook. Age equal to 25 hours
+ * is still fresh. Missing facts stay unknown instead of guessing.
+ */
+export function classifyDepositLimit({
+  maxDeposit,
+  pausedUntil,
+  nowSeconds,
+  feedUpdatedAt,
+  cap,
+  totalAssets,
+} = {}) {
+  if (typeof maxDeposit !== "bigint" || maxDeposit !== 0n) return null;
+  let now;
+  try {
+    now = BigInt(nowSeconds);
+  } catch {
+    return "unknown";
+  }
+  if (typeof pausedUntil === "bigint" && pausedUntil > now) return "paused";
+  if (
+    typeof feedUpdatedAt === "bigint"
+    && feedUpdatedAt > 0n
+    && feedUpdatedAt <= now
+    && now - feedUpdatedAt > FEED_STALE_AFTER_SECONDS
+  ) {
+    return "stale";
+  }
+  if (typeof cap === "bigint" && typeof totalAssets === "bigint" && totalAssets >= cap) return "cap";
+  return "unknown";
+}
+
+function depositLimitPresentation(input, maxDeposit) {
+  const facts = input.depositLimitFacts;
+  if (!facts || typeof facts !== "object") {
+    return { id: "paused", text: VAULT_COPY.paused };
+  }
+  const reason = classifyDepositLimit({ maxDeposit, ...facts });
+  if (reason === "stale") return { id: "feed-stale", text: DEPOSIT_LIMIT_COPY.stale };
+  if (reason === "cap") return { id: "cap-full", text: DEPOSIT_LIMIT_COPY.cap };
+  if (reason === "paused") return { id: "paused", text: DEPOSIT_LIMIT_COPY.paused };
+  return { id: "paused", text: DEPOSIT_LIMIT_COPY.unknown };
+}
+
 export const PHASE_LABEL = {
   approve: "Approve USDC in your wallet…",
   "approve-pending": "Approval pending…",
@@ -160,9 +214,10 @@ export function deriveVaultPanelState(input = {}) {
   };
 
   const readyBalances = canRead && readStatus === "ready";
+  const limit = readyBalances && maxDeposit === 0n ? depositLimitPresentation(input, maxDeposit) : null;
   const notices = [];
-  if (readyBalances && maxDeposit === 0n) {
-    notices.push({ id: "paused", text: VAULT_COPY.paused });
+  if (limit) {
+    notices.push({ id: limit.id, text: limit.text });
   }
   if (readyBalances && usdc === 0n) {
     notices.push({
@@ -216,9 +271,9 @@ export function deriveVaultPanelState(input = {}) {
   } else if (outcome && outcome.ok === true && outcome.message) {
     id = "confirmed";
     copy = outcome.message;
-  } else if (readyBalances && maxDeposit === 0n) {
-    id = "paused";
-    copy = VAULT_COPY.paused;
+  } else if (limit) {
+    id = limit.id;
+    copy = limit.text;
   } else if (readyBalances && usdc === 0n) {
     id = "zero-usdc";
     copy = VAULT_COPY.zeroUsdc;

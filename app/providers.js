@@ -1,7 +1,7 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
-import { WagmiProvider, fallback, http } from 'wagmi';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { WagmiProvider, fallback, http, useChainId } from 'wagmi';
 import { base, baseSepolia, mainnet, arbitrum, optimism, polygon, avalanche, robinhood } from 'wagmi/chains';
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RainbowKitProvider, getDefaultConfig } from '@rainbow-me/rainbowkit';
@@ -39,6 +39,13 @@ const robinhoodChain = {
 const chains = [base, mainnet, arbitrum, optimism, polygon, avalanche, robinhoodChain, baseSepolia];
 
 function SwitchNoticeLine() {
+  const chainId = useChainId();
+  const seenChain = useRef(chainId);
+  useEffect(() => {
+    if (seenChain.current === chainId) return;
+    seenChain.current = chainId;
+    switchNotice.noteExternalChainChange();
+  }, [chainId]);
   const notice = useSyncExternalStore(switchNotice.subscribe, switchNotice.getState, switchNotice.getState);
   if (!notice.text) return null;
   const error = notice.phase === 'error';

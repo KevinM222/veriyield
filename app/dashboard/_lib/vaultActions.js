@@ -6,6 +6,7 @@ import {
   WALLET_CHAIN_NOT_ADDED,
   WALLET_PAUSED,
   WALLET_REJECTED,
+  WALLET_TOO_MUCH_LOSS,
   WALLET_RPC,
   WALLET_SWITCH_NOT_APPROVED,
   humanizeWalletError,
@@ -35,6 +36,7 @@ const WITHDRAW_FINAL_MESSAGE = new Set([
   WALLET_FUNDS,
   WALLET_RPC,
   WALLET_BAD_AMOUNT,
+  WALLET_TOO_MUCH_LOSS,
   WALLET_PAUSED,
 ]);
 export const WITHDRAW_REVERT_HINT = "If it reverts, raise max loss slightly (max 100 bps).";
@@ -58,7 +60,8 @@ const KEEP = new Map([
 // The full ABI also has 3-arg withdraw/redeem. Those overloads default
 // redeem's maxLoss to 10000. The UI calls this filtered ABI only.
 export const vaultUserAbi = testnetVaultAbi.filter((item) => (
-  item.type === "function" && KEEP.get(item.name) === item.inputs.length
+  item.type === "error"
+  || (item.type === "function" && KEEP.get(item.name) === item.inputs.length)
 ));
 
 export const erc20Abi = [
