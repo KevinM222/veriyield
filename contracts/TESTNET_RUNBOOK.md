@@ -60,6 +60,47 @@ Deposits are open, up to a 1,000,000 USDC cap, until the feed is stale or the gu
 
 The allocator guard allows 25% of vault assets (`epochMoveBps` 2500) per 24-hour epoch, then reverts `EpochMoveExceeded`. Moves also wait out a one-hour cooldown and must leave 20% of assets idle.
 
+## Keeper (not yet run)
+
+`TestnetKeeper` (`src/testnet/TestnetKeeper.sol`) is not deployed. This pull request does not broadcast it, does not call `setAllocator`, and does not change `deployments/base-sepolia.json`. The steps below are for Kevin to run later, with the owner key that already proposes on timelock 72 (`0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5`). Put that key in `VERIYIELD_TESTNET_PRIVATE_KEY` in the environment. Do not write it into the repo.
+
+The keeper has no owner and does not custody tokens. It cannot grant roles. `report()` is usable as soon as the contract exists, because `Reporter.reportStrategy` is permissionless. `allocate()` reverts `NotAllocator` until the timelock step below. `poke()` reports when it can and skips allocation until that grant.
+
+It calls `Reporter.reportStrategy` only when the 12-hour pace allows, or when booked debt is more than 1 wei above the live estimate. Otherwise it no-ops with `TOO_SOON`. It calls `AllocatorGuard.setTargetDebt` only for an increase that leaves at least 20% of assets idle, fits the 25% epoch budget and the strategy caps, and is outside the 1-hour cooldown. A blocked move no-ops with `EPOCH`, `COOLDOWN`, `IDLE_FLOOR`, or `NO_ROOM`. It does not pull idle back up if the floor is already met. Chain id 8453 reverts `MainnetBlocked`.
+
+**Not yet run.** From `contracts/`:
+
+```bash
+export RPC=https://sepolia.base.org
+export KEY=$VERIYIELD_TESTNET_PRIVATE_KEY
+export VAULT=0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2
+export STRATEGY=0x901A7B8633E3D5B90781bB80E4ed6f5eceF7EBFD
+export REPORTER=0x57bE0545518eA564DEe1e359719e7541fD701C3a
+export GUARD=0xc0ce57d45B5028fA982ddd9683069F5830b711E5
+export TL72=0xebfa105406cf8856A2a7147Cf4e1F13350261c8e
+
+KEEPER=$(forge create src/testnet/TestnetKeeper.sol:TestnetKeeper \
+  --rpc-url "$RPC" \
+  --private-key "$KEY" \
+  --constructor-args "$VAULT" "$STRATEGY" "$REPORTER" "$GUARD" \
+  --json | jq -r .deployedTo)
+
+DATA=$(cast calldata "setAllocator(address,bool)" "$KEEPER" true)
+
+cast send "$TL72" "schedule(address,uint256,bytes,bytes32,bytes32,uint256)" \
+  "$GUARD" 0 "$DATA" 0x0000000000000000000000000000000000000000000000000000000000000000 \
+  0x0000000000000000000000000000000000000000000000000000000000000000 60 \
+  --rpc-url "$RPC" --private-key "$KEY"
+
+# Wait at least 60 seconds, then:
+cast send "$TL72" "execute(address,uint256,bytes,bytes32,bytes32)" \
+  "$GUARD" 0 "$DATA" 0x0000000000000000000000000000000000000000000000000000000000000000 \
+  0x0000000000000000000000000000000000000000000000000000000000000000 \
+  --rpc-url "$RPC" --private-key "$KEY"
+```
+
+The signer must be the timelock proposer (`0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5`). Anyone can then call `poke()`. Do not point these commands at chain 8453.
+
 The USDC/USD feed can go quiet. The hook treats a round with `block.timestamp - updatedAt > 90_000` as unhealthy, and `maxDeposit` returns 0 until a new round. A round exactly 25 hours old still passes. There is no official L2 sequencer uptime feed on Base Sepolia. The testnet hook reads `TestnetSequencerBypass`, which reverts if it is constructed on chain id 8453. The mainnet hook ignores any passed feed and pins the Base mainnet sequencer feed.
 
 ## Why this is not a one-shot factory
@@ -100,3 +141,53 @@ Runtime and initcode (constructor arguments included) for this profile:
 | USDC/USD proxy | `0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165` | description `USDC / USD`, 8 decimals |
 
 The verify script prints the current `updatedAt`, the age, and `maxDeposit`. Those numbers move. Do not treat an old round as the live one.
+
+## v2 redeploy (NOT YET RUN)
+
+The v2 source is not deployed. This section is not a broadcast. Do not run it. `deployments/base-sepolia.json` stays the live v1 manifest until Kevin replaces it on purpose. A v2 broadcast deploys a new system. It does not upgrade the vault at `0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2`. The dashboard keeps calling v1 until that file changes.
+
+v2, relative to the live vault:
+
+- `TestnetVault` emits `Deposit`, `Withdraw`, and `Reported`.
+- `TestnetDirectAaveStrategy.report` returns the change against booked debt. `Reporter` emits that profit and loss. A gain and a loss are not both non-zero.
+- The strategy's `emergencyAdmin` is the guardian module. The guardian can call `shutdownStrategy` and `emergencyWithdraw`. A stranger cannot. Shutdown blocks new supplies. Withdrawals still pay, including USDC already pulled out of Aave.
+- Chain 8453 still reverts.
+- The user surface is unchanged: 4-arg `withdraw` and `redeem`, `maxDeposit`, `maxWithdraw`, `maxRedeem`, `decimals` 6, `pricePerShare`, `totalAssets`, and `convertToAssets`.
+- A broadcast reverts unless `VERIYIELD_OWNER`, `VERIYIELD_GUARDIAN`, `VERIYIELD_ALLOCATOR`, and `VERIYIELD_PROPOSER2` are set, non-zero, and different from each other and from the deployer. `VERIYIELD_PROPOSER2` is a proposer and executor on both 60-second timelocks. It is not an admin. The owner is not the deployer.
+
+When that broadcast is actually run, `script/DeployTestnet.s.sol` overwrites `contracts/deployments/base-sepolia.json` with `"broadcast": true` and new addresses. Every deployed address changes. Update these keys from the script log, and do not keep the v1 values:
+
+| Manifest key | v1 today | After a v2 broadcast |
+| --- | --- | --- |
+| `vault` | `0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2` | new `TestnetVault` |
+| `strategy` | `0x901A7B8633E3D5B90781bB80E4ed6f5eceF7EBFD` | new strategy, `emergencyAdmin` = new guardian module |
+| `hook` | `0x0F7e0f9725E1c7F30dEF1b30a55A39385dCE1B33` | new hook |
+| `sequencerBypass` | `0xE7b4754Bb19d213437795bF3B6586d6D7d4F5989` | new bypass |
+| `guardian` | `0xb1d573Af3cD813530858E675a977DC9D29E51d89` | `VERIYIELD_GUARDIAN` |
+| `guardianModule` | `0x1f4cA4499D382624F80C6CBb8670F9CeeE1B8B1C` | new module |
+| `allocator` | `0x269fF19bF193aF132cE31f906C94FeBb25383A4c` | `VERIYIELD_ALLOCATOR` |
+| `allocatorGuard` | `0xc0ce57d45B5028fA982ddd9683069F5830b711E5` | new guard |
+| `reporter` | `0x57bE0545518eA564DEe1e359719e7541fD701C3a` | new reporter |
+| `roleManager` | `0xe060e40BE440690A3E5C75D2Aaaf714740985132` | new role manager |
+| `timelock48` | `0x2E4EF8b0c529e67D14ff08D324c2b3abE5fe643f` | new 60-second timelock |
+| `timelock72` | `0xebfa105406cf8856A2a7147Cf4e1F13350261c8e` | new 60-second timelock |
+| `proposer2` | absent | `VERIYIELD_PROPOSER2` |
+
+`usdc`, `aavePool`, `aUsdc`, and `usdcUsdFeed` stay the same external addresses. The v1 vault is not migrated. Shares and Aave deposits there stay where they are until someone redeems them on v1.
+
+**Not yet run.** From `contracts/`, only when a new system is intended:
+
+```bash
+# VERIYIELD_TESTNET_PRIVATE_KEY is already in the environment.
+# It is the deployer only, not the owner, and it is never written into the repo.
+export VERIYIELD_OWNER=0x...                # different from the deployer
+export VERIYIELD_GUARDIAN=0x...
+export VERIYIELD_ALLOCATOR=0x...
+export VERIYIELD_PROPOSER2=0x...            # different from deployer, owner, guardian, allocator
+# optional: export VERIYIELD_SEED=10000000
+
+forge script script/DeployTestnet.s.sol --tc DeployTestnet \
+  --rpc-url https://sepolia.base.org --broadcast
+```
+
+Do not set `VERIYIELD_ALLOW_MAINNET`. Do not point this command at chain 8453.
