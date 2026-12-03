@@ -179,8 +179,17 @@ async function goto(page, path) {
   await page.goto(`${BASE_URL}${path}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
 }
 
+async function clickTestId(page, testId) {
+  const selector = `[data-testid="${testId}"]`;
+  await page.waitForSelector(selector, { visible: true, timeout: 20000 });
+  await page.$eval(selector, (node) => {
+    node.scrollIntoView({ block: 'center' });
+    node.click();
+  });
+}
+
 async function connect(page, { chainId = '0x1', mode = 'switch', delay = 0 } = {}) {
-  await page.waitForSelector('[data-testid="rk-connect-button"]', { timeout: 20000 });
+  await page.waitForSelector('[data-testid="rk-connect-button"]', { visible: true, timeout: 20000 });
   await page.evaluate((next) => {
     const state = window.__veriyieldMock;
     state.chainId = next.chainId;
@@ -188,14 +197,32 @@ async function connect(page, { chainId = '0x1', mode = 'switch', delay = 0 } = {
     state.connectDelay = next.delay;
     window.ethereum.chainId = next.chainId;
   }, { chainId, mode, delay });
-  await page.click('[data-testid="rk-connect-button"]');
-  const wallet = await page.waitForSelector('[data-testid="rk-wallet-option-metaMask"]', { timeout: 15000 });
-  await wallet.click();
+  let lastCalls = [];
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const before = await page.evaluate(() => (window.__veriyieldMock?.calls || []).length);
+    await clickTestId(page, 'rk-connect-button');
+    await page.waitForSelector('[data-testid="rk-wallet-option-metaMask"]', { visible: true, timeout: 15000 });
+    await clickTestId(page, 'rk-wallet-option-metaMask');
+    try {
+      await page.waitForFunction((start) => {
+        const calls = window.__veriyieldMock?.calls || [];
+        return calls.slice(start).some((call) => (
+          call.method === 'eth_requestAccounts' || call.method === 'wallet_requestPermissions'
+        ));
+      }, { timeout: 5000 }, before);
+      return;
+    } catch {
+      lastCalls = await page.evaluate(() => (window.__veriyieldMock?.calls || []).map((call) => call.method));
+      await page.keyboard.press('Escape').catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+  }
+  throw new Error(`MetaMask click did not request accounts (${lastCalls.join(', ') || 'no calls'})`);
 }
 
 async function chooseChain(page, chainId) {
   await page.keyboard.press('Escape').catch(() => {});
-  await page.click('[data-testid="rk-chain-button"]');
+  await clickTestId(page, 'rk-chain-button');
   const selector = `[data-testid="rk-chain-option-${chainId}"]`;
   await page.waitForSelector(selector, { timeout: 10000 });
   const disabled = await page.$eval(selector, (node) => node.disabled);
@@ -207,7 +234,7 @@ async function chooseChain(page, chainId) {
 }
 
 async function chainOptions(page) {
-  await page.click('[data-testid="rk-chain-button"]');
+  await clickTestId(page, 'rk-chain-button');
   await page.waitForSelector('[data-testid="rk-chain-option-84532"]', { timeout: 10000 });
   return page.$$eval('[data-testid^="rk-chain-option-"]', (nodes) => nodes
     .filter((node) => !node.getAttribute('data-testid').includes('icon'))
