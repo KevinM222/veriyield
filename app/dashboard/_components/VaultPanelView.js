@@ -241,9 +241,10 @@ export function VaultPanelView({
       ) : null}
       {state.showStats && stats ? (
         <div className="space-y-1 mb-4" role="status" aria-live="polite" aria-busy={stats.pending ? "true" : "false"}>
-          <p className="text-sm text-gray-300">Wallet USDC: {stats.usdc}</p>
+          <h3 className="text-sm font-semibold text-white">Your position</h3>
           <p className="text-sm text-gray-300">Vault shares: {stats.shares}</p>
           <p className="text-sm text-gray-300">Share value: {stats.shareValue}</p>
+          <p className="text-sm text-gray-300">Wallet USDC: {stats.usdc}</p>
           <p className="text-xs text-gray-400">Deposit limit: {stats.maxDeposit}</p>
           <p className="text-xs text-gray-400">Withdraw limit: {stats.maxWithdraw}</p>
           <p className="text-xs text-gray-400">Redeem limit: {stats.maxRedeem}</p>

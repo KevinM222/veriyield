@@ -1,6 +1,7 @@
 "use client";
 
 import { oracleHealth } from "../_lib/oracleHealth";
+import { vaultStatusCopy } from "../_lib/positionReadout";
 import { useVaultHookState } from "../_hooks/useVaultHookState";
 
 function Line({ children, muted, live }) {
@@ -18,6 +19,7 @@ function Line({ children, muted, live }) {
 export function VaultOraclePanel({ chainId, chainlink, peg }) {
   const { deployment, hook, enabled } = useVaultHookState(chainId);
   const health = oracleHealth(chainId, chainlink, peg);
+  const statusCopy = vaultStatusCopy(chainId, deployment.status);
 
   return (
     <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
@@ -25,8 +27,9 @@ export function VaultOraclePanel({ chainId, chainlink, peg }) {
       <div className="space-y-1">
         <Line>
           Status: {deployment.label}
-          {deployment.status === "not_deployed" ? " — waiting on a Vault bot deployment" : null}
+          {statusCopy.suffix}
         </Line>
+        {statusCopy.pointer ? <Line>{statusCopy.pointer}</Line> : null}
         {enabled && hook?.status === "live" ? (
           <Line live>
             Hook cap {hook.cap != null ? hook.cap.toString() : "Unavailable"}

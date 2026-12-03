@@ -22,6 +22,11 @@ import {
 } from "../_lib/vaultActions";
 import { deriveVaultPanelState } from "../_lib/vaultPanelState";
 import { bigintReadLabel, humanizeWalletError } from "../_lib/statusCopy";
+import {
+  classifyContractRead,
+  classifyShareValueRead,
+  formatPositionStats,
+} from "../_lib/positionReadout";
 import { VaultPanelView } from "./VaultPanelView";
 
 function pickBigint(data, index) {
@@ -117,21 +122,27 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       ...options,
     });
   }
-  let shareValueText = "…";
-  if (readsFailed) {
-    shareValueText = "Unavailable";
-  } else if (!readsPending && data[2]?.status === "success" && typeof data[2].result === "bigint") {
-    const sharePending = Boolean(shareValueQuery.isPlaceholderData) || !Array.isArray(shareValueQuery.data);
-    const shareFailed = Boolean(shareValueQuery.isError) && sharePending && !shareValueQuery.isPlaceholderData;
-    shareValueText = bigintReadLabel(sharePending ? undefined : shareValueQuery.data[0], {
-      queryError: shareFailed,
-      hasData: !sharePending,
-      format: formatTokenAmount,
-      unit: "USDC",
-    });
-  } else if (!readsPending) {
-    shareValueText = "Unavailable";
-  }
+  const sharesRead = classifyContractRead(readsPending ? undefined : data?.[2], {
+    pending: readsPending,
+    failed: readsFailed,
+  });
+  const sharePending = Boolean(shareValueQuery.isPlaceholderData) || !Array.isArray(shareValueQuery.data);
+  const shareFailed = Boolean(shareValueQuery.isError) && sharePending && !shareValueQuery.isPlaceholderData;
+  const shareValueRead = classifyShareValueRead({
+    shares: sharesRead,
+    assetsEntry: sharePending ? undefined : shareValueQuery.data?.[0],
+    pending: sharePending,
+    failed: shareFailed,
+  });
+  const usdcRead = classifyContractRead(readsPending ? undefined : data?.[0], {
+    pending: readsPending,
+    failed: readsFailed,
+  });
+  const position = formatPositionStats({
+    shares: sharesRead,
+    shareValue: shareValueRead,
+    usdc: usdcRead,
+  });
   const refreshReads = useCallback(async () => {
     try {
       await Promise.all([refetch(), refetchShares()]);
@@ -322,13 +333,13 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     <VaultPanelView
       state={panel}
       stats={canRead ? {
-        usdc: labeledRead(0, { unit: "USDC" }),
-        shares: labeledRead(2),
-        shareValue: shareValueText,
+        usdc: position.usdc.text,
+        shares: position.shares.text,
+        shareValue: position.shareValue.text,
         maxDeposit: labeledRead(3, { unit: "USDC", zeroMeansUnavailable: true }),
         maxWithdraw: labeledRead(4, { unit: "USDC", zeroMeansUnavailable: true }),
         maxRedeem: labeledRead(5, { unit: "shares", zeroMeansUnavailable: true }),
-        pending: readsPending && !readsFailed,
+        pending: (readsPending && !readsFailed) || position.loading,
       } : null}
       feedback={message ? { tone, text: message } : null}
       depositText={depositText}

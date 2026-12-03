@@ -6,6 +6,7 @@ import {
   activityStorageKey,
   appendActivity,
   clearActivityStorage,
+  clearAddressActivity,
   emptyActivityState,
   readAddressLog,
   reduceActivity,
@@ -127,6 +128,35 @@ test('disconnect clears every address key and hides the log', () => {
   assert.equal(visibleEntries(state, { isConnected: false, address: ADDRESS_A }).length, 0);
 });
 
+test('clear log removes only this wallet key and keeps the other address', () => {
+  const storage = createStorage({ 'other.setting': 'keep' });
+  writeAddressLog(KEY_A, [{ address: KEY_A, event: 'Deposit' }], storage);
+  writeAddressLog(KEY_B, [{ address: KEY_B, event: 'Deposit' }], storage);
+  let state = reduceActivity(emptyActivityState(), {
+    type: 'sync',
+    address: ADDRESS_A,
+    chainId: 84532,
+    stored: readAddressLog(ADDRESS_A, storage),
+  }, 1_000);
+  state = reduceActivity(state, {
+    type: 'log',
+    event: 'Deposit',
+    detail: 'Deposit of 1 USDC. Transaction 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.',
+  }, 5_000);
+  assert.equal(state.entries.length > 1, true);
+  state = reduceActivity(state, { type: 'clear' }, 6_000);
+  assert.equal(state.address, KEY_A);
+  assert.deepEqual(state.entries, []);
+  clearAddressActivity(ADDRESS_A, storage);
+  assert.equal(storage.getItem(activityStorageKey(KEY_A)), null);
+  assert.notEqual(storage.getItem(activityStorageKey(KEY_B)), null);
+  const kept = JSON.parse(storage.getItem(activityStorageKey(KEY_B)));
+  assert.equal(kept[0].address, KEY_B);
+  assert.equal(storage.getItem('other.setting'), 'keep');
+  const again = reduceActivity(state, { type: 'clear' }, 7_000);
+  assert.equal(again, state);
+});
+
 test('simulated actions and guardrail saves are explicit entries for that address', () => {
   let state = reduceActivity(emptyActivityState(), {
     type: 'sync',
@@ -212,6 +242,7 @@ test('activity-log import follows the data-feed imports and does not collide wit
     "import { VaultActions } from './_components/VaultActions';",
     "import { FirstRunChecklist } from './_components/FirstRunChecklist';",
     "import { unsupportedNetworkCopy } from './_lib/vaultActions';",
+    "import { portfolioTokensForChain } from './_lib/baseSepoliaPortfolio';",
   ]);
 
   const activitySource = [
@@ -224,4 +255,11 @@ test('activity-log import follows the data-feed imports and does not collide wit
   assert.equal(/export function (useChainlinkPrices|ChainlinkEthUsdLine|hasAnyPriceFeed)\b/.test(activitySource), false);
   assert.match(page, /const chainlink = useChainlinkPrices\(activeChainId\)/);
   assert.match(page, /<ChainlinkEthUsdLine /);
+
+  const hook = readFileSync(new URL('../app/dashboard/_lib/useActivityLog.js', import.meta.url), 'utf8');
+  assert.match(hook, /confirmedActivityTxUrl/);
+  assert.match(hook, /clearAddressActivity/);
+  assert.match(hook, /Clear log/);
+  assert.match(hook, /rel="noopener noreferrer"/);
+  assert.equal(hook.includes('https://sepolia.basescan.org/tx/'), false);
 });
