@@ -29,6 +29,18 @@ First step for any alert: re-run the simulation for that target (see [cre-deploy
 | `cross:usdc-usd:spread` | warning > 50 bps, critical > 200 bps | Healthy USDC/USD readings disagree across chains, even if each is inside its own band | Compare the `low`/`high` chains in the detail against data.chain.link. A real cross-chain gap means bridged or native USDC is trading apart on one chain: stop routing deposits to the low chain. A gap from a single chain's lagging feed usually closes on the next run. |
 | `cross:eth-usd:spread` | warning > 200 bps | ETH/USD disagrees across chains | Usually a fast ETH move: Ethereum/Arbitrum/OP are read at the finalized block (15–20 min behind) while Polygon/Avalanche are seconds behind. If it persists across several runs in a calm market, one feed is wrong: compare with data.chain.link. |
 
+## Solana SOL / USD feed (`solana-settings`)
+
+Read-only monitor of Chainlink's SOL / USD feed on Solana mainnet. Details: [chainlink-solana-feeds.md](chainlink-solana-feeds.md).
+
+| Check | Severity | What it means | What to do |
+| --- | --- | --- | --- |
+| `solana:sol-usd:account` | critical | The Transmissions account is missing, not owned by the Data Feeds Store program, or its layout/version changed | Do not trust any Solana price from this feed. Compare the account on a Solana explorer with the address in `config.solana.json`; check https://docs.chain.link/data-feeds/price-feeds/addresses?network=solana for a feed migration, run `npm run verify:sources`, and open a PR. A RPC outage also lands here: re-run `npm run solana:live`. |
+| `solana:sol-usd:identity` | critical | On-chain description or decimals differ from the config | The address points at a different feed or Chainlink replaced it. Same steps as above. |
+| `solana:sol-usd:price` | warning | Answer non-positive or outside the 10–1000 USD band | A real SOL move beyond the band (then widen the band in a PR that says why) or a bad feed. Compare with the Ethereum SOL / USD feed and an exchange. |
+| `solana:sol-usd:freshness` | warning | Last transmission older than 180 s heartbeat + 120 s margin | Public Solana RPC lag, or Chainlink's feed stopped updating. Re-run; if it persists past two runs, check the feed on data.chain.link. |
+| `cross:sol-usd:solana-vs-ethereum-mainnet` | warning > 300 bps, critical > 1000 bps | The Solana and Ethereum SOL / USD feeds disagree | The Ethereum feed updates every 86,400 s or on a 0.5% deviation, so gaps of ~100 bps are normal. A larger, persistent gap means one feed is wrong or stale: check both on data.chain.link. |
+
 ## Base Sepolia vault (`sepolia-settings`)
 
 Testnet only: no real funds. These alerts are a rehearsal for the mainnet vault.

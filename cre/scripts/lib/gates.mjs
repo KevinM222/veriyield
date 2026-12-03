@@ -122,3 +122,39 @@ export function simulationGate(label, report, expectedChecks) {
   if (report.alertDelivery?.status !== "disabled") return { ok: false, detail: `${label}: alert delivery is "${report.alertDelivery?.status}", expected "disabled" for committed configs` };
   return { ok: true, detail: `${label}: ${report.summary}` };
 }
+
+/**
+ * Static sanity for the Solana profile (no network): sources are docs.chain.link RDD references, the
+ * cross-check points at a configured feed, the read fits one getMultipleAccounts call, the cron is six
+ * fields and project.yaml has both RPCs for the solana-settings target.
+ * @param {object} solanaConfig   parsed config.solana.json
+ * @param {string} projectYaml    text of cre/project.yaml
+ */
+export function solanaConfigGate(solanaConfig, projectYaml) {
+  const s = solanaConfig.solana;
+  const problems = [];
+  if (!s) return { ok: false, detail: "config.solana.json has no solana profile" };
+  if (!/^\S+( \S+){5}$/.test(solanaConfig.cronSchedule)) problems.push("cron is not six fields");
+  if (s.feeds.length > 10) problems.push("more than 10 accounts in one getMultipleAccounts (public RPC limit)");
+  if (new Set(s.feeds.map((f) => f.transmissionsAccount)).size !== s.feeds.length) problems.push("duplicate Transmissions account");
+  for (const f of s.feeds) {
+    if (!/\(RDD solana-mainnet, path [a-z0-9-]+\)/.test(f.source) || !/^https:\/\/docs\.chain\.link\//.test(f.source)) problems.push(`${f.id}: source is not a docs.chain.link RDD solana-mainnet reference`);
+    if (f.kind === "stablecoin") problems.push(`${f.id}: no official USDC/USD or other USD-stablecoin feed is monitored on Solana here; do not add one without a docs source`);
+  }
+  for (const c of s.crossChecks ?? []) {
+    if (!/\(RDD [a-z0-9-]+, path [a-z0-9-]+\)/.test(c.source) || !/^https:\/\/docs\.chain\.link\//.test(c.source)) problems.push(`cross-check ${c.feedId}: source is not a docs.chain.link RDD reference`);
+  }
+  const block = projectYaml.split(/^solana-settings:/m)[1] ?? "";
+  const rpcs = [...block.matchAll(/chain-name:\s*(\S+)/g)].map((m) => m[1]);
+  for (const need of [s.chainName, ...(s.crossChecks ?? []).map((c) => c.chainName)]) if (!rpcs.includes(need)) problems.push(`project.yaml solana-settings has no RPC for ${need}`);
+  return problems.length ? { ok: false, detail: problems.slice(0, 4).join("; ") } : { ok: true, detail: `${s.feeds.length} feed(s) in one read, ${(s.crossChecks ?? []).length} cross-check(s), docs.chain.link sources, RPCs in project.yaml` };
+}
+
+/** A live (non-CRE) Solana harness report must be a clean pass of exactly `expectedChecks` checks. */
+export function solanaLiveGate(report, expectedChecks) {
+  if (!report) return { ok: false, detail: "solana live read: no report returned" };
+  if (!report.ok || report.severity !== "ok") return { ok: false, detail: `solana live read: ${report.summary}` };
+  const n = report.checks?.length ?? 0;
+  if (expectedChecks && n !== expectedChecks) return { ok: false, detail: `solana live read: ${n} checks ran, expected ${expectedChecks}` };
+  return { ok: true, detail: `solana live read: ${report.summary}` };
+}

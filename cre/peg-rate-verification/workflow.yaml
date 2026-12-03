@@ -17,3 +17,13 @@ sepolia-settings:
     workflow-path: "./main.ts"
     config-path: "./config.sepolia.json"
     secrets-path: ""
+
+solana-settings:
+  user-workflow:
+    workflow-name: "veriyield-solana-feeds-sim"
+    # Not used in simulation. Do not deploy this workflow.
+    deployment-registry: "private"
+  workflow-artifacts:
+    workflow-path: "./main.ts"
+    config-path: "./config.solana.json"
+    secrets-path: ""

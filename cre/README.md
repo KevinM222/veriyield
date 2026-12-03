@@ -4,16 +4,17 @@ A [Chainlink Runtime Environment](https://docs.chain.link/cre) workflow that, on
 
 **Do not deploy this workflow to a DON. Do not broadcast transactions. This directory is for `cre workflow simulate` and unit tests only.** See [docs/cre-deploy-access.md](../docs/cre-deploy-access.md); nothing deploys until Kevin says so.
 
-One workflow (`peg-rate-verification/`), two targets:
+One workflow (`peg-rate-verification/`), three targets:
 
 | Target | Config | What it checks |
 | --- | --- | --- |
 | `simulation-settings` | `config.simulation.json` (`monitor` profile) | 39 checks on six mainnets: Chainlink USDC/USD, ETH/USD and native-token feeds; L2 sequencer uptime on Base, Arbitrum and OP Mainnet; Aave V3 USDC supply APY; cross-chain USDC/USD and ETH/USD divergence |
 | `sepolia-settings` | `config.sepolia.json` (`sepolia` profile) | 26 checks on the live Base Sepolia testnet vault: its USDC/USD feed, vault state, vault -> strategy -> aUSDC wiring, backing, read-only coverage of the deposit hook, guardian module, allocator guard and reporter, and flow reconciliation (idle vs cash, share maths, seed shares, withdraw liquidity, read lag) |
+| `solana-settings` | `config.solana.json` (`solana` profile) | 5 checks on Chainlink's SOL / USD feed on Solana mainnet (one `SolanaClient` read): Store-program owner and layout, identity (description + decimals), price band, freshness, and a Solana-vs-Ethereum SOL / USD cross-check. **Cannot be simulated here:** `cre workflow simulate` needs a funded `CRE_SOLANA_PRIVATE_KEY` even for reads; use `npm run solana:live` (same pure code, live public RPC). There is no USDC / USD feed on Solana mainnet. See [docs/chainlink-solana-feeds.md](../docs/chainlink-solana-feeds.md) |
 
 Every address and its source is listed in [docs/cre-feeds.md](../docs/cre-feeds.md). What each failing check means and what to do about it: [docs/cre-alert-runbook.md](../docs/cre-alert-runbook.md).
 
-Both targets run on the cron `0 */15 * * * *` (every 15 minutes, six fields with seconds first). That is far above CRE's fastest allowed interval (30s, `cre workflow limits export`), matches the slowest-moving signals (Aave rates, vault backing, 20-60 min feed heartbeats on L2s), and keeps a deployed run to 96 executions a day. The config schema rejects a five-field cron.
+The monitor and Sepolia targets (and the Solana one, if it is ever simulated) run on the cron `0 */15 * * * *` (every 15 minutes, six fields with seconds first). That is far above CRE's fastest allowed interval (30s, `cre workflow limits export`), matches the slowest-moving signals (Aave rates, vault backing, 20-60 min feed heartbeats on L2s), and keeps a deployed run to 96 executions a day. The config schema rejects a five-field cron.
 
 ## Mainnet monitor: checks per chain
 
@@ -134,7 +135,7 @@ One command that says whether the monitor is in a state worth asking Kevin about
 
 ## Alert delivery (off by default)
 
-Both configs carry:
+All three configs carry:
 
 ```json
 "alerting": { "enabled": false, "relayUrl": "", "minSeverity": "critical", "dedupeWindowSeconds": 3600 }
@@ -159,7 +160,8 @@ cd cre/peg-rate-verification
 npm ci          # or: bun install
 npx tsc --noEmit -p .
 npm test        # vitest: pure unit tests (report, monitor, cross-checks, vault, backing, alerting, config)
-npm run test:handler     # bun: runs the real handler on the CRE SDK test runtime (EvmMock + HttpActionsMock)
+npm run test:handler     # bun: runs the real handler on the CRE SDK test runtime (EvmMock + SolanaMock + HttpActionsMock)
+npm run solana:live      # bun: live read-only Solana run of the same pure code (CRE cannot simulate Solana without a funded key)
 npm run verify:sources   # optional, needs network: re-checks every address against its source
 ```
 
@@ -183,7 +185,7 @@ Install the CLI with `curl -sSL https://app.chain.link/cre/install.sh | bash` (d
 
 ## Layout
 
-- `project.yaml`: `simulation-settings` (six mainnet RPCs) and `sepolia-settings` (Base Sepolia RPC)
+- `project.yaml`: `simulation-settings` (six mainnet RPCs), `sepolia-settings` (Base Sepolia RPC) and `solana-settings` (Solana mainnet + Ethereum RPCs)
 - `scripts/verify-sources.mjs`: re-verifies config addresses against Chainlink and Aave sources
 - `peg-rate-verification/main.ts`: CRE cron workflow (reads + logging)
 - `peg-rate-verification/config.ts`: zod config schema for both profiles
@@ -192,6 +194,8 @@ Install the CLI with `curl -sSL https://app.chain.link/cre/install.sh | bash` (d
 - `peg-rate-verification/report.ts`: shared checks (peg, freshness, APY, sequencer), severity roll-up, markdown
 - `peg-rate-verification/vaultReport.ts`: Sepolia vault checks, strategy wiring and backing checks
 - `peg-rate-verification/sepolia.ts`: the Sepolia Multicall3 batch (14 reads) and its isolated decoding
+- `peg-rate-verification/solana.ts`: pure Solana feed decoder (port of `read_feed_v2`), checks, cross-check and report; `fixtures.solana.ts`, `fixtures/real-solana.json`, `solana.test.ts`
+- `scripts/solana-live-check.ts`: `npm run solana:live`, live read-only harness for the Solana profile
 - `peg-rate-verification/alerting.ts`: alert decision, payload, dedupe key and HTTP request (pure)
 - `peg-rate-verification/governance.ts`: the governance multicall (31 reads), isolated decoding and the 11 governance checks
 - `scripts/monitor-report.mjs`, `scripts/lib/summary.mjs`, `scripts/lib/runSim.mjs`: `npm run monitor:report`

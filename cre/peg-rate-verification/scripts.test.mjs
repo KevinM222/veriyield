@@ -2,7 +2,7 @@
 // vitest runs it with the rest. Fixtures are real simulation results captured on 3 Dec 2026.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { alertingOffGate, configSanityGate, forbiddenCommandScan, manifestGate, secretScan, simulationGate, workflowYamlGate } from "../scripts/lib/gates.mjs";
+import { alertingOffGate, configSanityGate, forbiddenCommandScan, manifestGate, secretScan, simulationGate, solanaConfigGate, solanaLiveGate, workflowYamlGate } from "../scripts/lib/gates.mjs";
 import { compareRuns, explain, extractReport, summarize } from "../scripts/lib/summary.mjs";
 
 const load = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -202,5 +202,47 @@ describe("predeploy static gates", () => {
     expect(simulationGate("s", withCheck(sepolia, "vault-backing", { status: "fail" }), 26).ok).toBe(false);
     expect(simulationGate("s", { ...sepolia, alertDelivery: { status: "sent" } }, 26).detail).toContain("expected \"disabled\"");
     expect(simulationGate("s", null).ok).toBe(false);
+  });
+});
+
+describe("solana gates", () => {
+  const solanaCfg = load("./config.solana.json");
+  const project = readFileSync(new URL("../project.yaml", import.meta.url), "utf8");
+  const clone = () => JSON.parse(JSON.stringify(solanaCfg));
+
+  it("accepts the committed config and project.yaml", () => {
+    const r = solanaConfigGate(solanaCfg, project);
+    expect(r.ok).toBe(true);
+    expect(r.detail).toContain("1 feed(s) in one read, 1 cross-check(s)");
+  });
+  it("alerting-off covers config.solana.json", () => {
+    expect(alertingOffGate({ "config.solana.json": solanaCfg }).ok).toBe(true);
+    const on = clone();
+    on.alerting.enabled = true;
+    expect(alertingOffGate({ "config.solana.json": on }).ok).toBe(false);
+  });
+  it("rejects an undocumented source, a stablecoin feed, a bad cron and a missing RPC", () => {
+    const a = clone();
+    a.solana.feeds[0].source = "trust me";
+    expect(solanaConfigGate(a, project).detail).toContain("not a docs.chain.link RDD");
+    const b = clone();
+    b.solana.feeds[0].kind = "stablecoin";
+    expect(solanaConfigGate(b, project).detail).toContain("no official USDC/USD");
+    const c = clone();
+    c.cronSchedule = "0 */15 * * *";
+    expect(solanaConfigGate(c, project).detail).toContain("six fields");
+    expect(solanaConfigGate(solanaCfg, "targets:\n").detail).toContain("no RPC for solana-mainnet");
+  });
+  it("the live gate requires a clean 5-check pass", () => {
+    const ok = { ok: true, severity: "ok", summary: "PASS: 5/5 checks passed", checks: [1, 2, 3, 4, 5] };
+    expect(solanaLiveGate(ok, 5).ok).toBe(true);
+    expect(solanaLiveGate({ ...ok, checks: [1] }, 5).detail).toContain("expected 5");
+    expect(solanaLiveGate({ ...ok, ok: false, severity: "warning", summary: "FAIL" }, 5).ok).toBe(false);
+    expect(solanaLiveGate(null, 5).ok).toBe(false);
+  });
+  it("workflow.yaml has three do-not-deploy targets", () => {
+    const r = workflowYamlGate(readFileSync(new URL("./workflow.yaml", import.meta.url), "utf8"));
+    expect(r.ok).toBe(true);
+    expect(r.detail).toContain("3 targets");
   });
 });

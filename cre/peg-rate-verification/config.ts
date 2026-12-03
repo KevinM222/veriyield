@@ -179,7 +179,71 @@ export const sepoliaSchema = z.object({
   vault: vaultSchema,
 });
 
-/** Workflow config: common cron schedule plus exactly one of the two profiles. */
+const base58 = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/, "must be a base58 Solana address");
+
+/** One Chainlink Data Feed on Solana. The price lives in the feed's Store "Transmissions" account. */
+export const solanaFeedSchema = z.object({
+  /** Display pair, also the identity check: must equal the on-chain description (e.g. "SOL / USD"). */
+  pair: z.string().min(1).max(32),
+  /** Short id used in check names, e.g. "sol-usd". */
+  id: z.string().regex(/^[a-z0-9-]+$/),
+  /** Transmissions account (owned by the Store program): where the latest round is read. */
+  transmissionsAccount: base58,
+  /** OCR2 aggregator account ("contractAddress" in Chainlink's directory). Documentation only; not read. */
+  aggregatorAccount: base58.optional(),
+  /** Expected decimals; a mismatch fails the identity check. */
+  decimals: z.number().int().min(0).max(36),
+  heartbeatSeconds: z.number().int().positive(),
+  /** Sanity band for the scaled price. */
+  minPrice: z.number().positive(),
+  maxPrice: z.number().positive(),
+  /** "stablecoin" band/freshness failures are critical; "asset" ones are warnings. */
+  kind: z.enum(["stablecoin", "asset"]),
+  /** Where the address was verified (Chainlink docs / reference data directory). */
+  source: z.string(),
+});
+
+/** Compare one Solana feed with the same pair on an EVM chain (read through Multicall3, 1 EVM read). */
+export const solanaCrossCheckSchema = z
+  .object({
+    /** Solana feed id this check compares (a `solanaFeedSchema.id`). */
+    feedId: z.string(),
+    chainName: z.string(),
+    multicall3: address,
+    feed: address,
+    decimals: z.number().int().min(0).max(36),
+    heartbeatSeconds: z.number().int().positive(),
+    /** Absolute difference over the EVM price, in bps. Above this fails as a warning. */
+    warnDeviationBps: z.number().positive().max(10_000),
+    criticalDeviationBps: z.number().positive().max(10_000).optional(),
+    source: z.string(),
+  })
+  .refine((c) => c.criticalDeviationBps === undefined || c.criticalDeviationBps >= c.warnDeviationBps, {
+    message: "criticalDeviationBps must be >= warnDeviationBps",
+  });
+
+/** Solana read-only monitor (config.solana.json, target solana-settings). */
+export const solanaSchema = z
+  .object({
+    /** CRE chain name, e.g. "solana-mainnet". */
+    chainName: z.string(),
+    /** Must equal the SDK's selector for chainName; checked in code, kept here so the config is explicit. */
+    chainSelector: z.string().regex(/^\d+$/),
+    /** Read consistency. "finalized" trails ~13s on Solana; "confirmed" is faster. */
+    commitment: z.enum(["finalized", "confirmed"]).optional(),
+    /** Program that must own every Transmissions account (the Chainlink Data Feeds Store program). */
+    storeProgram: base58,
+    stalenessMarginSeconds: z.number().int().min(0),
+    feeds: z.array(solanaFeedSchema).min(1).max(10),
+    crossChecks: z.array(solanaCrossCheckSchema).optional(),
+  })
+  .refine((s) => new Set(s.feeds.map((f) => f.id)).size === s.feeds.length, { message: "feed ids must be unique" })
+  .refine((s) => (s.crossChecks ?? []).every((c) => s.feeds.some((f) => f.id === c.feedId)), {
+    message: "every crossChecks[].feedId must name a feed",
+  })
+  .refine((s) => s.feeds.every((f) => f.minPrice < f.maxPrice), { message: "minPrice must be below maxPrice" });
+
+/** Workflow config: common cron schedule plus exactly one of the three profiles. */
 export const configSchema = z
   .object({
     // Six-field CRE cron (seconds first). CRE's fastest allowed interval is 30s.
@@ -187,9 +251,10 @@ export const configSchema = z
     alerting: alertingSchema.optional(),
     monitor: monitorSchema.optional(),
     sepolia: sepoliaSchema.optional(),
+    solana: solanaSchema.optional(),
   })
-  .refine((c) => (c.monitor ? 1 : 0) + (c.sepolia ? 1 : 0) === 1, {
-    message: 'config must contain exactly one of "monitor" or "sepolia"',
+  .refine((c) => (c.monitor ? 1 : 0) + (c.sepolia ? 1 : 0) + (c.solana ? 1 : 0) === 1, {
+    message: 'config must contain exactly one of "monitor", "sepolia" or "solana"',
   });
 
 export type CrossCheckConfig = z.infer<typeof crossCheckSchema>;
@@ -201,4 +266,6 @@ export type FeedConfig = z.infer<typeof feedSchema>;
 export type ChainConfig = z.infer<typeof chainSchema>;
 export type MonitorConfig = z.infer<typeof monitorSchema>;
 export type SepoliaConfig = z.infer<typeof sepoliaSchema>;
+export type SolanaFeedConfig = z.infer<typeof solanaFeedSchema>;
+export type SolanaConfig = z.infer<typeof solanaSchema>;
 export type Config = z.infer<typeof configSchema>;
