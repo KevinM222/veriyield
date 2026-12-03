@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   RAY,
   buildReport,
+  rollup,
+  toMarkdown,
+  type CheckEntry,
   checkFreshness,
   checkPeg,
   checkSequencer,
@@ -121,6 +124,11 @@ describe("checkSequencer", () => {
     expect(r.reason).toBe("sequencer-down");
   });
 
+  it("treats any answer other than 0 or 1 as an invalid round", () => {
+    expect(checkSequencer(2n, now - 99_999n, now, grace).reason).toBe("invalid-round");
+    expect(checkSequencer(-1n, now - 99_999n, now, grace).reason).toBe("invalid-round");
+  });
+
   it("fails closed on an empty round, a far-future startedAt, or bad input", () => {
     expect(checkSequencer(0n, 0n, now, grace).reason).toBe("invalid-round");
     expect(checkSequencer(0n, now + 120n, now, grace).reason).toBe("invalid-round");
@@ -195,5 +203,22 @@ describe("buildReport structured output", () => {
   it("is JSON-serializable (no bigint values)", () => {
     const r = buildReport({ ...base, ethUsd: eth, sequencer: seq });
     expect(() => JSON.stringify(r)).not.toThrow();
+  });
+});
+
+describe("rollup alert ordering and cap", () => {
+  const mk = (name: string, severity: "critical" | "warning"): CheckEntry => ({ name, status: "fail", severity, detail: `${name} broke` });
+
+  it("lists critical failures first and caps details at five", () => {
+    const r = rollup([mk("w1", "warning"), mk("c1", "critical"), mk("w2", "warning"), mk("w3", "warning"), mk("w4", "warning"), mk("w5", "warning"), mk("w6", "warning")]);
+    expect(r.alert).toBe("[CRITICAL] 7 of 7 checks failed: c1: c1 broke; w1: w1 broke; w2: w2 broke; w3: w3 broke; w4: w4 broke; +2 more (w5, w6)");
+  });
+});
+
+describe("toMarkdown", () => {
+  it("escapes pipes and newlines in details", () => {
+    const checks: CheckEntry[] = [{ name: "a|b", status: "pass", severity: "warning", detail: "x|y\nz" }];
+    const md = toMarkdown("T", checks, rollup(checks));
+    expect(md.split("\n")[4]).toBe("| a\\|b | PASS | warning | x\\|y z |");
   });
 });

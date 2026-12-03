@@ -152,3 +152,45 @@ describe("rollup severity and alert (shared with the mainnet report)", () => {
     expect(buildReport({ ...base, updatedAt: now - 200_000n }).severity).toBe("warning");
   });
 });
+
+describe("buildVaultReport read failures and markdown", () => {
+  const now = 1_700_000_000n;
+  const base = {
+    feed: { answer: 99_983_100n, decimals: 8, updatedAt: now - 100n, maxAgeSeconds: 90_000 },
+    nowSeconds: now,
+    pegMin: 0.98,
+    pegMax: 1.02,
+    vault: {
+      asset: USDC,
+      expectedAsset: USDC,
+      totalAssets: 10_000_000n,
+      totalSupply: 10_000_000n,
+      isShutdown: false,
+      sharePriceMin: 0.99,
+      sharePriceMax: 2,
+    },
+  };
+
+  it("fails the three feed checks with the read error but keeps the vault checks", () => {
+    const r = buildVaultReport({ ...base, feed: { answer: null, decimals: null, updatedAt: null, maxAgeSeconds: 90_000, error: "rpc down" } });
+    expect(r.failedChecks).toEqual(["sepolia-usdc-feed-positive", "sepolia-usdc-feed-freshness", "sepolia-usdc-peg"]);
+    expect(r.checks[0]!.detail).toBe("Sepolia USDC/USD read failed: rpc down");
+    expect(r.checks.filter((c) => c.name.startsWith("vault-")).every((c) => c.status === "pass")).toBe(true);
+  });
+
+  it("shows per-read vault errors in the details", () => {
+    const r = buildVaultReport({
+      ...base,
+      vault: { ...base.vault, asset: null, isShutdown: null, errors: { asset: "call reverted", isShutdown: "timeout" } },
+    });
+    expect(r.checks.find((c) => c.name === "vault-asset")!.detail).toBe("vault asset() read failed: call reverted");
+    expect(r.checks.find((c) => c.name === "vault-not-shutdown")!.detail).toContain("timeout");
+  });
+
+  it("includes a markdown table with one row per check", () => {
+    const r = buildVaultReport(base);
+    const lines = r.markdown.split("\n");
+    expect(lines[0]).toBe("**VeriYield Base Sepolia vault: PASS** (PASS: 6/6 checks passed; severity ok)");
+    expect(lines).toHaveLength(4 + 6);
+  });
+});

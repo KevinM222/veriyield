@@ -112,6 +112,10 @@ export function checkSequencer(answer: unknown, startedAt: unknown, nowSeconds: 
   if (ans == null || started == null || now == null || grace == null || grace < 0n) {
     return { status: "fail" as const, up: false, reason: "invalid-round" as const, secondsSinceUp: null as number | null };
   }
+  // The feed only ever reports 0 (up) or 1 (down); anything else is a broken read.
+  if (ans !== SEQUENCER_UP && ans !== 1n) {
+    return { status: "fail" as const, up: false, reason: "invalid-round" as const, secondsSinceUp: null };
+  }
   if (ans !== SEQUENCER_UP) {
     return { status: "fail" as const, up: false, reason: "sequencer-down" as const, secondsSinceUp: null };
   }
@@ -173,9 +177,13 @@ export function rollup(checks: CheckEntry[]): Rollup {
   const summary = ok
     ? `PASS: ${passed}/${checks.length} checks passed`
     : `FAIL: ${passed}/${checks.length} checks passed (failed: ${failedChecks.join(", ")})`;
+  // Alert names the worst failures first (critical before warning), with details for up to five.
+  const ordered = [...failed.filter((c) => c.severity === "critical"), ...failed.filter((c) => c.severity !== "critical")];
+  const shown = ordered.slice(0, 5).map((c) => `${c.name}: ${c.detail}`);
+  const more = ordered.length > 5 ? `; +${ordered.length - 5} more (${ordered.slice(5).map((c) => c.name).join(", ")})` : "";
   const alert = ok
     ? null
-    : `[${severity.toUpperCase()}] ${failed.length} of ${checks.length} checks failed: ${failed.map((c) => c.detail).join("; ")}`;
+    : `[${severity.toUpperCase()}] ${failed.length} of ${checks.length} checks failed: ${shown.join("; ")}${more}`;
   return { ok, verdict: ok ? "pass" : "fail", severity, failedChecks, alert, summary };
 }
 
@@ -282,4 +290,12 @@ export function buildReport(input: VerificationInputs): VerificationReport {
 
   const { ok, verdict, severity, failedChecks, alert, summary } = rollup(checks);
   return { ok, verdict, peg, rate, freshness, ethUsd, sequencer, checks, summary, severity, failedChecks, alert };
+}
+
+/** Compact markdown summary: a headline plus one table row per check. */
+export function toMarkdown(title: string, checks: CheckEntry[], r: Rollup): string {
+  const esc = (t: string) => t.replace(/\|/g, "\\|").replace(/\n/g, " ");
+  const head = `**${title}: ${r.verdict.toUpperCase()}** (${r.summary}; severity ${r.severity})`;
+  const rows = checks.map((c) => `| ${esc(c.name)} | ${c.status.toUpperCase()} | ${c.severity} | ${esc(c.detail)} |`);
+  return [head, "", "| Check | Status | Severity if failed | Detail |", "| --- | --- | --- | --- |", ...rows].join("\n");
 }

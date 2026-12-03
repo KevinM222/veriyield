@@ -8,6 +8,7 @@ import {
   checkPeg,
   rollup,
   scaleAnswer,
+  toMarkdown,
   type CheckEntry,
   type Rollup,
 } from "./report";
@@ -62,7 +63,8 @@ export function checkVaultNotShutdown(isShutdown: unknown) {
 
 export type VaultInputs = {
   /** Sepolia USDC/USD feed. */
-  feed: { answer: unknown; decimals: unknown; updatedAt: unknown; maxAgeSeconds: number };
+  /** `error` is set when the feed read itself failed; the feed checks then fail with that detail. */
+  feed: { answer: unknown; decimals: unknown; updatedAt: unknown; maxAgeSeconds: number; error?: string };
   nowSeconds: unknown;
   pegMin: number;
   pegMax: number;
@@ -72,6 +74,8 @@ export type VaultInputs = {
     totalAssets: unknown;
     totalSupply: unknown;
     isShutdown: unknown;
+    /** Per-read errors (asset/totalAssets/totalSupply/isShutdown), shown in the check details. */
+    errors?: Partial<Record<"asset" | "totalAssets" | "totalSupply" | "isShutdown", string>>;
     sharePriceMin: number;
     sharePriceMax: number;
   };
@@ -81,6 +85,8 @@ export type VaultReport = Rollup & {
   checks: CheckEntry[];
   feed: { price: number | null; ageSeconds: number | null };
   vault: { asset: AddressCheck; totals: TotalsCheck; isShutdown: boolean | null };
+  /** Compact markdown table of every check. */
+  markdown: string;
 };
 
 const fmt = (n: number | null | undefined, digits: number) => (n == null ? "n/a" : n.toFixed(digits));
@@ -97,9 +103,11 @@ export function buildVaultReport(input: VaultInputs): VaultReport {
   const shutdown = checkVaultNotShutdown(input.vault.isShutdown);
 
   const feedPositive = price != null && price > 0;
+  const feedErr = input.feed.error ? `Sepolia USDC/USD read failed: ${input.feed.error}` : null;
+  const errs = input.vault.errors ?? {};
   const totalsDetail =
     totals.reason === "unreadable"
-      ? "vault totalAssets()/totalSupply() could not be read"
+      ? `vault totalAssets()/totalSupply() could not be read${errs.totalAssets || errs.totalSupply ? `: ${errs.totalAssets ?? errs.totalSupply}` : ""}`
       : totals.reason === "assets-without-shares"
         ? `vault holds ${totals.totalAssets} asset units but has 0 shares`
         : `vault totalAssets ${totals.totalAssets}, totalSupply ${totals.totalSupply}, share price ${fmt(totals.sharePrice, 6)}${totals.reason === "empty-vault" ? " (empty vault)" : ""} (band ${input.vault.sharePriceMin}-${input.vault.sharePriceMax})`;
@@ -109,19 +117,19 @@ export function buildVaultReport(input: VaultInputs): VaultReport {
       name: "sepolia-usdc-feed-positive",
       status: feedPositive ? "pass" : "fail",
       severity: "critical",
-      detail: `Sepolia USDC/USD feed price ${fmt(price, 6)} (must be > 0)`,
+      detail: feedErr ?? `Sepolia USDC/USD feed price ${fmt(price, 6)} (must be > 0)`,
     },
     {
       name: "sepolia-usdc-feed-freshness",
       status: freshness.status,
       severity: "warning",
-      detail: `Sepolia USDC/USD feed updated ${freshness.ageSeconds ?? "n/a"}s ago (max ${input.feed.maxAgeSeconds}s)`,
+      detail: feedErr ?? `Sepolia USDC/USD feed updated ${freshness.ageSeconds ?? "n/a"}s ago (max ${input.feed.maxAgeSeconds}s)`,
     },
     {
       name: "sepolia-usdc-peg",
       status: peg.status,
       severity: "critical",
-      detail: `Sepolia USDC/USD ${fmt(peg.price, 6)} (deviation ${fmt(peg.deviationBps, 2)} bps, band ${input.pegMin}-${input.pegMax})`,
+      detail: feedErr ?? `Sepolia USDC/USD ${fmt(peg.price, 6)} (deviation ${fmt(peg.deviationBps, 2)} bps, band ${input.pegMin}-${input.pegMax})`,
     },
     {
       name: "vault-asset",
@@ -130,20 +138,27 @@ export function buildVaultReport(input: VaultInputs): VaultReport {
       detail:
         asset.status === "pass"
           ? `vault asset() is the expected mock USDC ${asset.expected}`
-          : `vault asset() is ${asset.actual ?? "unreadable"}, expected ${asset.expected}`,
+          : errs.asset
+            ? `vault asset() read failed: ${errs.asset}`
+            : `vault asset() is ${asset.actual ?? "unreadable"}, expected ${asset.expected}`,
     },
     { name: "vault-totals-share-price", status: totals.status, severity: "critical", detail: totalsDetail },
     {
       name: "vault-not-shutdown",
       status: shutdown.status,
       severity: "critical",
-      detail: shutdown.isShutdown == null ? "vault isShutdown() could not be read" : `vault isShutdown() is ${shutdown.isShutdown}`,
+      detail:
+        shutdown.isShutdown == null
+          ? `vault isShutdown() could not be read${errs.isShutdown ? `: ${errs.isShutdown}` : ""}`
+          : `vault isShutdown() is ${shutdown.isShutdown}`,
     },
   ];
 
+  const r = rollup(checks);
   return {
-    ...rollup(checks),
+    ...r,
     checks,
+    markdown: toMarkdown("VeriYield Base Sepolia vault", checks, r),
     feed: { price, ageSeconds: freshness.ageSeconds },
     vault: { asset, totals, isShutdown: shutdown.isShutdown },
   };
