@@ -45,6 +45,43 @@ export const chainSchema = z.object({
     .optional(),
 });
 
+/** Cross-chain divergence check for one pair (e.g. USDC/USD read on every chain). */
+export const crossCheckSchema = z
+  .object({
+    pair: z.string(),
+    /** Spread above this (max-min over median, in bps) fails as a warning. */
+    warnSpreadBps: z.number().positive().max(10_000),
+    /** Optional: spread above this fails as critical. */
+    criticalSpreadBps: z.number().positive().max(10_000).optional(),
+    /** Fewer readable chains than this fails the check (default 2). */
+    minChains: z.number().int().min(2).optional(),
+  })
+  .refine((c) => c.criticalSpreadBps === undefined || c.criticalSpreadBps >= c.warnSpreadBps, {
+    message: "criticalSpreadBps must be >= warnSpreadBps",
+  });
+
+const relayUrl = z
+  .string()
+  // No URL/URLSearchParams globals in QuickJS, so validate with a regex. https only, except local
+  // loopback for testing a relay on your own machine during simulation.
+  .regex(/^(https:\/\/[^\s/$.?#][^\s]*|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/[^\s]*)?)$/, "must be https:// (or http://127.0.0.1 / localhost for local tests)");
+
+/**
+ * Optional alert delivery. OFF by default in every committed config. When enabled, a failing run
+ * POSTs one JSON alert to `relayUrl` (a user-owned relay that authenticates, rate-limits and
+ * deduplicates; do not point it straight at a chat webhook) through the CRE HTTP capability.
+ */
+export const alertingSchema = z
+  .object({
+    enabled: z.boolean(),
+    relayUrl: z.union([z.literal(""), relayUrl]),
+    /** Lowest overall severity that is sent: "warning" sends warnings and criticals. */
+    minSeverity: z.enum(["warning", "critical"]),
+    /** Same failure set inside one window shares a dedupe key (relay drops repeats). */
+    dedupeWindowSeconds: z.number().int().min(60).max(86_400),
+  })
+  .refine((a) => !a.enabled || a.relayUrl !== "", { message: "alerting.enabled requires a relayUrl" });
+
 export const monitorSchema = z.object({
   /** Chain whose readings fill the legacy top-level peg/rate/freshness/ethUsd/sequencer fields. */
   primaryChain: z.string(),
@@ -53,6 +90,7 @@ export const monitorSchema = z.object({
   stalenessMarginSeconds: z.number().int().min(0),
   sequencerGracePeriodSeconds: z.number().int().min(0),
   chains: z.array(chainSchema).min(1),
+  crossChecks: z.array(crossCheckSchema).optional(),
 });
 
 export const vaultSchema = z.object({
@@ -66,8 +104,19 @@ export const vaultSchema = z.object({
   sharePriceMax: z.number().positive(),
 });
 
+/** Backing cross-check: vault cash + strategy assets vs the vault's booked totalAssets. */
+export const backingSchema = z.object({
+  /** Backing may fall short of totalAssets by at most this many bps (rounding) before it fails. */
+  shortfallToleranceBps: z.number().min(0).max(1_000),
+  /** Unreported gain (backing above booked totalAssets) above this fails as a warning. */
+  maxUnreportedGainBps: z.number().positive().max(10_000),
+});
+
 export const sepoliaSchema = z.object({
   chainName: z.string(),
+  /** Multicall3 on Base Sepolia; all Sepolia reads go through one aggregate3 call. */
+  multicall3: address,
+  backing: backingSchema,
   usdcUsdFeed: address,
   pegMin: z.number(),
   pegMax: z.number(),
@@ -79,7 +128,9 @@ export const sepoliaSchema = z.object({
 /** Workflow config: common cron schedule plus exactly one of the two profiles. */
 export const configSchema = z
   .object({
-    cronSchedule: z.string(),
+    // Six-field CRE cron (seconds first). CRE's fastest allowed interval is 30s.
+    cronSchedule: z.string().regex(/^\S+( \S+){5}$/, "cron must have six fields (seconds first)"),
+    alerting: alertingSchema.optional(),
     monitor: monitorSchema.optional(),
     sepolia: sepoliaSchema.optional(),
   })
@@ -87,6 +138,9 @@ export const configSchema = z
     message: 'config must contain exactly one of "monitor" or "sepolia"',
   });
 
+export type CrossCheckConfig = z.infer<typeof crossCheckSchema>;
+export type AlertingConfig = z.infer<typeof alertingSchema>;
+export type BackingConfig = z.infer<typeof backingSchema>;
 export type FeedConfig = z.infer<typeof feedSchema>;
 export type ChainConfig = z.infer<typeof chainSchema>;
 export type MonitorConfig = z.infer<typeof monitorSchema>;

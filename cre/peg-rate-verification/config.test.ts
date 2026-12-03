@@ -51,6 +51,14 @@ describe("config.simulation.json (mainnet monitor)", () => {
     }
   });
 
+  it("cross-checks USDC/USD (warn 50 / critical 200 bps) and ETH/USD (warn 200 bps) across chains that carry the pair", () => {
+    expect(m.crossChecks).toEqual([
+      { pair: "USDC/USD", warnSpreadBps: 50, criticalSpreadBps: 200 },
+      { pair: "ETH/USD", warnSpreadBps: 200 },
+    ]);
+    for (const cc of m.crossChecks!) expect(m.chains.filter((c) => c.feeds.some((f) => f.pair === cc.pair)).length).toBeGreaterThanOrEqual(2);
+  });
+
   it("has sequencer feeds on exactly Base, Arbitrum and OP Mainnet", () => {
     const withSeq = m.chains.filter((c) => c.sequencerUptimeFeed).map((c) => c.id).sort();
     expect(withSeq).toEqual(["arbitrum", "base", "optimism"]);
@@ -66,6 +74,14 @@ describe("config.sepolia.json", () => {
   it("parses as the sepolia profile on a supported chain", () => {
     expect(parsed.monitor).toBeUndefined();
     expect(SUPPORTED.has(s.chainName)).toBe(true);
+  });
+
+  it("batches through canonical Multicall3 with tight backing tolerances", () => {
+    expect(s.multicall3).toBe("0xcA11bde05977b3631167028862bE2a173976CA11");
+    expect(s.backing).toEqual({ shortfallToleranceBps: 1, maxUnreportedGainBps: 100 });
+    // Backing checks need both of these; without them the three checks are skipped.
+    expect(s.vault.strategy).toBeDefined();
+    expect(s.vault.aUsdc).toBeDefined();
   });
 
   it("matches the committed live manifest (contracts/deployments/base-sepolia.json)", () => {
@@ -88,5 +104,8 @@ describe("configSchema", () => {
     const bad = structuredClone(sim);
     bad.monitor.chains[0].feeds[0].address = "0x1234";
     expect(configSchema.safeParse(bad).success).toBe(false);
+    const badCross = structuredClone(sim);
+    badCross.monitor.crossChecks = [{ pair: "USDC/USD", warnSpreadBps: 100, criticalSpreadBps: 50 }];
+    expect(configSchema.safeParse(badCross).success).toBe(false);
   });
 });

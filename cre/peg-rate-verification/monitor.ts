@@ -2,7 +2,7 @@
  * Multi-chain monitor (pure). Turns per-chain readings into named checks, the severity roll-up,
  * a markdown summary, and the legacy top-level fields for the primary chain.
  */
-import type { ChainConfig, FeedConfig, MonitorConfig } from "./config";
+import type { ChainConfig, CrossCheckConfig, FeedConfig, MonitorConfig } from "./config";
 import {
   checkFreshness,
   checkPeg,
@@ -161,6 +161,60 @@ export function chainChecks(chain: ChainConfig, readings: ChainReadings, cfg: Mo
   return checks;
 }
 
+export type PricePoint = { chain: string; price: number };
+
+/**
+ * Cross-chain divergence: the same pair read on several chains should agree. Spread is
+ * (max - min) / median in bps. Only prices whose own price AND freshness checks passed are compared,
+ * so a broken or stale feed shows up in its own check and does not double-count here.
+ */
+export function crossChainSpreadCheck(cc: CrossCheckConfig, points: PricePoint[]): CheckEntry {
+  const name = `cross:${pairSlug(cc.pair)}:spread`;
+  const minChains = cc.minChains ?? 2;
+  const valid = points.filter((p) => Number.isFinite(p.price) && p.price > 0);
+  if (valid.length < minChains) {
+    return {
+      name,
+      status: "fail",
+      severity: "warning",
+      detail: `${cc.pair} cross-chain check needs ${minChains} healthy readings, got ${valid.length}`,
+    };
+  }
+  const sorted = [...valid].sort((a, b) => a.price - b.price);
+  const lo = sorted[0]!;
+  const hi = sorted[sorted.length - 1]!;
+  const mid = sorted.length % 2 === 1
+    ? sorted[(sorted.length - 1) / 2]!.price
+    : (sorted[sorted.length / 2 - 1]!.price + sorted[sorted.length / 2]!.price) / 2;
+  const spreadBps = ((hi.price - lo.price) / mid) * 10_000;
+  const critical = cc.criticalSpreadBps !== undefined && spreadBps > cc.criticalSpreadBps;
+  const failed = spreadBps > cc.warnSpreadBps;
+  const limits = `warn > ${cc.warnSpreadBps} bps${cc.criticalSpreadBps !== undefined ? `, critical > ${cc.criticalSpreadBps} bps` : ""}`;
+  return {
+    name,
+    status: failed ? "fail" : "pass",
+    severity: critical ? "critical" : "warning",
+    detail: `${cc.pair} spread ${spreadBps.toFixed(2)} bps across ${valid.length} chains (low ${lo.chain} ${lo.price}, high ${hi.chain} ${hi.price}; ${limits})`,
+  };
+}
+
+/** Prices for one pair from every chain whose price and freshness checks passed. */
+export function pricePointsFor(cfg: MonitorConfig, readingsByChain: ChainReadings[], pair: string, passed: Set<string>): PricePoint[] {
+  const points: PricePoint[] = [];
+  cfg.chains.forEach((chain, i) => {
+    const fi = chain.feeds.findIndex((f) => f.pair === pair);
+    if (fi < 0) return;
+    const slug = pairSlug(pair);
+    // Only fresh, in-band readings: a stale or broken feed already fails its own check.
+    if (!passed.has(`${chain.id}:${slug}:price`) || !passed.has(`${chain.id}:${slug}:freshness`)) return;
+    const r = readingsByChain[i]?.feeds[fi];
+    if (!r || !r.ok) return;
+    const price = scaleAnswer(r.answer, r.decimals);
+    if (price != null) points.push({ chain: chain.id, price });
+  });
+  return points;
+}
+
 export type ChainSummary = { id: string; label: string; chainId: number; passed: number; total: number; severity: Rollup["severity"] };
 
 export type MonitorReport = VerificationReport & {
@@ -194,6 +248,12 @@ export function buildMonitorReport(
     });
     checks.push(...cc);
   });
+
+  // Cross-chain checks run after every chain so they can compare the healthy readings.
+  const passed = new Set(checks.filter((c) => c.status === "pass").map((c) => c.name));
+  for (const cc of cfg.crossChecks ?? []) {
+    checks.push(crossChainSpreadCheck(cc, pricePointsFor(cfg, readingsByChain, cc.pair, passed)));
+  }
 
   const top = rollup(checks);
 

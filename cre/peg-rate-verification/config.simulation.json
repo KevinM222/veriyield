@@ -1,6 +1,12 @@
 {
   "_note": "Mainnet multi-chain monitor (target simulation-settings). Every address has a `source`; run `node ../scripts/verify-sources.mjs` to re-check them against Chainlink's data and the Aave address book. Simulation only; do not deploy.",
   "cronSchedule": "0 */15 * * * *",
+  "alerting": {
+    "enabled": false,
+    "relayUrl": "",
+    "minSeverity": "critical",
+    "dedupeWindowSeconds": 3600
+  },
   "monitor": {
     "primaryChain": "base",
     "apyMin": 0,
@@ -237,6 +243,17 @@
           "usdc": "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E",
           "source": "https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV3Avalanche.sol (AAVE_PROTOCOL_DATA_PROVIDER, USDC_UNDERLYING)"
         }
+      }
+    ],
+    "crossChecks": [
+      {
+        "pair": "USDC/USD",
+        "warnSpreadBps": 50,
+        "criticalSpreadBps": 200
+      },
+      {
+        "pair": "ETH/USD",
+        "warnSpreadBps": 200
       }
     ]
   }
