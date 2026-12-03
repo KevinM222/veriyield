@@ -38,4 +38,14 @@ describe("switch notice", () => {
     expect(isSwitchMutation({ options: { mutationKey: ["switchChain"] } })).toBe(true);
     expect(isSwitchMutation({ options: { mutationKey: ["writeContract"] } })).toBe(false);
   });
+
+  it("clears a stale Switch cancelled notice when the wallet changes chain itself", () => {
+    const cancelled = reduceSwitchNotice(idle, { type: "error", error: { code: 4001, message: "User rejected the request." } });
+    expect(cancelled.text).toBe(SWITCH_CANCELLED);
+    expect(reduceSwitchNotice(cancelled, { type: "externalChain" })).toEqual(idle);
+    const pending = reduceSwitchNotice(idle, { type: "begin", now: 1_000 });
+    expect(reduceSwitchNotice(pending, { type: "externalChain" })).toBe(pending);
+    const added = reduceSwitchNotice(idle, { type: "error", error: { code: 4902, message: "Unrecognized chain" } });
+    expect(reduceSwitchNotice(added, { type: "externalChain" }).text).toBe(WALLET_CHAIN_NOT_ADDED);
+  });
 });

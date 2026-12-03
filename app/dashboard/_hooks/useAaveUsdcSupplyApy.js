@@ -3,11 +3,13 @@
 import { useMemo } from "react";
 import { useReadContract } from "wagmi";
 import {
+  aavePoolReserveAbi,
   aaveProtocolDataProviderAbi,
   aaveUsdcMarket,
   formatApyPercent,
   rayToSupplyApy,
   unpackLiquidityRate,
+  unpackPoolLiquidityRate,
 } from "../_lib/aaveV3";
 
 const REFETCH_MS = 30_000;
@@ -25,14 +27,16 @@ function queryChainId(queryKey) {
  */
 export function useAaveUsdcSupplyApy(chainId) {
   const market = aaveUsdcMarket(chainId);
+  const poolBacked = Boolean(market && !market.dataProvider && market.pool);
+  const readAddress = market?.dataProvider || market?.pool;
   const { data, isError, isPlaceholderData, isFetching, queryKey } = useReadContract({
-    address: market?.dataProvider,
-    abi: aaveProtocolDataProviderAbi,
+    address: readAddress,
+    abi: poolBacked ? aavePoolReserveAbi : aaveProtocolDataProviderAbi,
     functionName: "getReserveData",
     args: market ? [market.usdc] : undefined,
     chainId: chainId ?? undefined,
     query: {
-      enabled: Boolean(market && chainId != null),
+      enabled: Boolean(market && readAddress && chainId != null),
       refetchInterval: REFETCH_MS,
     },
   });
@@ -58,7 +62,7 @@ export function useAaveUsdcSupplyApy(chainId) {
     if (isError || data == null) {
       return { status: "unavailable", text: "Aave V3 USDC supply rate unavailable", market };
     }
-    const liquidityRate = unpackLiquidityRate(data);
+    const liquidityRate = poolBacked ? unpackPoolLiquidityRate(data) : unpackLiquidityRate(data);
     const apy = rayToSupplyApy(liquidityRate);
     const display = formatApyPercent(apy);
     if (display == null) {
@@ -72,5 +76,5 @@ export function useAaveUsdcSupplyApy(chainId) {
       liquidityRate,
       market,
     };
-  }, [chainId, data, isError, market, settled]);
+  }, [chainId, data, isError, market, poolBacked, settled]);
 }

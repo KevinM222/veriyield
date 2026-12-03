@@ -163,6 +163,37 @@ describe("deriveVaultPanelState", () => {
     });
     expect(paused.id).toBe("paused");
     expect(paused.copy).toBe(VAULT_COPY.paused);
+
+    const now = 1_700_000_000n;
+    const pausedWindow = panel({
+      maxDeposit: 0n,
+      depositLimitFacts: { pausedUntil: now + 60n, nowSeconds: now, feedUpdatedAt: now - 10n, cap: 100n, totalAssets: 1n },
+    });
+    expect(pausedWindow.copy).toMatch(/pause window/i);
+    expect(pausedWindow.copy).not.toMatch(/price feed is stale/i);
+
+    const staleFeed = panel({
+      maxDeposit: 0n,
+      depositLimitFacts: { pausedUntil: 0n, nowSeconds: now, feedUpdatedAt: now - 90_001n, cap: 100n, totalAssets: 1n },
+    });
+    expect(staleFeed.id).toBe("feed-stale");
+    expect(staleFeed.copy).toMatch(/25 hours/);
+
+    const exactMargin = panel({
+      maxDeposit: 0n,
+      depositLimitFacts: { pausedUntil: 0n, nowSeconds: now, feedUpdatedAt: now - 90_000n, cap: 100n, totalAssets: 1n },
+    });
+    expect(exactMargin.copy).not.toMatch(/25 hours/);
+
+    const capFull = panel({
+      maxDeposit: 0n,
+      withdrawText: "1",
+      depositLimitFacts: { pausedUntil: 0n, nowSeconds: now, feedUpdatedAt: now - 10n, cap: 100n, totalAssets: 100n },
+    });
+    expect(capFull.id).toBe("cap-full");
+    expect(capFull.copy).toMatch(/deposit cap/);
+    expect(capFull.buttons.deposit.enabled).toBe(false);
+    expect(capFull.buttons.withdraw.enabled).toBe(true);
     expect(paused.buttons.deposit.enabled).toBe(false);
     expect(paused.buttons.deposit.hint).toBe("Unavailable");
     expect(paused.buttons.withdraw.enabled).toBe(true);

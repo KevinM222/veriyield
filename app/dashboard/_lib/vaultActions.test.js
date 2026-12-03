@@ -225,6 +225,8 @@ describe("maxLoss selection", () => {
     expect(withdraws[0].inputs.map((input) => input.name)).toEqual(["assets", "receiver", "owner_", "maxLoss"]);
     expect(redeems[0].inputs.map((input) => input.name)).toEqual(["shares", "receiver", "owner_", "maxLoss"]);
     expect(vaultUserAbi.some((item) => item.inputs.length === 3 || item.inputs.length === 5)).toBe(false);
+    expect(vaultUserAbi.some((item) => item.type === "error" && item.name === "TooMuchLoss")).toBe(true);
+    expect(vaultUserAbi.some((item) => item.type === "error" && item.name === "BadAmount")).toBe(true);
   });
 });
 

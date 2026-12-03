@@ -1,7 +1,7 @@
 "use client";
 
 import { oracleHealth } from "../_lib/oracleHealth";
-import { vaultStatusCopy } from "../_lib/positionReadout";
+import { TESTNET_VAULT_LIVE, vaultStatusCopy } from "../_lib/positionReadout";
 import { useVaultHookState } from "../_hooks/useVaultHookState";
 
 function Line({ children, muted, live }) {
@@ -52,7 +52,7 @@ export function VaultOraclePanel({ chainId, chainlink, peg }) {
           {health.freshness.text}
         </Line>
         {!enabled ? (
-          <Line muted>On-chain vault reads stay off until official Base or Base Sepolia addresses are published.</Line>
+          <Line muted>{TESTNET_VAULT_LIVE}</Line>
         ) : null}
       </div>
     </div>

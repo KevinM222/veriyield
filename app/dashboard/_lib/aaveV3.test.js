@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { getAddress } from "viem";
+import baseSepoliaManifest from "../../../contracts/deployments/base-sepolia.json";
 import {
   RAY,
   SECONDS_PER_YEAR,
@@ -6,6 +8,7 @@ import {
   formatApyPercent,
   rayToSupplyApy,
   unpackLiquidityRate,
+  unpackPoolLiquidityRate,
 } from "./aaveV3";
 
 describe("rayToSupplyApy", () => {
@@ -58,7 +61,27 @@ describe("aaveUsdcMarket", () => {
     expect(aaveUsdcMarket(137).usdc).toBe("0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359");
     expect(aaveUsdcMarket(43114).usdc).toBe("0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E");
     expect(aaveUsdcMarket(4663)).toBeNull();
-    expect(aaveUsdcMarket(84532)).toBeNull();
     expect(SECONDS_PER_YEAR).toBe(31_536_000n);
+  });
+
+  it("reads the Base Sepolia pool and USDC from the live manifest", () => {
+    const market = aaveUsdcMarket(84532);
+    expect(market).not.toBeNull();
+    expect(market.pool).toBe(getAddress(baseSepoliaManifest.aavePool));
+    expect(market.usdc).toBe(getAddress(baseSepoliaManifest.usdc));
+    expect(market.dataProvider).toBeNull();
+    expect(market.source).toBe("pool");
+    expect(baseSepoliaManifest.aavePool.toLowerCase()).toBe("0x8bab6d1b75f19e9ed9fce8b9bd338844ff79ae27");
+    expect(baseSepoliaManifest.usdc.toLowerCase()).toBe("0xba50cd2a20f6da35d788639e581bca8d0b5d4d5f");
+  });
+});
+
+describe("unpackPoolLiquidityRate", () => {
+  it("reads currentLiquidityRate from the Aave pool reserve tuple", () => {
+    const tuple = [1n, 2n, 482809991872815451827095n, 4n];
+    expect(unpackPoolLiquidityRate(tuple)).toBe(482809991872815451827095n);
+    expect(unpackPoolLiquidityRate({ currentLiquidityRate: 9n })).toBe(9n);
+    expect(unpackPoolLiquidityRate(null)).toBeNull();
+    expect(rayToSupplyApy(482809991872815451827095n)).toBeGreaterThan(0);
   });
 });
