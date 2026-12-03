@@ -1,21 +1,25 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePublicClient, useReadContracts, useSwitchChain, useWriteContract } from "wagmi";
 import {
   BASE_SEPOLIA_CHAIN_ID,
+  REDEEM_ALL_HINT,
   REDEEM_DEFAULT_MAX_LOSS_BPS,
   USDC_DECIMALS,
   WITHDRAW_DEFAULT_MAX_LOSS_BPS,
+  WITHDRAW_ROUNDING_HINT,
   canSubmitAmount,
+  clampWithdrawAssets,
   erc20Abi,
   formatTokenAmount,
   needsApproval,
   parseTokenAmount,
-  realActivityCopy,
+  redeemMaxShares,
+  runVaultFlow,
   selectMaxLoss,
+  withdrawSubmitLabel,
   testnetVaultGate,
-  txFailureMessage,
   vaultUserAbi,
   vaultWrite,
 } from "../_lib/vaultActions";
@@ -52,6 +56,13 @@ function actionBlocker(text, parsed, limit, balance) {
   return "";
 }
 
+function withdrawFieldBlocker(text, parsed, maxWithdraw) {
+  if (!String(text ?? "").trim()) return "Enter an amount.";
+  if (!parsed.ok) return parsed.error;
+  const clamped = clampWithdrawAssets(parsed.amount, maxWithdraw);
+  return clamped.ok ? "" : clamped.error;
+}
+
 export function VaultActions({ chainId, address, isConnected, onActivity }) {
   const gate = testnetVaultGate();
   const onSepolia = chainId === BASE_SEPOLIA_CHAIN_ID;
@@ -69,6 +80,9 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   const [phase, setPhase] = useState("");
   const [message, setMessage] = useState("");
   const [tone, setTone] = useState("");
+  const chainIdRef = useRef(chainId);
+  chainIdRef.current = chainId;
+  const flowTokenRef = useRef(0);
 
   const reads = useMemo(() => {
     if (!canRead) return [];
@@ -109,22 +123,97 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     query: { enabled: canRead && shares != null },
   });
   const shareValue = canRead ? pickBigint(shareValueQuery.data, 0) : null;
+  const refetchShares = shareValueQuery.refetch;
+  const refreshReads = useCallback(async () => {
+    try {
+      await Promise.all([refetch(), refetchShares()]);
+    } catch {
+      // A failed read must not hide the transaction message.
+    }
+  }, [refetch, refetchShares]);
+
+  useEffect(() => {
+    if (!phase || chainId === BASE_SEPOLIA_CHAIN_ID) return;
+    void refreshReads();
+  }, [chainId, phase, refreshReads]);
 
   const busy = Boolean(phase) || isSwitching;
   const depositParsed = parseTokenAmount(depositText);
   const withdrawParsed = parseTokenAmount(withdrawText);
   const redeemParsed = parseTokenAmount(redeemText);
   const depositBlocker = actionBlocker(depositText, depositParsed, maxDeposit, usdcBalance);
-  const withdrawBlocker = actionBlocker(withdrawText, withdrawParsed, maxWithdraw, undefined);
+  const withdrawBlocker = withdrawFieldBlocker(withdrawText, withdrawParsed, maxWithdraw);
   const redeemBlocker = actionBlocker(redeemText, redeemParsed, maxRedeem, shares);
   const withdrawLossChoice = selectMaxLoss("withdraw", withdrawLoss);
   const redeemLossChoice = selectMaxLoss("redeem", redeemLoss);
   const depositNeedsApproval = depositParsed.ok && needsApproval(allowance, depositParsed.amount);
+  const withdrawClamped = withdrawParsed.ok ? clampWithdrawAssets(withdrawParsed.amount, maxWithdraw) : null;
+
+  async function execute(kind, write, amountLabel, approveLabel, needsApprove, approveAmount) {
+    if (!gate.enabled || !canRead || !address || busy) return;
+    if (!write?.ok) {
+      setTone("error");
+      setMessage(write?.error || "Transaction failed.");
+      return;
+    }
+    if (!publicClient) {
+      setTone("error");
+      setMessage("Transaction failed.");
+      return;
+    }
+
+    const flowToken = flowTokenRef.current + 1;
+    flowTokenRef.current = flowToken;
+    setMessage("");
+    const result = await runVaultFlow({
+      kind,
+      needsApprove,
+      approveAmount,
+      approveLabel,
+      amountLabel,
+      account: address,
+      vault: gate.vault,
+      usdc: gate.usdc,
+      functionName: write.functionName,
+      args: write.args,
+      chainId: () => chainIdRef.current,
+      isAborted: () => flowTokenRef.current !== flowToken,
+      ownsFlow: () => flowTokenRef.current === flowToken,
+      onPhase: (next) => {
+        if (flowTokenRef.current !== flowToken) return;
+        setPhase(next);
+      },
+      writeContract: (request) => writeContractAsync({
+        address: request.address,
+        abi: request.functionName === "approve" ? erc20Abi : vaultUserAbi,
+        functionName: request.functionName,
+        args: request.args,
+        chainId: request.chainId,
+        account: request.account,
+      }),
+      waitForReceipt: (hash) => publicClient.waitForTransactionReceipt({ hash }),
+      refreshReads,
+      onActivity,
+    });
+    if (flowTokenRef.current !== flowToken) return;
+    if (result.ok) {
+      setTone("ok");
+      setMessage(result.message);
+      if (kind === "deposit") setDepositText("");
+      if (kind === "withdraw") setWithdrawText("");
+      if (kind === "redeem") setRedeemText("");
+      return;
+    }
+    setTone("error");
+    setMessage(result.error);
+  }
 
   async function runWrite(kind, text, lossText, limit, balance) {
     if (!gate.enabled || !canRead || !address || busy) return;
     const parsed = parseTokenAmount(text, USDC_DECIMALS);
-    const blocker = actionBlocker(text, parsed, limit, balance);
+    const blocker = kind === "withdraw"
+      ? withdrawFieldBlocker(text, parsed, limit)
+      : actionBlocker(text, parsed, limit, balance);
     if (blocker) {
       setTone("error");
       setMessage(blocker);
@@ -135,77 +224,57 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       setMessage("USDC allowance is unavailable.");
       return;
     }
+    let assets = parsed.amount;
+    if (kind === "withdraw") {
+      const clamped = clampWithdrawAssets(parsed.amount, limit);
+      if (!clamped.ok) {
+        setTone("error");
+        setMessage(clamped.error);
+        return;
+      }
+      assets = clamped.assets;
+    }
     const write = vaultWrite(kind, {
-      assets: parsed.amount,
+      assets,
       shares: parsed.amount,
       receiver: address,
       owner: address,
       maxLoss: lossText,
+    });
+    const unit = kind === "redeem" ? "shares" : "USDC";
+    const submitted = kind === "withdraw" ? assets : parsed.amount;
+    await execute(
+      kind,
+      write,
+      `${formatTokenAmount(submitted)} ${unit}`,
+      `${formatTokenAmount(parsed.amount)} USDC`,
+      kind === "deposit" && needsApproval(allowance, parsed.amount),
+      parsed.amount,
+    );
+  }
+
+  async function runRedeemAll() {
+    if (!gate.enabled || !canRead || !address || busy) return;
+    const write = redeemMaxShares({
+      shares,
+      maxRedeem,
+      receiver: address,
+      owner: address,
+      maxLoss: redeemLoss,
     });
     if (!write.ok) {
       setTone("error");
       setMessage(write.error);
       return;
     }
-    if (!publicClient) {
-      setTone("error");
-      setMessage("Transaction failed.");
-      return;
-    }
-
-    setMessage("");
-    try {
-      if (kind === "deposit" && needsApproval(allowance, parsed.amount)) {
-        setPhase("approve");
-        const approveHash = await writeContractAsync({
-          address: gate.usdc,
-          abi: erc20Abi,
-          functionName: "approve",
-          args: [gate.vault, parsed.amount],
-          chainId: BASE_SEPOLIA_CHAIN_ID,
-        });
-        setPhase("approve-pending");
-        const approveReceipt = await publicClient.waitForTransactionReceipt({ hash: approveHash });
-        if (approveReceipt.status !== "success") {
-          setTone("error");
-          setMessage("Transaction failed.");
-          return;
-        }
-        const approval = realActivityCopy("approve", `${formatTokenAmount(parsed.amount)} USDC`, approveHash);
-        if (approval) onActivity?.(approval.event, approval.detail);
-      }
-
-      setPhase(kind);
-      const hash = await writeContractAsync({
-        address: gate.vault,
-        abi: vaultUserAbi,
-        functionName: write.functionName,
-        args: write.args,
-        chainId: BASE_SEPOLIA_CHAIN_ID,
-      });
-      setPhase(`${kind}-pending`);
-      const receipt = await publicClient.waitForTransactionReceipt({ hash });
-      if (receipt.status !== "success") {
-        setTone("error");
-        setMessage("Transaction failed.");
-        return;
-      }
-      const unit = kind === "redeem" ? "shares" : "USDC";
-      const copy = realActivityCopy(kind, `${formatTokenAmount(parsed.amount)} ${unit}`, hash);
-      if (copy) onActivity?.(copy.event, copy.detail);
-      setTone("ok");
-      setMessage(copy ? `${copy.event} confirmed.` : "Transaction confirmed.");
-      if (kind === "deposit") setDepositText("");
-      if (kind === "withdraw") setWithdrawText("");
-      if (kind === "redeem") setRedeemText("");
-      await refetch();
-      await shareValueQuery.refetch();
-    } catch (error) {
-      setTone("error");
-      setMessage(txFailureMessage(error));
-    } finally {
-      setPhase("");
-    }
+    await execute(
+      "redeem",
+      write,
+      `${formatTokenAmount(write.shares)} shares`,
+      "",
+      false,
+      0n,
+    );
   }
 
   if (!gate.enabled) {
@@ -273,14 +342,23 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
           text={withdrawText}
           onText={setWithdrawText}
           placeholder="USDC assets"
-          hint={withdrawBlocker && withdrawText.trim() ? withdrawBlocker : (withdrawLossChoice.ok ? "" : withdrawLossChoice.error)}
+          hint={
+            withdrawBlocker && withdrawText.trim()
+              ? withdrawBlocker
+              : !withdrawLossChoice.ok
+                ? withdrawLossChoice.error
+                : withdrawClamped?.clamped
+                  ? `Limited to ${formatTokenAmount(withdrawClamped.assets)} USDC.`
+                  : ""
+          }
+          extraNote={WITHDRAW_ROUNDING_HINT}
           lossLabel="Max loss (bps)"
           lossValue={withdrawLoss}
           onLoss={setWithdrawLoss}
           lossNote="Default 0 bps. 10000 bps is not allowed."
           disabled={!canRead || busy || Boolean(withdrawBlocker) || !withdrawLossChoice.ok}
           pending={phase.startsWith("withdraw") ? PHASE_LABEL[phase] : ""}
-          label="Withdraw"
+          label={withdrawParsed.ok ? withdrawSubmitLabel(withdrawParsed.amount, maxWithdraw) : "Withdraw"}
           onSubmit={() => runWrite("withdraw", withdrawText, withdrawLoss, maxWithdraw, undefined)}
         />
         <ActionField
@@ -292,11 +370,15 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
           lossLabel="Max loss (bps)"
           lossValue={redeemLoss}
           onLoss={setRedeemLoss}
+          extraNote={REDEEM_ALL_HINT}
           lossNote={`Default ${REDEEM_DEFAULT_MAX_LOSS_BPS.toString()} bps (0.10%). 10000 bps is not allowed.`}
           disabled={!canRead || busy || Boolean(redeemBlocker) || !redeemLossChoice.ok}
           pending={phase.startsWith("redeem") ? PHASE_LABEL[phase] : ""}
           label="Redeem"
           onSubmit={() => runWrite("redeem", redeemText, redeemLoss, maxRedeem, shares)}
+          onMax={runRedeemAll}
+          maxLabel="Redeem all"
+          maxDisabled={!canRead || busy || !redeemLossChoice.ok || shares == null || shares <= 0n || maxRedeem == null || maxRedeem <= 0n}
         />
       </div>
 
@@ -314,6 +396,7 @@ function ActionField({
   onText,
   placeholder,
   hint,
+  extraNote,
   lossLabel,
   lossValue,
   onLoss,
@@ -322,6 +405,9 @@ function ActionField({
   pending,
   label,
   onSubmit,
+  onMax,
+  maxLabel,
+  maxDisabled,
 }) {
   return (
     <div className="p-3 bg-gray-900/80 rounded-xl border border-gray-700">
@@ -349,15 +435,28 @@ function ActionField({
         </label>
       ) : null}
       {lossNote ? <p className="text-xs text-gray-500 mt-1">{lossNote}</p> : null}
+      {extraNote ? <p className="text-xs text-gray-500 mt-1">{extraNote}</p> : null}
       {hint ? <p className="text-xs text-gray-300 mt-2">{hint}</p> : null}
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={onSubmit}
-        className="mt-3 w-full bg-cyan text-black py-2 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
-      >
-        {pending || label}
-      </button>
+      <div className="mt-3 flex gap-2">
+        {onMax ? (
+          <button
+            type="button"
+            disabled={maxDisabled}
+            onClick={onMax}
+            className="px-3 bg-slate-700 text-white py-2 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {maxLabel || "Max"}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={onSubmit}
+          className="flex-1 bg-cyan text-black py-2 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {pending || label}
+        </button>
+      </div>
     </div>
   );
 }
