@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSelectedWalletAccount } from '@solana/react';
 import { Wallet } from 'lucide-react';
@@ -8,6 +8,13 @@ import { readSolanaBalances } from '../_lib/balances';
 import { formatDisplayAmount, formatUpdatedAt, shortenAddress } from '../_lib/format';
 import { buildPortfolioValue, asTokenRaw } from '../_lib/valuation';
 import { sumListedBalances } from '../_lib/holdings';
+import {
+  balanceViewState,
+  collectHeldTokens,
+  describeHeldToken,
+  presentHoldings,
+  shouldRefreshOnFocus,
+} from '../_lib/tokenMeta';
 import { portfolioStatusLine, showFundingHints } from '../_lib/portfolioStatus';
 import { SOL_DECIMALS, SOLANA_TOKENS } from '../_lib/tokens';
 import { CopyAddressButton } from './CopyAddressButton';
@@ -77,6 +84,40 @@ export function SolanaPortfolio() {
     refetchOnWindowFocus: false,
     queryFn: () => readSolanaBalances(rpc, address),
   });
+  const [offline, setOffline] = useState(false);
+  const [now, setNow] = useState(0);
+  const lastFocusRefresh = useRef(0);
+  const refetchBalances = useRef(() => {});
+  refetchBalances.current = () => {
+    if (address && sessionReady) query.refetch();
+  };
+
+  useEffect(() => {
+    setNow(Date.now());
+    const clock = window.setInterval(() => setNow(Date.now()), 15_000);
+    function syncOnline() {
+      setOffline(typeof navigator !== 'undefined' && navigator.onLine === false);
+    }
+    function onVisible() {
+      if (document.visibilityState !== 'visible') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const clockNow = Date.now();
+      const last = Math.max(lastFocusRefresh.current || 0, query.dataUpdatedAt || 0);
+      if (!shouldRefreshOnFocus(last, clockNow)) return;
+      lastFocusRefresh.current = clockNow;
+      refetchBalances.current();
+    }
+    syncOnline();
+    window.addEventListener('online', syncOnline);
+    window.addEventListener('offline', syncOnline);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(clock);
+      window.removeEventListener('online', syncOnline);
+      window.removeEventListener('offline', syncOnline);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [address, query.dataUpdatedAt, sessionReady]);
 
   const loading = Boolean(address) && (
     !sessionReady || (!query.data && (query.isPending || query.isFetching) && !query.isRefetching)
@@ -103,6 +144,22 @@ export function SolanaPortfolio() {
       SOLANA_TOKENS,
     )
     : [];
+  const displayTokens = snapshot
+    ? presentHoldings(collectHeldTokens([
+      splOk ? snapshot.spl.accounts : [],
+      token2022Ok ? snapshot.token2022.accounts : [],
+    ]).map((row) => ({
+      ...describeHeldToken(row.mint, row.decimals),
+      raw: row.raw,
+    })))
+    : { rows: [], hiddenUnverified: 0 };
+  const view = balanceViewState({
+    loading,
+    failed,
+    offline,
+    updatedAt: query.dataUpdatedAt,
+    now,
+  });
   const tokensUnavailable = Boolean(snapshot) && !splOk && !token2022Ok;
   const tokensPartial = Boolean(snapshot) && splOk !== token2022Ok;
   const balancesReady = Boolean(snapshot?.sol?.ok) && !tokensUnavailable && !tokensPartial && !failed;
@@ -191,7 +248,14 @@ export function SolanaPortfolio() {
         <>
           {address ? <ConnectedIdentity address={address} /> : null}
           <p className="text-3xl font-bold text-white">Balances unavailable.</p>
-          <p className="text-sm text-gray-300 mt-3">The read-only balance service did not start. Nothing was signed or sent.</p>
+          <p className="text-sm text-gray-300 mt-3">Balances could not be loaded. Check the connection and try again.</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-3 min-h-11 rounded-lg bg-cyan px-5 text-sm font-semibold text-navy shadow-lg shadow-cyan/40 transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-navy"
+          >
+            Retry
+          </button>
         </>
       ) : !address ? (
         <>
@@ -205,26 +269,33 @@ export function SolanaPortfolio() {
           <p className="text-3xl font-bold text-white break-words">{solHeadline}</p>
           {solUsd ? <p className="text-sm text-gray-300">{solUsd}</p> : null}
           {priceNote ? <p className="mt-2 text-xs text-gray-400" role="status" aria-live="polite">{priceNote}</p> : null}
+          {view.message ? <p className="mt-2 text-sm text-gray-300" role="status" aria-live="polite">{view.message}</p> : null}
           {!loading && statusLine ? (
             <p className="mt-2 text-sm text-gray-300">{statusLine}</p>
           ) : null}
           {loading ? <TokenSkeleton /> : (
             <div className="mt-3">
-              {held.map(({ token, raw }) => (
+              {displayTokens.rows.map((token) => (
                 <div key={token.mint} className="flex min-h-11 items-center justify-between gap-3 border-b border-gray-700/50 py-2">
-                  <div className="min-w-0">
-                    <p className="font-medium text-white">{token.symbol}</p>
-                    <p className="truncate text-xs text-gray-400">{token.name}</p>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span aria-hidden="true" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-800 text-xs font-semibold text-cyan">{token.initials}</span>
+                    <div className="min-w-0">
+                      <p className="font-medium text-white">{token.symbol}</p>
+                      <p className="truncate text-xs text-gray-400">{token.verified ? token.name : 'Unverified token'}</p>
+                    </div>
                   </div>
                   <div className="shrink-0 text-right">
-                    <p className="font-mono text-sm text-gray-200">{displayAmount(raw, token.decimals)}</p>
-                    <p className="text-xs text-gray-400">{valuation?.lines.find((line) => line.key === token.mint)?.label || (prices.isError ? 'USD unavailable' : '')}</p>
+                    <p className="font-mono text-sm text-gray-200">{token.decimals == null ? `${token.raw.toString()} raw` : displayAmount(token.raw, token.decimals)}</p>
+                    <p className="text-xs text-gray-400">{token.verified ? (valuation?.lines.find((line) => line.key === token.mint)?.label || (prices.isError ? 'USD unavailable' : '')) : 'Not priced'}</p>
                   </div>
                 </div>
               ))}
-              {(failed || tokensUnavailable) ? (
+              {displayTokens.hiddenUnverified > 0 ? (
+                <p className="mt-3 text-xs text-gray-400">{displayTokens.hiddenUnverified} more unverified tokens are not listed. Their names were not checked.</p>
+              ) : null}
+              {(view.kind === 'error' || tokensUnavailable) ? (
                 <div className="mt-3">
-                  <p className="text-sm text-gray-300">Balances could not be loaded. Check the connection and try again.</p>
+                  <p className="text-sm text-gray-300">{view.kind === 'error' ? view.message : 'Token balances could not be loaded. Check the connection and try again.'}</p>
                   <button
                     type="button"
                     onClick={() => query.refetch()}

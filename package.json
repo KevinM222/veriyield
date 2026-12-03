@@ -11,6 +11,7 @@
     "start": "next start",
     "lint": "next lint",
     "test": "node --import ./tests/esm-loader.mjs --test tests/*.test.js tests/*.test.mjs && vitest run",
+    "test:solana": "node --import ./tests/esm-loader.mjs --test tests/solanaMobile.test.mjs tests/kaminoView.test.mjs tests/kaminoPlan.test.mjs tests/valuation.test.mjs tests/tokenMeta.test.mjs",
     "verify:feeds": "vite-node scripts/verify-chainlink-feeds.mjs",
     "verify:aave": "vite-node scripts/verify-aave-usdc-apy.mjs"
   },
