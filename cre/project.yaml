@@ -1,7 +1,26 @@
-# Global CRE project settings.
-# Target "simulation-settings" is for `cre workflow simulate` only.
-# Public Base RPC — no API key. Do not deploy this workflow to a DON.
+# Global CRE project settings. Simulation only: do not deploy this workflow to a DON.
+#
+# Target "simulation-settings": mainnet multi-chain monitor (config.simulation.json).
+# Public RPCs, no API keys. Chain names are CRE chain selector names (see
+# `cre workflow supported-chains`); all six are enabled for the VeriYield tenant.
 simulation-settings:
   rpcs:
+    - chain-name: ethereum-mainnet
+      url: https://ethereum-rpc.publicnode.com
     - chain-name: ethereum-mainnet-base-1
       url: https://mainnet.base.org
+    - chain-name: ethereum-mainnet-arbitrum-1
+      url: https://arb1.arbitrum.io/rpc
+    - chain-name: ethereum-mainnet-optimism-1
+      url: https://mainnet.optimism.io
+    - chain-name: polygon-mainnet
+      url: https://polygon-bor-rpc.publicnode.com
+    - chain-name: avalanche-mainnet
+      url: https://api.avax.network/ext/bc/C/rpc
+
+# Target "sepolia-settings": Base Sepolia (84532) testnet vault check (config.sepolia.json).
+# Public Base Sepolia RPC, no API key.
+sepolia-settings:
+  rpcs:
+    - chain-name: ethereum-testnet-sepolia-base-1
+      url: https://sepolia.base.org

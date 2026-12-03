@@ -10,3 +10,4 @@ peg-rate-verification/dist/
 wasm/
 .cre_build_tmp.*
 bun.lock
+monitor-history/

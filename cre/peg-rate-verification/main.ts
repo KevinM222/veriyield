@@ -1,63 +1,50 @@
 /**
- * CRE simulation workflow: on a cron trigger, read the official Base USDC/USD
- * Data Feed and the Aave V3 USDC supply rate, then emit a peg/rate report.
- * Simulation only — do not deploy this workflow to a DON.
+ * VeriYield CRE monitor (simulation only — do not deploy this workflow to a DON).
+ *
+ * One cron workflow, two config profiles:
+ * - `monitor` (config.simulation.json, target simulation-settings): Chainlink USDC/USD, ETH/USD and
+ *   native-token feeds on six chains, L2 sequencer uptime on Base/Arbitrum/OP, and Aave V3 USDC
+ *   supply APY. Each chain is ONE Multicall3 aggregate3 read (CRE allows 15 EVM reads per run).
+ * - `sepolia` (config.sepolia.json, target sepolia-settings): Base Sepolia testnet vault health,
+ *   strategy wiring and backing (one Multicall3 read) plus guardian / allocator-guard / reporter /
+ *   deposit-hook coverage (a second Multicall3 read; 2 of CRE's 15 reads).
+ *
+ * Optional `alerting` (OFF in every committed config) POSTs a failing report to a user-owned relay
+ * through the CRE HTTP capability. Disabled means no HTTP call is ever made.
+ *
+ * Every read is isolated: a failed read becomes a failing check with a clear detail; it never
+ * aborts the run or hides other results.
  */
 import {
   CronCapability,
   EVMClient,
+  HTTPClient,
+  type HTTPSendRequester,
   LAST_FINALIZED_BLOCK_NUMBER,
+  LATEST_BLOCK_NUMBER,
   Runner,
+  bytesToBase64,
   bytesToHex,
+  consensusIdenticalAggregation,
   encodeCallMsg,
   getNetwork,
   handler,
   type Runtime,
 } from "@chainlink/cre-sdk";
-import {
-  type Address,
-  decodeFunctionResult,
-  encodeFunctionData,
-  parseAbi,
-  zeroAddress,
-} from "viem";
-import { z } from "zod";
-import { buildReport } from "./report";
-
-const configSchema = z.object({
-  chainName: z.string(),
-  usdcUsdFeed: z.string(),
-  aaveDataProvider: z.string(),
-  usdc: z.string(),
-  pegMin: z.number(),
-  pegMax: z.number(),
-  apyMin: z.number(),
-  apyMax: z.number(),
-  feedHeartbeatSeconds: z.number(),
-  stalenessMarginSeconds: z.number(),
-  cronSchedule: z.string(),
-  ethUsdFeed: z.string(),
-  ethUsdHeartbeatSeconds: z.number(),
-  sequencerUptimeFeed: z.string(),
-  sequencerGracePeriodSeconds: z.number(),
-});
-
-type Config = z.infer<typeof configSchema>;
-
-const aggregatorV3Abi = parseAbi([
-  "function decimals() view returns (uint8)",
-  "function latestRoundData() view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)",
-]);
-
-const aaveDataProviderAbi = parseAbi([
-  "function getReserveData(address asset) view returns (uint256 unbacked, uint256 accruedToTreasuryScaled, uint256 totalAToken, uint256 totalStableDebt, uint256 totalVariableDebt, uint256 liquidityRate, uint256 variableBorrowRate, uint256 stableBorrowRate, uint256 averageStableBorrowRate, uint256 liquidityIndex, uint256 variableBorrowIndex, uint40 lastUpdateTimestamp)",
-]);
+import { type Address, zeroAddress } from "viem";
+import { ackFromStatus, type AlertDelivery, type AlertRequest, planAlert } from "./alerting";
+import { configSchema, type Config, type MonitorConfig, type SepoliaConfig } from "./config";
+import { buildMonitorReport, chainCalls, decodeChain, type ChainReadings } from "./monitor";
+import { decodeAggregate3, encodeAggregate3, failure } from "./multicall";
+import type { CheckEntry } from "./report";
+import { buildVaultReport } from "./vaultReport";
+import { decodeSepolia, sepoliaCalls, sepoliaInputs } from "./sepolia";
+import { decodeFlow, flowCalls, flowChecks } from "./flow";
+import { decodeGovernance, governanceCalls, governanceChecks } from "./governance";
 
 function evmClientFor(chainName: string): EVMClient {
   const network = getNetwork({ chainFamily: "evm", chainSelectorName: chainName });
-  if (!network) {
-    throw new Error(`Unknown CRE chain name: ${chainName}`);
-  }
+  if (!network) throw new Error(`Unknown CRE chain name: ${chainName}`);
   return new EVMClient(network.chainSelector.selector);
 }
 
@@ -66,99 +53,154 @@ function readView(
   client: EVMClient,
   to: string,
   data: `0x${string}`,
+  block: "finalized" | "latest" = "finalized",
 ) {
   return client.callContract(runtime, {
-    call: encodeCallMsg({
-      from: zeroAddress,
-      to: to as Address,
-      data,
-    }),
-    blockNumber: LAST_FINALIZED_BLOCK_NUMBER,
+    call: encodeCallMsg({ from: zeroAddress, to: to as Address, data }),
+    blockNumber: block === "latest" ? LATEST_BLOCK_NUMBER : LAST_FINALIZED_BLOCK_NUMBER,
   });
 }
 
-const onCronTrigger = (runtime: Runtime<Config>) => {
-  const config = runtime.config;
-  const client = evmClientFor(config.chainName);
+const errText = (e: unknown) => failure(e).error;
 
-  // Queue latestRoundData + decimals reads for an AggregatorV3 feed (resolved later with .result()).
-  const feedCalls = (feed: string) => ({
-    latest: readView(runtime, client, feed, encodeFunctionData({ abi: aggregatorV3Abi, functionName: "latestRoundData" })),
-    decimals: readView(runtime, client, feed, encodeFunctionData({ abi: aggregatorV3Abi, functionName: "decimals" })),
-  });
-  const decodeFeed = (calls: ReturnType<typeof feedCalls>) => {
-    const [, answer, startedAt, updatedAt] = decodeFunctionResult({
-      abi: aggregatorV3Abi,
-      functionName: "latestRoundData",
-      data: bytesToHex(calls.latest.result().data),
-    });
-    const decimals = decodeFunctionResult({
-      abi: aggregatorV3Abi,
-      functionName: "decimals",
-      data: bytesToHex(calls.decimals.result().data),
-    });
-    return { answer, startedAt, updatedAt, decimals };
-  };
+const logReport = (
+  runtime: Runtime<Config>,
+  title: string,
+  report: { summary: string; severity: string; checks: CheckEntry[]; alert: string | null },
+) => {
+  runtime.log(`${title} — ${report.summary} (severity ${report.severity})`);
+  // Small reports log every check. Large ones log only failures (the simulator can drop log lines
+  // that arrive after the result); the full per-check table is in the returned `checks`/`markdown`.
+  const shown = report.checks.length <= 12 ? report.checks : report.checks.filter((c) => c.status === "fail");
+  for (const c of shown) runtime.log(`  [${c.status.toUpperCase()}] ${c.name}: ${c.detail}`);
+  // Log lines are capped at 1kb; the full alert text is in the returned JSON.
+  if (report.alert) runtime.log(`ALERT ${report.alert.length > 900 ? `${report.alert.slice(0, 897)}...` : report.alert}`);
+};
 
-  // Start independent reads together, then resolve.
-  const usdcCalls = feedCalls(config.usdcUsdFeed);
-  const ethCalls = feedCalls(config.ethUsdFeed);
-  const seqCalls = feedCalls(config.sequencerUptimeFeed);
-  const reservePromise = readView(
-    runtime,
-    client,
-    config.aaveDataProvider,
-    encodeFunctionData({
-      abi: aaveDataProviderAbi,
-      functionName: "getReserveData",
-      args: [config.usdc as Address],
-    }),
-  );
-
-  const usdc = decodeFeed(usdcCalls);
-  const eth = decodeFeed(ethCalls);
-  const seq = decodeFeed(seqCalls);
-  const reserveResult = decodeFunctionResult({
-    abi: aaveDataProviderAbi,
-    functionName: "getReserveData",
-    data: bytesToHex(reservePromise.result().data),
+const runMonitor = (runtime: Runtime<Config>, cfg: MonitorConfig) => {
+  // Start every chain's single multicall read first, then resolve each one in isolation.
+  const pending = cfg.chains.map((chain) => {
+    const calls = chainCalls(chain);
+    try {
+      const client = evmClientFor(chain.chainName);
+      const target = chain.multicall3;
+      return { calls, promise: readView(runtime, client, target, encodeAggregate3(calls)), error: undefined as string | undefined };
+    } catch (e) {
+      return { calls, promise: undefined, error: errText(e) };
+    }
   });
 
-  // viem returns multi-output results as tuples, not objects: liquidityRate is index 5.
-  const liquidityRate = reserveResult[5];
-  const maxAge = (heartbeat: number) => heartbeat + config.stalenessMarginSeconds;
-
-  const report = buildReport({
-    answer: usdc.answer,
-    decimals: usdc.decimals,
-    updatedAt: usdc.updatedAt,
-    nowSeconds: Math.floor(runtime.now().getTime() / 1000),
-    liquidityRate,
-    pegMin: config.pegMin,
-    pegMax: config.pegMax,
-    apyMin: config.apyMin,
-    apyMax: config.apyMax,
-    maxAgeSeconds: maxAge(config.feedHeartbeatSeconds),
-    ethUsd: {
-      answer: eth.answer,
-      decimals: eth.decimals,
-      updatedAt: eth.updatedAt,
-      maxAgeSeconds: maxAge(config.ethUsdHeartbeatSeconds),
-    },
-    sequencer: {
-      answer: seq.answer,
-      startedAt: seq.startedAt,
-      graceSeconds: config.sequencerGracePeriodSeconds,
-    },
+  const readings: ChainReadings[] = cfg.chains.map((chain, i) => {
+    const p = pending[i]!;
+    if (!p.promise) return decodeChain(chain, null, p.error);
+    try {
+      const results = decodeAggregate3(bytesToHex(p.promise.result().data), p.calls.length);
+      return decodeChain(chain, results);
+    } catch (e) {
+      return decodeChain(chain, null, errText(e));
+    }
   });
 
-  runtime.log(`VeriYield Base verification — ${report.summary}`);
-  for (const check of report.checks) {
-    runtime.log(`  [${check.status.toUpperCase()}] ${check.name}: ${check.detail}`);
+  const nowSeconds = Math.floor(runtime.now().getTime() / 1000);
+  const report = buildMonitorReport(cfg, readings, nowSeconds);
+  for (const c of report.chains) runtime.log(`chain ${c.label} (${c.chainId}): ${c.passed}/${c.total} passed, severity ${c.severity}`);
+  logReport(runtime, "VeriYield Chainlink monitor", report);
+  // CRE handler results must be serializable; return the report as a JSON string.
+  return JSON.stringify({ ...report, alertDelivery: deliverAlert(runtime, "monitor", report, nowSeconds) });
+};
+
+const runSepolia = (runtime: Runtime<Config>, cfg: SepoliaConfig) => {
+  // One Multicall3 aggregate3 read for the feed, vault, strategy and token balances.
+  const calls = sepoliaCalls(cfg);
+  let decoded;
+  try {
+    const client = evmClientFor(cfg.chainName);
+    const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(calls), cfg.readBlock ?? "finalized").result();
+    decoded = decodeSepolia(decodeAggregate3(bytesToHex(reply.data), calls.length));
+  } catch (e) {
+    decoded = decodeSepolia(null, errText(e));
+  }
+  const nowSeconds = Math.floor(runtime.now().getTime() / 1000);
+
+  // Second isolated multicall: guardian / allocator guard / reporter / hook coverage. If it fails,
+  // its checks fail with the reason; the first multicall's results are unaffected.
+  let extraChecks: CheckEntry[] = [];
+  const govCalls = governanceCalls(cfg);
+  if (govCalls.length > 0) {
+    let gov;
+    try {
+      const client = evmClientFor(cfg.chainName);
+      const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(govCalls), cfg.readBlock ?? "finalized").result();
+      gov = decodeGovernance(decodeAggregate3(bytesToHex(reply.data), govCalls.length));
+    } catch (e) {
+      gov = decodeGovernance(null, errText(e));
+    }
+    extraChecks = governanceChecks(cfg, gov, nowSeconds);
   }
 
-  // CRE handler results must be serializable; return the report as a JSON string.
-  return JSON.stringify(report);
+  // Third isolated multicall: flow reconciliation (idle vs cash, share maths, seed, withdraw liquidity, read lag).
+  const flowCallList = flowCalls(cfg);
+  if (flowCallList.length > 0) {
+    let flow;
+    try {
+      const client = evmClientFor(cfg.chainName);
+      const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(flowCallList), cfg.readBlock ?? "finalized").result();
+      flow = decodeFlow(decodeAggregate3(bytesToHex(reply.data), flowCallList.length));
+    } catch (e) {
+      flow = decodeFlow(null, errText(e));
+    }
+    extraChecks = [...extraChecks, ...flowChecks(cfg, flow, nowSeconds)];
+  }
+
+  const report = buildVaultReport({ ...sepoliaInputs(cfg, decoded, nowSeconds), extraChecks });
+  logReport(runtime, "VeriYield Base Sepolia vault verification", report);
+  return JSON.stringify({ ...report, alertDelivery: deliverAlert(runtime, "sepolia", report, nowSeconds) });
+};
+
+/** POST one alert to the configured relay; every node must reach the same small acknowledgement. */
+const postAlert = (sender: HTTPSendRequester, request: AlertRequest): string => {
+  const response = sender
+    .sendRequest({
+      url: request.url,
+      method: request.method,
+      multiHeaders: Object.fromEntries(Object.entries(request.headers).map(([k, v]) => [k, { values: [v] }])),
+      body: bytesToBase64(new TextEncoder().encode(request.bodyText)),
+      cacheSettings: request.cacheSettings,
+    })
+    .result();
+  return ackFromStatus(response.statusCode);
+};
+
+const deliverAlert = (
+  runtime: Runtime<Config>,
+  profile: string,
+  report: Parameters<typeof planAlert>[2],
+  nowSeconds: number,
+): AlertDelivery => {
+  const plan = planAlert(runtime.config.alerting, profile, report, nowSeconds);
+  if (!plan.send) return { status: plan.status, detail: plan.reason };
+  try {
+    const ack = new HTTPClient()
+      .sendRequest(runtime, postAlert, consensusIdenticalAggregation<string>())(plan.request)
+      .result();
+    const delivery: AlertDelivery = ack === "accepted"
+      ? { status: "sent", detail: `relay accepted ${plan.payload.severity} alert ${plan.payload.dedupeKey.slice(0, 10)}` }
+      : { status: "failed", detail: `relay ${ack}` };
+    runtime.log(`alert delivery: ${delivery.status} (${delivery.detail})`);
+    return delivery;
+  } catch (e) {
+    // Delivery problems never fail the run or hide the report.
+    const delivery: AlertDelivery = { status: "failed", detail: errText(e) };
+    runtime.log(`alert delivery: failed (${delivery.detail})`);
+    return delivery;
+  }
+};
+
+export const onCronTrigger = (runtime: Runtime<Config>) => {
+  const config = runtime.config;
+  if (config.sepolia) return runSepolia(runtime, config.sepolia);
+  if (config.monitor) return runMonitor(runtime, config.monitor);
+  throw new Error('config must contain "monitor" or "sepolia"');
 };
 
 const initWorkflow = (config: Config) => {

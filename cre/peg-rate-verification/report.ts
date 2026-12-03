@@ -112,6 +112,10 @@ export function checkSequencer(answer: unknown, startedAt: unknown, nowSeconds: 
   if (ans == null || started == null || now == null || grace == null || grace < 0n) {
     return { status: "fail" as const, up: false, reason: "invalid-round" as const, secondsSinceUp: null as number | null };
   }
+  // The feed only ever reports 0 (up) or 1 (down); anything else is a broken read.
+  if (ans !== SEQUENCER_UP && ans !== 1n) {
+    return { status: "fail" as const, up: false, reason: "invalid-round" as const, secondsSinceUp: null };
+  }
   if (ans !== SEQUENCER_UP) {
     return { status: "fail" as const, up: false, reason: "sequencer-down" as const, secondsSinceUp: null };
   }
@@ -140,11 +144,48 @@ export function checkUsdFeed(answer: unknown, decimals: unknown, updatedAt: unkn
   };
 }
 
+/** What a failure of this check means: "critical" = act now, "warning" = look soon. */
+export type Severity = "critical" | "warning";
+
 export type CheckEntry = {
   name: string;
   status: "pass" | "fail";
+  /** Impact if this check fails. */
+  severity: Severity;
   detail: string;
 };
+
+export type Rollup = {
+  ok: boolean;
+  verdict: "pass" | "fail";
+  /** "ok" when everything passes, otherwise the worst severity among failed checks. */
+  severity: "ok" | Severity;
+  failedChecks: string[];
+  /** One-line alert naming the failed checks, or null when everything passes. */
+  alert: string | null;
+  /** Plain one-line summary, e.g. "PASS: 5/5 checks passed". */
+  summary: string;
+};
+
+/** Turn a list of checks into the overall verdict, severity, alert line and summary. */
+export function rollup(checks: CheckEntry[]): Rollup {
+  const passed = checks.filter((c) => c.status === "pass").length;
+  const failed = checks.filter((c) => c.status === "fail");
+  const ok = failed.length === 0;
+  const failedChecks = failed.map((c) => c.name);
+  const severity: Rollup["severity"] = ok ? "ok" : failed.some((c) => c.severity === "critical") ? "critical" : "warning";
+  const summary = ok
+    ? `PASS: ${passed}/${checks.length} checks passed`
+    : `FAIL: ${passed}/${checks.length} checks passed (failed: ${failedChecks.join(", ")})`;
+  // Alert names the worst failures first (critical before warning), with details for up to five.
+  const ordered = [...failed.filter((c) => c.severity === "critical"), ...failed.filter((c) => c.severity !== "critical")];
+  const shown = ordered.slice(0, 5).map((c) => `${c.name}: ${c.detail}`);
+  const more = ordered.length > 5 ? `; +${ordered.length - 5} more (${ordered.slice(5).map((c) => c.name).join(", ")})` : "";
+  const alert = ok
+    ? null
+    : `[${severity.toUpperCase()}] ${failed.length} of ${checks.length} checks failed: ${shown.join("; ")}${more}`;
+  return { ok, verdict: ok ? "pass" : "fail", severity, failedChecks, alert, summary };
+}
 
 export type VerificationInputs = {
   answer: unknown;
@@ -174,6 +215,11 @@ export type VerificationReport = {
   checks: CheckEntry[];
   /** Plain one-line summary, e.g. "PASS: 5/5 checks passed". */
   summary: string;
+  /** "ok", or the worst severity among failed checks. */
+  severity: Rollup["severity"];
+  failedChecks: string[];
+  /** Alert-style line naming what failed, or null when everything passes. */
+  alert: string | null;
 };
 
 const fmt = (n: number | null | undefined, digits: number) => (n == null ? "n/a" : n.toFixed(digits));
@@ -189,16 +235,19 @@ export function buildReport(input: VerificationInputs): VerificationReport {
     {
       name: "usdc-peg",
       status: peg.status,
+      severity: "critical",
       detail: `USDC/USD ${fmt(peg.price, 6)} (deviation ${fmt(peg.deviationBps, 2)} bps, band ${input.pegMin}-${input.pegMax})`,
     },
     {
       name: "usdc-feed-freshness",
       status: freshness.status,
+      severity: "warning",
       detail: `USDC/USD feed updated ${freshness.ageSeconds ?? "n/a"}s ago (max ${input.maxAgeSeconds}s)`,
     },
     {
       name: "aave-usdc-supply-apy",
       status: rate.status,
+      severity: "warning",
       detail: `Aave V3 USDC supply APY ${fmt(rate.apyPercent, 3)}% (sanity ${input.apyMin * 100}-${input.apyMax * 100}%)`,
     },
   ];
@@ -215,6 +264,7 @@ export function buildReport(input: VerificationInputs): VerificationReport {
     checks.push({
       name: "eth-usd-feed",
       status: ethUsd.status,
+      severity: "warning",
       detail: `ETH/USD ${fmt(ethUsd.price, 2)}, updated ${ethUsd.freshness.ageSeconds ?? "n/a"}s ago (max ${input.ethUsd.maxAgeSeconds}s)`,
     });
   }
@@ -235,14 +285,17 @@ export function buildReport(input: VerificationInputs): VerificationReport {
           : sequencer.reason === "sequencer-down"
             ? "reported DOWN"
             : "returned an invalid round";
-    checks.push({ name: "base-sequencer-uptime", status: sequencer.status, detail: `Base sequencer ${state}` });
+    checks.push({ name: "base-sequencer-uptime", status: sequencer.status, severity: "critical", detail: `Base sequencer ${state}` });
   }
 
-  const passed = checks.filter((c) => c.status === "pass").length;
-  const ok = passed === checks.length;
-  const failed = checks.filter((c) => c.status === "fail").map((c) => c.name);
-  const summary = ok
-    ? `PASS: ${passed}/${checks.length} checks passed`
-    : `FAIL: ${passed}/${checks.length} checks passed (failed: ${failed.join(", ")})`;
-  return { ok, verdict: ok ? "pass" : "fail", peg, rate, freshness, ethUsd, sequencer, checks, summary };
+  const { ok, verdict, severity, failedChecks, alert, summary } = rollup(checks);
+  return { ok, verdict, peg, rate, freshness, ethUsd, sequencer, checks, summary, severity, failedChecks, alert };
+}
+
+/** Compact markdown summary: a headline plus one table row per check. */
+export function toMarkdown(title: string, checks: CheckEntry[], r: Rollup): string {
+  const esc = (t: string) => t.replace(/\|/g, "\\|").replace(/\n/g, " ");
+  const head = `**${title}: ${r.verdict.toUpperCase()}** (${r.summary}; severity ${r.severity})`;
+  const rows = checks.map((c) => `| ${esc(c.name)} | ${c.status.toUpperCase()} | ${c.severity} | ${esc(c.detail)} |`);
+  return [head, "", "| Check | Status | Severity if failed | Detail |", "| --- | --- | --- | --- |", ...rows].join("\n");
 }

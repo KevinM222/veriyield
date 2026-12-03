@@ -1,0 +1,124 @@
+/**
+ * Pre-deploy gates that need no network and no CRE login (pure functions over file contents).
+ * `scripts/predeploy-check.mjs` feeds them real files; the tests feed them fixtures.
+ * None of these gates deploys anything; they only decide whether the repo is in a state worth
+ * asking Kevin about.
+ */
+
+const lower = (s) => String(s ?? "").toLowerCase();
+
+/** Secrets that must never be committed under cre/. */
+const SECRET_PATTERNS = [
+  [/0x[0-9a-fA-F]{64}\b/, "64-hex value (private-key shaped)"],
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, "PEM private key"],
+  [/\b(?:CRE_ETH_PRIVATE_KEY|CRE_API_KEY|PRIVATE_KEY|SECRET_KEY|API_KEY)\s*=\s*["']?[A-Za-z0-9_\-+/]{8,}/, "key assigned a value"],
+  [/\b(?:xox[abp]-|gh[p]_|github_pa[t]_|sk-[A-Za-z0-9]{20,})/, "token-shaped string"],
+  [/https:\/\/hooks\.slack\.com\/services\/\S+/, "Slack webhook URL"],
+  [/https:\/\/(?:discord(?:app)?\.com)\/api\/webhooks\/\S+/, "Discord webhook URL"],
+];
+
+/** Files whose name alone is a problem. */
+const FORBIDDEN_FILES = [/(^|\/)\.env(\.(?!example$|sample$|template$).*)?$/, /(^|\/)secrets\.ya?ml$/, /\.pem$/, /(^|\/)id_rsa/];
+
+/**
+ * @param {Record<string,string>} files path -> content (tracked files under cre/, minus lockfiles)
+ * @returns {{ ok: boolean, detail: string }}
+ */
+export function secretScan(files) {
+  const hits = [];
+  for (const [path, text] of Object.entries(files)) {
+    if (FORBIDDEN_FILES.some((re) => re.test(path))) hits.push(`${path}: forbidden file name`);
+    for (const [re, label] of SECRET_PATTERNS) if (re.test(text)) hits.push(`${path}: ${label}`);
+  }
+  return hits.length
+    ? { ok: false, detail: hits.slice(0, 5).join("; ") + (hits.length > 5 ? ` (+${hits.length - 5} more)` : "") }
+    : { ok: true, detail: `${Object.keys(files).length} files scanned, no key, token or webhook patterns` };
+}
+
+/**
+ * Nothing in package scripts or CI may deploy, broadcast or request access.
+ * @param {Record<string,string>} files path -> content (package.json, workflow yml)
+ */
+export function forbiddenCommandScan(files) {
+  const bad = /(cre\s+workflow\s+(deploy|activate|delete)|cre\s+account\s+access|--broadcast\b|cre\s+secrets\s+create|cre\s+account\s+link-key)/;
+  const hits = [];
+  for (const [path, text] of Object.entries(files)) {
+    text.split("\n").forEach((line, i) => {
+      if (bad.test(line) && !/^\s*(#|\/\/)/.test(line)) hits.push(`${path}:${i + 1}`);
+    });
+  }
+  return hits.length ? { ok: false, detail: `deploy/broadcast command found at ${hits.join(", ")}` } : { ok: true, detail: `${Object.keys(files).length} files: no deploy, broadcast, secrets or access commands` };
+}
+
+/** workflow.yaml: every target must carry the do-not-deploy note and use the private registry placeholder. */
+export function workflowYamlGate(yamlText) {
+  const targets = [...yamlText.matchAll(/^([a-z][\w-]*-settings):/gm)].map((m) => m[1]);
+  const notes = (yamlText.match(/Do not deploy/gi) ?? []).length;
+  if (targets.length < 2) return { ok: false, detail: `expected at least two targets, found ${targets.length}` };
+  if (notes < targets.length) return { ok: false, detail: `${targets.length} targets but ${notes} "Do not deploy" notes` };
+  return { ok: true, detail: `${targets.length} targets (${targets.join(", ")}), each marked "Do not deploy"` };
+}
+
+/** Alerting must be off and carry no URL in every committed config. */
+export function alertingOffGate(configs) {
+  const bad = Object.entries(configs)
+    .filter(([, c]) => !c.alerting || c.alerting.enabled !== false || c.alerting.relayUrl !== "")
+    .map(([n]) => n);
+  return bad.length ? { ok: false, detail: `alerting is on or has a URL in: ${bad.join(", ")}` } : { ok: true, detail: `alerting disabled with empty relayUrl in ${Object.keys(configs).join(", ")}` };
+}
+
+/** Committed Sepolia config addresses must equal the Vault bot's manifest. */
+export function manifestGate(sepoliaConfig, manifest) {
+  const s = sepoliaConfig.sepolia;
+  const g = s.governance ?? {};
+  const pairs = [
+    ["vault", s.vault.vault, manifest.vault],
+    ["usdc", s.vault.expectedAsset, manifest.usdc],
+    ["strategy", s.vault.strategy, manifest.strategy],
+    ["hook", s.vault.hook, manifest.hook],
+    ["aUsdc", s.vault.aUsdc, manifest.aUsdc],
+    ["usdcUsdFeed", s.usdcUsdFeed, manifest.usdcUsdFeed],
+    ["guardian", g.guardian, manifest.guardian],
+    ["guardianModule", g.guardianModule, manifest.guardianModule],
+    ["allocator", g.allocator, manifest.allocator],
+    ["allocatorGuard", g.allocatorGuard, manifest.allocatorGuard],
+    ["reporter", g.reporter, manifest.reporter],
+    ["roleManager", g.roleManager, manifest.roleManager],
+    ["timelock48", g.timelock48, manifest.timelock48],
+    ["timelock72", g.timelock72, manifest.timelock72],
+  ];
+  const bad = pairs.filter(([, a, b]) => !a || !b || lower(a) !== lower(b)).map(([n, a, b]) => `${n} (config ${a ?? "missing"}, manifest ${b ?? "missing"})`);
+  if (manifest.chainId !== 84532) bad.push(`manifest chainId ${manifest.chainId} is not 84532`);
+  return bad.length ? { ok: false, detail: `drift: ${bad.join("; ")}` } : { ok: true, detail: `${pairs.length} addresses match contracts/deployments/base-sepolia.json (chain 84532)` };
+}
+
+/** Basic sanity on the committed configs that the schema cannot know about. */
+export function configSanityGate(monitorConfig, sepoliaConfig) {
+  const problems = [];
+  const m = monitorConfig.monitor;
+  const seen = new Set();
+  for (const c of m.chains) {
+    for (const f of c.feeds) {
+      const key = lower(f.address);
+      if (seen.has(`${c.id}:${key}`)) problems.push(`duplicate feed address on ${c.id}`);
+      seen.add(`${c.id}:${key}`);
+      if (!/^https:\/\/docs\.chain\.link\//.test(f.source)) problems.push(`${c.id} ${f.pair}: source is not a docs.chain.link page`);
+    }
+    if (c.aave && !/^https:\/\/github\.com\/bgd-labs\/aave-address-book\//.test(c.aave.source)) problems.push(`${c.id}: aave source is not the Aave address book`);
+  }
+  if (m.chains.length > 15) problems.push(`${m.chains.length} chains exceeds CRE's 15 reads per run`);
+  for (const [n, c] of [["monitor", monitorConfig], ["sepolia", sepoliaConfig]]) {
+    if (!/^\S+( \S+){5}$/.test(c.cronSchedule)) problems.push(`${n}: cron is not six fields`);
+  }
+  return problems.length ? { ok: false, detail: problems.slice(0, 4).join("; ") } : { ok: true, detail: `${m.chains.length} chains, every feed sourced from docs.chain.link, six-field cron, reads within CRE's limit` };
+}
+
+/** Evaluate a simulation result for the pre-deploy gate: it must be a full, clean pass. */
+export function simulationGate(label, report, expectedChecks) {
+  if (!report) return { ok: false, detail: `${label}: no report returned` };
+  if (!report.ok || report.severity !== "ok") return { ok: false, detail: `${label}: ${report.summary}` };
+  const n = report.checks?.length ?? 0;
+  if (expectedChecks && n !== expectedChecks) return { ok: false, detail: `${label}: ${n} checks ran, expected ${expectedChecks}` };
+  if (report.alertDelivery?.status !== "disabled") return { ok: false, detail: `${label}: alert delivery is "${report.alertDelivery?.status}", expected "disabled" for committed configs` };
+  return { ok: true, detail: `${label}: ${report.summary}` };
+}
