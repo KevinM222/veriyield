@@ -1,5 +1,6 @@
 import { formatDisplayAmount } from './format';
 import { sumListedBalances } from './holdings';
+import { formatMicroUsd, valueMicroUsd } from './valuation';
 
 export const STALE_AFTER_MS = 120_000;
 
@@ -114,6 +115,60 @@ export function buildDepositPlan({
     yields: estimateYield(parsed.raw, decimals, apyDecimal),
     current,
     projected: projectedRaw == null ? null : showRaw(projectedRaw, decimals),
+  };
+}
+
+export function buildWithdrawPlan({
+  input,
+  decimals,
+  positionExact = null,
+  priceText = null,
+} = {}) {
+  const hasPosition = positionExact != null && String(positionExact).trim() !== '';
+  const positionRaw = hasPosition ? exactToRaw(positionExact, decimals) : null;
+  const current = positionRaw == null ? null : showRaw(positionRaw, decimals);
+  const parsed = parseUiToRaw(input, decimals);
+  const valueLabel = (raw) => {
+    if (typeof raw !== 'bigint' || priceText == null || priceText === '') return null;
+    return formatMicroUsd(valueMicroUsd(raw, decimals, priceText));
+  };
+  if (!hasPosition || positionRaw == null) {
+    return {
+      status: 'no-position',
+      raw: parsed.ok ? parsed.raw : null,
+      current,
+      projected: null,
+      valueLabel: null,
+      positionRaw,
+    };
+  }
+  if (!parsed.ok) {
+    return {
+      status: parsed.reason,
+      raw: parsed.raw ?? null,
+      current,
+      projected: null,
+      valueLabel: null,
+      positionRaw,
+    };
+  }
+  if (parsed.raw > positionRaw) {
+    return {
+      status: 'insufficient',
+      raw: parsed.raw,
+      current,
+      projected: null,
+      valueLabel: valueLabel(parsed.raw),
+      positionRaw,
+    };
+  }
+  return {
+    status: 'ok',
+    raw: parsed.raw,
+    current,
+    projected: showRaw(positionRaw - parsed.raw, decimals),
+    valueLabel: valueLabel(parsed.raw),
+    positionRaw,
   };
 }
 

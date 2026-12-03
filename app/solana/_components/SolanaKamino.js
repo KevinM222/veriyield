@@ -173,7 +173,7 @@ export function SolanaKamino() {
           <p className="mt-3 text-xs text-gray-400">
             Hand-checked tokens only: USDC, USDT, PYUSD, USD1, JitoSOL, mSOL, and JUP. Other Kamino markets stay hidden. The largest earn vault for each token is shown when its TVL is material.
           </p>
-          <SolanaDepositPlan product={selected} positions={data.positions} />
+          <SolanaDepositPlan product={selected} positions={data.positions} kaminoUpdatedAt={data.updatedAt} />
           <h3 className="mt-5 text-sm font-semibold uppercase tracking-wide text-gray-400">Your position</h3>
           {data.positionState === 'disconnected' ? (
             <p className="mt-2 text-sm text-gray-300">Connect a wallet to see a Kamino position.</p>

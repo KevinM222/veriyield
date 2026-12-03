@@ -3,42 +3,54 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSelectedWalletAccount } from '@solana/react';
-import { buildDepositPlan, rawToInput, tokenBalanceRaw } from '../_lib/kaminoPlan';
-import { depositReadiness } from '../_lib/readiness';
+import { buildDepositPlan, buildWithdrawPlan, rawToInput, tokenBalanceRaw } from '../_lib/kaminoPlan';
+import { planIsReady, planReadiness, planSummaryText } from '../_lib/readiness';
 import { asTokenRaw } from '../_lib/valuation';
 import { readSolanaBalances } from '../_lib/balances';
 import { SOLANA_TOKENS } from '../_lib/tokens';
 import { formatDisplayAmount } from '../_lib/format';
 import { useSolanaRpc, useSolanaSessionReady } from './SolanaProvider';
 
-const STEPS = ['Choose product', 'Enter amount', 'Review', 'Confirm in wallet'];
+const DEPOSIT_STEPS = ['Choose product', 'Enter amount', 'Review', 'Confirm in wallet'];
+const WITHDRAW_STEPS = ['Choose position', 'Enter amount', 'Review', 'Confirm in wallet'];
 
-function messageFor(plan, connected) {
+function messageFor(plan, connected, mode) {
   if (!plan) return '';
-  if (plan.status === 'empty') return 'Enter an amount to estimate yield.';
+  if (plan.status === 'empty') return mode === 'withdraw' ? 'Enter an amount to estimate the withdrawal.' : 'Enter an amount to estimate yield.';
   if (plan.status === 'invalid') return 'Enter a plain number using this token’s decimals.';
   if (plan.status === 'zero') return 'Enter an amount greater than zero.';
-  if (plan.status === 'insufficient') return 'That amount is larger than the wallet balance.';
+  if (plan.status === 'no-position') return 'No Kamino position yet.';
+  if (plan.status === 'insufficient') {
+    return mode === 'withdraw'
+      ? 'That amount is larger than the Kamino position.'
+      : 'That amount is larger than the wallet balance.';
+  }
   if (plan.status === 'balance-unavailable') {
     return connected
       ? 'This token’s balance could not be read, so the amount cannot be checked.'
-      : 'Connect a wallet to check this amount against your balance.';
+      : 'Connect wallet';
   }
-  if (plan.status === 'ok' && !plan.yields) return 'This product has no supply APY, so a yield estimate is unavailable.';
+  if (mode === 'deposit' && plan.status === 'ok' && !plan.yields) return 'This product has no supply APY, so a yield estimate is unavailable.';
   return '';
 }
 
-export function SolanaDepositPlan({ product, positions }) {
+export function SolanaDepositPlan({ product, positions, kaminoUpdatedAt = 0 }) {
   const rpc = useSolanaRpc();
   const sessionReady = useSolanaSessionReady();
   const [selectedAccount] = useSelectedWalletAccount();
   const [mounted, setMounted] = useState(false);
+  const [mode, setMode] = useState('deposit');
   const [amount, setAmount] = useState('');
   const [step, setStep] = useState(0);
+  const [copied, setCopied] = useState(false);
+  const [now, setNow] = useState(0);
   const reviewRef = useRef(null);
 
   useEffect(() => {
     setMounted(true);
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
   }, []);
 
   const address = mounted ? selectedAccount?.address : undefined;
@@ -50,164 +62,227 @@ export function SolanaDepositPlan({ product, positions }) {
     refetchOnWindowFocus: false,
     queryFn: () => readSolanaBalances(rpc, address),
   });
+  const prices = useQuery({
+    queryKey: ['solana-prices'],
+    staleTime: 60_000,
+    retry: 1,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      const response = await fetch('/api/solana-prices', {
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(12_000),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body?.ok) throw new Error('unavailable');
+      return body;
+    },
+  });
 
   useEffect(() => {
     setAmount('');
     setStep(0);
-  }, [product?.id, product?.kind]);
+  }, [product?.id, product?.kind, mode]);
 
   useEffect(() => {
     if (step >= 2) reviewRef.current?.focus();
   }, [step]);
 
-  if (!product) {
-    return (
-      <p className="mt-4 text-sm text-gray-300">Choose a lend or earn row to plan a deposit. Nothing is signed or sent.</p>
-    );
-  }
-
-  const token = SOLANA_TOKENS.find((item) => item.symbol === product.symbol && item.decimals === product.decimals) || null;
+  const steps = mode === 'withdraw' ? WITHDRAW_STEPS : DEPOSIT_STEPS;
+  const token = product
+    ? SOLANA_TOKENS.find((item) => item.symbol === product.symbol && item.decimals === product.decimals) || null
+    : null;
+  const verified = Boolean(token);
   const balanceRaw = address && balances.data && token ? tokenBalanceRaw(balances.data, token) : null;
-  const position = (positions || []).find((row) => row.id === `${product.id}:${product.kind === 'Earn' ? 'earn' : 'lend'}`) || null;
-  const plan = buildDepositPlan({
+  const position = product
+    ? (positions || []).find((row) => row.id === `${product.id}:${product.kind === 'Earn' ? 'earn' : 'lend'}`) || null
+    : null;
+  const priceText = token ? prices.data?.prices?.[token.mint] : null;
+  const depositPlan = product ? buildDepositPlan({
     input: amount,
     decimals: product.decimals,
     balanceRaw,
     apyDecimal: product.supplyApyDecimal,
     currentExact: position?.depositedExact ?? null,
-  });
-  const note = messageFor(plan, Boolean(address));
+  }) : null;
+  const withdrawPlan = product ? buildWithdrawPlan({
+    input: amount,
+    decimals: product.decimals,
+    positionExact: position?.depositedExact ?? null,
+    priceText,
+  }) : null;
+  const plan = mode === 'withdraw' ? withdrawPlan : depositPlan;
+  const note = messageFor(plan, Boolean(address), mode);
   const solRaw = balances.data?.sol?.ok ? asTokenRaw(balances.data.sol.raw) : null;
-  const amountRaw = plan.status === 'ok' || plan.status === 'insufficient' || plan.status === 'balance-unavailable'
+  const amountRaw = plan && (plan.status === 'ok' || plan.status === 'insufficient' || plan.status === 'balance-unavailable')
     ? plan.raw
     : null;
-  const checklist = depositReadiness({
+  const capRaw = mode === 'withdraw' ? withdrawPlan?.positionRaw : balanceRaw;
+  const checklist = planReadiness({
+    mode,
     connected: Boolean(address),
-    tokenRaw: address ? balanceRaw : null,
+    tokenRaw: mode === 'withdraw' ? capRaw : (address ? balanceRaw : null),
     amountRaw,
     solRaw: address ? solRaw : null,
+    kaminoUpdatedAt,
+    now,
+    priceText,
+    verified,
   });
+  const ready = plan?.status === 'ok' && planIsReady(checklist);
   const balanceLabel = balanceRaw == null
-    ? (address ? 'Balance unavailable' : 'Wallet not connected')
-    : `${formatDisplayAmount(balanceRaw, product.decimals) || '0'} ${product.symbol}`;
+    ? (address ? 'Balance unavailable' : 'Connect wallet')
+    : `${formatDisplayAmount(balanceRaw, product?.decimals) || '0'} ${product?.symbol || ''}`;
+  const summary = planSummaryText({
+    mode,
+    productName: product?.name || '',
+    symbol: product?.symbol || '',
+    amount,
+    valueLabel: mode === 'withdraw' ? withdrawPlan?.valueLabel : null,
+    projected: plan?.projected,
+    ready,
+  });
 
   function useMax() {
-    if (typeof balanceRaw !== 'bigint') return;
-    setAmount(rawToInput(balanceRaw, product.decimals));
+    if (typeof capRaw !== 'bigint') return;
+    setAmount(rawToInput(capRaw, product.decimals));
     setStep(1);
+  }
+
+  async function copySummary() {
+    try {
+      await navigator.clipboard.writeText(summary);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+    window.setTimeout(() => setCopied(false), 2000);
   }
 
   return (
     <div className="mt-5 rounded-xl border border-gray-700 bg-gray-900/70 p-4">
-      <h3 className="text-base font-semibold text-white">Deposit planner</h3>
-      <p className="mt-1 text-sm text-gray-300">
-        Estimate only. The supply APY is variable and not guaranteed. This planner does not build or send a transaction.
-      </p>
-      <ol aria-label="Deposit preview steps" className="mt-3 flex flex-wrap gap-2">
-        {STEPS.map((label, index) => (
-          <li
-            key={label}
-            aria-current={index === step ? 'step' : undefined}
-            className={`min-h-11 rounded-lg border px-3 py-2 text-xs font-semibold ${index === step ? 'border-cyan/50 text-cyan' : 'border-gray-700 text-gray-400'}`}
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Plan type">
+        {[['deposit', 'Deposit'], ['withdraw', 'Withdraw']].map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={mode === value}
+            onClick={() => setMode(value)}
+            className={`min-h-11 rounded-lg px-4 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan ${mode === value ? 'bg-cyan text-navy' : 'border border-gray-600 bg-gray-800 text-white'}`}
           >
-            {index + 1}. {label}
-          </li>
+            {label}
+          </button>
         ))}
-      </ol>
-      <p className="mt-3 text-sm text-white">{product.name}</p>
-      <p className="text-xs text-gray-400">
-        Supply APY {product.supplyApy || 'unavailable'} · TVL {product.tvlUsd || 'unavailable'} · Wallet balance {balanceLabel}
-      </p>
-      <label className="mt-4 block text-sm text-gray-300" htmlFor="kamino-amount">
-        Amount ({product.symbol})
-      </label>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <input
-          id="kamino-amount"
-          inputMode="decimal"
-          autoComplete="off"
-          value={amount}
-          onChange={(event) => {
-            setAmount(event.target.value);
-            setStep(1);
-          }}
-          aria-describedby="kamino-amount-note"
-          className="min-h-11 min-w-0 flex-1 rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
-        />
-        <button
-          type="button"
-          onClick={useMax}
-          disabled={typeof balanceRaw !== 'bigint'}
-          className="min-h-11 rounded-lg border border-gray-600 bg-gray-800 px-4 text-sm font-semibold text-white hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
-        >
-          Max
-        </button>
       </div>
-      <p id="kamino-amount-note" role="status" aria-live="polite" className="mt-2 min-h-5 text-sm text-gray-300">
-        {note}
+      <h3 className="mt-3 text-base font-semibold text-white">{mode === 'withdraw' ? 'Withdraw' : 'Deposit'}</h3>
+      <p className="mt-1 text-sm text-gray-300">
+        Estimate only. Nothing is signed or sent. {mode === 'withdraw' ? 'Coming soon: Withdraw.' : 'The supply APY is variable and not guaranteed.'}
       </p>
-      <ul aria-label="Deposit readiness" className="mt-3 space-y-2">
-        {checklist.map((row) => (
-          <li key={row.id} className="min-h-11 rounded-lg border border-gray-700 px-3 py-2">
-            <p className="text-sm text-white">{row.state === 'pass' ? 'Pass' : 'Check'} · {row.label}</p>
-            <p className="text-xs text-gray-400">{row.next}</p>
-          </li>
-        ))}
-      </ul>
-      <p className="sr-only" role="status" aria-live="polite">
-        {checklist.map((row) => `${row.label}. ${row.next}`).join(' ')}
-      </p>
-      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-        <p className="text-sm text-gray-200">Daily {plan.yields?.daily ?? '—'}</p>
-        <p className="text-sm text-gray-200">Monthly {plan.yields?.monthly ?? '—'}</p>
-        <p className="text-sm text-gray-200">Yearly {plan.yields?.yearly ?? '—'}</p>
-      </div>
-      <p className="mt-2 text-xs text-gray-400">Simple estimate from the displayed supply APY. Not compounded, and not a quote.</p>
-      <div className="mt-3 text-sm text-gray-200">
-        <p>Current position {plan.current ?? '0'} {product.symbol}</p>
-        <p>Projected position {plan.projected ?? '—'} {product.symbol}</p>
-      </div>
-      <button
-        type="button"
-        disabled={plan.status !== 'ok'}
-        onClick={() => setStep(2)}
-        className="mt-4 min-h-11 rounded-lg bg-cyan px-5 text-sm font-semibold text-navy shadow-lg shadow-cyan/40 hover:bg-white disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-100 disabled:shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-navy"
-      >
-        Review plan
-      </button>
-      {step >= 2 ? (
-        <div
-          ref={reviewRef}
-          tabIndex={-1}
-          className="mt-4 rounded-xl border border-cyan/30 p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
-        >
-          <h4 className="text-sm font-semibold text-cyan">Review</h4>
-          <p className="mt-2 text-sm text-gray-200">
-            A later release would ask your wallet to supply {amount} {product.symbol} to {product.name}. Estimated yearly yield {plan.yields?.yearly ?? 'unavailable'} {product.symbol}. Projected position {plan.projected ?? 'unavailable'} {product.symbol}.
+      {!product ? (
+        <p className="mt-3 text-sm text-gray-300">
+          {address ? 'Choose a lend or earn row.' : 'Connect wallet'}
+          {mode === 'withdraw' ? ' A withdraw plan needs a Kamino position for that row.' : ' Nothing is signed or sent.'}
+        </p>
+      ) : (
+        <>
+          <ol aria-label={mode === 'withdraw' ? 'Withdraw preview steps' : 'Deposit preview steps'} className="mt-3 flex flex-wrap gap-2">
+            {steps.map((label, index) => (
+              <li
+                key={label}
+                aria-current={index === step ? 'step' : undefined}
+                className={`min-h-11 rounded-lg border px-3 py-2 text-xs font-semibold ${index === step ? 'border-cyan/50 text-cyan' : 'border-gray-700 text-gray-400'}`}
+              >
+                {index + 1}. {label}
+              </li>
+            ))}
+          </ol>
+          <p className="mt-3 text-sm text-white">{product.name}</p>
+          <p className="text-xs text-gray-400">
+            {mode === 'withdraw' ? 'Position' : 'Wallet balance'} {mode === 'withdraw' ? (plan?.current || 'No Kamino position yet') : balanceLabel}
+            {' · '}Supply APY {product.supplyApy || 'unavailable'}
           </p>
-          <p className="mt-2 text-sm text-gray-300">
-            What will happen today: nothing. This page does not build, sign, or send that supply.
-          </p>
-          <div className="mt-4 flex flex-wrap gap-2">
+          <label className="mt-4 block text-sm text-gray-300" htmlFor="kamino-amount">
+            Amount ({product.symbol})
+          </label>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <input
+              id="kamino-amount"
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder={mode === 'withdraw' ? `${product.symbol} assets` : `${product.symbol} amount`}
+              value={amount}
+              onChange={(event) => {
+                setAmount(event.target.value);
+                setStep(1);
+              }}
+              aria-describedby="kamino-amount-note"
+              className="min-h-11 min-w-0 flex-1 rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
+            />
             <button
               type="button"
-              onClick={() => setStep(1)}
-              className="min-h-11 rounded-lg border border-gray-600 bg-gray-800 px-4 text-sm font-semibold text-white hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
+              onClick={useMax}
+              disabled={typeof capRaw !== 'bigint'}
+              className="min-h-11 rounded-lg border border-gray-600 bg-gray-800 px-4 text-sm font-semibold text-white hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
             >
-              Edit amount
-            </button>
-            <button
-              type="button"
-              disabled
-              aria-disabled="true"
-              className="min-h-11 cursor-not-allowed rounded-lg border border-gray-600 bg-slate-700 px-4 text-sm font-semibold text-slate-100"
-            >
-              Coming soon
+              Max
             </button>
           </div>
-          <p className="mt-2 text-xs text-gray-400">Confirm in wallet stays off. Withdraw stays off too.</p>
-        </div>
-      ) : null}
+          <p id="kamino-amount-note" role="status" aria-live="polite" className="mt-2 min-h-5 text-sm text-gray-300">{note}</p>
+          {mode === 'deposit' ? (
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <p className="text-sm text-gray-200">Daily {depositPlan?.yields?.daily ?? '—'}</p>
+              <p className="text-sm text-gray-200">Monthly {depositPlan?.yields?.monthly ?? '—'}</p>
+              <p className="text-sm text-gray-200">Yearly {depositPlan?.yields?.yearly ?? '—'}</p>
+            </div>
+          ) : (
+            <p className="mt-3 text-sm text-gray-200">Estimated value {withdrawPlan?.valueLabel || 'unavailable'}</p>
+          )}
+          <div className="mt-3 text-sm text-gray-200">
+            <p>Current position {plan?.current ?? '0'} {product.symbol}</p>
+            <p>Projected position {plan?.projected ?? '—'} {product.symbol}</p>
+          </div>
+          <button
+            type="button"
+            disabled={!ready}
+            onClick={() => setStep(2)}
+            className="mt-4 min-h-11 rounded-lg bg-cyan px-5 text-sm font-semibold text-navy shadow-lg shadow-cyan/40 hover:bg-white disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-100 disabled:shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-navy"
+          >
+            Review plan
+          </button>
+          {step >= 2 ? (
+            <div ref={reviewRef} tabIndex={-1} className="mt-4 rounded-xl border border-cyan/30 p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan">
+              <h4 className="text-sm font-semibold text-cyan">{mode === 'withdraw' ? 'Coming soon: Withdraw' : 'Coming soon: Deposit'}</h4>
+              <p className="mt-2 text-sm text-gray-200">
+                {mode === 'withdraw'
+                  ? `A later release would ask your wallet to withdraw ${amount} ${product.symbol} from ${product.name}. Estimated value ${withdrawPlan?.valueLabel || 'unavailable'}. Projected position ${plan?.projected ?? 'unavailable'} ${product.symbol}.`
+                  : `A later release would ask your wallet to supply ${amount} ${product.symbol} to ${product.name}. Estimated yearly yield ${depositPlan?.yields?.yearly ?? 'unavailable'} ${product.symbol}. Projected position ${plan?.projected ?? 'unavailable'} ${product.symbol}.`}
+              </p>
+              <p className="mt-2 text-sm text-gray-300">What will happen today: nothing. This page does not build, sign, or send that {mode === 'withdraw' ? 'withdrawal' : 'supply'}.</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button type="button" onClick={() => setStep(1)} className="min-h-11 rounded-lg border border-gray-600 bg-gray-800 px-4 text-sm font-semibold text-white hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan">Edit amount</button>
+                <button type="button" disabled aria-disabled="true" className="min-h-11 cursor-not-allowed rounded-lg border border-gray-600 bg-slate-700 px-4 text-sm font-semibold text-slate-100">Coming soon</button>
+              </div>
+            </div>
+          ) : null}
+          <div className="mt-4 rounded-xl border border-gray-700 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h4 className="text-sm font-semibold text-white">Plan summary</h4>
+              <button type="button" onClick={copySummary} className="min-h-11 rounded-lg border border-gray-600 bg-gray-800 px-4 text-sm font-semibold text-cyan hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan">
+                {copied ? 'Copied' : 'Copy summary'}
+              </button>
+            </div>
+            <pre className="mt-3 whitespace-pre-wrap break-words font-sans text-sm text-gray-200">{summary}</pre>
+            <ul aria-label="Plan readiness" className="mt-3 space-y-2">
+              {checklist.map((row) => (
+                <li key={row.id} className="min-h-11 rounded-lg border border-gray-700 px-3 py-2">
+                  <p className="text-sm text-white">{row.state === 'pass' ? 'Pass' : 'Check'} · {row.label}</p>
+                  <p className="text-xs text-gray-400">{row.next}</p>
+                </li>
+              ))}
+            </ul>
+            <p className="sr-only" role="status" aria-live="polite">{checklist.map((row) => `${row.label}. ${row.next}`).join(' ')}</p>
+          </div>
+        </>
+      )}
     </div>
   );
 }

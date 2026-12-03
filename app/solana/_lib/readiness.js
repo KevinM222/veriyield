@@ -49,3 +49,72 @@ export function depositReadiness({
 
   return [wallet, token, amount, sol];
 }
+
+export const KAMINO_FRESH_MS = 120_000;
+
+export function planReadiness({
+  mode = 'deposit',
+  connected = false,
+  tokenRaw = null,
+  amountRaw = null,
+  solRaw = null,
+  kaminoUpdatedAt = 0,
+  now = 0,
+  priceText = null,
+  verified = false,
+} = {}) {
+  const base = depositReadiness({ connected, tokenRaw, amountRaw, solRaw }).map((row) => {
+    if (mode !== 'withdraw') return row;
+    if (row.id === 'token') {
+      if (!connected) return { ...row, next: 'Connect a wallet to see a Kamino position.' };
+      if (typeof tokenRaw !== 'bigint') return { ...row, label: 'Kamino position unavailable', next: 'Refresh Kamino, then choose this product again.' };
+      if (tokenRaw <= 0n) return { ...row, label: 'No Kamino position yet', next: 'This product has nothing to withdraw.' };
+      return { ...row, label: 'Kamino position is available', next: 'The amount cannot exceed this position.' };
+    }
+    if (row.id === 'amount' && typeof tokenRaw === 'bigint' && typeof amountRaw === 'bigint' && amountRaw > tokenRaw) {
+      return { ...row, label: 'Amount is above the position', next: 'Lower the amount or tap Max.' };
+    }
+    if (row.id === 'amount' && row.state === 'pass') {
+      return { ...row, next: 'The estimate stays within the Kamino position.' };
+    }
+    return row;
+  });
+  const updated = Number(kaminoUpdatedAt);
+  const clock = Number(now);
+  const kaminoFresh = Number.isFinite(updated) && updated > 0 && Number.isFinite(clock) && clock - updated < KAMINO_FRESH_MS && clock >= updated;
+  const kamino = kaminoFresh
+    ? item('kamino', 'pass', 'Kamino data is fresh', 'The position was read less than 2 minutes ago.')
+    : item('kamino', 'warn', 'Kamino data is stale', 'Refresh Kamino before treating this plan as ready.');
+  const priceOk = priceText != null && String(priceText).trim() !== '' && Number(priceText) >= 0 && Number.isFinite(Number(priceText));
+  const price = priceOk
+    ? item('price', 'pass', 'Price is available', 'The value is a delayed estimate.')
+    : item('price', 'warn', 'Price is unavailable', 'Refresh prices. A plan is not ready without a USD price.');
+  const tokenCheck = verified
+    ? item('verified', 'pass', 'Token is verified', 'This mint is on the hand-checked list.')
+    : item('verified', 'warn', 'Unverified token', 'Unverified tokens cannot be marked ready.');
+  return [...base, kamino, price, tokenCheck];
+}
+
+export function planIsReady(items) {
+  return Array.isArray(items) && items.length > 0 && items.every((row) => row.state === 'pass');
+}
+
+export function planSummaryText({
+  mode = 'deposit',
+  productName = '',
+  symbol = '',
+  amount = '',
+  valueLabel = null,
+  projected = null,
+  ready = false,
+} = {}) {
+  const title = mode === 'withdraw' ? 'Withdraw plan' : 'Deposit plan';
+  return [
+    `${title} (preview only, nothing is signed or sent)`,
+    `Product: ${productName}`,
+    `Amount: ${amount || '—'} ${symbol}`.trim(),
+    `Estimated value: ${valueLabel || 'unavailable'}`,
+    `Projected position: ${projected || '—'} ${symbol}`.trim(),
+    `Ready: ${ready ? 'yes' : 'no'}`,
+  ].join('\n');
+}

@@ -57,6 +57,18 @@ The confirm step should say, in this order:
 - Cases: reject, simulation failure, insufficient SOL, disconnect, and a successful supply followed by a refreshed position.
 - Confirm the production route list still has no sign or send method.
 
+## Phase 2 signing, still not built
+
+A later release would sign both a supply and a withdraw. It still must not auto-sign, hold keys, or take custody. Before either prompt:
+
+- The combined readiness list is all pass: wallet connected, the token or position covers the amount, at least 0.01 SOL remains for the fee, Kamino data is under 2 minutes old, a USD price is present, and the mint is verified. An unverified token keeps confirm closed.
+- The user has reviewed the plain-language summary and can copy it. Changing the amount or the product clears that review.
+- A simulation of that exact amount succeeds. A failed simulation does not open the wallet.
+- Deposit amount cannot exceed the wallet balance. Withdraw amount cannot exceed the matched Kamino position.
+- The confirm button is the only control that may ask the wallet to sign, and only after the checks above.
+
+Withdraw copy, in order: you are withdrawing [amount] [symbol] from [product] on Kamino; the tokens return to your wallet; the value is an estimate; your wallet must approve this.
+
 ## Open questions for Kevin
 
 - Should the first signing release be Kamino Earn only, or main-market lend as well?
