@@ -2,6 +2,29 @@
 
 The testnet profile is chain id **84532** only. It reverts on Base mainnet (8453), including a mainnet fork, whether or not `VERIYIELD_ALLOW_MAINNET` is set. Do not set that variable. Do not broadcast this script yourself until the steps below are done with a throwaway testnet key.
 
+## Live broadcast
+
+`deployments/base-sepolia.json` is the live Base Sepolia broadcast (`"broadcast": true`, chain id 84532). Mainnet (8453) remains off. Do not set `VERIYIELD_ALLOW_MAINNET`.
+
+| Contract | Address |
+| --- | --- |
+| TestnetVault | `0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2` |
+| TestnetDirectAaveStrategy | `0x901a7b8633e3d5b90781bb80e4ed6f5ecef7ebfd` |
+| OracleDepositHook | `0x0f7e0f9725e1c7f30def1b30a55a39385dce1b33` |
+| TestnetSequencerBypass | `0xe7b4754bb19d213437795bf3b6586d6d7d4f5989` |
+| Guardian | `0xb1d573af3cd813530858e675a977dc9d29e51d89` |
+| GuardianModule | `0x1f4ca4499d382624f80c6cbb8670f9ceee1b8b1c` |
+| Allocator | `0x269ff19bf193af132ce31f906c94febb25383a4c` |
+| AllocatorGuard | `0xc0ce57d45b5028fa982ddd9683069f5830b711e5` |
+| Reporter | `0x57be0545518ea564dee1e359719e7541fd701c3a` |
+| VeriYieldRoleManager | `0xe060e40be440690a3e5c75d2aaaf714740985132` |
+| Timelock 48 | `0x2e4ef8b0c529e67d14ff08d324c2b3abe5fe643f` |
+| Timelock 72 | `0xebfa105406cf8856a2a7147cf4e1f13350261c8e` |
+| Faucet USDC | `0xba50cd2a20f6da35d788639e581bca8d0b5d4d5f` |
+| Aave v3 pool | `0x8bab6d1b75f19e9ed9fce8b9bd338844ff79ae27` |
+| aBasSepUSDC | `0x10f1a9d11cdf50041f3f8cb7191cbe2f31750acc` |
+| USDC/USD proxy | `0xd30e2101a97dcbaebcbc04f14c3f624e67a35165` |
+
 Yearn VaultV3 and TokenizedStrategy are not deployed on Base Sepolia (the Base mainnet addresses have no code there). This profile deploys `TestnetVault` and `TestnetDirectAaveStrategy`, which supply the faucet USDC to the real Aave v3 pool. The mainnet lender is unchanged and still delegatecalls the Base TokenizedStrategy.
 
 ## Why this is not a one-shot factory
@@ -63,7 +86,7 @@ forge script script/DeployTestnet.s.sol --tc DeployTestnet \
   --fork-url https://sepolia.base.org -vv
 ```
 
-This forks Base Sepolia, mints faucet USDC on the fork by impersonating the token owner, and runs the same deploy sequence from `makeAddr("sepolia-deployer")`. Nothing is sent. Forge's dry-run does not record those steps as broadcast transactions: a replay of broadcast transactions starts from a clean fork and would not see the cheatcode mint. It does not write `deployments/base-sepolia.json`. The committed file is a placeholder (`"broadcast": false`). Those addresses are not on the live network.
+This forks Base Sepolia, mints faucet USDC on the fork by impersonating the token owner, and runs the same deploy sequence from `makeAddr("sepolia-deployer")`. Nothing is sent. Forge's dry-run does not record those steps as broadcast transactions: a replay of broadcast transactions starts from a clean fork and would not see the cheatcode mint. It does not write `deployments/base-sepolia.json`. The committed file is the live broadcast above (`"broadcast": true`). A dry-run does not replace those addresses.
 
 Leaving out `--fork-url` does the same fork inside the script (`BASE_SEPOLIA_RPC_URL`, default `https://sepolia.base.org`), as long as the script is not already on chain 8453. A mainnet fork reverts `MainnetBlocked` before that switch.
 
