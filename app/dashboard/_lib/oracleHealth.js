@@ -34,3 +34,29 @@ export function oracleHealth(chainId, chainlink, peg) {
     freshness: freshnessLabel(chainlink?.usdcUsd),
   };
 }
+
+/**
+ * Peg and freshness are the same sentence while the feed is loading, stale,
+ * missing, or unavailable. The card shows that sentence once.
+ */
+export function oracleStatusLines(health) {
+  const peg = health?.peg || { text: "", status: "loading" };
+  const sequencer = health?.sequencer || { text: "", status: "none" };
+  const freshness = health?.freshness || { text: "", status: "loading" };
+  const lines = [
+    { id: "peg", text: peg.text, muted: peg.status !== "live" },
+    {
+      id: "sequencer",
+      text: sequencer.text,
+      muted: sequencer.status !== "live" && sequencer.status !== "none",
+    },
+  ];
+  if (freshness.text && freshness.text !== peg.text) {
+    lines.push({
+      id: "freshness",
+      text: freshness.text,
+      muted: freshness.status !== "live",
+    });
+  }
+  return lines;
+}

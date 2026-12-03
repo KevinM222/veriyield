@@ -1,0 +1,34 @@
+import { describe, expect, it } from "vitest";
+import {
+  bindRefetchOnWindowFocus,
+  notifyVaultReads,
+  subscribeVaultReads,
+} from "./vaultReads";
+
+describe("vault allowance refresh", () => {
+  it("refetches when the window fires focus, not when it blurs", () => {
+    const target = new EventTarget();
+    const calls = [];
+    const stop = bindRefetchOnWindowFocus(target, () => {
+      calls.push("focus");
+    });
+    target.dispatchEvent(new Event("blur"));
+    target.dispatchEvent(new Event("visibilitychange"));
+    expect(calls).toEqual([]);
+    target.dispatchEvent(new Event("focus"));
+    expect(calls).toEqual(["focus"]);
+    stop();
+    target.dispatchEvent(new Event("focus"));
+    expect(calls).toEqual(["focus"]);
+  });
+
+  it("tells the checklist to reread allowance after the panel refreshes", () => {
+    const calls = [];
+    const stop = subscribeVaultReads(() => calls.push("checklist"));
+    notifyVaultReads();
+    expect(calls).toEqual(["checklist"]);
+    stop();
+    notifyVaultReads();
+    expect(calls).toEqual(["checklist"]);
+  });
+});

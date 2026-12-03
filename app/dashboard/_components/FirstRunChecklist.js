@@ -5,10 +5,16 @@ import { useReadContracts } from "wagmi";
 import {
   browserLocalStorage,
   deriveFirstRunSteps,
+  emptyFirstRunProgress,
   firstRunSummary,
+  mergeFirstRunProgress,
+  progressFromSteps,
   readFirstRunDismissed,
+  readFirstRunProgress,
   writeFirstRunDismissed,
+  writeFirstRunProgress,
 } from "../_lib/firstRun";
+import { subscribeVaultReads } from "../_lib/vaultReads";
 import {
   BASE_SEPOLIA_CHAIN_ID,
   erc20Abi,
@@ -28,6 +34,11 @@ export function FirstRunChecklist({ connected, address, chainId, status, activit
   const onSepolia = chainId === BASE_SEPOLIA_CHAIN_ID;
   const canRead = Boolean(gate.enabled && connected && onSepolia && address);
   const [dismissed, setDismissed] = useState(null);
+  const [memory, setMemory] = useState({ address: "", progress: emptyFirstRunProgress() });
+  const addressKey = typeof address === "string" ? address.toLowerCase() : "";
+  const remembered = memory.address === addressKey
+    ? memory.progress
+    : readFirstRunProgress(browserLocalStorage(), addressKey);
 
   useEffect(() => {
     setDismissed(readFirstRunDismissed(browserLocalStorage()));
@@ -44,10 +55,17 @@ export function FirstRunChecklist({ connected, address, chainId, status, activit
     ];
   }, [address, canRead, gate.usdc, gate.vault]);
 
-  const { data, isError, isPlaceholderData } = useReadContracts({
+  const { data, isError, isFetching, isPlaceholderData, refetch } = useReadContracts({
     contracts: reads,
-    query: { enabled: canRead, refetchInterval: 20_000 },
+    query: {
+      enabled: canRead,
+      refetchInterval: 20_000,
+      // Visibility changes still refetch. A wallet popup only fires window focus.
+      refetchOnWindowFocus: true,
+    },
   });
+
+  useEffect(() => subscribeVaultReads(() => { void refetch(); }), [refetch]);
 
   const pending = Boolean(isPlaceholderData) || !Array.isArray(data);
   const failed = Boolean(isError) && !Array.isArray(data) && !isPlaceholderData;
@@ -70,7 +88,31 @@ export function FirstRunChecklist({ connected, address, chainId, status, activit
     allowance: canRead && !pending ? pickBigint(data, 1) : null,
     shares: canRead && !pending ? pickBigint(data, 2) : null,
     activityEntries,
+    remembered,
+    sharesFresh: !isFetching,
   });
+  const live = progressFromSteps(model);
+  const depositDone = live.deposit;
+  const activityDone = live.activity;
+  const redeemDone = live.redeem;
+
+  useEffect(() => {
+    if (!addressKey) return undefined;
+    const stored = readFirstRunProgress(browserLocalStorage(), addressKey);
+    const next = mergeFirstRunProgress(stored, {
+      deposit: depositDone,
+      activity: activityDone,
+      redeem: redeemDone,
+    });
+    if (
+      next.deposit === stored.deposit
+      && next.activity === stored.activity
+      && next.redeem === stored.redeem
+    ) return undefined;
+    writeFirstRunProgress(browserLocalStorage(), addressKey, next);
+    setMemory({ address: addressKey, progress: next });
+    return undefined;
+  }, [addressKey, depositDone, activityDone, redeemDone]);
 
   function remember(next) {
     writeFirstRunDismissed(browserLocalStorage(), next);

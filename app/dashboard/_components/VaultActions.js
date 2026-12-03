@@ -29,6 +29,7 @@ import {
 } from "../_lib/positionReadout";
 import { VaultPanelView } from "./VaultPanelView";
 import { useDepositLimitReason } from "../_hooks/useDepositLimitReason";
+import { bindRefetchOnWindowFocus, notifyVaultReads } from "../_lib/vaultReads";
 
 function pickBigint(data, index) {
   const entry = data?.[index];
@@ -89,7 +90,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
 
   const { data, refetch, isError, isPlaceholderData } = useReadContracts({
     contracts: reads,
-    query: { enabled: canRead, refetchInterval: 20_000 },
+    query: { enabled: canRead, refetchInterval: 20_000, refetchOnWindowFocus: true },
   });
 
   const usdcBalance = canRead ? pickBigint(data, 0) : null;
@@ -148,8 +149,14 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       await Promise.all([refetch(), refetchShares()]);
     } catch {
       // A failed read must not hide the transaction message.
+    } finally {
+      notifyVaultReads();
     }
   }, [refetch, refetchShares]);
+
+  useEffect(() => bindRefetchOnWindowFocus(typeof window === "undefined" ? null : window, () => {
+    void refreshReads();
+  }), [refreshReads]);
 
   useEffect(() => {
     if (!phase || chainId === BASE_SEPOLIA_CHAIN_ID) return;

@@ -7,11 +7,14 @@ import {
   FIRST_RUN_DISMISS_KEY,
   deriveFirstRunSteps,
   firstRunSummary,
+  progressFromSteps,
   readFirstRunDismissed,
+  readFirstRunProgress,
   shortAddress,
   testUsdcFaucetDetail,
   vaultUsdcAddress,
   writeFirstRunDismissed,
+  writeFirstRunProgress,
 } from "./firstRun";
 
 const ADDRESS = "0x1111111111111111111111111111111111111111";
@@ -248,6 +251,91 @@ describe("deriveFirstRunSteps", () => {
     expect(step(funded, "deposit").status).toBe("done");
     expect(step(funded, "deposit").detail).toMatch(/USDC allowance for the vault: 5\./);
     expect(step(funded, "redeem").detail).toMatch(/Vault shares: 1\./);
+  });
+
+  it("keeps activity and redeem done after the log that proved them is cleared", () => {
+    const finished = base({
+      connected: true,
+      address: ADDRESS,
+      chainId: 84532,
+      readStatus: "ready",
+      usdcBalance: 5_000_000_000n,
+      allowance: 0n,
+      shares: 0n,
+      activityEntries: [{ event: "Deposit" }, { event: "Redeem" }],
+    });
+    expect(step(finished, "activity").status).toBe("done");
+    expect(step(finished, "redeem").status).toBe("done");
+    expect(step(finished, "redeem").detail).toMatch(/Vault shares: 0\. Redeemed\./);
+
+    const store = new Map();
+    const storage = {
+      getItem: (key) => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => store.set(key, String(value)),
+      removeItem: (key) => store.delete(key),
+    };
+    expect(writeFirstRunProgress(storage, ADDRESS, progressFromSteps(finished))).toBe(true);
+    const cleared = base({
+      connected: true,
+      address: ADDRESS,
+      chainId: 84532,
+      readStatus: "ready",
+      usdcBalance: 5_000_000_000n,
+      allowance: 0n,
+      shares: 0n,
+      activityEntries: [],
+      remembered: readFirstRunProgress(storage, ADDRESS),
+    });
+    expect(step(cleared, "deposit").status).toBe("done");
+    expect(step(cleared, "activity").status).toBe("done");
+    expect(step(cleared, "redeem").status).toBe("done");
+    expect(cleared.complete).toBe(true);
+    expect(step(cleared, "redeem").detail).toMatch(/Redeemed\./);
+    expect(step(cleared, "activity").detail).toBe("The deposit is in the activity log.");
+
+    const other = "0x2222222222222222222222222222222222222222";
+    const stranger = base({
+      connected: true,
+      address: other,
+      chainId: 84532,
+      readStatus: "ready",
+      usdcBalance: 5_000_000_000n,
+      allowance: 0n,
+      shares: 0n,
+      activityEntries: [],
+      remembered: readFirstRunProgress(storage, other),
+    });
+    expect(step(stranger, "activity").status).not.toBe("done");
+    expect(step(stranger, "redeem").status).not.toBe("done");
+  });
+
+  it("does not leave step 6 on the pre-redeem instructions while the share read is refreshing", () => {
+    const refreshing = base({
+      connected: true,
+      address: ADDRESS,
+      chainId: 84532,
+      readStatus: "ready",
+      usdcBalance: 0n,
+      shares: 5_000_000_000n,
+      activityEntries: [{ event: "Redeem" }],
+      sharesFresh: false,
+    });
+    expect(step(refreshing, "redeem").status).toBe("done");
+    expect(step(refreshing, "redeem").detail).toMatch(/^Redeemed\./);
+    expect(step(refreshing, "redeem").detail).not.toMatch(/5000/);
+    expect(step(refreshing, "redeem").detail).not.toMatch(/Redeem shares with the max loss/);
+
+    const settled = base({
+      connected: true,
+      address: ADDRESS,
+      chainId: 84532,
+      readStatus: "ready",
+      usdcBalance: 5_000_000_000n,
+      shares: 0n,
+      activityEntries: [{ event: "Redeem" }],
+      sharesFresh: true,
+    });
+    expect(step(settled, "redeem").detail).toMatch(/^Vault shares: 0\. Redeemed\./);
   });
 
   it("explains an unpublished vault without marking the deposit done", () => {
