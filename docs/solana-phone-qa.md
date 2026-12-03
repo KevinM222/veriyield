@@ -43,6 +43,19 @@ Manual checks for a real phone. The page is read-only. Nothing should open a sig
 2. Confirm an estimated time and a month-by-month table. The table is a simple estimate and not compounded.
 3. At a product whose APY shows 0.00%, the time line says there is no estimate at a 0% rate, and the balance column stays flat.
 
+## Watchlist
+
+1. Star two products. Confirm they appear in the strip at the top and when Watching is selected. Reload and confirm they remain. Disconnect the wallet and confirm the list does not change.
+2. Star until 10. Confirm another star does not add an eleventh.
+3. Tap a filled star. Confirm that product leaves the strip.
+4. The page must not ask for a notification permission.
+
+## Rate change
+
+1. On a later visit, a watched product whose APY moved shows “APY up” or “APY down”, a point change, a relative time, and the words delayed and variable.
+2. If a watched product moved by at least 0.25 points, confirm the What changed line. Dismiss it, reload, and confirm that line stays hidden.
+3. A product with no earlier reading shows no change line.
+
 ## Errors
 
 1. If balances fail, confirm the Retry button.
