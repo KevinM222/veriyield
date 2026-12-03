@@ -452,7 +452,7 @@ contract TestnetV2InvariantTest is Test, TestnetDeployer {
 
     function setUp() public {
         string memory rpc = vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org"));
-        vm.createSelectFork(rpc, V2_INVARIANT_FORK_BLOCK);
+        vm.createSelectFork(rpc, INVARIANT_FORK_BLOCK);
         assertEq(block.chainid, TestnetConstants.CHAIN_ID);
 
         uint256 seed = TestnetConstants.SEED;
