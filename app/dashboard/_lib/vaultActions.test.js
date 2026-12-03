@@ -3,6 +3,14 @@ import { describe, expect, it } from "vitest";
 import testnetVaultAbi from "../../../contracts/abi/TestnetVault.json";
 import baseSepoliaManifest from "../../../contracts/deployments/base-sepolia.json";
 import {
+  LIVE_HOOK,
+  LIVE_STRATEGY,
+  LIVE_USDC,
+  LIVE_VAULT,
+  dryRunVaultManifest,
+  injectedVaultManifest,
+} from "../../../tests/fixtures/baseSepoliaManifests";
+import {
   BASE_SEPOLIA_PANEL_NOTICE,
   CHAIN_ACCOUNT_MISMATCH_MESSAGE,
   FORBIDDEN_MAX_LOSS_BPS,
@@ -49,15 +57,29 @@ function liveManifest(overrides = {}) {
 }
 
 describe("testnet vault manifest gating", () => {
-  it("keeps the committed dry-run inactive and hides its addresses", () => {
+  it("enables the committed live Base Sepolia manifest", () => {
+    expect(baseSepoliaManifest.broadcast).toBe(true);
+    expect(baseSepoliaManifest.kind).toBe("base-sepolia-testnet");
+    expect(Number(baseSepoliaManifest.chainId)).toBe(84532);
+    expect(baseSepoliaManifest.vault.toLowerCase()).toBe(LIVE_VAULT.toLowerCase());
+    expect(baseSepoliaManifest.usdc.toLowerCase()).toBe(LIVE_USDC.toLowerCase());
+    expect(baseSepoliaManifest.hook.toLowerCase()).toBe(LIVE_HOOK.toLowerCase());
+    expect(baseSepoliaManifest.strategy.toLowerCase()).toBe(LIVE_STRATEGY.toLowerCase());
+
     const gate = testnetVaultGate();
-    expect(gate.enabled).toBe(false);
-    expect(gate.broadcast).toBe(false);
-    expect(gate.label).toBe("Testnet vault not deployed yet");
+    expect(gate.enabled).toBe(true);
+    expect(gate.broadcast).toBe(true);
+    expect(gate.label).toBe("Base Sepolia testnet vault");
     expect(gate.chainId).toBe(84532);
-    expect(gate.vault).toBeNull();
-    expect(gate.usdc).toBeNull();
-    expect(gate.hook).toBeNull();
+    expect(gate.vault).toBe(baseSepoliaManifest.vault);
+    expect(gate.usdc).toBe(baseSepoliaManifest.usdc);
+    expect(gate.hook).toBe(baseSepoliaManifest.hook);
+
+    const explicit = testnetVaultGate(baseSepoliaManifest);
+    expect(explicit.enabled).toBe(true);
+    expect(explicit.vault).toBe(gate.vault);
+    expect(explicit.usdc).toBe(gate.usdc);
+    expect(explicit.hook).toBe(gate.hook);
   });
 
   it("enables only a Base Sepolia broadcast with valid vault and USDC addresses", () => {
@@ -67,56 +89,52 @@ describe("testnet vault manifest gating", () => {
     expect(gate.usdc).toBe(USDC);
     expect(gate.hook).toBe(HOOK);
     expect(gate.chainId).toBe(84532);
+
+    const published = testnetVaultGate(injectedVaultManifest());
+    expect(published.enabled).toBe(true);
+    expect(published.broadcast).toBe(true);
+    expect(published.vault).toBe(LIVE_VAULT);
+    expect(published.usdc).toBe(LIVE_USDC);
+    expect(published.hook).toBe(LIVE_HOOK);
+    expect(published.chainId).toBe(84532);
+    expect(USDC_DECIMALS).toBe(6);
   });
 
   it("stays inactive when broadcast is missing, false, or not a boolean", () => {
     for (const broadcast of [false, "true", 1, undefined]) {
       const gate = testnetVaultGate(liveManifest({ broadcast }));
       expect(gate.enabled).toBe(false);
+      expect(gate.broadcast).toBe(false);
       expect(gate.label).toBe("Testnet vault not deployed yet");
       expect(gate.vault).toBeNull();
+      expect(gate.usdc).toBeNull();
+      expect(gate.hook).toBeNull();
     }
+    const dryRun = testnetVaultGate(dryRunVaultManifest());
+    expect(dryRun.enabled).toBe(false);
+    expect(dryRun.vault).toBeNull();
+    expect(dryRun.hook).toBeNull();
   });
 
   it("stays inactive for the wrong chain, kind, or address", () => {
     const cases = [
       liveManifest({ chainId: 8453 }),
+      liveManifest({ chainId: 1 }),
       liveManifest({ kind: "mainnet" }),
       liveManifest({ vault: "0x0000000000000000000000000000000000000000" }),
       liveManifest({ usdc: "0x1234" }),
       liveManifest({ vault: null }),
       liveManifest({ usdc: "" }),
+      injectedVaultManifest({ chainId: 8453 }),
+      injectedVaultManifest({ vault: null, usdc: "" }),
     ];
     for (const manifest of cases) {
       const gate = testnetVaultGate(manifest);
       expect(gate.enabled).toBe(false);
       expect(gate.vault).toBeNull();
       expect(gate.usdc).toBeNull();
+      expect(gate.hook).toBeNull();
     }
-  });
-
-  it("stays off for the committed manifest and turns on for a mocked broadcast of the published addresses", () => {
-    expect(baseSepoliaManifest.broadcast).toBe(false);
-    const committed = testnetVaultGate(baseSepoliaManifest);
-    expect(committed.enabled).toBe(false);
-    expect(committed.vault).toBeNull();
-    expect(committed.usdc).toBeNull();
-
-    const published = {
-      kind: "base-sepolia-testnet",
-      chainId: 84532,
-      broadcast: true,
-      vault: "0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2",
-      usdc: "0xba50Cd2A20f6DA35D788639E581bca8d0B5d4D5f",
-      strategy: "0x901A7B8633E3D5B90781bB80E4ed6f5eceF7EBFD",
-    };
-    const gate = testnetVaultGate(published);
-    expect(gate.enabled).toBe(true);
-    expect(gate.broadcast).toBe(true);
-    expect(gate.vault).toBe(published.vault);
-    expect(gate.usdc).toBe(published.usdc);
-    expect(gate.chainId).toBe(84532);
-    expect(USDC_DECIMALS).toBe(6);
   });
 
   it("can enable without a hook, and still ignores a zero hook", () => {
@@ -288,17 +306,16 @@ describe("Base Sepolia network copy", () => {
     expect(REDEEM_ALL_HINT).toMatch(/max loss shown here/);
   });
 
-  it("says the live vault is not the dry-run address in the committed manifest", () => {
+  it("matches the committed manifest to the live Base Sepolia vault", () => {
     const doc = readFileSync(new URL("../../../docs/sepolia-first-run.md", import.meta.url), "utf8");
-    expect(doc).toContain("0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2");
-    expect(doc).toContain("0x901A7B8633E3D5B90781bB80E4ed6f5eceF7EBFD");
-    expect(doc).toContain("0x6129b261728db5ee7af211c9ce2004e3f3800f87");
-    expect(doc).toContain("0x69b639b7b5f30f4d5bba639c9806e09779fcafe0");
-    expect(doc).toMatch(/dry run/i);
+    expect(doc).toContain(LIVE_VAULT);
+    expect(doc).toContain(LIVE_STRATEGY);
     expect(doc).toMatch(/Vault owner/);
-    expect(baseSepoliaManifest.broadcast).toBe(false);
-    expect(baseSepoliaManifest.vault).toBe("0x6129b261728db5ee7af211c9ce2004e3f3800f87");
-    expect(baseSepoliaManifest.strategy).toBe("0x69b639b7b5f30f4d5bba639c9806e09779fcafe0");
+    expect(baseSepoliaManifest.broadcast).toBe(true);
+    expect(baseSepoliaManifest.vault.toLowerCase()).toBe(LIVE_VAULT.toLowerCase());
+    expect(baseSepoliaManifest.usdc.toLowerCase()).toBe(LIVE_USDC.toLowerCase());
+    expect(baseSepoliaManifest.strategy.toLowerCase()).toBe(LIVE_STRATEGY.toLowerCase());
+    expect(baseSepoliaManifest.hook.toLowerCase()).toBe(LIVE_HOOK.toLowerCase());
   });
 });
 
