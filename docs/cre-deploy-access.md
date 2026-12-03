@@ -56,6 +56,17 @@ cre workflow simulate peg-rate-verification \
 - Do **not** add `--broadcast`. That flag sends real transactions to a test network. This workflow only reads data.
 - It uses a public Base RPC listed in `project.yaml`. No private key or secret is needed.
 
+To check the live Base Sepolia testnet vault instead (also read-only, public RPC `https://sepolia.base.org`), use the other target:
+
+```bash
+cre workflow simulate peg-rate-verification \
+  --target sepolia-settings \
+  --non-interactive \
+  --trigger-index 0
+```
+
+Both targets are simulation-only. Neither one deploys anything.
+
 ### 4. Deploy access is gated by CRE Early Access
 
 Deploying a workflow requires **CRE Early Access**. It is granted per organization, and `cre whoami` shows the current state in its Deploy Access line. Besides Early Access, the CRE docs list these prerequisites for deploying, depending on the registry you target:
@@ -88,6 +99,19 @@ For reference only. These commands are listed in `cre workflow --help`. **Do not
 - `cre workflow delete` removes a deployed workflow.
 
 The current workflow's `workflow.yaml` carries the note "Do not deploy this workflow." Before any deployment the team would also need to decide what the workflow should do on a real schedule, because today it only reads and reports.
+
+## Remaining steps for Kevin, when he is ready to deploy
+
+Nothing below has been done, and none of it should be done until Kevin says go.
+
+1. **Confirm the plan.** Decide that a deployed workflow is worth having. Today the workflow only reads and reports; a deployed one would run on a schedule (`config.*.json` says every 15 minutes) and nothing in this repo consumes its output yet.
+2. **Run `cre whoami`** and confirm you are signed in as the VeriYield organization (`cre login` if not). Deploy Access currently reads "Not enabled".
+3. **Run `cre account access` yourself** (an interactive prompt). It submits the Early Access request, which asks you to describe your use case. Suggested description: a read-only workflow that monitors Chainlink USDC/USD and ETH/USD feeds, the Base L2 sequencer, Aave V3 USDC supply rate and the VeriYield testnet vault, and reports pass/fail with alert severity.
+4. **Wait for Chainlink to approve**, then run `cre whoami` again. Deploy Access should show as enabled.
+5. **Choose a registry** (Kevin's call): the Chainlink-hosted *private* registry needs no wallet, RPC URL or gas but is beta and must be enabled for the organization; the *onchain* registry needs a linked funded wallet (`cre account link-key`) and an RPC URL for each chain.
+6. **Re-run both simulations** (mainnet and Sepolia targets, no `--broadcast`) and confirm they still pass.
+7. **Add a real deploy target.** Today's `workflow.yaml` targets carry a "do not deploy" note and a registry setting marked "not used in simulation". A deploy target needs a deliberate choice of registry (step 5) and, for the Sepolia vault, the final addresses from the Vault bot's committed manifest in place of the ones taken from its report.
+8. **Only then** run `cre workflow deploy`, and `cre workflow activate` if Kevin approves activation.
 
 ## Who does what
 

@@ -23,23 +23,43 @@ import {
 } from "viem";
 import { z } from "zod";
 import { buildReport } from "./report";
+import { buildVaultReport } from "./vaultReport";
 
-const configSchema = z.object({
-  chainName: z.string(),
-  usdcUsdFeed: z.string(),
+const mainnetFields = z.object({
   aaveDataProvider: z.string(),
   usdc: z.string(),
-  pegMin: z.number(),
-  pegMax: z.number(),
   apyMin: z.number(),
   apyMax: z.number(),
-  feedHeartbeatSeconds: z.number(),
-  stalenessMarginSeconds: z.number(),
-  cronSchedule: z.string(),
   ethUsdFeed: z.string(),
   ethUsdHeartbeatSeconds: z.number(),
   sequencerUptimeFeed: z.string(),
   sequencerGracePeriodSeconds: z.number(),
+});
+
+const vaultFields = z.object({
+  vault: z.string(),
+  expectedAsset: z.string(),
+  // Listed for reference and future checks; not read yet.
+  strategy: z.string().optional(),
+  hook: z.string().optional(),
+  aUsdc: z.string().optional(),
+  sharePriceMin: z.number(),
+  sharePriceMax: z.number(),
+});
+
+// One workflow, two profiles. config.json without a "vault" block = Base mainnet checks (original
+// behavior). A "vault" block = Base Sepolia testnet vault checks (see config.sepolia.json).
+const configSchema = z.object({
+  chainName: z.string(),
+  usdcUsdFeed: z.string(),
+  pegMin: z.number(),
+  pegMax: z.number(),
+  feedHeartbeatSeconds: z.number(),
+  stalenessMarginSeconds: z.number(),
+  cronSchedule: z.string(),
+  // Mainnet-only fields stay flat (existing config.simulation.json is unchanged) but are optional here.
+  ...mainnetFields.partial().shape,
+  vault: vaultFields.optional(),
 });
 
 type Config = z.infer<typeof configSchema>;
@@ -77,8 +97,99 @@ function readView(
   });
 }
 
-const onCronTrigger = (runtime: Runtime<Config>) => {
+type MainnetConfig = Config & z.infer<typeof mainnetFields>;
+
+function requireMainnet(config: Config): MainnetConfig {
+  const parsed = mainnetFields.safeParse(config);
+  if (!parsed.success) {
+    throw new Error(`Config is missing mainnet fields: ${parsed.error.issues.map((i) => i.path.join(".")).join(", ")}`);
+  }
+  return { ...config, ...parsed.data };
+}
+
+const logReport = (
+  runtime: Runtime<Config>,
+  title: string,
+  report: { summary: string; checks: { status: string; name: string; detail: string }[]; alert: string | null },
+) => {
+  runtime.log(`${title} — ${report.summary}`);
+  for (const check of report.checks) {
+    runtime.log(`  [${check.status.toUpperCase()}] ${check.name}: ${check.detail}`);
+  }
+  if (report.alert) runtime.log(`ALERT ${report.alert}`);
+};
+
+const vaultAbi = parseAbi([
+  // All four exist in contracts/src/testnet/TestnetVault.sol (totalSupply is inherited from OpenZeppelin ERC20).
+  "function asset() view returns (address)",
+  "function totalAssets() view returns (uint256)",
+  "function totalSupply() view returns (uint256)",
+  "function isShutdown() view returns (bool)",
+]);
+
+const runSepoliaVaultChecks = (runtime: Runtime<Config>, vault: z.infer<typeof vaultFields>) => {
   const config = runtime.config;
+  const client = evmClientFor(config.chainName);
+  const call = (fn: "asset" | "totalAssets" | "totalSupply" | "isShutdown") =>
+    readView(runtime, client, vault.vault, encodeFunctionData({ abi: vaultAbi, functionName: fn }));
+
+  const feedPromises = {
+    latest: readView(runtime, client, config.usdcUsdFeed, encodeFunctionData({ abi: aggregatorV3Abi, functionName: "latestRoundData" })),
+    decimals: readView(runtime, client, config.usdcUsdFeed, encodeFunctionData({ abi: aggregatorV3Abi, functionName: "decimals" })),
+  };
+  const assetP = call("asset");
+  const assetsP = call("totalAssets");
+  const supplyP = call("totalSupply");
+  const shutdownP = call("isShutdown");
+
+  const [, answer, , updatedAt] = decodeFunctionResult({
+    abi: aggregatorV3Abi,
+    functionName: "latestRoundData",
+    data: bytesToHex(feedPromises.latest.result().data),
+  });
+  const decimals = decodeFunctionResult({
+    abi: aggregatorV3Abi,
+    functionName: "decimals",
+    data: bytesToHex(feedPromises.decimals.result().data),
+  });
+
+  // Vault reads fail the matching check (instead of aborting the run) if a call reverts.
+  const tryRead = <T>(fn: "asset" | "totalAssets" | "totalSupply" | "isShutdown", p: { result: () => { data: Uint8Array } }): T | null => {
+    try {
+      return decodeFunctionResult({ abi: vaultAbi, functionName: fn, data: bytesToHex(p.result().data) }) as T;
+    } catch {
+      return null;
+    }
+  };
+
+  const report = buildVaultReport({
+    feed: {
+      answer,
+      decimals,
+      updatedAt,
+      maxAgeSeconds: config.feedHeartbeatSeconds + config.stalenessMarginSeconds,
+    },
+    nowSeconds: Math.floor(runtime.now().getTime() / 1000),
+    pegMin: config.pegMin,
+    pegMax: config.pegMax,
+    vault: {
+      asset: tryRead<string>("asset", assetP),
+      expectedAsset: vault.expectedAsset,
+      totalAssets: tryRead<bigint>("totalAssets", assetsP),
+      totalSupply: tryRead<bigint>("totalSupply", supplyP),
+      isShutdown: tryRead<boolean>("isShutdown", shutdownP),
+      sharePriceMin: vault.sharePriceMin,
+      sharePriceMax: vault.sharePriceMax,
+    },
+  });
+
+  logReport(runtime, "VeriYield Base Sepolia vault verification", report);
+  return JSON.stringify(report);
+};
+
+const onCronTrigger = (runtime: Runtime<Config>) => {
+  if (runtime.config.vault) return runSepoliaVaultChecks(runtime, runtime.config.vault);
+  const config = requireMainnet(runtime.config);
   const client = evmClientFor(config.chainName);
 
   // Queue latestRoundData + decimals reads for an AggregatorV3 feed (resolved later with .result()).
@@ -152,10 +263,7 @@ const onCronTrigger = (runtime: Runtime<Config>) => {
     },
   });
 
-  runtime.log(`VeriYield Base verification — ${report.summary}`);
-  for (const check of report.checks) {
-    runtime.log(`  [${check.status.toUpperCase()}] ${check.name}: ${check.detail}`);
-  }
+  logReport(runtime, "VeriYield Base verification", report);
 
   // CRE handler results must be serializable; return the report as a JSON string.
   return JSON.stringify(report);
