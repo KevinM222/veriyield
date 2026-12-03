@@ -170,6 +170,11 @@ contract TestnetVault is ERC20 {
     }
 
     /// @notice Explicit max loss in basis points. 10_000 allows a 100% shortfall.
+    /// @dev An amount above {maxWithdraw} reverts {BadAmount}. After Aave's
+    /// 1-wei index rounding, that amount is often the exact sum that was
+    /// deposited: the share value rounded down, and the shares required to
+    /// withdraw the original amount no longer fit the balance. Withdraw
+    /// {maxWithdraw}, or redeem shares, instead.
     /// @return shares Shares burned. Same return as Yearn's withdraw.
     function withdraw(uint256 assets, address receiver, address owner_, uint256 maxLoss)
         external
@@ -327,8 +332,11 @@ contract TestnetVault is ERC20 {
         uint256 fromIdle = assets > idle ? idle : assets;
         idle -= fromIdle;
         uint256 rest = assets - fromIdle;
-        uint256 got;
+        uint256 got = 0;
         if (rest > 0 && strategy != address(0)) {
+            // A revert here pays only the idle already set aside. The shortfall
+            // check below still applies, so shares are not burned for a failed
+            // strategy pull when the gap is larger than maxLoss.
             try ITestnetStrategy(strategy).withdraw(rest, address(this), address(this)) returns (uint256 pulled) {
                 got = pulled;
             } catch {
