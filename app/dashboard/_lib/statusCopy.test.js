@@ -168,6 +168,11 @@ describe('humanizeWalletError', () => {
       message: 'insufficient funds for gas * price + value',
     })).toBe('This wallet does not have enough funds for this transaction.');
     expect(humanizeWalletError('User rejected the request.')).toBe('Transaction rejected.');
+    expect(humanizeWalletError({
+      name: 'SwitchChainError',
+      code: 4902,
+      message: 'Unrecognized chain',
+    })).toBe("Your wallet doesn't have Base Sepolia yet (chain id 84532).");
   });
 });
 

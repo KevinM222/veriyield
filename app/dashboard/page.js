@@ -451,6 +451,7 @@ export default function Dashboard() {
         connected={isConnected}
         address={address}
         chainId={activeChainId}
+        status={status}
         activityEntries={activity.entries}
       />
 

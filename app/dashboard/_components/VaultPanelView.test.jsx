@@ -59,7 +59,6 @@ function htmlFor(viewState, extra = {}) {
     onWithdraw: () => {},
     onRedeem: () => {},
     onRedeemAll: () => {},
-    onSwitch: () => {},
     onRetry: () => {},
     ...extra,
   }));
@@ -119,7 +118,7 @@ describe("VaultPanelView", () => {
       withdrawText: "",
       redeemText: "",
     }), { depositText: "", withdrawText: "", redeemText: "" });
-    expect(disconnected).toContain("Connect a wallet, then switch to Base Sepolia.");
+    expect(disconnected).toContain("network dropdown at the top of the page");
     allDisabled(disconnected, "Deposit");
     expect(disconnected).not.toContain("Switch to Base Sepolia");
 
@@ -130,13 +129,17 @@ describe("VaultPanelView", () => {
       withdrawText: "",
       redeemText: "",
     }), { depositText: "", withdrawText: "", redeemText: "" });
-    expect(wrong).toContain("Switch to Base Sepolia to use the testnet vault.");
-    someEnabled(wrong, "Switch to Base Sepolia");
+    expect(wrong).toContain("Choose Base Sepolia in the network dropdown at the top of the page.");
+    expect(controls(wrong, "Switch to Base Sepolia")).toEqual([]);
+    expect(wrong).not.toContain("Switch to Base Sepolia");
     allDisabled(wrong, "Deposit");
+    allDisabled(wrong, "Withdraw");
+    allDisabled(wrong, "Redeem");
 
     const mid = htmlFor(state({ chainId: 1, phase: "approve-pending" }));
     expect(mid).toContain("Network changed during the transaction.");
-    allDisabled(mid, "Switch to Base Sepolia");
+    expect(mid).toContain("network dropdown at the top of the page");
+    expect(controls(mid, "Switch to Base Sepolia")).toEqual([]);
     allDisabled(mid, "Approval pending…");
   });
 
@@ -178,8 +181,11 @@ describe("VaultPanelView", () => {
       maxWithdraw: 0n,
       maxRedeem: 0n,
     }));
-    expect(zero).toContain("0 test USDC");
-    expect(zero).toContain("https://app.aave.com/faucet");
+    expect(zero).toContain("0 vault USDC");
+    expect(zero).toContain("https://app.aave.com/faucet/?marketName=proto_base_sepolia_v3");
+    expect(zero).toContain("faucet.circle.com");
+    expect(zero).toContain("Test Mode");
+    expect((zero.match(/app\.aave\.com\/faucet/g) || []).length).toBe(1);
     expect(zero).toContain("No vault shares yet.");
     allDisabled(zero, "Deposit");
     allDisabled(zero, "Redeem");

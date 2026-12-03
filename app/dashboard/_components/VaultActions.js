@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { usePublicClient, useReadContracts, useSwitchChain, useWriteContract } from "wagmi";
+import { usePublicClient, useReadContracts, useWriteContract } from "wagmi";
 import {
   BASE_SEPOLIA_CHAIN_ID,
   REDEEM_DEFAULT_MAX_LOSS_BPS,
@@ -21,7 +21,7 @@ import {
   vaultWrite,
 } from "../_lib/vaultActions";
 import { deriveVaultPanelState } from "../_lib/vaultPanelState";
-import { bigintReadLabel, humanizeWalletError } from "../_lib/statusCopy";
+import { bigintReadLabel } from "../_lib/statusCopy";
 import { VaultPanelView } from "./VaultPanelView";
 
 function pickBigint(data, index) {
@@ -51,7 +51,6 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   const onSepolia = chainId === BASE_SEPOLIA_CHAIN_ID;
   const canRead = Boolean(gate.enabled && isConnected && onSepolia && address);
 
-  const { switchChain, isPending: isSwitching } = useSwitchChain();
   const publicClient = usePublicClient({ chainId: BASE_SEPOLIA_CHAIN_ID });
   const { writeContractAsync } = useWriteContract();
 
@@ -145,7 +144,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     void refreshReads();
   }, [chainId, phase, refreshReads]);
 
-  const busy = Boolean(phase) || isSwitching;
+  const busy = Boolean(phase);
   const withdrawParsed = parseTokenAmount(withdrawText);
 
   async function execute(kind, write, amountLabel, approveLabel, needsApprove, approveAmount) {
@@ -306,7 +305,6 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     maxWithdraw,
     maxRedeem,
     phase,
-    switching: isSwitching,
     outcome,
     depositText,
     withdrawText,
@@ -347,15 +345,6 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       onWithdraw={() => runWrite("withdraw", withdrawText, withdrawLoss, maxWithdraw, undefined)}
       onRedeem={() => runWrite("redeem", redeemText, redeemLoss, maxRedeem, shares)}
       onRedeemAll={runRedeemAll}
-      onSwitch={() => switchChain(
-        { chainId: BASE_SEPOLIA_CHAIN_ID },
-        {
-          onError(error) {
-            setTone("error");
-            setMessage(humanizeWalletError(error));
-          },
-        },
-      )}
       onRetry={() => { void refreshReads(); }}
     />
   );
