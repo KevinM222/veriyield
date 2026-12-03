@@ -1,0 +1,12 @@
+# Local CRE / toolchain artifacts. Never commit secrets.
+.env
+.env.*
+!.env.example
+node_modules/
+peg-rate-verification/node_modules/
+peg-rate-verification/dist/
+**/*.wasm
+**/binary.wasm
+wasm/
+.cre_build_tmp.*
+bun.lock

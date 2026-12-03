@@ -1,0 +1,95 @@
+# CRE deploy access: how to check it, how to request it
+
+**Rule: nothing gets deployed until Kevin says so.** The VeriYield CRE workflow in `cre/` is for local simulation only. Nothing in this repo deploys, activates, uploads, or registers a workflow, and nobody should run `cre workflow deploy` or `cre workflow activate` for it without Kevin's explicit go-ahead.
+
+This guide uses only what the CRE CLI prints in its own `--help` output and Chainlink's CRE docs (https://docs.chain.link/cre). If a step here ever disagrees with `cre <command> --help`, trust the CLI.
+
+## The short version
+
+| Goal | Command | Does it change anything? |
+| --- | --- | --- |
+| Install the CLI and confirm it works | `cre version` | No |
+| Sign in | `cre login` | Saves your sign-in on this machine |
+| See who you are signed in as, and whether Deploy Access is on | `cre whoami` | No |
+| Try the workflow safely on your own machine | `cre workflow simulate ...` (see below) | No, it never deploys |
+| Check deploy access, or ask for it | `cre account access` | **Can submit a request.** Only run it when you are ready to deploy. |
+
+## Step by step
+
+### 1. Sign in (`cre login`)
+
+`cre login` opens a browser window where you sign in (password, plus 2FA if your account uses it) and then saves your credentials. The browser has to be opened on the **same computer that runs the CLI**, because the sign-in finishes by sending a message back to the CLI on that machine.
+
+If you cannot use a browser (CI, automation), the CLI also accepts an API key through the `CRE_API_KEY` environment variable instead. Create keys at https://app.chain.link (Account Settings). Never commit an API key or a `.env` file.
+
+`cre logout` signs out and deletes the stored credentials.
+
+### 2. Check your account (`cre whoami`)
+
+```bash
+cre whoami
+```
+
+It prints your email, organization ID and organization name, and a **Deploy Access** line. For VeriYield at the time of writing it reads:
+
+```
+Organization Name: VeriYield
+Deploy Access:     Not enabled
+```
+
+"Not enabled" is expected and fine. You can still simulate. You just cannot deploy yet.
+
+### 3. Simulate locally (no deploy access needed)
+
+Simulation needs you to be logged in, but not Deploy Access. From the `cre/` directory (the one containing `project.yaml`):
+
+```bash
+cd cre/peg-rate-verification && bun install && cd ..
+cre workflow simulate peg-rate-verification \
+  --target simulation-settings \
+  --non-interactive \
+  --trigger-index 0
+```
+
+- `--target simulation-settings` picks the target defined in `project.yaml` and the workflow's `workflow.yaml`.
+- `--trigger-index 0` runs the first (and only) trigger, the cron trigger, once.
+- Do **not** add `--broadcast`. That flag sends real transactions to a test network. This workflow only reads data.
+- It uses a public Base RPC listed in `project.yaml`. No private key or secret is needed.
+
+### 4. Deploy access is gated by CRE Early Access
+
+Deploying a workflow requires **CRE Early Access**. It is granted per organization, and `cre whoami` shows the current state in its Deploy Access line. Besides Early Access, the CRE docs list these prerequisites for deploying, depending on the registry you target:
+
+- a logged-in CLI (`cre login`) or a `CRE_API_KEY`;
+- a successful non-broadcast simulation (step 3);
+- for the **onchain** registry only: a linked funded wallet (`cre account link-key`) and an RPC URL for each chain in `project.yaml`;
+- for the **private** registry (Chainlink-hosted): no wallet, RPC URL or gas, but it is a beta feature that the organization must have enabled.
+
+Which registry VeriYield would use is a decision for later, and it is Kevin's call.
+
+### 5. Check or request access (`cre account access`)
+
+```bash
+cre account access
+```
+
+From the CLI's own help: *"Check your deployment access status or request access to deploy workflows."* It takes no flags of its own.
+
+In plain words: if your organization already has access it tells you so. If it does not, it can walk you through submitting a request for access, which includes describing what you want to use CRE for. That is a real request sent to Chainlink, so **run it only when VeriYield is actually ready to deploy and Kevin has said go.** Do not run it just to "see what happens."
+
+After the request, wait for Chainlink's approval, then run `cre whoami` again. When Deploy Access shows as enabled, the prerequisites in step 4 are the next things to line up.
+
+### 6. What deploy would look like (for later, not now)
+
+For reference only. These commands are listed in `cre workflow --help`. **Do not run them for the VeriYield workflow until Kevin says so:**
+
+- `cre workflow deploy` deploys to the registry,
+- `cre workflow activate` / `cre workflow pause` start and stop a deployed workflow,
+- `cre workflow delete` removes a deployed workflow.
+
+The current workflow's `workflow.yaml` carries the note "Do not deploy this workflow." Before any deployment the team would also need to decide what the workflow should do on a real schedule, because today it only reads and reports.
+
+## Who does what
+
+- **Anyone on the team:** run `cre whoami` and simulate as often as you like.
+- **Only after Kevin says go:** `cre account access`, then any `cre workflow deploy` / `activate`.

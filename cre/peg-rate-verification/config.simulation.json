@@ -1,0 +1,17 @@
+{
+  "chainName": "ethereum-mainnet-base-1",
+  "usdcUsdFeed": "0x7e860098F58bBFC8648a4311b374B1D669a2bc6B",
+  "aaveDataProvider": "0x0F43731EB8d45A581f4a36DD74F5f358bc90C73A",
+  "usdc": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "pegMin": 0.98,
+  "pegMax": 1.02,
+  "apyMin": 0,
+  "apyMax": 0.25,
+  "feedHeartbeatSeconds": 86400,
+  "stalenessMarginSeconds": 3600,
+  "cronSchedule": "0 */15 * * * *",
+  "ethUsdFeed": "0x50015f8b17fb2C290Dde41fDc246ed0dcEE93a8b",
+  "ethUsdHeartbeatSeconds": 1200,
+  "sequencerUptimeFeed": "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433",
+  "sequencerGracePeriodSeconds": 3600
+}

@@ -1,0 +1,7 @@
+# Global CRE project settings.
+# Target "simulation-settings" is for `cre workflow simulate` only.
+# Public Base RPC — no API key. Do not deploy this workflow to a DON.
+simulation-settings:
+  rpcs:
+    - chain-name: ethereum-mainnet-base-1
+      url: https://mainnet.base.org
