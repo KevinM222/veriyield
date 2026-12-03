@@ -162,9 +162,9 @@ function portfolioListedHoldings(tokens, bySymbol) {
 
 function validateAction({ kind, connected, supported, amount, loading, balance }) {
   if (connected && !supported) return "This network isn't supported.";
+  if (!connected) return `Connect a wallet to ${kind}.`;
   const shape = amountShapeError(amount);
   if (shape) return shape;
-  if (!connected) return `Connect a wallet to ${kind}.`;
   if (loading) return 'Loading balance…';
   if (!balance || !balance.ok || balance.raw == null) return 'Balance unavailable.';
   try {
@@ -187,7 +187,7 @@ function priceStatusCopy(status) {
   if (status === 'loading') return '…';
   if (status === 'none') return 'no feed on this network';
   if (status === 'stale') return 'stale';
-  if (status === 'unavailable') return 'unavailable';
+  if (status === 'unavailable') return 'Unavailable';
   return null;
 }
 
@@ -317,7 +317,7 @@ export default function Dashboard() {
         const decimals = nativeBalance?.decimals ?? token.decimals;
         const display = !nativeIsError && raw != null ? formatBalance(raw, decimals) : null;
         bySymbol[token.symbol] = display == null
-          ? { display: 'unavailable', raw: null, decimals: token.decimals, ok: false }
+          ? { display: 'Unavailable', raw: null, decimals: token.decimals, ok: false }
           : { display, raw, decimals, ok: true };
         continue;
       }
@@ -327,7 +327,7 @@ export default function Dashboard() {
       const raw = entry?.status === 'success' ? entry.result : undefined;
       const display = raw != null ? formatBalance(raw, token.decimals) : null;
       bySymbol[token.symbol] = display == null
-        ? { display: 'unavailable', raw: null, decimals: token.decimals, ok: false }
+        ? { display: 'Unavailable', raw: null, decimals: token.decimals, ok: false }
         : { display, raw, decimals: token.decimals, ok: true };
     }
 
@@ -387,13 +387,11 @@ export default function Dashboard() {
   if (isConnected) {
     if (networkSupported && balancesLoading) {
       displayBalance = '…';
-    } else if (nativeEntry) {
+    } else if (nativeEntry?.ok && typeof nativeEntry.raw === 'bigint') {
       const symbol = nativeBalance?.symbol || nativeToken.symbol;
-      displayBalance = nativeEntry.ok ? `${nativeEntry.display} ${symbol}` : 'unavailable';
-    } else if (nativeBalance) {
-      displayBalance = `${parseFloat(nativeBalance.formatted).toFixed(4)} ${nativeBalance.symbol}`;
+      displayBalance = `${nativeEntry.display} ${symbol}`;
     } else {
-      displayBalance = 'unavailable';
+      displayBalance = 'Unavailable';
     }
   }
 
@@ -403,7 +401,7 @@ export default function Dashboard() {
       ? '—'
       : balancesLoading
         ? '…'
-        : (selectedBalance?.display ?? 'unavailable');
+        : (selectedBalance?.ok && typeof selectedBalance.raw === 'bigint' ? selectedBalance.display : 'Unavailable');
 
   const portfolioHoldings = balancesReady
     ? portfolioListedHoldings(chainTokens, visibleBalances)
@@ -447,7 +445,7 @@ export default function Dashboard() {
       </header>
 
       {feedback && (
-        <div className="mb-6 p-4 bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-300 rounded-xl text-sm border border-cyan-500/40 flex items-center gap-2">
+        <div role="status" aria-live="polite" className="mb-6 p-4 bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-300 rounded-xl text-sm border border-cyan-500/40 flex items-center gap-2">
           <Zap size={16} /> {feedback}
         </div>
       )}
@@ -489,9 +487,9 @@ export default function Dashboard() {
                   </p>
                 ))}
                 {portfolioHoldings.anyFailed ? (
-                  <p className="text-sm text-gray-400">Some balances unavailable</p>
-                ) : portfolioHoldings.held.length === 0 ? (
-                  <p className="text-sm text-gray-400">No listed tokens held on this network</p>
+                  <p role="status" aria-live="polite" className="text-sm text-gray-400">Some balances are unavailable.</p>
+                ) : portfolioHoldings.held.length === 0 && !(nativeEntry?.ok && nativeEntry.raw > 0n) ? (
+                  <p role="status" aria-live="polite" className="text-sm text-gray-400">This wallet holds none of the listed deposit tokens on this network.</p>
                 ) : null}
                 {totalUsdDisplay ? (
                   <p className="text-sm text-white mt-2">
@@ -524,7 +522,7 @@ export default function Dashboard() {
             {aaveApy.text}
             {aaveApy.status === 'live' ? ' · sourced from Aave, not Chainlink, not vault earnings' : null}
           </p>
-          <p className="text-xs text-gray-400 mt-3">{!isConnected ? 'Wallet not connected' : actionsBlocked ? unsupportedNetworkCopy(activeChainId, 'Unsupported network') : 'Live balance'}</p>
+          <p role="status" aria-live="polite" className="text-xs text-gray-400 mt-3">{!isConnected ? 'Wallet not connected' : actionsBlocked ? unsupportedNetworkCopy(activeChainId, 'Unsupported network') : balancesLoading ? 'Loading balance…' : nativeEntry?.ok ? 'Live balance' : 'Unavailable'}</p>
         </div>
 
         <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
@@ -659,7 +657,7 @@ export default function Dashboard() {
             )}
             <input type="number" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} placeholder={`Amount (${selectedAsset})`} className="w-full p-3 bg-gray-800 rounded-lg mb-4 text-white border border-cyan-500/30" />
             {depositError && (
-              <p className="text-sm text-gray-300 -mt-2 mb-4">{depositError}</p>
+              <p role="status" aria-live="polite" className="text-sm text-gray-300 -mt-2 mb-4">{depositError}</p>
             )}
             <div className="flex gap-3">
               <button type="button" onClick={() => { setShowDeposit(false); setFeedback('Deposit cancelled'); }} className="flex-1 bg-gray-700 py-3 rounded-lg">Cancel</button>
@@ -674,9 +672,10 @@ export default function Dashboard() {
                   setFeedback(message);
                   setDepositAmount('');
                 }}
+                aria-label={depositError === 'Loading balance…' ? 'Loading balance before you deposit.' : !isConnected ? 'Connect a wallet to deposit.' : 'Confirm deposit'}
                 className="flex-1 bg-cyan text-black py-3 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Confirm
+                {depositError === 'Loading balance…' ? 'Loading balance…' : !isConnected ? 'Connect wallet' : 'Confirm'}
               </button>
             </div>
           </div>
@@ -690,7 +689,7 @@ export default function Dashboard() {
             )}
             <input type="number" value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} placeholder={selectedAsset ? `Amount (${selectedAsset})` : 'Amount'} className="w-full p-3 bg-gray-800 rounded-lg mb-4 text-white border border-gray-600" />
             {withdrawError && (
-              <p className="text-sm text-gray-300 -mt-2 mb-4">{withdrawError}</p>
+              <p role="status" aria-live="polite" className="text-sm text-gray-300 -mt-2 mb-4">{withdrawError}</p>
             )}
             <div className="flex gap-3">
               <button type="button" onClick={() => { setShowWithdraw(false); setFeedback('Withdraw cancelled'); }} className="flex-1 bg-gray-700 py-3 rounded-lg">Cancel</button>
@@ -705,9 +704,10 @@ export default function Dashboard() {
                   setFeedback(message);
                   setWithdrawAmount('');
                 }}
+                aria-label={withdrawError === 'Loading balance…' ? 'Loading balance before you withdraw.' : !isConnected ? 'Connect a wallet to withdraw.' : 'Confirm withdrawal'}
                 className="flex-1 bg-cyan text-black py-3 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Confirm
+                {withdrawError === 'Loading balance…' ? 'Loading balance…' : !isConnected ? 'Connect wallet' : 'Confirm'}
               </button>
             </div>
           </div>
