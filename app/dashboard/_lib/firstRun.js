@@ -17,7 +17,7 @@ export function testUsdcFaucetDetail() {
   const tokenLine = token
     ? `The vault token is Aave mock USDC ${token} (6 decimals). If the balance looks blank, import that address with 6 decimals.`
     : "The vault token is the Aave mock USDC in the Base Sepolia deployment (6 decimals).";
-  return `Get Base Sepolia ETH for gas first. Aave asks you to connect the same wallet again. That is expected. In Aave Settings, turn Test Mode on first. Confirm the page says Base Sepolia Faucet. Click Faucet on the USDC row and confirm in your wallet. Do not use faucet.circle.com or a Circle or Coinbase 20 USDC faucet. That mints a different token this vault will not accept. ${tokenLine}`;
+  return `Get Base Sepolia ETH for gas first, unless your wallet sponsors gas. Aave asks you to connect the same wallet again. That is expected. In Aave Settings, turn Test Mode on first. Confirm the page says Base Sepolia Faucet. Click Faucet on the USDC row and confirm in your wallet. Do not use faucet.circle.com or a Circle or Coinbase 20 USDC faucet. That mints a different token this vault will not accept. ${tokenLine}`;
 }
 
 export const FIRST_RUN_DISMISS_KEY = "veriyield.firstRun.dismissed.v1";
@@ -32,6 +32,21 @@ export function emptyFirstRunProgress() {
 export const BASE_SEPOLIA_DROPDOWN_HINT = "The testnet vault is on Base Sepolia. Choose Base Sepolia in the network dropdown at the top of the page.";
 
 export const CONNECTING_TITLE = "Connecting… check your wallet";
+
+/**
+ * Wagmi's mount probe sets status to "connecting" before any wallet prompt.
+ * That flash has no account and happens before the probe has settled.
+ * A later "connecting" status, a connector message, or an account is a real attempt.
+ */
+export function connectionAttemptInFlight(input = {}) {
+  const status = typeof input.status === "string" ? input.status : "";
+  if (status !== "connecting" && status !== "reconnecting") return false;
+  if (input.userConnect === true || input.connectPending === true) return true;
+  if (input.connector) return true;
+  if (input.address) return true;
+  if (input.probeSettled === true) return true;
+  return false;
+}
 
 const STEPS = [
   {
@@ -63,8 +78,8 @@ const STEPS = [
   },
   {
     id: "redeem",
-    title: "Redeem",
-    detail: "Redeem shares with the max loss shown on the Redeem card. The default is 10 bps, the cap is 100 bps, and 10000 bps is not allowed.",
+    title: "Withdraw or redeem",
+    detail: "After the deposit, withdraw or redeem in the Testnet vault panel. An exact withdraw can revert from Aave rounding. Redeem all uses every share with the max loss shown on the Redeem card. The default is 10 bps, the cap is 100 bps, and 10000 bps is not allowed.",
   },
 ];
 
@@ -87,8 +102,7 @@ export function shortAddress(address) {
  * A missing read is loading, never a fake zero.
  */
 export function deriveFirstRunSteps(input = {}) {
-  const accountStatus = typeof input.status === "string" ? input.status : "";
-  const accountPending = accountStatus === "connecting" || accountStatus === "reconnecting";
+  const accountPending = connectionAttemptInFlight(input);
   const connected = Boolean(input.connected && input.address) && !accountPending;
   const onSepolia = connected && Number(input.chainId) === BASE_SEPOLIA_CHAIN_ID;
   const readStatus = input.readStatus || "off";
@@ -106,7 +120,7 @@ export function deriveFirstRunSteps(input = {}) {
   const holdsShares = shares != null && shares > 0n;
   const holdsUsdc = usdc != null && usdc > 0n;
   const deposited = depositInLog || holdsShares || redeemed || remembered.deposit === true;
-  const activitySeen = depositInLog || redeemed || remembered.activity === true;
+  const activitySeen = depositInLog || redeemed || remembered.activity === true || holdsShares;
   const obtainedUsdc = holdsUsdc || deposited;
   const ready = onSepolia && readStatus === "ready";
 
@@ -181,14 +195,19 @@ export function deriveFirstRunSteps(input = {}) {
     } else if (approvalInLog && !depositInLog) {
       depositStep.detail = "USDC approval is in the activity log. Confirm the deposit next.";
     }
-    if (ready && allowance != null) {
+    if (ready && allowance != null && depositStep.status !== "done") {
       depositStep.detail = `USDC allowance for the vault: ${formatTokenAmount(allowance)}. ${depositStep.detail}`;
     }
+  }
+  if (depositStep && depositStep.status === "done" && shares != null) {
+    depositStep.detail = `You hold ${formatTokenAmount(shares)} shares from a deposit.`;
   }
 
   const activityStep = steps.find((step) => step.id === "activity");
   if (activityStep && ready) {
-    if (activityStep.status === "done") {
+    if (activityStep.status === "done" && holdsShares && !depositInLog && !redeemed) {
+      activityStep.detail = "You hold shares from a deposit. The activity log is kept on this device only.";
+    } else if (activityStep.status === "done") {
       activityStep.detail = "The deposit is in the activity log.";
     } else if (holdsShares && !depositInLog) {
       activityStep.detail = "Vault shares show a deposit. The activity log does not have that deposit yet.";
@@ -207,8 +226,8 @@ export function deriveFirstRunSteps(input = {}) {
     const sharesAreFresh = shares != null && input.sharesFresh !== false;
     if (redeemed) {
       redeemStep.detail = sharesAreFresh ? `${sharesLine} Redeemed. ${loss}` : `Redeemed. ${loss}`;
-    } else if (shares === 0n) redeemStep.detail = `${sharesLine} Redeem stays off until a deposit confirms. ${loss}`;
-    else redeemStep.detail = `${sharesLine} Redeem shares in the Testnet vault panel. ${loss}`;
+    } else if (shares === 0n) redeemStep.detail = `${sharesLine} Withdraw and redeem stay off until a deposit confirms. ${loss}`;
+    else redeemStep.detail = `${sharesLine} Withdraw or redeem in the Testnet vault panel. ${loss}`;
   }
 
   const current = steps.find((step) => step.status === "current" || step.status === "loading") || null;

@@ -253,4 +253,30 @@ describe("VaultPanelView", () => {
     expect(failed).toContain("role=\"alert\"");
     expect(failed).not.toContain("sepolia.basescan.org");
   });
+
+  it("labels deposit, withdraw, redeem, and approve once each", () => {
+    const approved = htmlFor(state());
+    expect(controls(approved, "Deposit")).toHaveLength(1);
+    expect(controls(approved, "Withdraw")).toHaveLength(1);
+    expect(controls(approved, "Redeem")).toHaveLength(1);
+    expect(controls(approved, "Redeem all")).toHaveLength(1);
+
+    const needsApprove = htmlFor(state({ allowance: 0n }));
+    expect(controls(needsApprove, "Approve USDC")).toHaveLength(1);
+    expect(controls(needsApprove, "Deposit")).toHaveLength(0);
+    expect(controls(needsApprove, "Withdraw")).toHaveLength(1);
+    expect(controls(needsApprove, "Redeem")).toHaveLength(1);
+    expect(needsApprove).not.toContain("Approve and deposit");
+  });
+
+  it("prints a wallet rejection once", () => {
+    const rejected = "Cancelled in your wallet. Nothing was sent.";
+    const html = htmlFor(state({
+      outcome: { ok: false, message: rejected },
+    }), {
+      feedback: { tone: "error", text: rejected },
+    });
+    expect(html.split(rejected).length - 1).toBe(1);
+    expect(html).not.toContain("Transaction rejected.");
+  });
 });

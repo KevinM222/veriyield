@@ -4,6 +4,7 @@ import {
   AAVE_BASE_SEPOLIA_FAUCET_URL,
   BASE_SEPOLIA_DROPDOWN_HINT,
   CONNECTING_TITLE,
+  connectionAttemptInFlight,
   FIRST_RUN_DISMISS_KEY,
   deriveFirstRunSteps,
   firstRunSummary,
@@ -134,7 +135,10 @@ describe("deriveFirstRunSteps", () => {
     });
     expect(step(sharesOnly, "usdc").status).toBe("done");
     expect(step(sharesOnly, "deposit").status).toBe("done");
-    expect(sharesOnly.currentId).toBe("activity");
+    expect(step(sharesOnly, "deposit").detail).toBe("You hold 1 shares from a deposit.");
+    expect(step(sharesOnly, "activity").status).toBe("done");
+    expect(step(sharesOnly, "activity").detail).toMatch(/this device only/);
+    expect(sharesOnly.currentId).toBe("redeem");
 
     const deposited = base({
       connected: true,
@@ -199,6 +203,32 @@ describe("deriveFirstRunSteps", () => {
     }
   });
 
+  it("says withdraw or redeem and ignores a wagmi status flash with no attempt", () => {
+    const model = base();
+    expect(step(model, "redeem").title).toBe("Withdraw or redeem");
+    expect(step(model, "redeem").detail).toMatch(/withdraw or redeem/i);
+    expect(step(model, "redeem").detail).toMatch(/10 bps/);
+    expect(step(model, "redeem").detail).toMatch(/10000 bps/);
+    expect(model.steps.map((item) => item.id)).toEqual([
+      "connect", "network", "usdc", "deposit", "activity", "redeem",
+    ]);
+    for (const status of ["connecting", "reconnecting"]) {
+      expect(connectionAttemptInFlight({ status })).toBe(false);
+      const flashed = base({ status, connected: false, address: "" });
+      expect(step(flashed, "connect").title).toBe("Connect a wallet");
+      expect(step(flashed, "connect").detail).toBe("Use the connect button in the header.");
+      expect(firstRunSummary(flashed)).toBe("Current step: Connect a wallet.");
+    }
+    const clicking = base({ status: "connecting", userConnect: true });
+    expect(step(clicking, "connect").title).toBe(CONNECTING_TITLE);
+    const afterProbe = base({ status: "connecting", probeSettled: true });
+    expect(step(afterProbe, "connect").title).toBe(CONNECTING_TITLE);
+    const duringProbe = base({ status: "connecting", probeSettled: false });
+    expect(step(duringProbe, "connect").title).toBe("Connect a wallet");
+    const restoring = base({ status: "reconnecting", connector: { id: "injected" } });
+    expect(step(restoring, "connect").title).toBe(CONNECTING_TITLE);
+  });
+
   it("shows a connecting wallet instead of a finished connect step", () => {
     const model = base({
       connected: true,
@@ -229,7 +259,7 @@ describe("deriveFirstRunSteps", () => {
     expect(step(empty, "usdc").detail).toMatch(/faucet\.circle\.com/);
     expect(step(empty, "usdc").detail).toContain(vaultUsdcAddress());
     expect(vaultUsdcAddress()).toBe(readTestnetVaultDeployment().usdc);
-    expect(testUsdcFaucetDetail()).toMatch(/Base Sepolia ETH for gas/);
+    expect(testUsdcFaucetDetail()).toMatch(/Base Sepolia ETH for gas first, unless your wallet sponsors gas/);
     expect(testUsdcFaucetDetail()).toMatch(/same wallet again/);
     expect(step(empty, "deposit").detail).toMatch(/USDC allowance for the vault: 0\./);
     expect(step(empty, "deposit").statusLabel).toBe("To do");
@@ -249,7 +279,9 @@ describe("deriveFirstRunSteps", () => {
     expect(step(funded, "usdc").status).toBe("done");
     expect(step(funded, "usdc").detail).toBe("Wallet USDC on Base Sepolia: 2.");
     expect(step(funded, "deposit").status).toBe("done");
-    expect(step(funded, "deposit").detail).toMatch(/USDC allowance for the vault: 5\./);
+    expect(step(funded, "deposit").detail).toBe("You hold 1 shares from a deposit.");
+    expect(step(funded, "activity").status).toBe("done");
+    expect(step(funded, "activity").detail).toMatch(/this device only/);
     expect(step(funded, "redeem").detail).toMatch(/Vault shares: 1\./);
   });
 

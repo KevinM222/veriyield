@@ -30,6 +30,15 @@ export function formatUsdcAmount(value) {
   return fraction ? `${whole.toString()}.${fraction}` : whole.toString();
 }
 
+/** 6-decimal USDC amount with thousands separators, for the hook cap line. */
+export function formatUsdcCap(value) {
+  const amount = formatUsdcAmount(value);
+  if (!amount) return "Unavailable";
+  const [whole, fraction] = amount.split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${fraction ? `${grouped}.${fraction}` : grouped} USDC`;
+}
+
 export function classifyContractRead(entry, { pending = false, failed = false } = {}) {
   if (failed) return { state: "failed" };
   if (pending) return { state: "loading" };

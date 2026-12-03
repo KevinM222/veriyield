@@ -292,7 +292,18 @@ test('dashboard checklist starts disconnected and does not request a wallet', { 
     await goto(session.page, '/dashboard');
     await expectText(session.page, '1. Now');
     await expectText(session.page, 'Connect a wallet');
+    const mainCount = await session.page.$$eval('main', (nodes) => nodes.length);
+    if (mainCount < 1) throw new Error('dashboard has no main landmark');
+    const missingAlt = await session.page.$$eval('img', (nodes) => nodes.filter((node) => !node.hasAttribute('alt')).length);
+    if (missingAlt) throw new Error(`dashboard images missing alt: ${missingAlt}`);
+    const favicon = await fetch(`${BASE_URL}/favicon.ico`);
+    if (!favicon.ok) throw new Error(`favicon.ico returned ${favicon.status}`);
     await expectText(session.page, 'Connect a wallet, then choose Base Sepolia');
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    const settled = await pageText(session.page);
+    if (settled.includes('Connecting… check your wallet')) {
+      throw new Error('checklist said Connecting while no wallet attempt was in flight');
+    }
     await expectText(session.page, '"Chainlink Secured" is preview only');
     await expectText(session.page, '"CRE Verified" is preview only');
     await expectText(session.page, 'Illustrative sample (30d)');
@@ -314,6 +325,7 @@ test('RainbowKit connect moves the checklist through connecting and connected', 
   try {
     await goto(session.page, '/dashboard');
     await expectText(session.page, 'Connect a wallet');
+    await session.page.waitForSelector('[data-connect-phase="settled"]', { timeout: 20000 });
     await connect(session.page, { delay: 1500 });
     await expectText(session.page, 'Connecting… check your wallet');
     await expectText(session.page, 'Wallet connected');
@@ -369,12 +381,21 @@ test('the one network dropdown lists every chain and switching updates the page'
 
     await chooseChain(session.page, 84532);
     await expectText(session.page, 'This wallet is on Base Sepolia.');
-    await expectText(session.page, 'No L2 sequencer feed on this network');
+    await expectText(session.page, 'Sequencer check bypassed on Base Sepolia');
+    await expectText(session.page, 'Hook cap 1,000,000,000 USDC');
+    await expectText(session.page, 'USDC/USD $1.00');
+    await expectText(session.page, 'Aave V3 USDC supply rate (live)');
+    await expectText(session.page, '"CRE Verified" is preview only');
+    await expectText(session.page, 'Withdraw or redeem');
     await expectText(session.page, 'Base Sepolia testnet: use the Testnet vault panel');
     const onSepolia = await session.page.evaluate(() => window.__veriyieldMock.chainId);
     if (onSepolia !== '0x14a34') throw new Error(`Base Sepolia switch left chain ${onSepolia}`);
     const text = await pageText(session.page);
     if (text.includes('Target ~8.4% APY')) throw new Error('Base Sepolia still shows the mainnet preview APY');
+    if (text.includes('USDC/USD not available')) throw new Error('Base Sepolia still says the USDC feed is missing');
+    if (text.includes('Aave V3 USDC is not deployed')) throw new Error('Base Sepolia still says Aave is missing');
+    if (text.includes('Price feed not available')) throw new Error('Base Sepolia still says the price feed is missing');
+    if (text.includes('No L2 sequencer feed')) throw new Error('Base Sepolia still treats the missing sequencer feed as a failure');
     if (text.includes('EVM Chains')) throw new Error('chain list introduced EVM Chains wording');
     const chainButtons = await session.page.$$eval('[data-testid="rk-chain-button"]', (nodes) => nodes.length);
     if (chainButtons !== 1) throw new Error(`expected one chain button after switching, saw ${chainButtons}`);
@@ -465,6 +486,10 @@ test('Base Sepolia position is pending, then a nonzero position enables deposit,
     await expectText(session.page, 'Share value: 1.5 USDC');
     await expectText(session.page, 'Wallet USDC: 2 USDC');
     await expectText(session.page, '4. Done');
+    await expectText(session.page, 'You hold 1.5 shares from a deposit.');
+    await expectText(session.page, '5. Done');
+    await expectText(session.page, 'kept on this device only');
+    await expectText(session.page, '6. Now');
     await expectText(session.page, '1.0000 ETH');
     for (const token of FAUCET) {
       await expectText(session.page, `1.0000 ${token.symbol}`);
@@ -475,10 +500,11 @@ test('Base Sepolia position is pending, then a nonzero position enables deposit,
     if (settled.includes('WPOL') || /\bPOL\b/.test(settled)) {
       throw new Error('Base Sepolia portfolio listed a Polygon token');
     }
+    if (settled.includes('Live balance')) throw new Error('portfolio still shows Live balance');
     const deposit = await vaultButtons(session.page, 'Deposit');
     const withdraw = await vaultButtons(session.page, 'Withdraw');
     const redeem = await vaultButtons(session.page, 'Redeem');
-    if (!deposit || deposit[0].text !== 'Approve and deposit' || deposit[0].disabled) {
+    if (!deposit || deposit[0].text !== 'Approve USDC' || deposit[0].disabled) {
       throw new Error(`deposit button was ${JSON.stringify(deposit)}`);
     }
     if (!withdraw || withdraw[0].text !== 'Withdraw' || withdraw[0].disabled) {
@@ -565,7 +591,7 @@ test('a full withdraw reads back as a true zero, not a pending or failed positio
     const withdraw = await vaultButtons(session.page, 'Withdraw');
     if (!withdraw || !withdraw[0].disabled) throw new Error(`withdraw stayed enabled at a zero limit: ${JSON.stringify(withdraw)}`);
     await typeAmount(session.page, 'USDC amount', '1');
-    await expectText(session.page, 'Approve and deposit');
+    await expectText(session.page, 'Approve USDC');
     const deposit = await vaultButtons(session.page, 'Deposit');
     if (!deposit || deposit[0].disabled) throw new Error(`deposit stayed disabled after USDC returned: ${JSON.stringify(deposit)}`);
     await assertNeverSigned(session);
@@ -631,6 +657,76 @@ test('clearing the activity log keeps finished checklist steps done', { timeout:
       throw new Error('clearing the log unticked a finished checklist step');
     }
     await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('a rejected vault prompt is shown once and clears on the next action', { timeout: 90000 }, async () => {
+  const session = await openSession();
+  const rejected = 'Cancelled in your wallet. Nothing was sent.';
+  try {
+    session.scenario.usdcBalance = 5_000_000n;
+    session.scenario.allowance = 0n;
+    session.scenario.shares = 2_500_000n;
+    session.scenario.shareValue = 2_500_000n;
+    session.scenario.maxDeposit = 100_000_000n;
+    session.scenario.maxWithdraw = 2_500_000n;
+    session.scenario.maxRedeem = 2_500_000n;
+    await goto(session.page, '/dashboard');
+    await connect(session.page, { chainId: '0x14a34' });
+    await expectText(session.page, 'Vault shares: 2.5');
+    await session.page.evaluate(() => {
+      window.__veriyieldMock.txMode = 'reject';
+    });
+    await typeAmount(session.page, 'USDC amount', '1');
+    await session.page.waitForFunction(() => {
+      const heading = [...document.querySelectorAll('h3')].find((item) => item.textContent.trim() === 'Deposit');
+      const button = heading && [...heading.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Approve USDC');
+      return Boolean(button && !button.disabled);
+    }, { timeout: 15000 });
+    const clicked = await session.page.evaluate(() => {
+      const heading = [...document.querySelectorAll('h3')].find((item) => item.textContent.trim() === 'Deposit');
+      const button = [...heading.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Approve USDC');
+      if (!button || button.disabled) return false;
+      button.click();
+      return true;
+    });
+    if (!clicked) throw new Error('Approve USDC was not clickable');
+    await expectText(session.page, rejected);
+    const once = await pageText(session.page);
+    const copies = once.split(rejected).length - 1;
+    if (copies !== 1) throw new Error(`rejection was shown ${copies} times`);
+    if (once.includes('Transaction rejected.')) throw new Error('rejection still uses the old sentence');
+    if (once.includes('Transaction failed.')) throw new Error('a user rejection was described as an on-chain failure');
+
+    await session.page.evaluate(() => {
+      window.__veriyieldMock.txMode = 'refuse';
+    });
+    await typeAmount(session.page, 'USDC assets', '1');
+    await session.page.waitForFunction(() => {
+      const heading = [...document.querySelectorAll('h3')].find((item) => item.textContent.trim() === 'Withdraw');
+      const button = heading && [...heading.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Withdraw');
+      return Boolean(button && !button.disabled);
+    }, { timeout: 15000 });
+    const withdrew = await session.page.evaluate(() => {
+      const heading = [...document.querySelectorAll('h3')].find((item) => item.textContent.trim() === 'Withdraw');
+      const button = [...heading.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Withdraw');
+      if (!button || button.disabled) return false;
+      button.click();
+      return true;
+    });
+    if (!withdrew) throw new Error('Withdraw was not clickable');
+    await expectText(session.page, 'Transaction failed.');
+    const after = await pageText(session.page);
+    if (after.includes(rejected)) throw new Error('the rejection stayed on screen after a new action');
+    const failedCopies = after.split('Transaction failed.').length - 1;
+    if (failedCopies !== 1) throw new Error(`failure was shown ${failedCopies} times`);
+    const refused = await session.page.evaluate(() => window.__veriyieldMock.refused);
+    if (!refused.includes('eth_sendTransaction')) throw new Error(`wallet was not asked to refuse a send: ${refused.join(', ')}`);
+    if (refused.some((method) => method === 'personal_sign' || String(method).startsWith('eth_signTypedData'))) {
+      throw new Error(`wallet was asked to sign: ${refused.join(', ')}`);
+    }
   } finally {
     await session.close();
   }

@@ -52,7 +52,7 @@ function WalletOption({ wallet, onConnected, onError }) {
       {icon ? (
         // Wallet icons are data URLs or arbitrary https images from the wallet.
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={icon} alt="" className="h-6 w-6 rounded-md" />
+        <img src={icon} alt={wallet.name ? `${wallet.name} icon` : "Wallet icon"} className="h-6 w-6 rounded-md" />
       ) : <span className="h-6 w-6 rounded-md bg-gray-700" />}
       <span>{isConnecting ? 'Connecting…' : wallet.name}</span>
     </button>

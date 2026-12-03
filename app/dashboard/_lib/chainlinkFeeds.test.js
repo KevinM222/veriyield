@@ -7,7 +7,7 @@ import {
   hasAnyPriceFeed,
   sequencerAddress,
 } from "./chainlinkFeeds";
-import { oracleHealth } from "./oracleHealth";
+import { BASE_SEPOLIA_SEQUENCER_COPY, oracleHealth } from "./oracleHealth";
 import { usdcPegStatus } from "../_hooks/useChainlinkPrices";
 
 describe("Base Sepolia USDC/USD feed", () => {
@@ -32,6 +32,14 @@ describe("Base Sepolia USDC/USD feed", () => {
     expect(health.peg.text).toMatch(/USDC\/USD/);
     expect(health.peg.text).not.toMatch(/not available/);
     expect(health.freshness.status).toBe("live");
-    expect(health.sequencer.text).toBe("No L2 sequencer feed on this network");
+    expect(health.sequencer.text).toBe(BASE_SEPOLIA_SEQUENCER_COPY);
+    expect(health.sequencer.status).toBe("bypassed");
+    expect(health.sequencer.text).not.toMatch(/No L2 sequencer feed/);
+    const mainnet = oracleHealth(1, {
+      status: "ready",
+      usdcUsd: { status: "live", updatedAt: 1_796_299_055, pair: "USDC/USD" },
+      sequencerOk: true,
+    }, peg);
+    expect(mainnet.sequencer.text).toBe("No L2 sequencer feed on this network");
   });
 });

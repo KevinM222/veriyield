@@ -1,7 +1,7 @@
 "use client";
 
 import { oracleHealth, oracleStatusLines } from "../_lib/oracleHealth";
-import { TESTNET_VAULT_LIVE, vaultStatusCopy } from "../_lib/positionReadout";
+import { TESTNET_VAULT_LIVE, formatUsdcCap, vaultStatusCopy } from "../_lib/positionReadout";
 import { useVaultHookState } from "../_hooks/useVaultHookState";
 
 function Line({ children, muted, live }) {
@@ -33,7 +33,7 @@ export function VaultOraclePanel({ chainId, chainlink, peg }) {
         {statusCopy.pointer ? <Line>{statusCopy.pointer}</Line> : null}
         {enabled && hook?.status === "live" ? (
           <Line live>
-            Hook cap {hook.cap != null ? hook.cap.toString() : "Unavailable"}
+            Hook cap {formatUsdcCap(hook.cap)}
             {hook.launchUnpaused === false ? " · deposits not unpaused" : null}
             {hook.pausedUntil != null && hook.pausedUntil > 0n ? " · pause window set" : null}
           </Line>

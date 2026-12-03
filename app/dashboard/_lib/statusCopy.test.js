@@ -28,7 +28,22 @@ describe('portfolio balance labels', () => {
     expect(portfolioHeadline({ connected: true, loading: false, entry: failedZero, symbol: 'ETH' })).toBe(UNAVAILABLE_LABEL);
     expect(portfolioHeadline({ connected: true, loading: false, entry: undefined, symbol: 'ETH' })).toBe(UNAVAILABLE_LABEL);
     expect(portfolioHeadline({ connected: true, loading: false, entry: readyZero, symbol: 'ETH' })).toBe('0 ETH');
-    expect(portfolioHeadline({ connected: true, loading: false, entry: readyOne, symbol: 'ETH' })).toBe('1.0000 ETH');
+    expect(portfolioHeadline({
+      connected: true,
+      loading: false,
+      entry: readyZero,
+      symbol: 'ETH',
+      totalUsd: '$7,500.00',
+      usdcText: '7500 USDC',
+    })).toBe('$7,500.00');
+    expect(portfolioHeadline({
+      connected: true,
+      loading: false,
+      entry: readyZero,
+      symbol: 'ETH',
+      usdcText: '7500 USDC',
+    })).toBe('7500 USDC');
+    expect(portfolioHeadline({ connected: true, loading: false, entry: readyOne, symbol: 'ETH', totalUsd: '$7,500.00' })).toBe('1.0000 ETH');
   });
 
   it('keeps a real zero in the amount line and the asset menu', () => {
@@ -147,7 +162,7 @@ describe('humanizeWalletError', () => {
       message: 'User rejected the request.\n\nDetails: MetaMask Tx Signature: User denied transaction signature.',
       cause: { code: 4001, message: '0xabc' },
     });
-    expect(rejected).toBe('Transaction rejected.');
+    expect(rejected).toBe('Cancelled in your wallet. Nothing was sent.');
     expect(rejected).not.toMatch(/0x|User rejected/i);
 
     const rpc = humanizeWalletError({
@@ -167,7 +182,9 @@ describe('humanizeWalletError', () => {
     expect(humanizeWalletError({
       message: 'insufficient funds for gas * price + value',
     })).toBe('This wallet does not have enough funds for this transaction.');
-    expect(humanizeWalletError('User rejected the request.')).toBe('Transaction rejected.');
+    expect(humanizeWalletError('User rejected the request.')).toBe('Cancelled in your wallet. Nothing was sent.');
+    expect(humanizeWalletError({ message: 'execution reverted' })).toBe('The transaction could not be completed.');
+    expect(humanizeWalletError({ message: 'execution reverted' })).not.toBe('Cancelled in your wallet. Nothing was sent.');
     expect(humanizeWalletError({
       name: 'SwitchChainError',
       code: 4902,
