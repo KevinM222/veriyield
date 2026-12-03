@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSelectedWalletAccount } from '@solana/react';
 import { buildDepositPlan, rawToInput, tokenBalanceRaw } from '../_lib/kaminoPlan';
+import { depositReadiness } from '../_lib/readiness';
+import { asTokenRaw } from '../_lib/valuation';
 import { readSolanaBalances } from '../_lib/balances';
 import { SOLANA_TOKENS } from '../_lib/tokens';
 import { formatDisplayAmount } from '../_lib/format';
@@ -75,6 +77,16 @@ export function SolanaDepositPlan({ product, positions }) {
     currentExact: position?.depositedExact ?? null,
   });
   const note = messageFor(plan, Boolean(address));
+  const solRaw = balances.data?.sol?.ok ? asTokenRaw(balances.data.sol.raw) : null;
+  const amountRaw = plan.status === 'ok' || plan.status === 'insufficient' || plan.status === 'balance-unavailable'
+    ? plan.raw
+    : null;
+  const checklist = depositReadiness({
+    connected: Boolean(address),
+    tokenRaw: address ? balanceRaw : null,
+    amountRaw,
+    solRaw: address ? solRaw : null,
+  });
   const balanceLabel = balanceRaw == null
     ? (address ? 'Balance unavailable' : 'Wallet not connected')
     : `${formatDisplayAmount(balanceRaw, product.decimals) || '0'} ${product.symbol}`;
@@ -133,6 +145,17 @@ export function SolanaDepositPlan({ product, positions }) {
       </div>
       <p id="kamino-amount-note" role="status" aria-live="polite" className="mt-2 min-h-5 text-sm text-gray-300">
         {note}
+      </p>
+      <ul aria-label="Deposit readiness" className="mt-3 space-y-2">
+        {checklist.map((row) => (
+          <li key={row.id} className="min-h-11 rounded-lg border border-gray-700 px-3 py-2">
+            <p className="text-sm text-white">{row.state === 'pass' ? 'Pass' : 'Check'} · {row.label}</p>
+            <p className="text-xs text-gray-400">{row.next}</p>
+          </li>
+        ))}
+      </ul>
+      <p className="sr-only" role="status" aria-live="polite">
+        {checklist.map((row) => `${row.label}. ${row.next}`).join(' ')}
       </p>
       <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
         <p className="text-sm text-gray-200">Daily {plan.yields?.daily ?? '—'}</p>

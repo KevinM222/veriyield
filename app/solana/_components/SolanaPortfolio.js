@@ -6,6 +6,7 @@ import { useSelectedWalletAccount } from '@solana/react';
 import { Wallet } from 'lucide-react';
 import { readSolanaBalances } from '../_lib/balances';
 import { formatDisplayAmount, formatUpdatedAt, shortenAddress } from '../_lib/format';
+import { buildPortfolioValue, asTokenRaw } from '../_lib/valuation';
 import { sumListedBalances } from '../_lib/holdings';
 import { portfolioStatusLine, showFundingHints } from '../_lib/portfolioStatus';
 import { SOL_DECIMALS, SOLANA_TOKENS } from '../_lib/tokens';
@@ -118,6 +119,51 @@ export function SolanaPortfolio() {
     balancesReady,
   });
   const updatedLabel = formatUpdatedAt(query.dataUpdatedAt);
+  const prices = useQuery({
+    queryKey: ['solana-prices'],
+    queryFn: async () => {
+      const response = await fetch('/api/solana-prices', {
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(12_000),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body?.ok) throw new Error('unavailable');
+      return body;
+    },
+    staleTime: 60_000,
+    retry: 1,
+    refetchOnWindowFocus: false,
+  });
+  const kamino = useQuery({
+    queryKey: ['kamino', address || 'public'],
+    enabled: Boolean(address),
+    staleTime: 20_000,
+    retry: 1,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      const response = await fetch(`/api/kamino?wallet=${encodeURIComponent(address)}`, {
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body?.ok) throw new Error('unavailable');
+      return body;
+    },
+  });
+  const valuation = address && snapshot ? buildPortfolioValue({
+    solRaw: snapshot.sol?.ok ? asTokenRaw(snapshot.sol.raw) : null,
+    holdings: held,
+    positions: kamino.data?.positions || [],
+    products: kamino.data?.products || [],
+    prices: prices.data?.prices || {},
+    tokens: SOLANA_TOKENS,
+  }) : null;
+  const solUsd = valuation?.lines.find((line) => line.key === 'sol')?.label;
+  const priceNote = prices.isError
+    ? 'USD prices are unavailable. Token amounts are still shown.'
+    : prices.data
+      ? 'Prices are delayed and estimated.'
+      : '';
 
   return (
     <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan/20 shadow-xl hover:shadow-cyan/20 transition-all duration-300">
@@ -157,6 +203,8 @@ export function SolanaPortfolio() {
         <>
           <ConnectedIdentity address={address} />
           <p className="text-3xl font-bold text-white break-words">{solHeadline}</p>
+          {solUsd ? <p className="text-sm text-gray-300">{solUsd}</p> : null}
+          {priceNote ? <p className="mt-2 text-xs text-gray-400" role="status" aria-live="polite">{priceNote}</p> : null}
           {!loading && statusLine ? (
             <p className="mt-2 text-sm text-gray-300">{statusLine}</p>
           ) : null}
@@ -168,7 +216,10 @@ export function SolanaPortfolio() {
                     <p className="font-medium text-white">{token.symbol}</p>
                     <p className="truncate text-xs text-gray-400">{token.name}</p>
                   </div>
-                  <p className="shrink-0 font-mono text-sm text-gray-200">{displayAmount(raw, token.decimals)}</p>
+                  <div className="shrink-0 text-right">
+                    <p className="font-mono text-sm text-gray-200">{displayAmount(raw, token.decimals)}</p>
+                    <p className="text-xs text-gray-400">{valuation?.lines.find((line) => line.key === token.mint)?.label || (prices.isError ? 'USD unavailable' : '')}</p>
+                  </div>
                 </div>
               ))}
               {(failed || tokensUnavailable) ? (
@@ -218,6 +269,32 @@ export function SolanaPortfolio() {
               ) : null}
             </div>
           )}
+          {valuation ? (
+            <div className="mt-4">
+              <p className="text-sm text-gray-200">Wallet plus Kamino {valuation.totalLabel || 'USD unavailable'}</p>
+              {valuation.partial ? (
+                <p className="mt-1 text-xs text-gray-400">Some USD values are missing. Token amounts above stay visible.</p>
+              ) : null}
+              {valuation.annualLabel ? (
+                <p className="mt-1 text-sm text-gray-300">Estimated annual yield on Kamino positions {valuation.annualLabel}. This is an estimate from the displayed supply APY.</p>
+              ) : null}
+              {valuation.allocation.length ? (
+                <ul aria-label="Portfolio allocation" className="mt-3 space-y-2">
+                  {valuation.allocation.map((line) => (
+                    <li key={`${line.kind}:${line.key}`}>
+                      <div className="flex min-h-11 items-center justify-between gap-3 text-sm text-gray-200">
+                        <span className="min-w-0 truncate">{line.symbol} · {line.kind}</span>
+                        <span className="shrink-0">{line.percent} · {line.label}</span>
+                      </div>
+                      <div className="h-2 rounded bg-gray-800" aria-hidden="true">
+                        <div className="h-2 rounded bg-cyan" style={{ width: line.percent }} />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
         </>
       )}
     </div>
