@@ -3,9 +3,11 @@ import {
   WALLET_BAD_AMOUNT,
   WALLET_CHAIN_MISMATCH,
   WALLET_FUNDS,
+  WALLET_CHAIN_NOT_ADDED,
   WALLET_PAUSED,
   WALLET_REJECTED,
   WALLET_RPC,
+  WALLET_SWITCH_NOT_APPROVED,
   humanizeWalletError,
 } from "./statusCopy";
 import {
@@ -21,12 +23,14 @@ export const WITHDRAW_DEFAULT_MAX_LOSS_BPS = 0n;
 export const REDEEM_DEFAULT_MAX_LOSS_BPS = 10n;
 export const MAX_LOSS_BPS_LIMIT = 100n;
 export const FORBIDDEN_MAX_LOSS_BPS = 10_000n;
-export const NETWORK_CHANGED_MESSAGE = "Network changed during the transaction. Switch back to Base Sepolia and try again.";
+export const NETWORK_CHANGED_MESSAGE = "Network changed during the transaction. Choose Base Sepolia in the network dropdown at the top of the page and try again.";
 export const CHAIN_ACCOUNT_MISMATCH_MESSAGE = WALLET_CHAIN_MISMATCH;
 
 const WITHDRAW_FINAL_MESSAGE = new Set([
   WALLET_REJECTED,
   WALLET_CHAIN_MISMATCH,
+  WALLET_CHAIN_NOT_ADDED,
+  WALLET_SWITCH_NOT_APPROVED,
   NETWORK_CHANGED_MESSAGE,
   WALLET_FUNDS,
   WALLET_RPC,

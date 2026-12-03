@@ -1,10 +1,13 @@
 'use client';
 
+import { useSyncExternalStore } from 'react';
 import { WagmiProvider, fallback, http } from 'wagmi';
 import { base, baseSepolia, mainnet, arbitrum, optimism, polygon, avalanche, robinhood } from 'wagmi/chains';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RainbowKitProvider, getDefaultConfig } from '@rainbow-me/rainbowkit';
 import '@rainbow-me/rainbowkit/styles.css';
+import { configureCoinbaseConnect } from './coinbaseReconnect';
+import { isSwitchMutation, switchNotice } from './dashboard/_lib/switchNotice';
 
 // Official public RPC. viem also lists a third-party OrdoFi URL; this app does not use it.
 const ROBINHOOD_PUBLIC_RPC = 'https://rpc.mainnet.chain.robinhood.com';
@@ -35,46 +38,35 @@ const robinhoodChain = {
 
 const chains = [base, mainnet, arbitrum, optimism, polygon, avalanche, robinhoodChain, baseSepolia];
 
-const queryClient = new QueryClient();
-
-// A disconnected Base Account reports chain id 1. Ethereum is configured, so
-// RainbowKit connects with chainId 1. The Coinbase window then runs the
-// sign-in, the connection approval, and wallet_switchEthereumChain back to
-// chain 1. Drop that chain id on the first connect so the switch is not sent.
-// Reconnect still restores a stored session without opening the window.
-function opensCoinbasePrompt(connector) {
-  const rkId = connector.rkDetails?.id;
+function SwitchNoticeLine() {
+  const notice = useSyncExternalStore(switchNotice.subscribe, switchNotice.getState, switchNotice.getState);
+  if (!notice.text) return null;
+  const error = notice.phase === 'error';
   return (
-    connector.id === 'baseAccount'
-    || connector.id === 'coinbaseWalletSDK'
-    || rkId === 'base'
-    || rkId === 'coinbase'
+    <p
+      id="switch-notice"
+      role={error ? 'alert' : 'status'}
+      aria-live={error ? 'assertive' : 'polite'}
+      className="mx-auto max-w-7xl px-4 pt-3 text-sm text-amber-200"
+    >
+      {notice.text}
+    </p>
   );
 }
 
-function configureCoinbaseConnect(config) {
-  for (const connector of config.connectors) {
-    if (!opensCoinbasePrompt(connector) || connector.connect.__silentReconnect) continue;
-    const connect = connector.connect.bind(connector);
-    const silentConnect = async (parameters) => {
-      if (parameters?.isReconnecting) {
-        const accounts = await connector.getAccounts();
-        if (!accounts.length) throw new Error('No Coinbase session to restore');
-        const chainId = await connector.getChainId();
-        return { accounts, chainId };
-      }
-      const accounts = await connector.getAccounts().catch(() => []);
-      if (!accounts.length && parameters && Object.prototype.hasOwnProperty.call(parameters, 'chainId')) {
-        const rest = { ...parameters };
-        delete rest.chainId;
-        return connect(rest);
-      }
-      return connect(parameters);
-    };
-    silentConnect.__silentReconnect = true;
-    connector.connect = silentConnect;
-  }
-}
+const queryClient = new QueryClient({
+  mutationCache: new MutationCache({
+    onMutate(_variables, mutation) {
+      if (isSwitchMutation(mutation)) switchNotice.begin();
+    },
+    onError(error, _variables, _context, mutation) {
+      if (isSwitchMutation(mutation)) switchNotice.fail(error);
+    },
+    onSuccess(_data, _variables, _context, mutation) {
+      if (isSwitchMutation(mutation)) switchNotice.succeed();
+    },
+  }),
+});
 
 let config;
 
@@ -103,6 +95,7 @@ export function Providers({ children }) {
     <WagmiProvider config={getConfig()}>
       <QueryClientProvider client={queryClient}>
         <RainbowKitProvider>
+          <SwitchNoticeLine />
           {children}
         </RainbowKitProvider>
       </QueryClientProvider>
