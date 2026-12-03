@@ -21,16 +21,23 @@ export function attachRestoredProviderListeners(connector) {
   if (connector.__vyListeners) return connector.__vyListeners.ready;
   const state = { attached: false, provider: null, handlers: {}, ready: null };
   state.ready = (async () => {
-    const provider = await connector.getProvider();
-    if (!provider || typeof provider.on !== 'function') return;
-    state.provider = provider;
-    for (const [event, method] of LISTENER_EVENTS) {
-      if (typeof connector[method] !== 'function') continue;
-      const handler = connector[method].bind(connector);
-      state.handlers[event] = handler;
-      provider.on(event, handler);
+    try {
+      const provider = await connector.getProvider();
+      if (!provider || typeof provider.on !== 'function') return;
+      state.provider = provider;
+      for (const [event, method] of LISTENER_EVENTS) {
+        if (typeof connector[method] !== 'function') continue;
+        const handler = connector[method].bind(connector);
+        state.handlers[event] = handler;
+        provider.on(event, handler);
+      }
+      state.attached = true;
+    } catch (error) {
+      // A thrown getProvider() must not stick, or the next reconnect
+      // returns this rejected attempt and never attaches.
+      if (connector.__vyListeners === state) connector.__vyListeners = undefined;
+      throw error;
     }
-    state.attached = true;
   })();
   connector.__vyListeners = state;
   return state.ready;

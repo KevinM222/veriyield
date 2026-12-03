@@ -4,7 +4,8 @@ import { BASE_SEPOLIA_CHAIN_ID } from "./vaultDeployments";
 export const USDC_DECIMALS = 6;
 export const BASESCAN_SEPOLIA_TX_PREFIX = "https://sepolia.basescan.org/tx/";
 
-export const NO_VAULT_PUBLISHED = "No vault is published on this network yet";
+export const NO_VAULT_PUBLISHED = "the official mainnet vault is not deployed";
+export const TESTNET_VAULT_LIVE = "The Base Sepolia testnet vault below is live.";
 export const TESTNET_PANEL_POINTER = "Use the Testnet vault panel below to see this wallet's position.";
 
 const CONFIRMED_ACTIVITY_EVENTS = new Set([

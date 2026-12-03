@@ -1,11 +1,11 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { useAccount, useBalance, useChainId, useReadContracts } from 'wagmi';
 import { ChainlinkEthUsdLine } from './_lib/useChainlinkEthUsd';
-import { formatUnits, parseUnits } from 'viem';
+import { parseUnits } from 'viem';
 import { useChainlinkPrices, usdcPegStatus, formatUsd, usdNotional } from './_hooks/useChainlinkPrices';
 import { hasAnyPriceFeed } from './_lib/chainlinkFeeds';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
@@ -17,6 +17,10 @@ import { VaultActions } from './_components/VaultActions';
 import { FirstRunChecklist } from './_components/FirstRunChecklist';
 import { unsupportedNetworkCopy } from './_lib/vaultActions';
 import { portfolioTokensForChain } from './_lib/baseSepoliaPortfolio';
+import { withBaseSepoliaAaveTokens } from './_lib/baseSepoliaAaveTokens';
+import { BASE_SEPOLIA_CHAIN_ID } from './_lib/vaultDeployments';
+import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings } from './_lib/portfolioBalances';
+import { VaultAccounting } from './_components/VaultAccounting';
 
 const mockPerformance = [
   { day: 'Day 1', value: 10000 },
@@ -112,19 +116,6 @@ function amountShapeError(value) {
   return '';
 }
 
-function formatBalance(raw, decimals) {
-  try {
-    const numeric = Number(formatUnits(raw, decimals));
-    if (!Number.isFinite(numeric)) return null;
-    if (numeric === 0) return '0';
-    const fixed = numeric.toFixed(4);
-    if (fixed === '0.0000') return '<0.0001';
-    return fixed;
-  } catch {
-    return null;
-  }
-}
-
 function queryChainId(queryKey) {
   const params = queryKey?.[1];
   if (!params || typeof params !== 'object') return undefined;
@@ -141,25 +132,6 @@ function sameBalances(left, right) {
     if (!b || a.display !== b.display || a.ok !== b.ok || a.raw !== b.raw || a.decimals !== b.decimals) return false;
   }
   return true;
-}
-
-function portfolioListedHoldings(tokens, bySymbol) {
-  const held = [];
-  let anyFailed = false;
-  for (const token of tokens) {
-    const entry = bySymbol[token.symbol];
-    const failed = !entry || entry.ok !== true || typeof entry.raw !== 'bigint';
-    if (token.address == null) {
-      if (failed) anyFailed = true;
-      continue;
-    }
-    if (failed) {
-      anyFailed = true;
-      continue;
-    }
-    if (entry.raw > 0n) held.push({ symbol: token.symbol, display: entry.display });
-  }
-  return { held, anyFailed };
 }
 
 function validateAction({ kind, connected, supported, amount, loading, balance }) {
@@ -217,9 +189,15 @@ export default function Dashboard() {
   // network it stays on the last configured chain, so use the wallet chain.
   const activeChainId = isConnected ? walletChainId : configChainId;
   const networkSupported = activeChainId != null && Boolean(tokensByChain[activeChainId]);
-  const chainTokens = portfolioTokensForChain(
-    activeChainId,
-    networkSupported ? tokensByChain[activeChainId] : [],
+  const chainTokens = useMemo(
+    () => withBaseSepoliaAaveTokens(
+      activeChainId,
+      portfolioTokensForChain(
+        activeChainId,
+        networkSupported ? tokensByChain[activeChainId] : [],
+      ),
+    ),
+    [activeChainId, networkSupported],
   );
   const portfolioSupported = chainTokens.length > 0;
   const chainlink = useChainlinkPrices(activeChainId);
@@ -315,27 +293,14 @@ export default function Dashboard() {
       return;
     }
 
-    const bySymbol = {};
-    let ercIndex = 0;
-    for (const token of tokens) {
-      if (!token.address) {
-        const raw = nativeBalance?.value;
-        const decimals = nativeBalance?.decimals ?? token.decimals;
-        const display = !nativeIsError && raw != null ? formatBalance(raw, decimals) : null;
-        bySymbol[token.symbol] = display == null
-          ? { display: 'Unavailable', raw: null, decimals: token.decimals, ok: false }
-          : { display, raw, decimals, ok: true };
-        continue;
-      }
-
-      const entry = erc20IsError ? undefined : erc20Data?.[ercIndex];
-      ercIndex += 1;
-      const raw = entry?.status === 'success' ? entry.result : undefined;
-      const display = raw != null ? formatBalance(raw, token.decimals) : null;
-      bySymbol[token.symbol] = display == null
-        ? { display: 'Unavailable', raw: null, decimals: token.decimals, ok: false }
-        : { display, raw, decimals: token.decimals, ok: true };
-    }
+    const bySymbol = balanceEntriesFromReads({
+      tokens,
+      nativeValue: nativeBalance?.value,
+      nativeDecimals: nativeBalance?.decimals,
+      nativeIsError,
+      erc20Data,
+      erc20IsError,
+    });
 
     setBalanceSnapshot((prev) => {
       if (prev.chainId === activeChainId && prev.status === 'ready' && sameBalances(prev.bySymbol, bySymbol)) return prev;
@@ -413,6 +378,13 @@ export default function Dashboard() {
   const portfolioHoldings = balancesReady
     ? portfolioListedHoldings(chainTokens, visibleBalances)
     : null;
+  const holdingsNote = portfolioHoldings
+    ? holdingsStatusMessage({
+      anyFailed: portfolioHoldings.anyFailed,
+      heldCount: portfolioHoldings.held.length,
+      nativeRaw: nativeEntry?.ok ? nativeEntry.raw : null,
+    })
+    : '';
 
   const pricesLoading = chainlink.status === 'loading';
   const nativeQuote = nativeToken
@@ -510,10 +482,8 @@ export default function Dashboard() {
                     )}
                   </p>
                 ))}
-                {portfolioHoldings.anyFailed ? (
-                  <p role="status" aria-live="polite" className="text-sm text-gray-400">Some balances are unavailable.</p>
-                ) : portfolioHoldings.held.length === 0 && !(nativeEntry?.ok && nativeEntry.raw > 0n) ? (
-                  <p role="status" aria-live="polite" className="text-sm text-gray-400">This wallet holds none of the listed deposit tokens on this network.</p>
+                {holdingsNote ? (
+                  <p role="status" aria-live="polite" className="text-sm text-gray-400">{holdingsNote}</p>
                 ) : null}
                 {totalUsdDisplay ? (
                   <p className="text-sm text-white mt-2">
@@ -539,7 +509,7 @@ export default function Dashboard() {
           </p>
           {activeChainId === ROBINHOOD_CHAIN_ID ? (
             <p className="text-xs text-gray-400 mt-2">Yield is not yet available on Robinhood Chain. USDG is Global Dollar. Tokenized stock assets are not supported or offered.</p>
-          ) : isConnected ? (
+          ) : isConnected && activeChainId !== BASE_SEPOLIA_CHAIN_ID ? (
             <p className="text-emerald-400 text-sm mt-2 font-medium">Target ~8.4% APY <span className="text-gray-400 font-normal">(preview, not yet live. Not a guaranteed return. Not a vault earnings figure.)</span></p>
           ) : null}
           <p className={`text-xs mt-2 ${aaveApy.status === 'live' ? 'text-gray-300' : 'text-gray-400'}`}>
@@ -628,6 +598,7 @@ export default function Dashboard() {
         isConnected={isConnected}
         onActivity={activity.log}
       />
+      <VaultAccounting chainId={activeChainId} />
 
       <div className="mb-8">
         <div className="flex flex-col sm:flex-row gap-4">

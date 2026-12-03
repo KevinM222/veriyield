@@ -1,8 +1,14 @@
+import { getAddress, isAddress } from "viem";
+import baseSepoliaManifest from "../../../contracts/deployments/base-sepolia.json";
+
 /**
  * Official Aave V3 Core market addresses from bgd-labs/aave-address-book
  * (https://github.com/bgd-labs/aave-address-book, main as of 30 Nov 2026).
  * USDC underlyings match the dashboard deposit-list tokens (native USDC
  * on Arbitrum, Optimism, and Polygon; there is no Aave V3 market on Robinhood).
+ * Base Sepolia is not in that core book. Its pool and USDC come from the
+ * live deployment manifest. The manifest has no protocol data provider, so
+ * that market is read from the pool's getReserveData.
  */
 
 export const RAY = 10n ** 27n;
@@ -77,8 +83,57 @@ export const AAVE_V3_USDC_MARKETS = {
   },
 };
 
+/**
+ * Aave V3 Pool.getReserveData. currentLiquidityRate is the same ray the
+ * protocol data provider exposes as liquidityRate.
+ */
+export const aavePoolReserveAbi = [
+  {
+    type: "function",
+    name: "getReserveData",
+    stateMutability: "view",
+    inputs: [{ name: "asset", type: "address" }],
+    outputs: [
+      { name: "configuration", type: "uint256" },
+      { name: "liquidityIndex", type: "uint128" },
+      { name: "currentLiquidityRate", type: "uint128" },
+      { name: "variableBorrowIndex", type: "uint128" },
+      { name: "currentVariableBorrowRate", type: "uint128" },
+      { name: "currentStableBorrowRate", type: "uint128" },
+      { name: "lastUpdateTimestamp", type: "uint40" },
+      { name: "id", type: "uint16" },
+      { name: "aTokenAddress", type: "address" },
+      { name: "stableDebtTokenAddress", type: "address" },
+      { name: "variableDebtTokenAddress", type: "address" },
+      { name: "interestRateStrategyAddress", type: "address" },
+      { name: "accruedToTreasury", type: "uint128" },
+      { name: "unbacked", type: "uint128" },
+      { name: "isolationModeTotalDebt", type: "uint128" },
+    ],
+  },
+];
+
+function baseSepoliaAaveMarket() {
+  if (baseSepoliaManifest?.broadcast !== true) return null;
+  if (Number(baseSepoliaManifest.chainId) !== 84532) return null;
+  const pool = baseSepoliaManifest.aavePool;
+  const usdc = baseSepoliaManifest.usdc;
+  if (typeof pool !== "string" || typeof usdc !== "string") return null;
+  if (!isAddress(pool) || !isAddress(usdc)) return null;
+  return {
+    name: "Base Sepolia",
+    market: "Aave V3 Base Sepolia",
+    pool: getAddress(pool),
+    dataProvider: null,
+    usdc: getAddress(usdc),
+    source: "pool",
+  };
+}
+
 export function aaveUsdcMarket(chainId) {
-  return chainId != null ? AAVE_V3_USDC_MARKETS[chainId] || null : null;
+  if (chainId == null) return null;
+  if (Number(chainId) === 84532) return baseSepoliaAaveMarket();
+  return AAVE_V3_USDC_MARKETS[chainId] || null;
 }
 
 /**
@@ -112,6 +167,14 @@ export function formatApyPercent(apy, fractionDigits = 2) {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   })}%`;
+}
+
+/** Unpack Pool.getReserveData; currentLiquidityRate is the 3rd value (index 2). */
+export function unpackPoolLiquidityRate(result) {
+  if (result == null) return null;
+  if (Array.isArray(result)) return result[2] ?? null;
+  if (typeof result === "object" && result.currentLiquidityRate != null) return result.currentLiquidityRate;
+  return null;
 }
 
 /** Unpack getReserveData; liquidityRate is the 6th value (index 5). */

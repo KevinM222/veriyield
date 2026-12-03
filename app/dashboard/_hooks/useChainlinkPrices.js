@@ -169,7 +169,11 @@ export function useChainlinkPrices(chainId) {
         marginSeconds: STALENESS_MARGIN_SECONDS,
       });
       if (!check.ok) {
-        prices[pair] = { ...base, status: check.reason };
+        prices[pair] = {
+          ...base,
+          status: check.reason,
+          updatedAt: round.updatedAt != null ? Number(round.updatedAt) : undefined,
+        };
         return;
       }
       const price = scaleAnswer(round.answer, decimals);

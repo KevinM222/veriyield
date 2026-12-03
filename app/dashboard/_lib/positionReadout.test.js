@@ -6,6 +6,7 @@ import {
   BASESCAN_SEPOLIA_TX_PREFIX,
   NO_VAULT_PUBLISHED,
   TESTNET_PANEL_POINTER,
+  TESTNET_VAULT_LIVE,
   basescanSepoliaTxUrl,
   classifyContractRead,
   classifyShareValueRead,
@@ -190,6 +191,7 @@ describe("BaseScan Sepolia transaction links", () => {
 
 describe("vault status copy", () => {
   it("replaces the internal deployment note and points Base Sepolia at the testnet panel", () => {
+    expect(NO_VAULT_PUBLISHED).toMatch(/official mainnet vault is not deployed/);
     expect(NO_VAULT_PUBLISHED).not.toMatch(/Vault bot/i);
     expect(TESTNET_PANEL_POINTER).toMatch(/Testnet vault panel/);
     expect(TESTNET_PANEL_POINTER).not.toMatch(/EVM Chains/);
@@ -211,7 +213,10 @@ describe("vault status copy", () => {
 
     const panel = readFileSync(new URL("../_components/VaultOraclePanel.js", import.meta.url), "utf8");
     expect(panel).toContain("vaultStatusCopy");
+    expect(TESTNET_VAULT_LIVE).toBe("The Base Sepolia testnet vault below is live.");
+    expect(panel).toContain("TESTNET_VAULT_LIVE");
     expect(panel).not.toContain("waiting on a Vault bot deployment");
+    expect(panel).not.toContain("until official Base or Base Sepolia addresses are published");
     expect(panel).not.toContain("EVM Chains");
   });
 });

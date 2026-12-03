@@ -1,0 +1,83 @@
+import { describe, expect, it } from "vitest";
+import { EMPTY_DEPOSIT_TOKENS, SOME_BALANCES_UNAVAILABLE } from "./statusCopy";
+import {
+  balanceEntriesFromReads,
+  holdingsStatusMessage,
+  portfolioListedHoldings,
+} from "./portfolioBalances";
+import { withBaseSepoliaAaveTokens } from "./baseSepoliaAaveTokens";
+import { portfolioTokensForChain } from "./baseSepoliaPortfolio";
+
+const TOKENS = [
+  { symbol: "ETH", address: null, decimals: 18 },
+  { symbol: "USDC", address: "0xba50Cd2A20f6DA35D788639E581bca8d0B5d4D5f", decimals: 6 },
+  { symbol: "LINK", address: "0x810d46f9a9027e28f9b01f75e2bdde839da61115", decimals: 18 },
+];
+
+describe("portfolio balance rows", () => {
+  it("shows the native balance and only the deposit tokens the wallet holds", () => {
+    const bySymbol = balanceEntriesFromReads({
+      tokens: TOKENS,
+      nativeValue: 1_500_000_000_000_000_000n,
+      nativeDecimals: 18,
+      nativeIsError: false,
+      erc20Data: [
+        { status: "success", result: 2_500_000n },
+        { status: "success", result: 0n },
+      ],
+      erc20IsError: false,
+    });
+    expect(bySymbol.ETH).toMatchObject({ ok: true, display: "1.5000", raw: 1_500_000_000_000_000_000n });
+    expect(bySymbol.USDC).toMatchObject({ ok: true, display: "2.5000" });
+    expect(bySymbol.LINK).toMatchObject({ ok: true, display: "0", raw: 0n });
+    const listed = portfolioListedHoldings(TOKENS, bySymbol);
+    expect(listed.held).toEqual([{ symbol: "USDC", display: "2.5000" }]);
+    expect(holdingsStatusMessage({
+      anyFailed: listed.anyFailed,
+      heldCount: listed.held.length,
+      nativeRaw: bySymbol.ETH.raw,
+    })).toBe("");
+  });
+
+  it("uses the empty copy when the wallet holds none of the listed tokens", () => {
+    const bySymbol = balanceEntriesFromReads({
+      tokens: TOKENS,
+      nativeValue: 0n,
+      nativeDecimals: 18,
+      nativeIsError: false,
+      erc20Data: [
+        { status: "success", result: 0n },
+        { status: "success", result: 0n },
+      ],
+    });
+    const listed = portfolioListedHoldings(TOKENS, bySymbol);
+    expect(listed.held).toEqual([]);
+    expect(holdingsStatusMessage({
+      anyFailed: false,
+      heldCount: 0,
+      nativeRaw: 0n,
+    })).toBe(EMPTY_DEPOSIT_TOKENS);
+  });
+
+  it("does not call a failed read a zero balance", () => {
+    const bySymbol = balanceEntriesFromReads({
+      tokens: TOKENS,
+      nativeValue: null,
+      nativeIsError: true,
+      erc20Data: [{ status: "failure" }, { status: "success", result: 1n }],
+    });
+    expect(bySymbol.ETH.ok).toBe(false);
+    expect(bySymbol.USDC.ok).toBe(false);
+    expect(bySymbol.USDC.display).toBe("Unavailable");
+    const listed = portfolioListedHoldings(TOKENS, bySymbol);
+    expect(listed.anyFailed).toBe(true);
+    expect(holdingsStatusMessage({ anyFailed: true, heldCount: listed.held.length, nativeRaw: null }))
+      .toBe(SOME_BALANCES_UNAVAILABLE);
+  });
+
+  it("can price the Base Sepolia list, including WBTC and LINK", () => {
+    const tokens = withBaseSepoliaAaveTokens(84532, portfolioTokensForChain(84532, []));
+    expect(tokens.some((token) => token.symbol === "WBTC" && token.decimals === 8)).toBe(true);
+    expect(tokens.some((token) => token.symbol === "LINK" && token.decimals === 18)).toBe(true);
+  });
+});

@@ -28,6 +28,7 @@ import {
   formatPositionStats,
 } from "../_lib/positionReadout";
 import { VaultPanelView } from "./VaultPanelView";
+import { useDepositLimitReason } from "../_hooks/useDepositLimitReason";
 
 function pickBigint(data, index) {
   const entry = data?.[index];
@@ -322,6 +323,10 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     redeemText,
     withdrawLoss,
     redeemLoss,
+    depositLimitFacts: useDepositLimitReason({
+      chainId,
+      active: canRead && maxDeposit === 0n,
+    }),
   });
   const withdrawLabel = withdrawParsed.ok
     ? withdrawSubmitLabel(withdrawParsed.amount, maxWithdraw)

@@ -1,3 +1,6 @@
+import { getAddress, isAddress } from "viem";
+import baseSepoliaManifest from "../../../contracts/deployments/base-sepolia.json";
+
 /**
  * Official Chainlink Data Feed proxies used for read-only portfolio USD.
  *
@@ -22,8 +25,28 @@
  */
 
 export const STALENESS_MARGIN_SECONDS = 60 * 60;
+export const BASE_SEPOLIA_USDC_HEARTBEAT_SECONDS = 86_400;
 
-/** L2 sequencer uptime feeds. Not used on Ethereum, Polygon, or Avalanche. */
+function baseSepoliaUsdcFeed() {
+  if (baseSepoliaManifest?.broadcast !== true) return null;
+  if (Number(baseSepoliaManifest.chainId) !== 84532) return null;
+  const raw = baseSepoliaManifest.usdcUsdFeed;
+  if (typeof raw !== "string" || !isAddress(raw)) return null;
+  return {
+    address: getAddress(raw),
+    heartbeat: BASE_SEPOLIA_USDC_HEARTBEAT_SECONDS,
+    path: "base-sepolia-usdc-usd",
+  };
+}
+
+const baseSepoliaUsdc = baseSepoliaUsdcFeed();
+
+/**
+ * L2 sequencer uptime feeds. Not used on Ethereum, Polygon, or Avalanche.
+ * Base Sepolia has no Chainlink sequencer feed. The testnet hook reads
+ * TestnetSequencerBypass from the manifest, which is not a Chainlink feed,
+ * so it stays out of this map. A failed read here would hide every price.
+ */
 export const SEQUENCER_FEEDS = {
   8453: "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433",
   42161: "0xFdB631F5EE196F0ed6FAa767959853A9F217697D",
@@ -97,6 +120,7 @@ export const PRICE_FEEDS = {
     "WBTC/USD": { address: "0x86442E3a98558357d46E6182F4b262f76c4fa26F", heartbeat: 86400, path: "wbtc-usd" },
     "POL/USD": { address: "0x7B0e7d292d414788B080EfCa58b04B6372789639", heartbeat: 86400, path: "pol-usd" },
   },
+  ...(baseSepoliaUsdc ? { 84532: { "USDC/USD": baseSepoliaUsdc } } : {}),
 };
 
 const SYMBOL_TO_PAIR = {
