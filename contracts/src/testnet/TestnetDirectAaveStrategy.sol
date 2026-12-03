@@ -59,11 +59,12 @@ contract TestnetDirectAaveStrategy {
         return _fair() + asset.balanceOf(address(this));
     }
 
-    /// @dev Reporter calls this. Balances stay put; the vault's process_report books the delta.
+    /// @dev Reporter calls this and emits the return values in `Reported`.
+    /// `profit` is the live balance, not the gain since the last report.
+    /// Balances stay put. TestnetVault ignores this return and books the real
+    /// delta from {estimatedAssets} inside `process_report`.
     function report() external view returns (uint256 profit, uint256 loss) {
         uint256 live = _fair() + asset.balanceOf(address(this));
-        // The vault is the only caller that knows booked debt. Return the live figure
-        // in `profit` and leave loss at 0; TestnetVault ignores this and reads estimatedAssets.
         profit = live;
         loss = 0;
     }

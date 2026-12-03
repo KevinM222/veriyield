@@ -7,9 +7,11 @@ import {BaseConstants} from "./libraries/BaseConstants.sol";
 
 /// @title OracleDepositHook
 /// @notice Vault deposit hook. Caps deposits and shuts them off when USDC/USD
-/// or the Base sequencer feed is unhealthy. It never reverts and never touches
-/// withdrawals. Oracle thresholds are constants: loosening them means replacing
-/// the hook through TL48, not a setter.
+/// or the Base sequencer feed is unhealthy. `available_deposit_limit` and
+/// `post_deposit` never revert and never touch withdrawals. The pause, cap,
+/// and unpause functions revert when the caller is not allowed. Oracle
+/// thresholds are constants: loosening them means replacing the hook through
+/// TL48, not a setter.
 contract OracleDepositHook {
     address public immutable VAULT;
     address public immutable GUARDIAN_MODULE;
