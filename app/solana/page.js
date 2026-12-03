@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { SolanaActionPanel } from './_components/SolanaActionPanel';
 import { SolanaConnectButton } from './_components/SolanaConnectButton';
+import { SolanaKamino } from './_components/SolanaKamino';
 import { SolanaPortfolio } from './_components/SolanaPortfolio';
 import { SolanaProvider } from './_components/SolanaProvider';
 
@@ -28,6 +29,9 @@ export default function SolanaPage() {
             <p className="text-sm text-gray-300 mt-2">Balances are read from the connected wallet. Nothing is signed or sent.</p>
             <p className="text-xs text-gray-400 mt-3">SOL plus a short hand-checked token list.</p>
           </div>
+        </div>
+        <div className="mb-8">
+          <SolanaKamino />
         </div>
         <SolanaActionPanel />
       </div>
