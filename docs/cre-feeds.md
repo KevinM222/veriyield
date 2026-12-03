@@ -59,7 +59,7 @@ Answer 0 = up, 1 = down, anything else = invalid. A sequencer that came back up 
 
 ## Multicall3
 
-Each chain's reads go through one `aggregate3` call on Multicall3 `0xcA11bde05977b3631167028862bE2a173976CA11` (https://github.com/mds1/multicall3; contract code confirmed on each chain's public RPC). CRE allows 15 EVM reads per execution (`cre workflow limits export` → `ChainRead.CallLimit`); batching keeps the monitor at 6 reads instead of ~45, and `allowFailure: true` means one bad feed cannot hide the others.
+Each chain's reads go through one `aggregate3` call on Multicall3 `0xcA11bde05977b3631167028862bE2a173976CA11` (https://github.com/mds1/multicall3; contract code confirmed on each chain's public RPC). CRE allows 15 EVM reads per execution (`cre workflow limits export` → `ChainRead.CallLimit`); batching keeps the monitor at 6 reads instead of ~45, and `allowFailure: true` means one bad feed cannot hide the others. The same address is used on Base Sepolia (code confirmed via `https://sepolia.base.org`), where all 14 vault/strategy/feed reads are one `aggregate3` call.
 
 ## Base Sepolia (target `sepolia-settings`)
 
@@ -70,9 +70,11 @@ Read from `contracts/deployments/base-sepolia.json` (the Vault bot's committed l
 | USDC/USD feed (8 decimals, 86400s heartbeat) | `0xd30e2101a97dcbaebcbc04f14c3f624e67a35165` |
 | TestnetVault | `0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2` |
 | Asset (Aave mock USDC, 6 decimals) | `0xba50cd2a20f6da35d788639e581bca8d0b5d4d5f` |
-| Strategy (reference only) | `0x901a7b8633e3d5b90781bb80e4ed6f5ecef7ebfd` |
-| OracleDepositHook (reference only) | `0x0f7e0f9725e1c7f30def1b30a55a39385dce1b33` |
-| aUSDC (reference only) | `0x10f1a9d11cdf50041f3f8cb7191cbe2f31750acc` |
+| Strategy (`vault-strategy-wiring`, `vault-backing`) | `0x901a7b8633e3d5b90781bb80e4ed6f5ecef7ebfd` |
+| OracleDepositHook (reference only, not read) | `0x0f7e0f9725e1c7f30def1b30a55a39385dce1b33` |
+| aUSDC (`vault-strategy-wiring`; `balanceOf(strategy)` for accrual) | `0x10f1a9d11cdf50041f3f8cb7191cbe2f31750acc` |
+
+Functions read on Sepolia: vault `asset`, `totalAssets`, `totalSupply`, `isShutdown`, `strategy`, `totalIdle`, `totalDebt` (TestnetVault.sol); strategy `totalAssets`, `aToken`, `vault` (TestnetDirectAaveStrategy.sol); ERC20 `balanceOf` on the mock USDC (vault cash) and aUSDC (strategy position).
 
 No sequencer uptime feed exists on Base Sepolia, so there is no sequencer check there.
 
@@ -80,4 +82,5 @@ No sequencer uptime feed exists on Base Sepolia, so there is no sequencer check 
 
 - **Robinhood Chain**: not in this monitor. It is not one of the six chains here, the CRE tenant chain list (`cre workflow supported-chains`) shows only `robinhood-testnet`, and the earlier feed audit found no standard Chainlink feed set for it.
 - **Sequencer feeds on Ethereum, Polygon, Avalanche**: none exist (not rollups with a Chainlink sequencer feed).
+- **Chainlink Data Streams**: not used. Streams are pulled from the Data Streams API with subscription credentials, which this simulation-only, no-secrets workflow deliberately does not hold. The on-chain Data Feeds above cover the same assets.
 - **Aave on Base Sepolia**: the vault uses Aave's testnet mock USDC; there is no APY check on Sepolia.

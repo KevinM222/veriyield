@@ -8,10 +8,12 @@ One workflow (`peg-rate-verification/`), two targets:
 
 | Target | Config | What it checks |
 | --- | --- | --- |
-| `simulation-settings` | `config.simulation.json` (`monitor` profile) | 37 checks on six mainnets: Chainlink USDC/USD, ETH/USD and native-token feeds; L2 sequencer uptime on Base, Arbitrum and OP Mainnet; Aave V3 USDC supply APY |
-| `sepolia-settings` | `config.sepolia.json` (`sepolia` profile) | 6 checks on the live Base Sepolia testnet vault and its USDC/USD feed |
+| `simulation-settings` | `config.simulation.json` (`monitor` profile) | 39 checks on six mainnets: Chainlink USDC/USD, ETH/USD and native-token feeds; L2 sequencer uptime on Base, Arbitrum and OP Mainnet; Aave V3 USDC supply APY; cross-chain USDC/USD and ETH/USD divergence |
+| `sepolia-settings` | `config.sepolia.json` (`sepolia` profile) | 9 checks on the live Base Sepolia testnet vault: its USDC/USD feed, vault state, vault -> strategy -> aUSDC wiring, and whether real backing covers the booked assets |
 
-Every address and its source is listed in [docs/cre-feeds.md](../docs/cre-feeds.md).
+Every address and its source is listed in [docs/cre-feeds.md](../docs/cre-feeds.md). What each failing check means and what to do about it: [docs/cre-alert-runbook.md](../docs/cre-alert-runbook.md).
+
+Both targets run on the cron `0 */15 * * * *` (every 15 minutes, six fields with seconds first). That is far above CRE's fastest allowed interval (30s, `cre workflow limits export`), matches the slowest-moving signals (Aave rates, vault backing, 20-60 min feed heartbeats on L2s), and keeps a deployed run to 96 executions a day. The config schema rejects a five-field cron.
 
 ## Mainnet monitor: checks per chain
 
@@ -31,11 +33,20 @@ Check names are `<chain>:<pair>:price`, `<chain>:<pair>:freshness`, `<chain>:seq
 - **Sequencer** (`critical`): answer 0 (up) and up for more than the 3600s grace period after `startedAt`; 1 = down; any other answer or an empty round is invalid.
 - **Aave APY** (`warning`): `liquidityRate` (ray) compounds to an APY between 0% and 25%.
 
+### Cross-chain checks
+
+| Check | Fails as | Meaning |
+| --- | --- | --- |
+| `cross:usdc-usd:spread` | warning above 50 bps, critical above 200 bps | the six chains' USDC/USD answers disagree |
+| `cross:eth-usd:spread` | warning above 200 bps | the six chains' ETH/USD answers disagree |
+
+Spread is (highest − lowest) / median, in basis points. Only readings whose own price and freshness checks passed are compared, so a broken or stale feed is reported once (by its own check) and cannot cause a false divergence. Fewer than two healthy readings fails the check as a warning. Why it matters: each chain's USDC can sit inside its own 0.98–1.02 band while chains drift 300 bps apart (1.015 vs 0.985), which only a cross-check catches. ETH is warning-only with a wide threshold because the reads are at each chain's last *finalized* block, which lags 15–20 minutes on Ethereum, Arbitrum and OP but only seconds on Polygon and Avalanche; a fast ETH move shows up as spread. A live run measured 3 bps (USDC) and 87–91 bps (ETH).
+
 All six chains are on the tenant's supported list (`cre workflow supported-chains`) and use public RPCs in `project.yaml` (no API keys).
 
 ### Robustness
 
-- **One EVM read per chain.** CRE allows 15 EVM reads per execution (`cre workflow limits export` → `ChainRead.CallLimit: 15`). Each chain's 5–8 reads are batched into one Multicall3 `aggregate3` call, so the monitor uses 6 reads.
+- **One EVM read per chain.** CRE allows 15 EVM reads per execution (`cre workflow limits export` → `ChainRead.CallLimit: 15`). Each chain's 5–8 reads are batched into one Multicall3 `aggregate3` call, so the monitor uses 6 reads and the Sepolia profile uses 1.
 - **Per-check isolation.** `allowFailure: true` means one reverting feed fails only its own checks. If a whole chain read fails (RPC error, bad address), that chain's checks fail with the error in their detail and every other chain is still reported. A failed read never aborts the run.
 - **Fail closed and bounded.** Decimals must match the docs, prices must be positive and in band, timestamps cannot be zero or in the future, the sequencer answer must be 0 or 1, the APY must be in 0–25%, and the vault share price must be in 0.99–2.
 
@@ -49,8 +60,13 @@ All six chains are on the tenant's supported list (`cre workflow supported-chain
 | `vault-asset`: vault `asset()` equals the expected Aave mock USDC | critical |
 | `vault-totals-share-price`: `totalAssets()` / `totalSupply()` readable, share price between 0.99 and 2 (an empty vault passes at 1.0) | critical |
 | `vault-not-shutdown`: vault `isShutdown()` is false | critical |
+| `vault-strategy-wiring`: `vault.strategy()`, `strategy.vault()` and `strategy.aToken()` match the manifest | critical |
+| `vault-backing`: vault cash (`usdc.balanceOf(vault)`) + `strategy.totalAssets()` covers the booked `vault.totalAssets()` (1 bps tolerance) | critical |
+| `vault-unreported-yield`: backing exceeds booked assets by at most 100 bps (the share price is not lagging Aave accrual); also reports aUSDC accrued over `vault.totalDebt()` | warning |
 
-The addresses in `config.sepolia.json` are copied from `contracts/deployments/base-sepolia.json`, the Vault bot's committed live manifest (PR #40). `config.test.ts` fails if they drift apart, so when the vault is redeployed, update the manifest and copy the new addresses. The functions read (`asset`, `totalAssets`, `totalSupply`, `isShutdown`) all exist in `contracts/src/testnet/TestnetVault.sol` (`totalSupply` comes from the OpenZeppelin ERC20 base). There is no sequencer check on Sepolia because no sequencer feed exists there. Each vault read is isolated too: a failed read fails its own check with the error.
+All 14 Sepolia reads (feed, vault, strategy, token balances) go through one Multicall3 `aggregate3` call with `allowFailure`, so a revert fails only the checks that use it. On 3 Dec 2026 the vault held 6,000,001 idle + 4,000,002 in Aave against 10,000,000 booked: backing +0.002 bps, i.e. 2 units of Aave interest not yet reported.
+
+The addresses in `config.sepolia.json` are copied from `contracts/deployments/base-sepolia.json`, the Vault bot's committed live manifest (PR #40). `config.test.ts` fails if they drift apart, so when the vault is redeployed, update the manifest and copy the new addresses. The vault functions read (`asset`, `totalAssets`, `totalSupply`, `isShutdown`, `strategy`, `totalIdle`, `totalDebt`) exist in `contracts/src/testnet/TestnetVault.sol` (`totalSupply` comes from the OpenZeppelin ERC20 base); the strategy functions (`totalAssets`, `aToken`, `vault`) exist in `contracts/src/testnet/TestnetDirectAaveStrategy.sol`; `balanceOf` is standard ERC20. There is no sequencer check on Sepolia because no sequencer feed exists there. Each vault read is isolated too: a failed read fails its own check with the error.
 
 ## Report format
 
@@ -61,7 +77,26 @@ The workflow returns a JSON string:
 - `checks[]`: `{ name, status, severity, detail }` per check
 - `markdown`: a headline plus a table with one row per check
 - Mainnet only: `chains[]` (per-chain `passed`/`total`/`severity`), plus the legacy `peg`, `rate`, `freshness`, `ethUsd` and `sequencer` objects for the primary chain (Base), kept so older consumers keep working
-- Sepolia only: `feed` and `vault` detail objects
+- Sepolia only: `feed`, `vault` and `backing` detail objects
+- `alertDelivery`: `{ status, detail }`, where status is `disabled` (the committed default), `not-needed`, `below-threshold`, `sent` or `failed`
+
+## Alert delivery (off by default)
+
+Both configs carry:
+
+```json
+"alerting": { "enabled": false, "relayUrl": "", "minSeverity": "critical", "dedupeWindowSeconds": 3600 }
+```
+
+While `enabled` is false the workflow makes **no HTTP call at all**. When enabled and a run fails at or above `minSeverity`, it POSTs one JSON alert through the CRE HTTP capability (`HTTPClient.sendRequest` with `consensusIdenticalAggregation`, `cacheSettings: { store: false }`):
+
+```json
+{ "schema": "veriyield.cre.alert/v1", "profile": "monitor", "severity": "critical",
+  "summary": "FAIL: 37/39 checks passed (...)", "failedChecks": ["cross:usdc-usd:spread"],
+  "alert": "[CRITICAL] ...", "windowStart": 1796310000, "dedupeKey": "0x..." }
+```
+
+`dedupeKey` (also sent as the `Idempotency-Key` header) is keccak256 of the schema, profile, severity, sorted failed checks and the start of the dedupe window, so every DON node and every run in the same window sends the same key. `relayUrl` must be `https://` (or `http://127.0.0.1` / `localhost` for a local test). Point it at a relay you own that authenticates, rate-limits and drops repeated keys, then forwards to email/Slack/phone; do not point it straight at a chat webhook. The relay's reply is reduced to `accepted` (2xx) or `rejected:<code>` before consensus. A delivery failure is reported in `alertDelivery` and never fails the run.
 
 Log output: the Sepolia run logs every check. The mainnet run logs one line per chain, the summary, any failed checks and the alert; the full table is in `checks`/`markdown`.
 
@@ -71,11 +106,12 @@ Log output: the Sepolia run logs every check. The mainnet run logs one line per 
 cd cre/peg-rate-verification
 npm ci          # or: bun install
 npx tsc --noEmit -p .
-npm test        # vitest: report, monitor, vault, config tests
+npm test        # vitest: pure unit tests (report, monitor, cross-checks, vault, backing, alerting, config)
+npm run test:handler     # bun: runs the real handler on the CRE SDK test runtime (EvmMock + HttpActionsMock)
 npm run verify:sources   # optional, needs network: re-checks every address against its source
 ```
 
-CI runs the typecheck and tests on pull requests that touch `cre/` (`.github/workflows/cre-tests.yml`).
+CI runs the typecheck and both test suites on pull requests that touch `cre/` (`.github/workflows/cre-tests.yml`).
 
 ## Simulate (requires a CRE login)
 
@@ -89,6 +125,8 @@ cre workflow simulate peg-rate-verification --target sepolia-settings   --non-in
 
 No private key is needed; never pass `--broadcast`. To try a failure locally, copy a config to `/tmp`, break an address or band, and add `--config /tmp/your-copy.json`. Do not commit it.
 
+To watch an alert go out without any external service, run a throwaway local receiver (e.g. a 10-line Python `http.server` on `127.0.0.1:8787` that prints the body and returns 202), set `"alerting": { "enabled": true, "relayUrl": "http://127.0.0.1:8787/alert", ... }` in the `/tmp` copy, and simulate with `--config`. The simulator performs the real POST.
+
 Install the CLI with `curl -sSL https://app.chain.link/cre/install.sh | bash` (developed against v1.42.0). TypeScript compilation also needs [Bun](https://bun.sh).
 
 ## Layout
@@ -100,5 +138,9 @@ Install the CLI with `curl -sSL https://app.chain.link/cre/install.sh | bash` (d
 - `peg-rate-verification/multicall.ts`: Multicall3 encode/decode and fail-closed decoders
 - `peg-rate-verification/monitor.ts`: per-chain checks and the mainnet report
 - `peg-rate-verification/report.ts`: shared checks (peg, freshness, APY, sequencer), severity roll-up, markdown
-- `peg-rate-verification/vaultReport.ts`: Sepolia vault checks
+- `peg-rate-verification/vaultReport.ts`: Sepolia vault checks, strategy wiring and backing checks
+- `peg-rate-verification/sepolia.ts`: the Sepolia Multicall3 batch (14 reads) and its isolated decoding
+- `peg-rate-verification/alerting.ts`: alert decision, payload, dedupe key and HTTP request (pure)
+- `peg-rate-verification/handler_spec.ts`: bun end-to-end tests on the CRE SDK test runtime
+- `peg-rate-verification/fixtures.sepolia.ts`: live Sepolia state as Multicall3 results, shared by tests
 - `peg-rate-verification/config.simulation.json`, `config.sepolia.json`: target configs
