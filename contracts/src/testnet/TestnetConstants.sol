@@ -16,9 +16,10 @@ library TestnetConstants {
     /// @dev aBasSepUSDC. UNDERLYING_ASSET_ADDRESS is USDC above.
     address internal constant AUSDC = 0x10F1A9D11CDf50041f3f8cB7191CBE2f31750ACC;
 
-    /// @dev Chainlink USDC/USD proxy. description "USDC / USD", decimals 8,
-    /// latest answer 99984737 (about 0.99985), updatedAt 1796039814.
-    /// Aggregator behind the proxy: 0xf3138B59cAcbA1a4d7d24fA7b184c20B3941433e.
+    /// @dev Chainlink USDC/USD proxy. description "USDC / USD", decimals 8.
+    /// The answer and `updatedAt` move. The deposit hook rejects a round when
+    /// `block.timestamp - updatedAt` is greater than {BaseConstants.STALENESS}
+    /// (25 hours). `script/VerifyLiveSepolia.s.sol` reads the live round.
     address internal constant USDC_USD_FEED = 0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165;
 
     uint256 internal constant DELAY = 60;
