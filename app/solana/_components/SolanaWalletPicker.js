@@ -182,7 +182,7 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
           })}
         </div>
         {error ? <p className="mt-4 text-sm text-gray-300">{error}</p> : null}
-        <p className="mt-4 text-xs text-gray-500">Wallets that support Solana mainnet are listed. Phantom and Solflare stay at the top.</p>
+        <p className="mt-4 text-xs text-gray-300">Wallets that support Solana mainnet are listed. Phantom and Solflare stay at the top.</p>
         {showMobileHint ? (
           <p className="mt-4 text-xs text-gray-400">{noWalletMessage()}</p>
         ) : null}

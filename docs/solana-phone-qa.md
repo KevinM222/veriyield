@@ -30,6 +30,19 @@ Manual checks for a real phone. The page is read-only. Nothing should open a sig
 4. Switch to Withdraw on a product you hold. Enter an amount inside the position. Confirm the projected position is smaller and Coming soon cannot be tapped.
 5. An unverified token must not show Ready: yes.
 
+## Compare
+
+1. Add two products, then a third. Confirm the cards stack on a narrow phone and sit side by side when the screen is wider.
+2. Each card shows APY, TVL, token, Lend or Earn, and whether the data is fresh.
+3. The note says the rate is variable and delayed. It must not say safe or guaranteed.
+4. A fourth product cannot be added until one is removed.
+
+## Goal
+
+1. On Deposit, enter an amount, a higher target amount, and a month count up to 36.
+2. Confirm an estimated time and a month-by-month table. The table is a simple estimate and not compounded.
+3. At a product whose APY shows 0.00%, the time line says there is no estimate at a 0% rate, and the balance column stays flat.
+
 ## Errors
 
 1. If balances fail, confirm the Retry button.
