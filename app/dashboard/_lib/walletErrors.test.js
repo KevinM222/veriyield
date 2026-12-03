@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import {
+  WALLET_BAD_AMOUNT,
+  WALLET_CHAIN_MISMATCH,
+  WALLET_FAILED,
+  WALLET_FUNDS,
+  WALLET_PAUSED,
+  WALLET_REJECTED,
+  WALLET_RPC,
+  humanizeWalletError,
+} from "./statusCopy";
+import {
+  CHAIN_ACCOUNT_MISMATCH_MESSAGE,
+  WITHDRAW_REVERT_HINT,
+  txFailureMessage,
+  withdrawFailureMessage,
+} from "./vaultActions";
+
+describe("humanizeWalletError", () => {
+  it("maps rejection, gas, chain mismatch, timeout, BadAmount, and pause without raw hex", () => {
+    const rejected = humanizeWalletError({
+      name: "UserRejectedRequestError",
+      shortMessage: "User rejected the request.",
+      cause: { code: 4001, message: "0xdead" },
+    });
+    expect(rejected).toBe(WALLET_REJECTED);
+    expect(rejected).not.toMatch(/0x|User rejected/i);
+
+    const gas = humanizeWalletError({ message: "insufficient funds for gas * price + value" });
+    expect(gas).toBe(WALLET_FUNDS);
+    expect(gas).not.toMatch(/gas \*|0x/);
+
+    expect(humanizeWalletError({ name: "ConnectorChainMismatchError", message: "chain mismatch" }))
+      .toBe(WALLET_CHAIN_MISMATCH);
+    expect(WALLET_CHAIN_MISMATCH).toBe(CHAIN_ACCOUNT_MISMATCH_MESSAGE);
+
+    const timeout = humanizeWalletError({ message: "request timed out", details: "https://rpc.example/0xabc" });
+    expect(timeout).toBe(WALLET_RPC);
+    expect(timeout).not.toMatch(/https:|0x|timed out/i);
+
+    const rounded = humanizeWalletError({ message: "execution reverted: BadAmount()" });
+    expect(rounded).toBe(WALLET_BAD_AMOUNT);
+    expect(rounded).toMatch(/rounding/);
+    expect(rounded).toMatch(/100 bps/);
+    expect(rounded).not.toMatch(/0x/);
+
+    expect(humanizeWalletError({ message: "execution reverted: EnforcedPause()" })).toBe(WALLET_PAUSED);
+    expect(humanizeWalletError({ shortMessage: "execution reverted", message: "0x08c379a0" })).toBe(WALLET_FAILED);
+  });
+
+  it("stays the source for flow errors, with unnamed reverts on the existing flow string", () => {
+    expect(txFailureMessage({ message: "execution reverted" })).toBe("Transaction failed.");
+    expect(txFailureMessage({ code: 4001 })).toBe(WALLET_REJECTED);
+    expect(txFailureMessage({ message: "chain mismatch" })).toBe(CHAIN_ACCOUNT_MISMATCH_MESSAGE);
+    expect(txFailureMessage({ message: "execution reverted: BadAmount()" })).toBe(WALLET_BAD_AMOUNT);
+    expect(txFailureMessage({ message: "insufficient funds for gas * price + value" })).toBe(WALLET_FUNDS);
+    expect(txFailureMessage({ message: "request timed out" })).toBe(WALLET_RPC);
+    expect(withdrawFailureMessage({ message: "execution reverted" }))
+      .toBe(`Transaction failed. ${WITHDRAW_REVERT_HINT}`);
+    expect(withdrawFailureMessage({ message: "execution reverted: BadAmount()" })).toBe(WALLET_BAD_AMOUNT);
+    expect(withdrawFailureMessage({ code: 4001 })).toBe(WALLET_REJECTED);
+    expect(withdrawFailureMessage({ message: "insufficient funds for gas" })).toBe(WALLET_FUNDS);
+  });
+});

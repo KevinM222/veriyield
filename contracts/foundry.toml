@@ -11,7 +11,11 @@ auto_detect_remappings = false
 # fails `forge build --sizes` with "stack too deep" and then recompiles. The testnet
 # script has to emit a real CREATE per contract, so leave the rewrite off.
 dynamic_test_linking = false
-fs_permissions = [{ access = "read", path = "./" }, { access = "write", path = "./deployments" }]
+fs_permissions = [
+    { access = "read", path = "./" },
+    { access = "read", path = "./deployments" },
+    { access = "write", path = "./deployments" },
+]
 
 remappings = [
     "forge-std/=lib/forge-std/src/",
