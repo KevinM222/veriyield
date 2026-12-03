@@ -1,0 +1,227 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { deriveVaultPanelState } from "../_lib/vaultPanelState";
+import { VaultPanelView } from "./VaultPanelView";
+
+const ADDRESS = "0x1111111111111111111111111111111111111111";
+const HASH = `0x${"cd".repeat(32)}`;
+
+function state(overrides) {
+  return deriveVaultPanelState({
+    gateEnabled: true,
+    gateLabel: "Base Sepolia testnet vault",
+    connected: true,
+    address: ADDRESS,
+    chainId: 84532,
+    readStatus: "ready",
+    usdcBalance: 5_000_000n,
+    allowance: 5_000_000n,
+    shares: 2_000_000n,
+    maxDeposit: 5_000_000n,
+    maxWithdraw: 2_000_000n,
+    maxRedeem: 2_000_000n,
+    phase: "",
+    depositText: "1",
+    withdrawText: "1",
+    redeemText: "1",
+    withdrawLoss: "0",
+    redeemLoss: "10",
+    ...overrides,
+  });
+}
+
+function htmlFor(viewState, extra = {}) {
+  return renderToStaticMarkup(createElement(VaultPanelView, {
+    state: viewState,
+    stats: viewState.showStats ? {
+      usdc: "…",
+      shares: "…",
+      shareValue: "…",
+      maxDeposit: "…",
+      maxWithdraw: "…",
+      maxRedeem: "…",
+      pending: viewState.id === "loading",
+    } : null,
+    depositText: extra.depositText ?? "1",
+    withdrawText: extra.withdrawText ?? "1",
+    redeemText: extra.redeemText ?? "1",
+    withdrawLoss: "0",
+    redeemLoss: "10",
+    withdrawLabel: viewState.buttons.withdraw.label,
+    maxLabel: "Redeem all",
+    onDepositText: () => {},
+    onWithdrawText: () => {},
+    onRedeemText: () => {},
+    onWithdrawLoss: () => {},
+    onRedeemLoss: () => {},
+    onDeposit: () => {},
+    onWithdraw: () => {},
+    onRedeem: () => {},
+    onRedeemAll: () => {},
+    onSwitch: () => {},
+    onRetry: () => {},
+    ...extra,
+  }));
+}
+
+function controls(html, label) {
+  const found = [];
+  const re = /<button\b([^>]*)>([\s\S]*?)<\/button>/g;
+  let match = re.exec(html);
+  while (match) {
+    const text = match[2].replace(/<[^>]+>/g, "").trim();
+    if (text === label) found.push(match[1]);
+    match = re.exec(html);
+  }
+  return found;
+}
+
+function isDisabled(attrs) {
+  return /(?:^|\s)disabled(?:=""|=\"\"|(?=\s|$))/.test(attrs);
+}
+
+function allDisabled(html, label) {
+  const nodes = controls(html, label);
+  expect(nodes.length).toBeGreaterThan(0);
+  expect(nodes.every((attrs) => isDisabled(attrs))).toBe(true);
+}
+
+function someEnabled(html, label) {
+  const nodes = controls(html, label);
+  expect(nodes.length).toBeGreaterThan(0);
+  expect(nodes.some((attrs) => !isDisabled(attrs))).toBe(true);
+}
+
+describe("VaultPanelView", () => {
+  it("renders an inactive manifest with every action disabled", () => {
+    const html = htmlFor(state({
+      gateEnabled: false,
+      gateLabel: "Testnet vault not deployed yet",
+      connected: false,
+      address: "",
+      readStatus: "off",
+    }));
+    expect(html).toContain("Testnet vault not deployed yet");
+    expect(html).toContain("Deposit and withdraw stay off");
+    allDisabled(html, "Deposit");
+    allDisabled(html, "Withdraw");
+    allDisabled(html, "Redeem");
+    expect(html).not.toContain("Switch to Base Sepolia");
+  });
+
+  it("renders disconnected, wrong network, and a switch blocked mid-flow", () => {
+    const disconnected = htmlFor(state({
+      connected: false,
+      address: "",
+      readStatus: "off",
+      depositText: "",
+      withdrawText: "",
+      redeemText: "",
+    }), { depositText: "", withdrawText: "", redeemText: "" });
+    expect(disconnected).toContain("Connect a wallet, then switch to Base Sepolia.");
+    allDisabled(disconnected, "Deposit");
+    expect(disconnected).not.toContain("Switch to Base Sepolia");
+
+    const wrong = htmlFor(state({
+      chainId: 1,
+      readStatus: "off",
+      depositText: "",
+      withdrawText: "",
+      redeemText: "",
+    }), { depositText: "", withdrawText: "", redeemText: "" });
+    expect(wrong).toContain("Switch to Base Sepolia to use the testnet vault.");
+    someEnabled(wrong, "Switch to Base Sepolia");
+    allDisabled(wrong, "Deposit");
+
+    const mid = htmlFor(state({ chainId: 1, phase: "approve-pending" }));
+    expect(mid).toContain("Network changed during the transaction.");
+    allDisabled(mid, "Switch to Base Sepolia");
+    allDisabled(mid, "Approval pending…");
+  });
+
+  it("renders loading without a fake zero and a read failure with retry", () => {
+    const loading = htmlFor(state({
+      readStatus: "loading",
+      usdcBalance: null,
+      shares: null,
+      maxDeposit: null,
+      maxWithdraw: null,
+      maxRedeem: null,
+      depositText: "",
+      withdrawText: "",
+      redeemText: "",
+    }), { depositText: "", withdrawText: "", redeemText: "" });
+    expect(loading).toContain("Reading vault balances…");
+    expect(loading).toContain("Wallet USDC: …");
+    expect(loading).not.toContain("Wallet USDC: 0");
+    allDisabled(loading, "Deposit");
+    expect(controls(loading, "Retry")).toEqual([]);
+
+    const failed = htmlFor(state({
+      readStatus: "error",
+      usdcBalance: null,
+      shares: null,
+      maxDeposit: null,
+      maxWithdraw: null,
+      maxRedeem: null,
+    }));
+    expect(failed).toContain("The vault balances could not be read.");
+    someEnabled(failed, "Retry");
+    allDisabled(failed, "Deposit");
+  });
+
+  it("renders zero USDC, no shares, and a paused deposit limit", () => {
+    const zero = htmlFor(state({
+      usdcBalance: 0n,
+      shares: 0n,
+      maxWithdraw: 0n,
+      maxRedeem: 0n,
+    }));
+    expect(zero).toContain("0 test USDC");
+    expect(zero).toContain("https://app.aave.com/faucet");
+    expect(zero).toContain("No vault shares yet.");
+    allDisabled(zero, "Deposit");
+    allDisabled(zero, "Redeem");
+    allDisabled(zero, "Redeem all");
+
+    const noShares = htmlFor(state({ shares: 0n, maxWithdraw: 0n, maxRedeem: 0n }));
+    expect(noShares).toContain("No vault shares yet.");
+    someEnabled(noShares, "Deposit");
+    allDisabled(noShares, "Redeem");
+    allDisabled(noShares, "Redeem all");
+
+    const paused = htmlFor(state({ maxDeposit: 0n }));
+    expect(paused).toContain("Deposits are unavailable.");
+    allDisabled(paused, "Deposit");
+    someEnabled(paused, "Withdraw");
+    someEnabled(paused, "Redeem");
+    someEnabled(paused, "Redeem all");
+  });
+
+  it("renders pending approve, pending deposit, a confirmed explorer link, and a failure", () => {
+    const approve = htmlFor(state({ phase: "approve" }));
+    expect(approve).toContain("Approve USDC in your wallet…");
+    allDisabled(approve, "Approve USDC in your wallet…");
+    expect(approve).toContain("aria-live=\"polite\"");
+
+    const pending = htmlFor(state({ phase: "deposit-pending" }));
+    expect(pending).toContain("Deposit pending…");
+    allDisabled(pending, "Deposit pending…");
+
+    const confirmed = htmlFor(state({
+      outcome: { ok: true, message: "Deposit confirmed.", hash: HASH },
+    }));
+    expect(confirmed).toContain("Deposit confirmed.");
+    expect(confirmed).toContain(`https://sepolia.basescan.org/tx/${HASH}`);
+    expect(confirmed).toContain(HASH);
+    someEnabled(confirmed, "Deposit");
+
+    const failed = htmlFor(state({
+      outcome: { ok: false, message: "The vault rejected this amount because of rounding (BadAmount)." },
+    }));
+    expect(failed).toContain("rounding (BadAmount)");
+    expect(failed).toContain("role=\"alert\"");
+    expect(failed).not.toContain("sepolia.basescan.org");
+  });
+});

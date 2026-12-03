@@ -10,7 +10,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "node --test tests/chainlinkEthUsd.test.js && vitest run",
+    "test": "node --import ./tests/esm-loader.mjs --test tests/*.test.js tests/*.test.mjs && vitest run",
     "verify:feeds": "vite-node scripts/verify-chainlink-feeds.mjs",
     "verify:aave": "vite-node scripts/verify-aave-usdc-apy.mjs"
   },

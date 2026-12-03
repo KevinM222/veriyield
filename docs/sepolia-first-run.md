@@ -1,10 +1,29 @@
-# Base Sepolia first live test
+# Base Sepolia first run
 
-This is a testnet walkthrough for the vault that is already live on Base Sepolia (chain id **84532**). The addresses below are the ones in `contracts/deployments/base-sepolia.json` (`"broadcast": true`).
+Manual checklist for the live Base Sepolia vault. The committed file `contracts/deployments/base-sepolia.json` is the live broadcast (`"broadcast": true`, chain id 84532). The dashboard reads that file and enables the Testnet vault panel from it. Base mainnet (8453) stays off. `contracts/TESTNET_RUNBOOK.md` is the full list.
 
 **Mainnet is blocked.** Chain id 8453 reverts, including a mainnet fork, whether or not `VERIYIELD_ALLOW_MAINNET` is set. Do not set that variable. Nothing in this test uses real funds. The USDC is Aave's faucet token. It is not Circle USDC and it has no value.
 
-## Live addresses
+| Contract | Address |
+| --- | --- |
+| TestnetVault | `0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2` |
+| TestnetDirectAaveStrategy | `0x901a7b8633e3d5b90781bb80e4ed6f5ecef7ebfd` |
+| OracleDepositHook | `0x0f7e0f9725e1c7f30def1b30a55a39385dce1b33` |
+| TestnetSequencerBypass | `0xe7b4754bb19d213437795bf3b6586d6d7d4f5989` |
+| Guardian | `0xb1d573af3cd813530858e675a977dc9d29e51d89` |
+| GuardianModule | `0x1f4ca4499d382624f80c6cbb8670f9ceee1b8b1c` |
+| Allocator | `0x269ff19bf193af132ce31f906c94febb25383a4c` |
+| AllocatorGuard | `0xc0ce57d45b5028fa982ddd9683069f5830b711e5` |
+| Reporter | `0x57be0545518ea564dee1e359719e7541fd701c3a` |
+| VeriYieldRoleManager | `0xe060e40be440690a3e5c75d2aaaf714740985132` |
+| Timelock 48 | `0x2e4ef8b0c529e67d14ff08d324c2b3abe5fe643f` |
+| Timelock 72 | `0xebfa105406cf8856a2a7147cf4e1f13350261c8e` |
+| Aave mock USDC (6 decimals) | `0xba50cd2a20f6da35d788639e581bca8d0b5d4d5f` |
+| Aave v3 pool | `0x8bab6d1b75f19e9ed9fce8b9bd338844ff79ae27` |
+| aBasSepUSDC | `0x10f1a9d11cdf50041f3f8cb7191cbe2f31750acc` |
+| USDC/USD proxy | `0xd30e2101a97dcbaebcbc04f14c3f624e67a35165` |
+
+Shares use the same 6 decimals as the test USDC. The vault symbol is `vyUSDC-test`. Basescan pages for the same contracts:
 
 | | Address |
 | --- | --- |
@@ -16,9 +35,49 @@ This is a testnet walkthrough for the vault that is already live on Base Sepolia
 | Chainlink USDC/USD | [`0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165`](https://sepolia.basescan.org/address/0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165) |
 | OracleDepositHook | [`0x0F7e0f9725E1c7F30dEF1b30a55A39385dCE1B33`](https://sepolia.basescan.org/address/0x0F7e0f9725E1c7F30dEF1b30a55A39385dCE1B33) |
 
-Shares use the same 6 decimals as the test USDC. The vault symbol is `vyUSDC-test`.
+The wallet also needs a little Base Sepolia ETH for gas.
 
-## 1. Add Base Sepolia to the wallet
+## Checklist
+
+1. Set `NEXT_PUBLIC_WC_PROJECT_ID` before starting the app. README Getting Started (line 33) says to put a project ID from https://dashboard.reown.com in `.env.local`. The app reads that env var in `app/providers.js`. Do not commit the ID.
+2. Connect a wallet and switch it to Base Sepolia. The portfolio card and the old Deposit and Withdraw buttons say "Base Sepolia testnet: use the Testnet vault panel". Those old simulated buttons stay disabled. Use the Testnet vault panel under them.
+3. Mint Aave mock USDC to that same account. Open https://app.aave.com/faucet, turn testnet mode on, choose Base Sepolia, and mint USDC. The token is the Aave mock USDC in the table above. `mint` on that token is owner-only, so the wallet cannot mint it by calling the contract. The Aave faucet mints this same USDC.
+4. In the Testnet vault panel, deposit a small amount. Approve USDC if the wallet asks, then confirm the deposit. Stay on Base Sepolia and on the same account until both wallet prompts finish.
+5. Check the activity log for the USDC approval and the deposit. Each line names the transaction hash.
+6. Redeem. Aave rounding can revert a withdraw of the exact amount you deposited (`BadAmount`). A withdraw above the vault max is labeled with the smaller amount that will be sent. On the Redeem card, Redeem all uses every share with the max loss shown on that card (default 10 bps, cap 100 bps, never 10000). Expect slightly less USDC back than you deposited. If a withdraw reverts, raise max loss slightly, up to 100 bps, or use Redeem all.
+
+The Base Sepolia USDC/USD feed `0xd30e2101a97dcbaebcbc04f14c3f624e67a35165` updates about every 24 hours. If its `updatedAt` is older than 25 hours, the deposit hook treats the price as unhealthy and `maxDeposit` returns 0, so a deposit will not go through until the feed updates. The margin past the usual update is about 1 hour.
+
+## Read-only verification
+
+From `contracts/`, against `https://sepolia.base.org`. Neither command broadcasts, and neither reads a private key.
+
+```bash
+forge script script/VerifyLiveSepolia.s.sol --tc VerifyLiveSepolia -vv
+./script/verify-live-sepolia.sh
+```
+
+Both must print `verification ok`. They check:
+
+- Bytecode at every manifest contract, including the faucet USDC, the Aave pool, aBasSepUSDC, and the USDC/USD proxy. The guardian and allocator addresses are EOAs (no code). The Base mainnet sequencer feed has no code on this chain.
+- Vault asset, strategy, and deposit hook, and the hook's price feed and sequencer bypass.
+- Both timelocks at a 60-second delay and a 60-second floor.
+- Role masks: timelock 48 holds deposit-limit (256), timelock 72 holds 3207, the allocator guard holds debt manager (64), the reporter holds reporting (32), and the guardian module holds 8384. The guardian and allocator EOAs have no vault role bits.
+- The deployer has no vault role and no `DEFAULT_ADMIN_ROLE` on either timelock. Each timelock administers itself.
+- At least 10 USDC of seed shares (10,000,000 base units) at the burn address `0x000000000000000000000000000000000000dEaD`.
+- The USDC/USD round is inside the hook's band and not older than 25 hours (90,000 seconds). `maxDeposit` is then greater than 0.
+
+`test/LiveSepolia.t.sol` runs the same wiring check, then the user journey, on a pinned fork of block 66,747,767 so the Aave index does not move between runs:
+
+```bash
+forge test --match-contract LiveSepoliaForkTest -vv
+```
+
+That suite deposits, moves the allocator inside the 25% / 24h epoch cap, reverts the next move with `EpochMoveExceeded`, reports, redeems part of the shares and then the rest through `maxRedeem`, and withdraws `maxWithdraw` (not the original deposit). One unit above `maxWithdraw` reverts `BadAmount`. A separate test pauses deposits from the guardian and still redeems. Another warps the feed to the 25-hour boundary: `maxDeposit` stays open at exactly 90,000 seconds and returns 0 one second later.
+
+## Wallet walkthrough
+
+### 1. Add Base Sepolia to the wallet
 
 In MetaMask, Coinbase Wallet, or Rabby, add the network if it is not already listed:
 
@@ -32,7 +91,7 @@ In MetaMask, Coinbase Wallet, or Rabby, add the network if it is not already lis
 
 Stay on this network for the whole test. A prompt that switches the wallet to another chain will not reach this vault.
 
-## 2. Get Base Sepolia ETH
+### 2. Get Base Sepolia ETH
 
 The wallet needs a little ETH for gas: one approval, one deposit, and one redeem. Any of these faucets works:
 
@@ -42,16 +101,16 @@ The wallet needs a little ETH for gas: one approval, one deposit, and one redeem
 
 This ETH is testnet ETH. It is not mainnet ETH.
 
-## 3. Get Aave test USDC
+### 3. Get Aave test USDC
 
-1. Open the Aave faucet: https://app.aave.com/faucet/
+1. Open the Aave faucet: https://app.aave.com/faucet
 2. Switch the market to **Base Sepolia**.
 3. Connect the same wallet.
 4. Mint **USDC**.
 
 The token that arrives is `0xba50Cd2A20f6DA35D788639E581bca8d0B5d4D5f`. If the wallet balance stays blank, import that address with **6 decimals**. Do not send Circle USDC, and do not bridge assets from another chain. Ten to one hundred test USDC is enough for a first deposit.
 
-## 4. Open the dashboard vault panel
+### 4. Open the dashboard vault panel
 
 Start the app and open `/dashboard`. Connect the wallet.
 
@@ -61,7 +120,7 @@ If the wallet is on another chain, the panel shows **Switch to Base Sepolia**. U
 
 The large Deposit and Withdraw buttons under the panel are not this vault. On Base Sepolia they stay disabled, and the note says "Base Sepolia testnet: use the Testnet vault panel". Ignore them.
 
-## 5. Deposit
+### 5. Deposit
 
 The panel lists:
 
@@ -83,7 +142,7 @@ Open the vault on Basescan (the link in the table) and confirm the deposit trans
 
 A deposit is immediate. The 60-second timelocks on this deployment apply to admin changes, not to your deposit.
 
-## 6. Check shares, then redeem
+### 6. Check shares, then redeem
 
 Vault shares are the claim on the test USDC. Share value is what those shares are worth right now, in test USDC, rounded down.
 

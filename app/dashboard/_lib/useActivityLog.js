@@ -11,6 +11,7 @@ import {
   visibleEntries,
   writeAddressLog,
 } from './activityLog';
+import { activityStatusCopy } from './statusCopy';
 
 function browserStorage() {
   if (typeof window === 'undefined') return null;
@@ -68,11 +69,10 @@ export function useActivityLog({ address, chainId, isConnected, status }) {
 }
 
 export function ActivityLogList({ isConnected, entries }) {
+  const statusCopy = activityStatusCopy(isConnected, entries?.length || 0);
   let body;
-  if (!isConnected) {
-    body = <p className="text-sm text-gray-300">Connect a wallet to see your activity</p>;
-  } else if (!entries || entries.length === 0) {
-    body = <p className="text-sm text-gray-300">No activity yet</p>;
+  if (statusCopy) {
+    body = <p role="status" aria-live="polite" className="text-sm text-gray-300">{statusCopy}</p>;
   } else {
     body = (
       <div className="space-y-4">
@@ -83,7 +83,7 @@ export function ActivityLogList({ isConnected, entries }) {
             <p className="text-xs text-gray-400 mt-1">
               {item.chain} · <span title={item.address}>{shortAddress(item.address)}</span>
             </p>
-            {item.detail ? <p className="text-xs text-gray-400 mt-1">{item.detail}</p> : null}
+            {item.detail ? <p className="text-xs text-gray-400 mt-1 break-all">{item.detail}</p> : null}
           </div>
         ))}
       </div>

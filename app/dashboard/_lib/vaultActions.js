@@ -1,5 +1,14 @@
 import testnetVaultAbi from "../../../contracts/abi/TestnetVault.json";
 import {
+  WALLET_BAD_AMOUNT,
+  WALLET_CHAIN_MISMATCH,
+  WALLET_FUNDS,
+  WALLET_PAUSED,
+  WALLET_REJECTED,
+  WALLET_RPC,
+  humanizeWalletError,
+} from "./statusCopy";
+import {
   BASE_SEPOLIA_CHAIN_ID,
   TESTNET_VAULT_NOT_DEPLOYED,
   readTestnetVaultDeployment,
@@ -13,7 +22,17 @@ export const REDEEM_DEFAULT_MAX_LOSS_BPS = 10n;
 export const MAX_LOSS_BPS_LIMIT = 100n;
 export const FORBIDDEN_MAX_LOSS_BPS = 10_000n;
 export const NETWORK_CHANGED_MESSAGE = "Network changed during the transaction. Switch back to Base Sepolia and try again.";
-export const CHAIN_ACCOUNT_MISMATCH_MESSAGE = "Switch back to Base Sepolia and the same account, then retry.";
+export const CHAIN_ACCOUNT_MISMATCH_MESSAGE = WALLET_CHAIN_MISMATCH;
+
+const WITHDRAW_FINAL_MESSAGE = new Set([
+  WALLET_REJECTED,
+  WALLET_CHAIN_MISMATCH,
+  NETWORK_CHANGED_MESSAGE,
+  WALLET_FUNDS,
+  WALLET_RPC,
+  WALLET_BAD_AMOUNT,
+  WALLET_PAUSED,
+]);
 export const WITHDRAW_REVERT_HINT = "If it reverts, raise max loss slightly (max 100 bps).";
 export const WITHDRAW_ROUNDING_HINT = "Rounding may return slightly less than the amount deposited.";
 export const REDEEM_ALL_HINT = "Redeem all uses every share with the max loss shown here.";
@@ -172,42 +191,17 @@ export function realActivityCopy(kind, amountLabel, hash) {
   return { event, detail };
 }
 
-function errorBlob(error) {
-  const parts = [];
-  let current = error;
-  for (let depth = 0; current && depth < 4; depth += 1) {
-    if (typeof current === "string") {
-      parts.push(current);
-      break;
-    }
-    parts.push(current.name, current.shortMessage, current.message, current.code, current.details);
-    current = current.cause;
-  }
-  return parts.filter((part) => part != null && part !== "").join(" ");
-}
-
-function chainAccountMismatch(blob) {
-  return /ConnectorChainMismatchError|ChainMismatchError|chain mismatch|connector account not found|ConnectorAccountNotFoundError/i.test(blob);
-}
-
 export function txFailureMessage(error) {
-  const blob = errorBlob(error);
-  if (chainAccountMismatch(blob)) return CHAIN_ACCOUNT_MISMATCH_MESSAGE;
-  if (/UserRejected|user rejected|user denied|denied transaction|ACTION_REJECTED|\b4001\b/i.test(blob)) {
-    return "Transaction rejected.";
-  }
-  return "Transaction failed.";
+  const message = humanizeWalletError(error);
+  // Unnamed reverts keep the flow string the vault tests lock.
+  // Named cases (rejection, gas, chain, timeout, BadAmount, pause) stay on the helper.
+  if (message === "The transaction could not be completed.") return "Transaction failed.";
+  return message;
 }
 
 export function withdrawFailureMessage(error) {
   const base = txFailureMessage(error);
-  if (
-    base === "Transaction rejected."
-    || base === CHAIN_ACCOUNT_MISMATCH_MESSAGE
-    || base === NETWORK_CHANGED_MESSAGE
-  ) {
-    return base;
-  }
+  if (WITHDRAW_FINAL_MESSAGE.has(base)) return base;
   return `${base} ${WITHDRAW_REVERT_HINT}`;
 }
 
