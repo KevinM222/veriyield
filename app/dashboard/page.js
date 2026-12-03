@@ -16,6 +16,7 @@ import { VaultOraclePanel } from './_components/VaultOraclePanel';
 import { VaultActions } from './_components/VaultActions';
 import { FirstRunChecklist } from './_components/FirstRunChecklist';
 import { unsupportedNetworkCopy } from './_lib/vaultActions';
+import { portfolioTokensForChain } from './_lib/baseSepoliaPortfolio';
 
 const mockPerformance = [
   { day: 'Day 1', value: 10000 },
@@ -216,6 +217,11 @@ export default function Dashboard() {
   // network it stays on the last configured chain, so use the wallet chain.
   const activeChainId = isConnected ? walletChainId : configChainId;
   const networkSupported = activeChainId != null && Boolean(tokensByChain[activeChainId]);
+  const chainTokens = portfolioTokensForChain(
+    activeChainId,
+    networkSupported ? tokensByChain[activeChainId] : [],
+  );
+  const portfolioSupported = chainTokens.length > 0;
   const chainlink = useChainlinkPrices(activeChainId);
   const aaveApy = useAaveUsdcSupplyApy(activeChainId);
 
@@ -234,7 +240,7 @@ export default function Dashboard() {
     queryKey: nativeQueryKey,
   } = useBalance({
     address,
-    ...(networkSupported ? { chainId: activeChainId } : {}),
+    ...(portfolioSupported ? { chainId: activeChainId } : {}),
   });
   const [risk, setRisk] = useState('Balanced');
   const [maxExposure, setMaxExposure] = useState('30');
@@ -253,8 +259,7 @@ export default function Dashboard() {
     bySymbol: {},
   });
 
-  const chainTokens = networkSupported ? tokensByChain[activeChainId] : [];
-  const availableAssets = chainTokens.map((token) => token.symbol);
+  const availableAssets = (networkSupported ? tokensByChain[activeChainId] : []).map((token) => token.symbol);
   const selectedAsset = availableAssets.includes(depositAsset)
     ? depositAsset
     : (availableAssets[0] || '');
@@ -276,14 +281,14 @@ export default function Dashboard() {
     queryKey: erc20QueryKey,
   } = useReadContracts({
     contracts,
-    query: { enabled: Boolean(isConnected && address && networkSupported) },
+    query: { enabled: Boolean(isConnected && address && portfolioSupported) },
   });
 
   const nativeReadChainId = queryChainId(nativeQueryKey);
   const erc20ReadChainId = queryChainId(erc20QueryKey);
 
   useEffect(() => {
-    if (!isConnected || !address || !networkSupported || activeChainId == null) {
+    if (!isConnected || !address || !portfolioSupported || activeChainId == null) {
       setBalanceSnapshot((prev) => {
         const nextChain = activeChainId ?? null;
         if (prev.status === 'idle' && prev.chainId === nextChain && Object.keys(prev.bySymbol).length === 0) return prev;
@@ -292,7 +297,7 @@ export default function Dashboard() {
       return;
     }
 
-    const tokens = tokensByChain[activeChainId] || [];
+    const tokens = chainTokens;
     const erc20Tokens = tokens.filter((token) => token.address);
     const nativeSettled = nativeReadChainId === activeChainId
       && !nativeIsPlaceholder
@@ -347,8 +352,9 @@ export default function Dashboard() {
     nativeBalance,
     nativeIsError,
     nativeIsPlaceholder,
+    chainTokens,
     nativeReadChainId,
-    networkSupported,
+    portfolioSupported,
   ]);
 
   useEffect(() => {
@@ -358,11 +364,11 @@ export default function Dashboard() {
   }, [activeChainId]);
 
   const balancesReady = isConnected
-    && networkSupported
+    && portfolioSupported
     && balanceSnapshot.status === 'ready'
     && balanceSnapshot.chainId === activeChainId;
   const visibleBalances = balancesReady ? balanceSnapshot.bySymbol : {};
-  const balancesLoading = Boolean(isConnected && networkSupported && !balancesReady);
+  const balancesLoading = Boolean(isConnected && portfolioSupported && !balancesReady);
   const selectedBalance = selectedAsset ? visibleBalances[selectedAsset] : undefined;
 
   const depositError = validateAction({
@@ -386,7 +392,7 @@ export default function Dashboard() {
   const nativeEntry = nativeToken ? visibleBalances[nativeToken.symbol] : undefined;
   let displayBalance = 'Connect wallet';
   if (isConnected) {
-    if (networkSupported && balancesLoading) {
+    if (portfolioSupported && balancesLoading) {
       displayBalance = '…';
     } else if (nativeEntry?.ok && typeof nativeEntry.raw === 'bigint') {
       const symbol = nativeBalance?.symbol || nativeToken.symbol;
@@ -465,7 +471,7 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
         <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Wallet size={20} /> Portfolio</h2>
-          {actionsBlocked ? (
+          {isConnected && !portfolioSupported ? (
             <p className="text-sm text-gray-300">{unsupportedNetworkCopy(activeChainId, "This network isn't supported. Switch to a supported network to see balances.")}</p>
           ) : (
             <p className="text-3xl font-bold text-white" aria-busy={displayBalance === '…' ? 'true' : undefined}>
@@ -477,13 +483,13 @@ export default function Dashboard() {
               ) : displayBalance}
             </p>
           )}
-          {!actionsBlocked && nativeQuote.status === 'live' && isConnected && (
+          {portfolioSupported && nativeQuote.status === 'live' && isConnected && (
             <p className="text-sm text-gray-300 mt-1">
               {nativeQuote.display}{' '}
               <LiveFeedLabel />
             </p>
           )}
-          {isConnected && networkSupported && (
+          {isConnected && portfolioSupported && (
             balancesLoading ? (
               <p className="text-sm text-gray-400 mt-3">…</p>
             ) : (
@@ -540,7 +546,7 @@ export default function Dashboard() {
             {aaveApy.text}
             {aaveApy.status === 'live' ? ' · sourced from Aave, not Chainlink, not vault earnings' : null}
           </p>
-          <p role="status" aria-live="polite" className="text-xs text-gray-400 mt-3">{!isConnected ? 'Wallet not connected' : actionsBlocked ? unsupportedNetworkCopy(activeChainId, 'Unsupported network') : balancesLoading ? 'Loading balance…' : nativeEntry?.ok ? 'Live balance' : 'Unavailable'}</p>
+          <p role="status" aria-live="polite" className="text-xs text-gray-400 mt-3">{!isConnected ? 'Wallet not connected' : !portfolioSupported ? unsupportedNetworkCopy(activeChainId, 'Unsupported network') : balancesLoading ? 'Loading balance…' : nativeEntry?.ok ? 'Live balance' : 'Unavailable'}</p>
         </div>
 
         <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
@@ -747,7 +753,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <ActivityLogList isConnected={isConnected} entries={activity.entries} />
+      <ActivityLogList isConnected={isConnected} entries={activity.entries} onClear={activity.clear} />
     </div>
   );
 }

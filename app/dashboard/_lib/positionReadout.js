@@ -1,0 +1,100 @@
+import { LOADING_MARK, UNAVAILABLE_LABEL } from "./statusCopy";
+import { BASE_SEPOLIA_CHAIN_ID } from "./vaultDeployments";
+
+export const USDC_DECIMALS = 6;
+export const BASESCAN_SEPOLIA_TX_PREFIX = "https://sepolia.basescan.org/tx/";
+
+export const NO_VAULT_PUBLISHED = "No vault is published on this network yet";
+export const TESTNET_PANEL_POINTER = "Use the Testnet vault panel below to see this wallet's position.";
+
+const CONFIRMED_ACTIVITY_EVENTS = new Set([
+  "USDC approval",
+  "Deposit",
+  "Withdrawal",
+  "Redeem",
+]);
+
+const TX_HASH = /(?:^|[^0-9a-fA-F])(0x[0-9a-fA-F]{64})(?![0-9a-fA-F])/;
+
+/**
+ * Format a 6-decimal USDC (or vault-share) amount.
+ * Returns null for anything that is not a non-negative bigint so a failed
+ * read cannot be shown as a formatted number.
+ */
+export function formatUsdcAmount(value) {
+  if (typeof value !== "bigint" || value < 0n) return null;
+  const scale = 10n ** BigInt(USDC_DECIMALS);
+  const whole = value / scale;
+  const fraction = (value % scale).toString().padStart(USDC_DECIMALS, "0").replace(/0+$/, "");
+  return fraction ? `${whole.toString()}.${fraction}` : whole.toString();
+}
+
+export function classifyContractRead(entry, { pending = false, failed = false } = {}) {
+  if (failed) return { state: "failed" };
+  if (pending) return { state: "loading" };
+  if (entry && entry.status === "success" && typeof entry.result === "bigint" && entry.result >= 0n) {
+    return { state: "ready", value: entry.result };
+  }
+  return { state: "failed" };
+}
+
+/**
+ * Share value comes from convertToAssets. previewRedeem is not in the vault ABI.
+ * A failed or unfinished asset read stays failed or loading. It is never
+ * replaced with the share balance.
+ */
+export function classifyShareValueRead({ shares, assetsEntry, pending = false, failed = false } = {}) {
+  if (!shares || shares.state === "loading") return { state: "loading" };
+  if (shares.state !== "ready" || typeof shares.value !== "bigint") return { state: "failed" };
+  return classifyContractRead(assetsEntry, { pending, failed });
+}
+
+export function formatPositionField(read, unit = "") {
+  if (!read || read.state === "loading") {
+    return { state: "loading", text: LOADING_MARK };
+  }
+  if (read.state !== "ready" || typeof read.value !== "bigint") {
+    return { state: "failed", text: UNAVAILABLE_LABEL };
+  }
+  const amount = formatUsdcAmount(read.value);
+  if (amount == null) return { state: "failed", text: UNAVAILABLE_LABEL };
+  const state = read.value === 0n ? "zero" : "ready";
+  return { state, text: unit ? `${amount} ${unit}` : amount };
+}
+
+export function formatPositionStats({ shares, shareValue, usdc } = {}) {
+  const fields = {
+    shares: formatPositionField(shares),
+    shareValue: formatPositionField(shareValue, "USDC"),
+    usdc: formatPositionField(usdc, "USDC"),
+  };
+  const list = [fields.shares, fields.shareValue, fields.usdc];
+  return {
+    ...fields,
+    empty: list.every((field) => field.state === "zero"),
+    failed: list.some((field) => field.state === "failed"),
+    loading: list.some((field) => field.state === "loading"),
+  };
+}
+
+export function basescanSepoliaTxUrl(hash) {
+  if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) return null;
+  return `${BASESCAN_SEPOLIA_TX_PREFIX}${hash}`;
+}
+
+export function confirmedActivityTxUrl(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  if (!CONFIRMED_ACTIVITY_EVENTS.has(entry.event)) return null;
+  const detail = String(entry.detail || "");
+  if (/simulated/i.test(detail) || /simulated/i.test(String(entry.event || ""))) return null;
+  const match = detail.match(TX_HASH);
+  if (!match) return null;
+  return basescanSepoliaTxUrl(match[1]);
+}
+
+export function vaultStatusCopy(chainId, status) {
+  return {
+    suffix: status === "not_deployed" ? ` — ${NO_VAULT_PUBLISHED}` : "",
+    pointer: Number(chainId) === BASE_SEPOLIA_CHAIN_ID ? TESTNET_PANEL_POINTER : "",
+  };
+}

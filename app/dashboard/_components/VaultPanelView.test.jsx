@@ -156,8 +156,11 @@ describe("VaultPanelView", () => {
       redeemText: "",
     }), { depositText: "", withdrawText: "", redeemText: "" });
     expect(loading).toContain("Reading vault balances…");
+    expect(loading).toContain("Your position");
     expect(loading).toContain("Wallet USDC: …");
+    expect(loading).toContain("Share value: …");
     expect(loading).not.toContain("Wallet USDC: 0");
+    expect(loading).not.toContain("Share value: 0");
     allDisabled(loading, "Deposit");
     expect(controls(loading, "Retry")).toEqual([]);
 
@@ -172,6 +175,26 @@ describe("VaultPanelView", () => {
     expect(failed).toContain("The vault balances could not be read.");
     someEnabled(failed, "Retry");
     allDisabled(failed, "Deposit");
+  });
+
+  it("shows a zero position and leaves a failed share value unformatted", () => {
+    const html = htmlFor(state(), {
+      stats: {
+        usdc: "0 USDC",
+        shares: "0",
+        shareValue: "Unavailable",
+        maxDeposit: "5 USDC",
+        maxWithdraw: "2 USDC",
+        maxRedeem: "2 shares",
+        pending: false,
+      },
+    });
+    expect(html).toContain("Your position");
+    expect(html).toContain("Vault shares: 0");
+    expect(html).toContain("Share value: Unavailable");
+    expect(html).toContain("Wallet USDC: 0 USDC");
+    expect(html).not.toContain("Share value: 0");
+    expect(html).not.toContain("Share value: 2");
   });
 
   it("renders zero USDC, no shares, and a paused deposit limit", () => {

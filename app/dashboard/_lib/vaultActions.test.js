@@ -301,12 +301,15 @@ describe("Base Sepolia network copy", () => {
     }
   });
 
-  it("keeps Base Sepolia out of the portfolio token list and leaves the old buttons disabled", () => {
+  it("reads the Base Sepolia portfolio from the helper and leaves the old buttons disabled", () => {
     const source = readFileSync(new URL("../page.js", import.meta.url), "utf8");
+    expect(source).toContain("portfolioTokensForChain");
+    expect(source).toContain("const portfolioSupported = chainTokens.length > 0");
     expect(source).toContain("unsupportedNetworkCopy");
     expect(source).toContain("disabled={actionsBlocked}");
     expect(source).toContain("const actionsBlocked = isConnected && !networkSupported");
     expect(source).not.toMatch(/84532\s*:/);
+    expect(source).not.toContain("EVM Chains");
   });
 
   it("puts Redeem all on the redeem card and shows a clamped withdraw on the button", () => {
