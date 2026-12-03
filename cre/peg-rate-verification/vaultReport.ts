@@ -61,6 +61,99 @@ export function checkVaultNotShutdown(isShutdown: unknown) {
   return { status: ok ? ("pass" as const) : ("fail" as const), isShutdown: typeof isShutdown === "boolean" ? isShutdown : null };
 }
 
+const sameAddr = (a: unknown, b: string) => typeof a === "string" && a.toLowerCase() === b.toLowerCase();
+
+export type WiringInputs = {
+  vault: string;
+  /** vault.strategy() */
+  vaultStrategy: unknown;
+  expectedStrategy: string;
+  /** strategy.vault() */
+  strategyVault: unknown;
+  /** strategy.aToken() */
+  strategyAToken: unknown;
+  expectedAToken: string;
+};
+
+/** The vault, its strategy and the strategy's aToken must point at each other as configured. */
+export function checkStrategyWiring(w: WiringInputs) {
+  const problems: string[] = [];
+  if (!sameAddr(w.vaultStrategy, w.expectedStrategy)) problems.push(`vault.strategy() is ${String(w.vaultStrategy ?? "unreadable")}, expected ${w.expectedStrategy}`);
+  if (!sameAddr(w.strategyVault, w.vault)) problems.push(`strategy.vault() is ${String(w.strategyVault ?? "unreadable")}, expected ${w.vault}`);
+  if (!sameAddr(w.strategyAToken, w.expectedAToken)) problems.push(`strategy.aToken() is ${String(w.strategyAToken ?? "unreadable")}, expected ${w.expectedAToken}`);
+  return { status: problems.length === 0 ? ("pass" as const) : ("fail" as const), problems };
+}
+
+export type BackingInputs = {
+  /** vault.totalAssets() (booked) */
+  totalAssets: unknown;
+  /** asset.balanceOf(vault): idle cash actually held */
+  vaultCash: unknown;
+  /** strategy.totalAssets(): fair value of the Aave position plus loose cash */
+  strategyAssets: unknown;
+  /** aUSDC.balanceOf(strategy): raw Aave balance, grows with accrual */
+  aTokenBalance: unknown;
+  /** vault.totalDebt(): what the vault booked as lent to the strategy at the last report */
+  totalDebt: unknown;
+  shortfallToleranceBps: number;
+  maxUnreportedGainBps: number;
+};
+
+export type BackingResult = {
+  readable: boolean;
+  backing: string | null;
+  booked: string | null;
+  /** (backing - booked) / booked in bps; negative = shortfall. */
+  gapBps: number | null;
+  /** aUSDC balance minus booked debt, in asset units (Aave interest not yet reported). */
+  accrued: string | null;
+  shortfall: { status: "pass" | "fail" };
+  unreported: { status: "pass" | "fail" };
+};
+
+// 0.0001 bps resolution, exact bigint math (no float rounding on 18-decimal amounts).
+const bpsOf = (num: bigint, den: bigint) => Number((num * 100_000_000n) / den) / 10_000;
+
+/**
+ * Backing cross-check. Real backing = vault cash + strategy fair value. It must cover the booked
+ * totalAssets (else depositors are short), and should not run far ahead of it (else the share price
+ * is stale because process_report has not booked Aave's accrual).
+ */
+export function checkBacking(b: BackingInputs): BackingResult {
+  const booked = asBigInt(b.totalAssets);
+  const cash = asBigInt(b.vaultCash);
+  const strat = asBigInt(b.strategyAssets);
+  const aBal = asBigInt(b.aTokenBalance);
+  const debt = asBigInt(b.totalDebt);
+  if (booked == null || cash == null || strat == null || booked < 0n || cash < 0n || strat < 0n) {
+    return {
+      readable: false,
+      backing: null,
+      booked: null,
+      gapBps: null,
+      accrued: null,
+      shortfall: { status: "fail" },
+      unreported: { status: "fail" },
+    };
+  }
+  const backing = cash + strat;
+  const accrued = aBal != null && debt != null ? (aBal - debt).toString() : null;
+  if (booked === 0n) {
+    // Empty vault: nothing is owed; any backing is unreported gain but harmless unless huge.
+    return { readable: true, backing: backing.toString(), booked: "0", gapBps: null, accrued, shortfall: { status: "pass" }, unreported: { status: "pass" } };
+  }
+  const gapBps = bpsOf(backing - booked, booked);
+  return {
+    readable: true,
+    backing: backing.toString(),
+    booked: booked.toString(),
+    gapBps,
+    accrued,
+    shortfall: { status: gapBps >= -b.shortfallToleranceBps ? "pass" : "fail" },
+    unreported: { status: gapBps <= b.maxUnreportedGainBps ? "pass" : "fail" },
+  };
+}
+
 export type VaultInputs = {
   /** Sepolia USDC/USD feed. */
   /** `error` is set when the feed read itself failed; the feed checks then fail with that detail. */
@@ -79,12 +172,19 @@ export type VaultInputs = {
     sharePriceMin: number;
     sharePriceMax: number;
   };
+  /** Optional strategy wiring + backing cross-checks (adds three checks). */
+  backing?: WiringInputs &
+    BackingInputs & {
+      /** Errors from the reads feeding these checks, keyed by read name. */
+      errors?: Record<string, string>;
+    };
 };
 
 export type VaultReport = Rollup & {
   checks: CheckEntry[];
   feed: { price: number | null; ageSeconds: number | null };
   vault: { asset: AddressCheck; totals: TotalsCheck; isShutdown: boolean | null };
+  backing?: BackingResult & { wiringProblems: string[] };
   /** Compact markdown table of every check. */
   markdown: string;
 };
@@ -154,10 +254,48 @@ export function buildVaultReport(input: VaultInputs): VaultReport {
     },
   ];
 
+  let backingOut: VaultReport["backing"];
+  if (input.backing) {
+    const b = input.backing;
+    const errs = b.errors ?? {};
+    // Each check names only the read errors that feed it, so one bad read is not repeated three times.
+    const errNote = (keys: string[]) => {
+      const hit = keys.filter((k) => errs[k]);
+      return hit.length ? ` (read errors: ${hit.map((k) => `${k}: ${errs[k]}`).join("; ")})` : "";
+    };
+    const wiring = checkStrategyWiring(b);
+    const res = checkBacking(b);
+    backingOut = { ...res, wiringProblems: wiring.problems };
+    checks.push({
+      name: "vault-strategy-wiring",
+      status: wiring.status,
+      severity: "critical",
+      detail: wiring.status === "pass" ? "vault -> strategy -> aUSDC wiring matches the manifest" : `${wiring.problems.join("; ")}${errNote(["strategy", "strategyVault", "strategyAToken"])}`,
+    });
+    const nums = res.readable
+      ? `backing ${res.backing} (vault cash + strategy assets) vs booked totalAssets ${res.booked}, gap ${res.gapBps == null ? "n/a" : `${res.gapBps.toFixed(3)} bps`}`
+      : `backing could not be read${errNote(["totalAssets", "vaultCash", "strategyAssets"])}`;
+    checks.push({
+      name: "vault-backing",
+      status: res.shortfall.status,
+      severity: "critical",
+      detail: `${nums} (shortfall tolerance ${b.shortfallToleranceBps} bps)`,
+    });
+    checks.push({
+      name: "vault-unreported-yield",
+      status: res.unreported.status,
+      severity: "warning",
+      detail: res.readable
+        ? `unreported gain ${res.gapBps == null ? "n/a (empty vault)" : `${res.gapBps.toFixed(3)} bps`} (max ${b.maxUnreportedGainBps} bps); aUSDC accrued over booked debt: ${res.accrued ?? "n/a"} units`
+        : `backing could not be read${errNote(["totalAssets", "vaultCash", "strategyAssets"])}`,
+    });
+  }
+
   const r = rollup(checks);
   return {
     ...r,
     checks,
+    backing: backingOut,
     markdown: toMarkdown("VeriYield Base Sepolia vault", checks, r),
     feed: { price, ageSeconds: freshness.ageSeconds },
     vault: { asset, totals, isShutdown: shutdown.isShutdown },

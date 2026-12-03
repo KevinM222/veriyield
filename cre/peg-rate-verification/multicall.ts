@@ -30,7 +30,7 @@ export type FeedReading = { ok: true; answer: bigint; startedAt: bigint; updated
 export type SequencerReading = { ok: true; answer: bigint; startedAt: bigint } | Failure;
 export type AaveReading = { ok: true; liquidityRate: bigint } | Failure;
 
-const errorText = (e: unknown) => {
+export const errorText = (e: unknown) => {
   const msg = e instanceof Error ? e.message : String(e);
   // Keep details short: CRE log lines are capped at 1kb.
   const first = msg.split("\n")[0] ?? msg;
