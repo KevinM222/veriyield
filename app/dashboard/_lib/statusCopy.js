@@ -14,8 +14,12 @@ export const WALLET_FAILED = 'The transaction could not be completed.';
 export const WALLET_CHAIN_MISMATCH = 'Switch back to Base Sepolia and the same account, then retry.';
 export const WALLET_BAD_AMOUNT = 'The vault rejected this amount because of rounding (BadAmount). Withdraw a little less, raise max loss up to 100 bps, or redeem all shares. 10000 bps is not allowed.';
 export const WALLET_PAUSED = 'The vault is paused, so this action is unavailable.';
+export const WALLET_CHAIN_NOT_ADDED = "Your wallet doesn't have Base Sepolia yet (chain id 84532).";
+export const WALLET_SWITCH_NOT_APPROVED = "Your wallet didn't approve Base Sepolia. Turn on testnets in your wallet and reconnect, or choose another wallet.";
 
 const REJECTED = /user rejected|user denied|denied transaction|action_rejected|userrejected|\b4001\b/i;
+const UNRECOGNIZED_CHAIN = /unrecognized chain|\b4902\b/i;
+const ADD_CHAIN_FAILED = /wallet_addethereumchain|missing or invalid\. request\(\)/i;
 const FUNDS = /insufficient funds|exceeds the balance of the account/i;
 const RPC = /http request failed|failed to fetch|network error|timed out|timeout|econnrefused|rate limit|too many requests|rpc request failed|\b429\b|\b503\b/i;
 const CHAIN_MISMATCH = /ConnectorChainMismatchError|ChainMismatchError|chain mismatch|connector account not found|ConnectorAccountNotFoundError/i;
@@ -154,6 +158,10 @@ export function humanizeWalletError(error) {
     current = current.cause;
   }
   const blob = parts.join(' ');
+  // 4902 is often wrapped in UserRejectedRequestError. Check it before the
+  // rejection name, or "Unrecognized chain" becomes "Transaction rejected."
+  if (UNRECOGNIZED_CHAIN.test(blob)) return WALLET_CHAIN_NOT_ADDED;
+  if (ADD_CHAIN_FAILED.test(blob)) return WALLET_SWITCH_NOT_APPROVED;
   if (CHAIN_MISMATCH.test(blob)) return WALLET_CHAIN_MISMATCH;
   if (REJECTED.test(blob)) return WALLET_REJECTED;
   if (FUNDS.test(blob)) return WALLET_FUNDS;

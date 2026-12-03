@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   WALLET_BAD_AMOUNT,
   WALLET_CHAIN_MISMATCH,
+  WALLET_CHAIN_NOT_ADDED,
   WALLET_FAILED,
+  WALLET_SWITCH_NOT_APPROVED,
   WALLET_FUNDS,
   WALLET_PAUSED,
   WALLET_REJECTED,
@@ -46,6 +48,28 @@ describe("humanizeWalletError", () => {
 
     expect(humanizeWalletError({ message: "execution reverted: EnforcedPause()" })).toBe(WALLET_PAUSED);
     expect(humanizeWalletError({ shortMessage: "execution reverted", message: "0x08c379a0" })).toBe(WALLET_FAILED);
+  });
+
+  it("does not treat an unrecognized chain as a user rejection", () => {
+    const unrecognized = humanizeWalletError({
+      name: "UserRejectedRequestError",
+      shortMessage: "User rejected the request.",
+      message: "Unrecognized chain ID",
+      code: 4902,
+    });
+    expect(unrecognized).toBe(WALLET_CHAIN_NOT_ADDED);
+    expect(unrecognized).not.toBe(WALLET_REJECTED);
+    expect(unrecognized).toMatch(/84532/);
+
+    const added = humanizeWalletError({
+      name: "UserRejectedRequestError",
+      shortMessage: "User rejected the request.",
+      details: "Missing or invalid. request() method: wallet_addEthereumChain",
+    });
+    expect(added).toBe(WALLET_SWITCH_NOT_APPROVED);
+    expect(added).not.toBe(WALLET_REJECTED);
+
+    expect(humanizeWalletError({ code: 4001, message: "User rejected the request." })).toBe(WALLET_REJECTED);
   });
 
   it("stays the source for flow errors, with unnamed reverts on the existing flow string", () => {

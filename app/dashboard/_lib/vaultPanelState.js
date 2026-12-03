@@ -1,4 +1,9 @@
-import { AAVE_BASE_SEPOLIA_FAUCET_URL } from "./firstRun";
+import {
+  AAVE_BASE_SEPOLIA_FAUCET_URL,
+  AAVE_FAUCET_LINK_LABEL,
+  BASE_SEPOLIA_DROPDOWN_HINT,
+  testUsdcFaucetDetail,
+} from "./firstRun";
 import {
   BASE_SEPOLIA_CHAIN_ID,
   NETWORK_CHANGED_MESSAGE,
@@ -15,17 +20,15 @@ import {
 export const SEPOLIA_TX_EXPLORER = "https://sepolia.basescan.org/tx/";
 
 export const VAULT_COPY = {
-  disconnected: "Connect a wallet, then switch to Base Sepolia.",
-  wrongNetwork: "This wallet is on a different network. Switch to Base Sepolia to use the testnet vault.",
+  disconnected: "Connect a wallet, then choose Base Sepolia in the network dropdown at the top of the page.",
+  wrongNetwork: BASE_SEPOLIA_DROPDOWN_HINT,
   inactiveDetail: "Deposit and withdraw stay off until a broadcast deployment is published for Base Sepolia.",
   loading: "Reading vault balances…",
   readError: "The vault balances could not be read. Try again.",
-  zeroUsdc: "This wallet has 0 test USDC on Base Sepolia. Open the Aave faucet, turn testnet mode on, choose Base Sepolia, and mint USDC.",
+  zeroUsdc: `This wallet has 0 vault USDC on Base Sepolia. ${testUsdcFaucetDetail()}`,
   noShares: "No vault shares yet. Redeem stays off until a deposit confirms.",
   paused: "Deposits are unavailable. The vault may be paused, or the USDC price feed is stale, so the deposit limit is 0.",
   retry: "Retry",
-  switchIdle: "Switch to Base Sepolia",
-  switching: "Switching to Base Sepolia…",
   explorer: "View transaction on BaseScan",
 };
 
@@ -87,8 +90,7 @@ export function deriveVaultPanelState(input = {}) {
   const onSepolia = Number(input.chainId) === BASE_SEPOLIA_CHAIN_ID;
   const canRead = Boolean(gateEnabled && connected && onSepolia && address);
   const phase = typeof input.phase === "string" ? input.phase : "";
-  const switching = Boolean(input.switching);
-  const busy = Boolean(phase) || switching;
+  const busy = Boolean(phase);
   const readStatus = input.readStatus || (canRead ? "loading" : "off");
   const usdc = canRead ? bigintOrNull(input.usdcBalance) : null;
   const shares = canRead ? bigintOrNull(input.shares) : null;
@@ -167,7 +169,7 @@ export function deriveVaultPanelState(input = {}) {
       id: "zero-usdc",
       text: VAULT_COPY.zeroUsdc,
       href: AAVE_BASE_SEPOLIA_FAUCET_URL,
-      hrefLabel: "Aave Base Sepolia faucet",
+      hrefLabel: AAVE_FAUCET_LINK_LABEL,
     });
   }
   if (readyBalances && shares === 0n) {
@@ -238,12 +240,6 @@ export function deriveVaultPanelState(input = {}) {
     txHash: explorerUrl ? txHash : "",
     ariaLive: id === "failed" ? "assertive" : "polite",
     showStats: canRead,
-    switchChain: {
-      visible: gateEnabled && connected && !onSepolia,
-      enabled: gateEnabled && connected && !onSepolia && !busy,
-      busy: switching,
-      label: switching ? VAULT_COPY.switching : VAULT_COPY.switchIdle,
-    },
     retry: {
       visible: id === "read-error",
       enabled: id === "read-error" && !busy,
@@ -251,5 +247,6 @@ export function deriveVaultPanelState(input = {}) {
     },
     buttons,
     faucetUrl: AAVE_BASE_SEPOLIA_FAUCET_URL,
+    faucetLabel: AAVE_FAUCET_LINK_LABEL,
   };
 }
