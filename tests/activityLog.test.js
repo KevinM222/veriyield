@@ -210,6 +210,7 @@ test('activity-log import follows the data-feed imports and does not collide wit
     "import { useAaveUsdcSupplyApy } from './_hooks/useAaveUsdcSupplyApy';",
     "import { VaultOraclePanel } from './_components/VaultOraclePanel';",
     "import { VaultActions } from './_components/VaultActions';",
+    "import { unsupportedNetworkCopy } from './_lib/vaultActions';",
   ]);
 
   const activitySource = [
