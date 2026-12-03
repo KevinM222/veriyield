@@ -5,6 +5,7 @@ import { useReadContracts } from "wagmi";
 import {
   browserLocalStorage,
   deriveFirstRunSteps,
+  firstRunSummary,
   readFirstRunDismissed,
   writeFirstRunDismissed,
 } from "../_lib/firstRun";
@@ -22,14 +23,7 @@ function pickBigint(data, index) {
   return entry && entry.status === "success" && typeof entry.result === "bigint" ? entry.result : null;
 }
 
-const STATUS_LABEL = {
-  done: "Done",
-  current: "Now",
-  loading: "Checking",
-  upcoming: "Later",
-};
-
-export function FirstRunChecklist({ connected, address, chainId, activityEntries }) {
+export function FirstRunChecklist({ connected, address, chainId, status, activityEntries }) {
   const gate = testnetVaultGate();
   const onSepolia = chainId === BASE_SEPOLIA_CHAIN_ID;
   const canRead = Boolean(gate.enabled && connected && onSepolia && address);
@@ -69,6 +63,7 @@ export function FirstRunChecklist({ connected, address, chainId, activityEntries
     connected,
     address,
     chainId,
+    status,
     gateEnabled: gate.enabled,
     readStatus,
     usdcBalance: canRead && !pending ? pickBigint(data, 0) : null,
@@ -98,9 +93,7 @@ export function FirstRunChecklist({ connected, address, chainId, activityEntries
     );
   }
 
-  const summary = model.complete
-    ? "Setup complete. You can dismiss this checklist."
-    : `Current step: ${model.steps.find((step) => step.id === model.currentId)?.title || "Connect a wallet"}.`;
+  const summary = firstRunSummary(model);
 
   return (
     <section aria-labelledby="first-run-title" className="min-w-0 mb-8 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl">
@@ -128,22 +121,21 @@ export function FirstRunChecklist({ connected, address, chainId, activityEntries
               className="min-w-0 rounded-xl border border-gray-700 p-3"
             >
               <p className="text-sm text-white break-words">
-                <span className="text-cyan-300 mr-2">{index + 1}. {STATUS_LABEL[step.status] || step.status}</span>
+                <span className="text-cyan-300 mr-2">{index + 1}. {step.statusLabel}</span>
                 {step.title}
               </p>
-              {open || step.href ? (
-                <p className="text-xs text-gray-400 mt-1 break-words">
-                  {open ? step.detail : null}
-                  {step.href ? (
-                    <>
-                      {open ? " " : null}
-                      <a href={step.href} target="_blank" rel="noreferrer" className={`inline-flex min-h-11 items-center text-cyan underline break-all ${focusRing}`}>
-                        {step.hrefLabel}
-                      </a>
-                    </>
-                  ) : null}
-                </p>
-              ) : null}
+              <p className={`text-xs mt-1 break-words ${step.status === "upcoming" ? "text-gray-500" : "text-gray-400"}`}>
+                {step.detail}
+                {step.waitingOn ? <span className="mt-1 block">{step.waitingOn}</span> : null}
+                {step.href ? (
+                  <>
+                    {" "}
+                    <a href={step.href} target="_blank" rel="noreferrer" className={`inline-flex min-h-11 items-center text-cyan underline break-all ${focusRing}`}>
+                      {step.hrefLabel}
+                    </a>
+                  </>
+                ) : null}
+              </p>
             </li>
           );
         })}

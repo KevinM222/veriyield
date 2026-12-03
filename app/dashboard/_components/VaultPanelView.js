@@ -119,25 +119,9 @@ function StatusBlock({ state }) {
   );
 }
 
-function SwitchButton({ state, onSwitch }) {
-  if (!state.switchChain.visible) return null;
-  return (
-    <button
-      type="button"
-      disabled={!state.switchChain.enabled}
-            aria-busy={state.switchChain.busy ? "true" : "false"}
-      onClick={onSwitch}
-      className={`min-h-11 bg-cyan text-black px-4 py-2 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`}
-    >
-      {state.switchChain.label}
-    </button>
-  );
-}
-
-function PrimaryBar({ state, onSwitch, onRetry, onDeposit }) {
+function PrimaryBar({ state, onRetry, onDeposit }) {
   let control = null;
-  if (state.switchChain.visible) control = <SwitchButton state={state} onSwitch={onSwitch} />;
-  else if (state.retry.visible) {
+  if (state.retry.visible) {
     control = (
       <button
         type="button"
@@ -189,7 +173,6 @@ export function VaultPanelView({
   onWithdraw,
   onRedeem,
   onRedeemAll,
-  onSwitch,
   onRetry,
 }) {
   if (state.id === "inactive") {
@@ -207,7 +190,7 @@ export function VaultPanelView({
   }
 
   const showFaucet = state.id === "zero-usdc";
-  const feedbackText = feedback?.text && feedback.text !== state.copy ? feedback.text : "";
+  const feedbackText = feedback?.text && (feedback.tone === "error" || feedback.text !== state.copy) ? feedback.text : "";
 
   return (
     <section className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
@@ -216,11 +199,6 @@ export function VaultPanelView({
       <StatusBlock state={state} />
       {feedbackText ? (
         <p role={feedback.tone === "error" ? "alert" : "status"} aria-live={feedback.tone === "error" ? "assertive" : "polite"} className={`text-sm mb-3 break-words ${feedback.tone === "error" ? "text-amber-200" : "text-gray-300"}`}>{feedbackText}</p>
-      ) : null}
-      {state.switchChain.visible ? (
-        <div className="mb-3">
-          <SwitchButton state={state} onSwitch={onSwitch} />
-        </div>
       ) : null}
       {state.retry.visible ? (
         <button
@@ -297,7 +275,7 @@ export function VaultPanelView({
           maxDisabled={!state.buttons.redeemAll.enabled}
         />
       </div>
-      <PrimaryBar state={state} onSwitch={onSwitch} onRetry={onRetry} onDeposit={onDeposit} />
+      <PrimaryBar state={state} onRetry={onRetry} onDeposit={onDeposit} />
     </section>
   );
 }

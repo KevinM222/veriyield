@@ -22,7 +22,6 @@ function panel(overrides = {}) {
     maxWithdraw: 1_500_000n,
     maxRedeem: 2_000_000n,
     phase: "",
-    switching: false,
     outcome: null,
     depositText: "",
     withdrawText: "",
@@ -39,7 +38,6 @@ function enabled(state) {
     withdraw: state.buttons.withdraw.enabled,
     redeem: state.buttons.redeem.enabled,
     redeemAll: state.buttons.redeemAll.enabled,
-    switch: state.switchChain.enabled,
     retry: state.retry.enabled,
   };
 }
@@ -60,8 +58,9 @@ describe("deriveVaultPanelState", () => {
     expect(inactive.copy).toBe(dry.label);
     expect(inactive.detail).toBe(VAULT_COPY.inactiveDetail);
     expect(enabled(inactive)).toEqual({
-      deposit: false, withdraw: false, redeem: false, redeemAll: false, switch: false, retry: false,
+      deposit: false, withdraw: false, redeem: false, redeemAll: false, retry: false,
     });
+    expect(inactive.switchChain).toBeUndefined();
 
     const live = testnetVaultGate(injectedVaultManifest());
     expect(live.enabled).toBe(true);
@@ -77,24 +76,24 @@ describe("deriveVaultPanelState", () => {
     expect(state.copy).toBe(VAULT_COPY.disconnected);
     expect(state.showStats).toBe(false);
     expect(enabled(state).deposit).toBe(false);
-    expect(state.switchChain.visible).toBe(false);
+    expect(state.switchChain).toBeUndefined();
   });
 
-  it("asks for Base Sepolia and enables the switch until a flow is in progress", () => {
+  it("asks for Base Sepolia in the network dropdown and keeps actions off", () => {
     const wrong = panel({ chainId: 1, readStatus: "off" });
     expect(wrong.id).toBe("wrong-network");
     expect(wrong.copy).toBe(VAULT_COPY.wrongNetwork);
-    expect(wrong.switchChain.visible).toBe(true);
-    expect(wrong.switchChain.enabled).toBe(true);
-    expect(wrong.switchChain.label).toBe(VAULT_COPY.switchIdle);
+    expect(wrong.copy).toMatch(/network dropdown at the top of the page/);
+    expect(wrong.switchChain).toBeUndefined();
     expect(enabled(wrong).deposit).toBe(false);
+    expect(enabled(wrong).withdraw).toBe(false);
     expect(enabled(wrong).redeem).toBe(false);
 
     const mid = panel({ chainId: 8453, phase: "deposit-pending", readStatus: "ready" });
     expect(mid.id).toBe("switch-chain-mid-flow");
     expect(mid.copy).toBe(NETWORK_CHANGED_MESSAGE);
-    expect(mid.switchChain.visible).toBe(true);
-    expect(mid.switchChain.enabled).toBe(false);
+    expect(mid.copy).toMatch(/network dropdown/);
+    expect(mid.switchChain).toBeUndefined();
     expect(enabled(mid)).toMatchObject({ deposit: false, withdraw: false, redeem: false, redeemAll: false });
   });
 

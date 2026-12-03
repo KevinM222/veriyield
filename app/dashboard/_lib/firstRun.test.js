@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   AAVE_BASE_SEPOLIA_FAUCET_URL,
+  BASE_SEPOLIA_DROPDOWN_HINT,
+  CONNECTING_TITLE,
   FIRST_RUN_DISMISS_KEY,
   deriveFirstRunSteps,
+  firstRunSummary,
   readFirstRunDismissed,
+  shortAddress,
   writeFirstRunDismissed,
 } from "./firstRun";
 
@@ -167,6 +171,74 @@ describe("deriveFirstRunSteps", () => {
     expect(step(model, "deposit").status).toBe("done");
     expect(step(model, "redeem").status).toBe("done");
     expect(model.complete).toBe(false);
+  });
+
+  it("names a connected wallet and keeps later steps waiting on a real step", () => {
+    const model = base({ connected: true, address: ADDRESS, chainId: 1, readStatus: "off" });
+    expect(shortAddress(ADDRESS)).toBe("0x11…11");
+    expect(step(model, "connect").status).toBe("done");
+    expect(step(model, "connect").statusLabel).toBe("Done");
+    expect(step(model, "connect").title).toBe("Wallet connected");
+    expect(step(model, "connect").detail).toBe("0x11…11");
+    expect(firstRunSummary(model)).toBe("Wallet connected (0x11…11). Current step: Pick Base Sepolia.");
+    expect(step(model, "network").detail).toBe(BASE_SEPOLIA_DROPDOWN_HINT);
+    expect(step(model, "network").detail).not.toMatch(/Switch to Base Sepolia/);
+    for (const id of ["usdc", "deposit", "activity", "redeem"]) {
+      const item = step(model, id);
+      expect(item.status).toBe("upcoming");
+      expect(item.statusLabel).toBe("To do");
+      expect(item.statusLabel).not.toBe("Later");
+      expect(item.detail.length).toBeGreaterThan(0);
+      expect(item.waitingOn).toBe("After step 2: Pick Base Sepolia");
+    }
+  });
+
+  it("shows a connecting wallet instead of a finished connect step", () => {
+    const model = base({
+      connected: true,
+      address: ADDRESS,
+      chainId: 8453,
+      status: "reconnecting",
+    });
+    expect(model.currentId).toBe("connect");
+    expect(step(model, "connect").title).toBe(CONNECTING_TITLE);
+    expect(step(model, "connect").statusLabel).toBe("Now");
+    expect(firstRunSummary(model)).toBe("Connecting… check your wallet.");
+    expect(step(model, "network").status).toBe("upcoming");
+  });
+
+  it("shows real Base Sepolia balances once the reads are ready", () => {
+    const empty = base({
+      connected: true,
+      address: ADDRESS,
+      chainId: 84532,
+      readStatus: "ready",
+      usdcBalance: 0n,
+      allowance: 0n,
+      shares: 0n,
+    });
+    expect(step(empty, "usdc").detail).toMatch(/Wallet USDC on Base Sepolia: 0\./);
+    expect(step(empty, "usdc").href).toBe(AAVE_BASE_SEPOLIA_FAUCET_URL);
+    expect(step(empty, "deposit").detail).toMatch(/USDC allowance for the vault: 0\./);
+    expect(step(empty, "deposit").statusLabel).toBe("To do");
+    expect(step(empty, "activity").detail).toMatch(/No deposit is in the activity log yet/);
+    expect(step(empty, "redeem").detail).toMatch(/Vault shares: 0\./);
+    expect(step(empty, "redeem").detail).toMatch(/100 bps/);
+
+    const funded = base({
+      connected: true,
+      address: ADDRESS,
+      chainId: 84532,
+      readStatus: "ready",
+      usdcBalance: 2_000_000n,
+      allowance: 5_000_000n,
+      shares: 1_000_000n,
+    });
+    expect(step(funded, "usdc").status).toBe("done");
+    expect(step(funded, "usdc").detail).toBe("Wallet USDC on Base Sepolia: 2.");
+    expect(step(funded, "deposit").status).toBe("done");
+    expect(step(funded, "deposit").detail).toMatch(/USDC allowance for the vault: 5\./);
+    expect(step(funded, "redeem").detail).toMatch(/Vault shares: 1\./);
   });
 
   it("explains an unpublished vault without marking the deposit done", () => {
