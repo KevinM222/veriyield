@@ -20,7 +20,8 @@ export function CopyAddressButton({ address }) {
     <button
       type="button"
       onClick={copyAddress}
-      className="min-h-11 min-w-11 shrink-0 rounded-lg px-3 text-sm font-semibold text-cyan hover:text-white"
+      className="min-h-11 min-w-11 shrink-0 rounded-lg px-3 text-sm font-semibold text-cyan hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
+      aria-live="polite"
     >
       {label}
     </button>

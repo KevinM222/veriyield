@@ -1,7 +1,7 @@
 const ROADMAP = [
   {
     title: 'Deposit',
-    detail: 'Move SOL or a listed token into VeriYield.',
+    detail: 'The planner above only estimates. Sending a deposit is still off.',
   },
   {
     title: 'Withdraw',
