@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { dryRunVaultManifest, injectedVaultManifest } from "../../../tests/fixtures/baseSepoliaManifests";
 import { readTestnetVaultDeployment } from "./vaultDeployments";
 import { NETWORK_CHANGED_MESSAGE, testnetVaultGate } from "./vaultActions";
-import { PHASE_LABEL, VAULT_COPY, deriveVaultPanelState, sepoliaTxUrl } from "./vaultPanelState";
+import { PHASE_LABEL, VAULT_COPY, deriveVaultPanelState, reduceVaultNotice, sepoliaTxUrl } from "./vaultPanelState";
 
 const ADDRESS = "0x1111111111111111111111111111111111111111";
 const HASH = `0x${"ab".repeat(32)}`;
@@ -67,7 +67,7 @@ describe("deriveVaultPanelState", () => {
     const open = panel({ gateEnabled: live.enabled, gateLabel: live.label, depositText: "1" });
     expect(open.id).toBe("ready");
     expect(open.buttons.deposit.enabled).toBe(true);
-    expect(open.buttons.deposit.label).toBe("Approve and deposit");
+    expect(open.buttons.deposit.label).toBe("Approve USDC");
   });
 
   it("describes a disconnected wallet", () => {
@@ -250,5 +250,22 @@ describe("deriveVaultPanelState", () => {
     expect(forbidden.buttons.withdraw.enabled).toBe(false);
     expect(forbidden.buttons.withdraw.hint).toMatch(/10000 bps is not allowed/);
     expect(forbidden.buttons.redeemAll.enabled).toBe(true);
+  });
+
+  it("shows a wallet rejection once and clears it when the next action starts", () => {
+    const rejected = "You rejected the request in your wallet. Nothing was sent.";
+    const shown = reduceVaultNotice(null, { type: "flow-error", message: rejected, hash: "" });
+    expect(shown.message).toBe(rejected);
+    expect(shown.outcome.message).toBe(rejected);
+    const panelState = panel({ outcome: shown.outcome });
+    expect(panelState.copy).toBe(rejected);
+    expect(panelState.copy).not.toBe("Transaction failed.");
+
+    const started = reduceVaultNotice(shown, { type: "start" });
+    expect(started.message).toBe("");
+    expect(started.outcome).toBeNull();
+    const reverted = reduceVaultNotice(null, { type: "flow-error", message: "Transaction failed." });
+    expect(reverted.message).toBe("Transaction failed.");
+    expect(reverted.message).not.toBe(rejected);
   });
 });

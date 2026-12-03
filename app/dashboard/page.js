@@ -183,7 +183,7 @@ function LiveFeedLabel() {
 }
 
 export default function Dashboard() {
-  const { address, isConnected, chainId: walletChainId, status } = useAccount();
+  const { address, isConnected, chainId: walletChainId, status, connector } = useAccount();
   const configChainId = useChainId();
   // useChainId() only tracks chains in the wagmi config. On an unsupported
   // network it stays on the last configured chain, so use the wallet chain.
@@ -430,6 +430,7 @@ export default function Dashboard() {
         address={address}
         chainId={activeChainId}
         status={status}
+        connector={connector}
         activityEntries={activity.entries}
       />
 
@@ -523,7 +524,7 @@ export default function Dashboard() {
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Activity size={20} /> SI Agent</h2>
           <p className="text-2xl font-semibold text-cyan-300">Not running yet — &quot;Active&quot; is preview only</p>
           <p className="text-sm text-gray-300 mt-2">Not monitoring • &quot;Chainlink Secured&quot; is preview only</p>
-          <ChainlinkEthUsdLine key={isConnected ? String(activeChainId) : 'disconnected'} chainId={activeChainId} connected={isConnected} />
+          <ChainlinkEthUsdLine key={isConnected ? String(activeChainId) : 'disconnected'} chainId={activeChainId} connected={isConnected} usdcPeg={peg} />
           <p className="text-xs text-emerald-400 mt-3">&quot;CRE Verified&quot; is preview only — CRE is not connected</p>
           <p className="text-xs text-gray-400 mt-1">(preview, not yet live)</p>
         </div>

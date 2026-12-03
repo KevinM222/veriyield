@@ -123,3 +123,23 @@ export function ethUsdLine({
     text: `ETH/USD ${price} · updated ${age.label} · Chainlink feed`,
   };
 }
+
+/**
+ * Base Sepolia's live Chainlink read is the manifest USDC/USD feed.
+ * Other networks keep the ETH/USD line.
+ */
+export function baseSepoliaUsdcFeedLine({ connected, peg }) {
+  if (!connected) return { status: 'disconnected', text: 'USDC/USD — connect a wallet' };
+  if (!peg || peg.status === 'loading' || !peg.text) return { status: 'loading', text: 'USDC/USD …' };
+  if (peg.status === 'none') return { status: 'unavailable', text: 'USDC/USD unavailable' };
+  if (peg.status === 'live') {
+    const text = /Chainlink feed/.test(peg.text) ? peg.text : `${peg.text} · Chainlink feed`;
+    return { status: 'live', text };
+  }
+  return { status: peg.status, text: peg.text };
+}
+
+export function networkPriceFeedLine({ chainId, connected, ethLine, usdcPeg }) {
+  if (Number(chainId) === 84532) return baseSepoliaUsdcFeedLine({ connected, peg: usdcPeg });
+  return ethLine || { status: 'loading', text: 'ETH/USD …' };
+}

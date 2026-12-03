@@ -19,6 +19,7 @@ export function installWallet(address) {
     connected: false,
     mode: 'switch',
     connectDelay: 0,
+    txMode: 'refuse',
     calls: [],
     refused: [],
     added: null,
@@ -60,7 +61,16 @@ export function installWallet(address) {
     selectedAddress: state.connected ? state.address : null,
     request: async ({ method, params }) => {
       state.calls.push({ method, params });
-      if (SIGNING.includes(method) || String(method).startsWith('eth_signTypedData')) refuse(method);
+      if (SIGNING.includes(method) || String(method).startsWith('eth_signTypedData')) {
+        if (state.txMode === 'reject' && method === 'eth_sendTransaction') {
+          state.refused.push(method);
+          const error = new Error('User rejected the request.');
+          error.code = 4001;
+          error.name = 'UserRejectedRequestError';
+          throw error;
+        }
+        refuse(method);
+      }
       if (method === 'eth_requestAccounts' || method === 'wallet_requestPermissions') {
         if (state.connectDelay) {
           await new Promise((resolve) => setTimeout(resolve, state.connectDelay));

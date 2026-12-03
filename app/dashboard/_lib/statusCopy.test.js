@@ -147,7 +147,7 @@ describe('humanizeWalletError', () => {
       message: 'User rejected the request.\n\nDetails: MetaMask Tx Signature: User denied transaction signature.',
       cause: { code: 4001, message: '0xabc' },
     });
-    expect(rejected).toBe('Transaction rejected.');
+    expect(rejected).toBe('You rejected the request in your wallet. Nothing was sent.');
     expect(rejected).not.toMatch(/0x|User rejected/i);
 
     const rpc = humanizeWalletError({
@@ -167,7 +167,9 @@ describe('humanizeWalletError', () => {
     expect(humanizeWalletError({
       message: 'insufficient funds for gas * price + value',
     })).toBe('This wallet does not have enough funds for this transaction.');
-    expect(humanizeWalletError('User rejected the request.')).toBe('Transaction rejected.');
+    expect(humanizeWalletError('User rejected the request.')).toBe('You rejected the request in your wallet. Nothing was sent.');
+    expect(humanizeWalletError({ message: 'execution reverted' })).toBe('The transaction could not be completed.');
+    expect(humanizeWalletError({ message: 'execution reverted' })).not.toBe('You rejected the request in your wallet. Nothing was sent.');
     expect(humanizeWalletError({
       name: 'SwitchChainError',
       code: 4902,

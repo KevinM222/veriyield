@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useReadContracts } from "wagmi";
+import { useConnectors, useReadContracts } from "wagmi";
 import {
   browserLocalStorage,
   deriveFirstRunSteps,
@@ -29,7 +29,18 @@ function pickBigint(data, index) {
   return entry && entry.status === "success" && typeof entry.result === "bigint" ? entry.result : null;
 }
 
-export function FirstRunChecklist({ connected, address, chainId, status, activityEntries }) {
+export function FirstRunChecklist({ connected, address, chainId, status, activityEntries, connector }) {
+  const connectors = useConnectors();
+  const [userConnect, setUserConnect] = useState(false);
+  useEffect(() => {
+    const onMessage = (message) => {
+      if (message?.type === "connecting") setUserConnect(true);
+    };
+    for (const item of connectors) item.emitter?.on?.("message", onMessage);
+    return () => {
+      for (const item of connectors) item.emitter?.off?.("message", onMessage);
+    };
+  }, [connectors]);
   const gate = testnetVaultGate();
   const onSepolia = chainId === BASE_SEPOLIA_CHAIN_ID;
   const canRead = Boolean(gate.enabled && connected && onSepolia && address);
@@ -82,6 +93,8 @@ export function FirstRunChecklist({ connected, address, chainId, status, activit
     address,
     chainId,
     status,
+    connector,
+    userConnect,
     gateEnabled: gate.enabled,
     readStatus,
     usdcBalance: canRead && !pending ? pickBigint(data, 0) : null,

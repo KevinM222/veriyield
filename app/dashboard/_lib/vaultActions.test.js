@@ -270,8 +270,8 @@ describe("real activity copy", () => {
 
   it("distinguishes a rejected wallet prompt from a failed transaction", () => {
     expect(txFailureMessage({ name: "UserRejectedRequestError", shortMessage: "User rejected the request." }))
-      .toBe("Transaction rejected.");
-    expect(txFailureMessage({ code: 4001 })).toBe("Transaction rejected.");
+      .toBe("You rejected the request in your wallet. Nothing was sent.");
+    expect(txFailureMessage({ code: 4001 })).toBe("You rejected the request in your wallet. Nothing was sent.");
     expect(txFailureMessage({ message: "execution reverted" })).toBe("Transaction failed.");
   });
 
@@ -285,7 +285,7 @@ describe("real activity copy", () => {
     expect(withdrawFailureMessage(mismatch)).toBe(CHAIN_ACCOUNT_MISMATCH_MESSAGE);
     expect(withdrawFailureMessage({ message: "execution reverted" }))
       .toBe(`Transaction failed. ${WITHDRAW_REVERT_HINT}`);
-    expect(withdrawFailureMessage({ code: 4001 })).toBe("Transaction rejected.");
+    expect(withdrawFailureMessage({ code: 4001 })).toBe("You rejected the request in your wallet. Nothing was sent.");
   });
 });
 
@@ -476,7 +476,7 @@ describe("vault transaction flow", () => {
       },
     }));
     expect(rejected.ok).toBe(false);
-    expect(rejected.error).toBe("Transaction rejected.");
+    expect(rejected.error).toBe("You rejected the request in your wallet. Nothing was sent.");
     expect(rejected.refreshEvents).toEqual(["catch", "finally"]);
 
     const names = [];

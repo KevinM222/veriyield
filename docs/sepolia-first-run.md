@@ -44,7 +44,7 @@ The wallet also needs a little Base Sepolia ETH for gas.
 3. Get a little Base Sepolia ETH for gas, then mint Aave mock USDC to that same account. Follow "Get Aave test USDC" below. `mint` on that token is owner-only, so the wallet cannot mint it by calling the contract. The Aave faucet, with Test Mode on, mints this same USDC. Do not use faucet.circle.com.
 4. In the Testnet vault panel, deposit a small amount. Approve USDC if the wallet asks, then confirm the deposit. Stay on Base Sepolia and on the same account until both wallet prompts finish.
 5. Check the activity log for the USDC approval and the deposit. Each line names the transaction hash.
-6. Redeem. Aave rounding can revert a withdraw of the exact amount you deposited (`BadAmount`). A withdraw above the vault max is labeled with the smaller amount that will be sent. On the Redeem card, Redeem all uses every share with the max loss shown on that card (default 10 bps, cap 100 bps, never 10000). Expect slightly less USDC back than you deposited. If a withdraw reverts, raise max loss slightly, up to 100 bps, or use Redeem all.
+6. Withdraw or redeem. Aave rounding can revert a withdraw of the exact amount you deposited (`BadAmount`). A withdraw above the vault max is labeled with the smaller amount that will be sent. On the Redeem card, Redeem all uses every share with the max loss shown on that card (default 10 bps, cap 100 bps, never 10000). Expect slightly less USDC back than you deposited. If a withdraw reverts, raise max loss slightly, up to 100 bps, or use Redeem all.
 
 The Base Sepolia USDC/USD feed `0xd30e2101a97dcbaebcbc04f14c3f624e67a35165` updates about every 24 hours. If its `updatedAt` is older than 25 hours, the deposit hook treats the price as unhealthy and `maxDeposit` returns 0, so a deposit will not go through until the feed updates. The margin past the usual update is about 1 hour.
 
@@ -139,7 +139,7 @@ The panel lists:
 The deposit limit must be a USDC amount, not **Unavailable**. Unavailable means the vault will not accept a deposit. The two usual causes are below: a Chainlink round older than 25 hours, or a guardian pause. Wait for the feed to update, or try again later. Do not retry on another network.
 
 1. On the Deposit card, enter a small amount, for example `10`.
-2. Press **Approve and deposit** if the wallet has not approved the vault, or **Deposit** if it already has.
+2. Press **Approve USDC** if the wallet has not approved the vault, or **Deposit** if it already has.
 3. Confirm the approval, then the deposit. Stay on Base Sepolia and on the same account until both prompts finish.
 4. Read the panel again. Vault shares are greater than zero. Share value is about the amount you deposited. The activity log has a line for the USDC approval and a line for the deposit. Each line names the transaction hash.
 

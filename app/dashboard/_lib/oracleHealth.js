@@ -1,4 +1,8 @@
 import { SEQUENCER_FEEDS } from "./chainlinkFeeds";
+import { BASE_SEPOLIA_CHAIN_ID } from "./vaultDeployments";
+
+/** Base Sepolia has no Chainlink L2 sequencer feed. The vault hook bypasses that check. */
+export const BASE_SEPOLIA_SEQUENCER_COPY = "Sequencer check bypassed on Base Sepolia. No Chainlink L2 sequencer feed applies here.";
 
 function freshnessLabel(quote) {
   if (!quote || quote.status === "loading") return { text: "USDC/USD …", status: "loading" };
@@ -14,6 +18,9 @@ function freshnessLabel(quote) {
 }
 
 export function sequencerHealth(chainId, chainlink) {
+  if (Number(chainId) === BASE_SEPOLIA_CHAIN_ID) {
+    return { text: BASE_SEPOLIA_SEQUENCER_COPY, status: "bypassed" };
+  }
   const hasFeed = chainId != null && Boolean(SEQUENCER_FEEDS[chainId]);
   if (!hasFeed) {
     return { text: "No L2 sequencer feed on this network", status: "none" };
@@ -48,7 +55,7 @@ export function oracleStatusLines(health) {
     {
       id: "sequencer",
       text: sequencer.text,
-      muted: sequencer.status !== "live" && sequencer.status !== "none",
+      muted: sequencer.status !== "live" && sequencer.status !== "none" && sequencer.status !== "bypassed",
     },
   ];
   if (freshness.text && freshness.text !== peg.text) {

@@ -7,7 +7,7 @@ export const EMPTY_DEPOSIT_TOKENS = 'This wallet holds none of the listed deposi
 export const SOME_BALANCES_UNAVAILABLE = 'Some balances are unavailable.';
 export const CONNECT_WALLET_BALANCES = 'Connect a wallet to see token balances.';
 
-export const WALLET_REJECTED = 'Transaction rejected.';
+export const WALLET_REJECTED = 'You rejected the request in your wallet. Nothing was sent.';
 export const WALLET_FUNDS = 'This wallet does not have enough funds for this transaction.';
 export const WALLET_RPC = 'The network request failed. Try again.';
 export const WALLET_FAILED = 'The transaction could not be completed.';

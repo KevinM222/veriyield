@@ -119,10 +119,10 @@ function StatusBlock({ state }) {
   );
 }
 
-function PrimaryBar({ state, onRetry, onDeposit }) {
-  let control = null;
-  if (state.retry.visible) {
-    control = (
+function PrimaryBar({ state, onRetry }) {
+  if (!state.retry.visible) return null;
+  return (
+    <div className="sm:hidden sticky bottom-0 z-20 -mx-4 mt-4 border-t border-cyan-500/30 bg-slate-950/95 px-4 py-3">
       <button
         type="button"
         disabled={!state.retry.enabled}
@@ -131,24 +131,6 @@ function PrimaryBar({ state, onRetry, onDeposit }) {
       >
         {state.retry.label}
       </button>
-    );
-  } else if (state.id !== "inactive") {
-    control = (
-      <button
-        type="button"
-        disabled={!state.buttons.deposit.enabled}
-        onClick={onDeposit}
-        className={`min-h-11 w-full bg-cyan text-black px-4 py-2 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`}
-      >
-        {state.buttons.deposit.shownLabel}
-      </button>
-    );
-  }
-  if (!control && !state.copy) return null;
-  return (
-    <div className="sm:hidden sticky bottom-0 z-20 -mx-4 mt-4 border-t border-cyan-500/30 bg-slate-950/95 px-4 py-3">
-      {state.copy ? <p className="text-xs text-gray-300 mb-2 break-words">{state.copy}</p> : null}
-      {control}
     </div>
   );
 }
@@ -190,7 +172,7 @@ export function VaultPanelView({
   }
 
   const showFaucet = state.id === "zero-usdc";
-  const feedbackText = feedback?.text && (feedback.tone === "error" || feedback.text !== state.copy) ? feedback.text : "";
+  const feedbackText = feedback?.text && feedback.text !== state.copy ? feedback.text : "";
 
   return (
     <section className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
@@ -276,7 +258,7 @@ export function VaultPanelView({
           maxDisabled={!state.buttons.redeemAll.enabled}
         />
       </div>
-      <PrimaryBar state={state} onRetry={onRetry} onDeposit={onDeposit} />
+      <PrimaryBar state={state} onRetry={onRetry} />
     </section>
   );
 }

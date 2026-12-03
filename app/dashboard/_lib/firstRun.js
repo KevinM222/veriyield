@@ -33,6 +33,20 @@ export const BASE_SEPOLIA_DROPDOWN_HINT = "The testnet vault is on Base Sepolia.
 
 export const CONNECTING_TITLE = "Connecting… check your wallet";
 
+/**
+ * Wagmi's mount probe sets status to "connecting" before any wallet prompt.
+ * That flash has no account. A real prompt emits connector message
+ * "connecting" (userConnect) or already has a connector or address.
+ */
+export function connectionAttemptInFlight(input = {}) {
+  const status = typeof input.status === "string" ? input.status : "";
+  if (status !== "connecting" && status !== "reconnecting") return false;
+  if (input.userConnect === true || input.connectPending === true) return true;
+  if (input.connector) return true;
+  if (input.address) return true;
+  return false;
+}
+
 const STEPS = [
   {
     id: "connect",
@@ -63,8 +77,8 @@ const STEPS = [
   },
   {
     id: "redeem",
-    title: "Redeem",
-    detail: "Redeem shares with the max loss shown on the Redeem card. The default is 10 bps, the cap is 100 bps, and 10000 bps is not allowed.",
+    title: "Withdraw or redeem",
+    detail: "After the deposit, withdraw or redeem in the Testnet vault panel. An exact withdraw can revert from Aave rounding. Redeem all uses every share with the max loss shown on the Redeem card. The default is 10 bps, the cap is 100 bps, and 10000 bps is not allowed.",
   },
 ];
 
@@ -87,8 +101,7 @@ export function shortAddress(address) {
  * A missing read is loading, never a fake zero.
  */
 export function deriveFirstRunSteps(input = {}) {
-  const accountStatus = typeof input.status === "string" ? input.status : "";
-  const accountPending = accountStatus === "connecting" || accountStatus === "reconnecting";
+  const accountPending = connectionAttemptInFlight(input);
   const connected = Boolean(input.connected && input.address) && !accountPending;
   const onSepolia = connected && Number(input.chainId) === BASE_SEPOLIA_CHAIN_ID;
   const readStatus = input.readStatus || "off";
@@ -207,8 +220,8 @@ export function deriveFirstRunSteps(input = {}) {
     const sharesAreFresh = shares != null && input.sharesFresh !== false;
     if (redeemed) {
       redeemStep.detail = sharesAreFresh ? `${sharesLine} Redeemed. ${loss}` : `Redeemed. ${loss}`;
-    } else if (shares === 0n) redeemStep.detail = `${sharesLine} Redeem stays off until a deposit confirms. ${loss}`;
-    else redeemStep.detail = `${sharesLine} Redeem shares in the Testnet vault panel. ${loss}`;
+    } else if (shares === 0n) redeemStep.detail = `${sharesLine} Withdraw and redeem stay off until a deposit confirms. ${loss}`;
+    else redeemStep.detail = `${sharesLine} Withdraw or redeem in the Testnet vault panel. ${loss}`;
   }
 
   const current = steps.find((step) => step.status === "current" || step.status === "loading") || null;

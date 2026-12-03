@@ -5,6 +5,7 @@ import {
   STALE_AFTER_MS,
   ethUsdLine,
   feedForChain,
+  networkPriceFeedLine,
   formatEthUsdPrice,
   formatUpdatedAge,
 } from '../app/dashboard/_lib/chainlinkEthUsd.js';
@@ -69,6 +70,35 @@ test('line copy covers disconnected, unsupported, loading, failed, live, and sta
     nowMs: NOW,
   }).text;
   assert.match(staleText, /^ETH\/USD \$1,655\.49 · stale · updated 2h ago · Chainlink feed$/);
+});
+
+test('Base Sepolia price line uses the USDC feed and other networks keep ETH/USD', () => {
+  const live = networkPriceFeedLine({
+    chainId: 84532,
+    connected: true,
+    ethLine: { status: 'unsupported', text: 'Price feed not available on this network' },
+    usdcPeg: { status: 'live', text: 'USDC/USD $1.00' },
+  });
+  assert.equal(live.text, 'USDC/USD $1.00 · Chainlink feed');
+  assert.equal(live.text.includes('Price feed not available'), false);
+  assert.equal(live.text.includes('not available on this network'), false);
+  const missing = networkPriceFeedLine({
+    chainId: 84532,
+    connected: true,
+    usdcPeg: { status: 'none', text: 'USDC/USD not available on this network' },
+  });
+  assert.equal(missing.text, 'USDC/USD unavailable');
+  const mainnet = networkPriceFeedLine({
+    chainId: 1,
+    connected: true,
+    ethLine: { status: 'live', text: 'ETH/USD $1,655.49 · updated 14 min ago · Chainlink feed' },
+    usdcPeg: { status: 'live', text: 'USDC/USD $1.00' },
+  });
+  assert.equal(mainnet.text, 'ETH/USD $1,655.49 · updated 14 min ago · Chainlink feed');
+  assert.equal(
+    networkPriceFeedLine({ chainId: 84532, connected: false }).text,
+    'USDC/USD — connect a wallet',
+  );
 });
 
 test('feed map is only the verified official proxies, keyed by chain id', () => {

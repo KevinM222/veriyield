@@ -4,6 +4,7 @@ import {
   AAVE_BASE_SEPOLIA_FAUCET_URL,
   BASE_SEPOLIA_DROPDOWN_HINT,
   CONNECTING_TITLE,
+  connectionAttemptInFlight,
   FIRST_RUN_DISMISS_KEY,
   deriveFirstRunSteps,
   firstRunSummary,
@@ -197,6 +198,28 @@ describe("deriveFirstRunSteps", () => {
       expect(item.detail.length).toBeGreaterThan(0);
       expect(item.waitingOn).toBe("After step 2: Pick Base Sepolia");
     }
+  });
+
+  it("says withdraw or redeem and ignores a wagmi status flash with no attempt", () => {
+    const model = base();
+    expect(step(model, "redeem").title).toBe("Withdraw or redeem");
+    expect(step(model, "redeem").detail).toMatch(/withdraw or redeem/i);
+    expect(step(model, "redeem").detail).toMatch(/10 bps/);
+    expect(step(model, "redeem").detail).toMatch(/10000 bps/);
+    expect(model.steps.map((item) => item.id)).toEqual([
+      "connect", "network", "usdc", "deposit", "activity", "redeem",
+    ]);
+    for (const status of ["connecting", "reconnecting"]) {
+      expect(connectionAttemptInFlight({ status })).toBe(false);
+      const flashed = base({ status, connected: false, address: "" });
+      expect(step(flashed, "connect").title).toBe("Connect a wallet");
+      expect(step(flashed, "connect").detail).toBe("Use the connect button in the header.");
+      expect(firstRunSummary(flashed)).toBe("Current step: Connect a wallet.");
+    }
+    const clicking = base({ status: "connecting", userConnect: true });
+    expect(step(clicking, "connect").title).toBe(CONNECTING_TITLE);
+    const restoring = base({ status: "reconnecting", connector: { id: "injected" } });
+    expect(step(restoring, "connect").title).toBe(CONNECTING_TITLE);
   });
 
   it("shows a connecting wallet instead of a finished connect step", () => {
