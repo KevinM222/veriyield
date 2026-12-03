@@ -5,3 +5,10 @@ simulation-settings:
   rpcs:
     - chain-name: ethereum-mainnet-base-1
       url: https://mainnet.base.org
+
+# Target "sepolia-settings" is for `cre workflow simulate` against Base Sepolia (84532) only.
+# Public Base Sepolia RPC — no API key. Do not deploy this workflow to a DON.
+sepolia-settings:
+  rpcs:
+    - chain-name: ethereum-testnet-sepolia-base-1
+      url: https://sepolia.base.org

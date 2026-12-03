@@ -1,0 +1,19 @@
+{
+  "_note": "Base Sepolia (84532) read-only vault check. Contract addresses are taken from the Vault bot's report (the Vault bot's manifest is not committed yet). Swap them here when the manifest lands. The feed address is the Chainlink Base Sepolia USDC/USD feed. Every address was confirmed to have code on https://sepolia.base.org before use. No sequencer feed exists on Sepolia, so there is no sequencer check.",
+  "chainName": "ethereum-testnet-sepolia-base-1",
+  "usdcUsdFeed": "0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165",
+  "pegMin": 0.98,
+  "pegMax": 1.02,
+  "feedHeartbeatSeconds": 86400,
+  "stalenessMarginSeconds": 3600,
+  "cronSchedule": "0 */15 * * * *",
+  "vault": {
+    "vault": "0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2",
+    "expectedAsset": "0xba50Cd2A20f6DA35D788639E581bca8d0B5d4D5f",
+    "strategy": "0x901A7B8633E3D5B90781bB80E4ed6f5eceF7EBFD",
+    "hook": "0x0F7e0f9725E1c7F30dEF1b30a55A39385dCE1B33",
+    "aUsdc": "0x10F1A9D11CDf50041f3f8cB7191CBE2f31750ACC",
+    "sharePriceMin": 0.99,
+    "sharePriceMax": 2
+  }
+}

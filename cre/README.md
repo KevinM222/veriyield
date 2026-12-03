@@ -64,13 +64,46 @@ Official docs: `cre workflow simulate` requires a CRE account and a logged-in CL
 
 The `simulation-settings` target uses `https://mainnet.base.org` (no API key). The cron schedule in `config.simulation.json` is every 15 minutes; during simulation the trigger fires once.
 
+## Base Sepolia testnet vault check
+
+A second target, `sepolia-settings`, runs read-only checks against the live Base Sepolia (84532) testnet vault using `peg-rate-verification/config.sepolia.json` and the public RPC `https://sepolia.base.org` (chain name `ethereum-testnet-sepolia-base-1`). The same workflow code runs both targets: a config with a `vault` block takes the Sepolia path, a config without one takes the original Base mainnet path.
+
+```bash
+cd cre
+cre workflow simulate peg-rate-verification \
+  --target sepolia-settings \
+  --non-interactive \
+  --trigger-index 0
+```
+
+Six checks, all read-only:
+
+| Check | Severity if it fails |
+| --- | --- |
+| `sepolia-usdc-feed-positive`: Sepolia USDC/USD feed `0xd30e…5165` answers > 0 | critical |
+| `sepolia-usdc-feed-freshness`: updated within heartbeat (86400s) + 1h | warning |
+| `sepolia-usdc-peg`: price inside the 0.98–1.02 band | critical |
+| `vault-asset`: vault `asset()` equals the expected Aave mock USDC | critical |
+| `vault-totals-share-price`: `totalAssets()` and `totalSupply()` readable, share price (assets / shares) between 0.99 and 2 (an empty vault passes at 1.0) | critical |
+| `vault-not-shutdown`: vault `isShutdown()` is false | critical |
+
+There is no sequencer check on Sepolia because no sequencer feed exists there.
+
+**Where the addresses come from.** The vault, strategy, hook, asset and aUSDC addresses in `config.sepolia.json` are taken from the Vault bot's report. The Vault bot's manifest is not committed yet, and this is **not** the same set as the simulation addresses in `contracts/deployments/base-sepolia.json` (that file is marked "simulation addresses, not a live broadcast"). Each address was confirmed to have contract code on `https://sepolia.base.org` before use. To point at a different vault, edit only the `vault` block in `config.sepolia.json`. The strategy, hook and aUSDC entries are listed for reference and are not read yet. The functions used (`asset`, `totalAssets`, `totalSupply`, `isShutdown`) all exist in `contracts/src/testnet/TestnetVault.sol` (`totalSupply` comes from the OpenZeppelin ERC20 base).
+
+## Alert-style output
+
+Every report (mainnet and Sepolia) carries per-check `severity` (what a failure of that check means: `critical` or `warning`) plus report-level `severity` (`ok`, `warning` or `critical` — the worst failed check), `failedChecks` (names), and `alert` (`null` when all pass, otherwise one line such as `[CRITICAL] 2 of 6 checks failed: ...`). The existing `ok`, `verdict`, `summary`, `checks[]`, `peg`, `rate`, `freshness`, `ethUsd` and `sequencer` fields are unchanged.
+
 ## Deploy access
 
-See [docs/cre-deploy-access.md](../docs/cre-deploy-access.md) for how to check and request CRE deploy access. Nothing here deploys until Kevin says so.
+See [docs/cre-deploy-access.md](../docs/cre-deploy-access.md) for how to check and request CRE deploy access, plus the remaining steps for Kevin when he is ready. Nothing here deploys until Kevin says so.
 
 ## Layout
 
-- `project.yaml` — simulation target and public Base RPC
+- `project.yaml` — `simulation-settings` (Base mainnet) and `sepolia-settings` (Base Sepolia) targets with public RPCs
 - `peg-rate-verification/main.ts` — CRE cron workflow (EVM reads + report)
-- `peg-rate-verification/report.ts` — pure peg / APY / freshness checks
+- `peg-rate-verification/report.ts` — pure peg / APY / freshness / sequencer checks and the severity roll-up
+- `peg-rate-verification/vaultReport.ts` — pure Sepolia vault checks
+- `peg-rate-verification/config.sepolia.json` — Base Sepolia feed and vault addresses (from the Vault bot's report)
 - `peg-rate-verification/config.simulation.json` — official Base feed (USDC/USD, ETH/USD, sequencer uptime) and Aave V3 addresses
