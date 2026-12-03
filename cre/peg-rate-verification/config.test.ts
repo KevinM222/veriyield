@@ -93,6 +93,20 @@ describe("config.sepolia.json", () => {
     eq(s.vault.aUsdc, manifest.aUsdc);
     eq(s.usdcUsdFeed, manifest.usdcUsdFeed);
   });
+
+  it("governance addresses match the manifest and the allocator limits are pinned", () => {
+    const g = s.governance!;
+    eq(g.guardian, manifest.guardian);
+    eq(g.guardianModule, manifest.guardianModule);
+    eq(g.allocator, manifest.allocator);
+    eq(g.allocatorGuard, manifest.allocatorGuard);
+    eq(g.reporter, manifest.reporter);
+    eq(g.roleManager, manifest.roleManager);
+    eq(g.timelock48, manifest.timelock48);
+    eq(g.timelock72, manifest.timelock72);
+    expect(g.allocatorExpected).toEqual({ capAbs: 40_000_000_000, capBps: 8000, epochMoveBps: 2500, cooldown: 3600, minIdleBps: 2000 });
+    expect(g.maxReportAgeSeconds).toBe(172_800);
+  });
 });
 
 describe("configSchema", () => {

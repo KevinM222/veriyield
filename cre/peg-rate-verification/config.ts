@@ -112,11 +112,39 @@ export const backingSchema = z.object({
   maxUnreportedGainBps: z.number().positive().max(10_000),
 });
 
+/**
+ * Read-only coverage of the guardian / allocator-guard / reporter / deposit-hook contracts.
+ * Addresses come from contracts/deployments/base-sepolia.json (config.test.ts fails on drift);
+ * `allocatorExpected` pins the allocator guard's limits so any LOOSENING is flagged.
+ */
+export const governanceSchema = z.object({
+  guardian: address,
+  guardianModule: address,
+  allocator: address,
+  allocatorGuard: address,
+  reporter: address,
+  roleManager: address,
+  timelock48: address,
+  timelock72: address,
+  allocatorExpected: z.object({
+    capAbs: z.number().int().positive(),
+    capBps: z.number().int().min(1).max(10_000),
+    epochMoveBps: z.number().int().min(1).max(10_000),
+    cooldown: z.number().int().min(0),
+    minIdleBps: z.number().int().min(0).max(10_000),
+  }),
+  /** Warn when totalAssets / hook cap reaches this many bps. */
+  capUtilizationWarnBps: z.number().int().min(1).max(10_000),
+  /** Warn when the strategy's last report on the vault is older than this. */
+  maxReportAgeSeconds: z.number().int().positive(),
+});
+
 export const sepoliaSchema = z.object({
   chainName: z.string(),
   /** Multicall3 on Base Sepolia; all Sepolia reads go through one aggregate3 call. */
   multicall3: address,
   backing: backingSchema,
+  governance: governanceSchema.optional(),
   usdcUsdFeed: address,
   pegMin: z.number(),
   pegMax: z.number(),
@@ -140,6 +168,7 @@ export const configSchema = z
 
 export type CrossCheckConfig = z.infer<typeof crossCheckSchema>;
 export type AlertingConfig = z.infer<typeof alertingSchema>;
+export type GovernanceConfig = z.infer<typeof governanceSchema>;
 export type BackingConfig = z.infer<typeof backingSchema>;
 export type FeedConfig = z.infer<typeof feedSchema>;
 export type ChainConfig = z.infer<typeof chainSchema>;

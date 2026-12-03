@@ -172,6 +172,8 @@ export type VaultInputs = {
     sharePriceMin: number;
     sharePriceMax: number;
   };
+  /** Extra, already-built checks (governance coverage) appended before the roll-up. */
+  extraChecks?: CheckEntry[];
   /** Optional strategy wiring + backing cross-checks (adds three checks). */
   backing?: WiringInputs &
     BackingInputs & {
@@ -290,6 +292,8 @@ export function buildVaultReport(input: VaultInputs): VaultReport {
         : `backing could not be read${errNote(["totalAssets", "vaultCash", "strategyAssets"])}`,
     });
   }
+
+  if (input.extraChecks) checks.push(...input.extraChecks);
 
   const r = rollup(checks);
   return {

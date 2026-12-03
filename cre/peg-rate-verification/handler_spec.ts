@@ -10,11 +10,11 @@
 import { expect } from "bun:test";
 import { getNetwork } from "@chainlink/cre-sdk";
 import { EvmMock, HttpActionsMock, newTestRuntime, test } from "@chainlink/cre-sdk/test";
-import { bytesToHex, decodeFunctionData, encodeFunctionResult, type Hex } from "viem";
+import { bytesToHex, decodeFunctionData, encodeFunctionResult, parseAbi, type Hex } from "viem";
 import { configSchema, type Config } from "./config";
 import simulationJson from "./config.simulation.json";
 import sepoliaJson from "./config.sepolia.json";
-import { aggregate3Reply, FIXTURE_NOW, liveResults } from "./fixtures.sepolia";
+import { aggregate3Reply, FIXTURE_NOW, govResults, liveResults } from "./fixtures.sepolia";
 import { onCronTrigger } from "./main";
 import { aaveDataProviderAbi, aggregatorV3Abi, multicall3Abi, type CallResult } from "./multicall";
 import { RAY } from "./report";
@@ -51,25 +51,32 @@ function mockRelay(reply: (req: Sent) => number | Error) {
   return sent;
 }
 
-function mockSepolia(results: CallResult[] | Error) {
+function mockSepolia(results: CallResult[] | Error, gov: CallResult[] | Error = govResults()) {
   const cfg = parse(sepoliaJson).sepolia!;
+  let calls = 0;
   EvmMock.testInstance(selectorOf(cfg.chainName)).callContract = (req) => {
-    if (results instanceof Error) throw results;
+    calls++;
     expect(bytesToHex(req.call!.to).toLowerCase()).toBe(cfg.multicall3.toLowerCase());
-    return { data: b64(aggregate3Reply(results)) };
+    // The profile makes exactly two multicalls: vault/feed (14 sub-calls) and governance (31).
+    const n = decodeFunctionData({ abi: multicall3Abi, data: bytesToHex(req.call!.data) }).args[0].length;
+    const r = n === 14 ? results : gov;
+    if (r instanceof Error) throw r;
+    return { data: b64(aggregate3Reply(r)) };
   };
+  return () => calls;
 }
 
 // ---------------- Sepolia profile ----------------
 
-test("sepolia: live state passes 9/9 and alerting (off) makes no HTTP call", () => {
-  mockSepolia(liveResults());
+test("sepolia: live state passes 20/20 with two reads, and alerting (off) makes no HTTP call", () => {
+  const reads = mockSepolia(liveResults());
   const sent = mockRelay(() => 200);
   const { out, logs } = run(parse(sepoliaJson));
-  expect(out.summary).toBe("PASS: 9/9 checks passed");
+  expect(out.summary).toBe("PASS: 20/20 checks passed");
+  expect(reads()).toBe(2);
   expect(out.alertDelivery).toEqual({ status: "disabled", detail: "alerting is disabled in config" });
   expect(sent).toHaveLength(0);
-  expect(logs.some((l) => l.includes("vault-backing"))).toBe(true);
+  expect(logs.some((l) => l.includes("PASS: 20/20"))).toBe(true);
 });
 
 const enabled = (j: unknown, minSeverity = "critical") => parse({ ...(j as object), alerting: { enabled: true, relayUrl: RELAY, minSeverity, dedupeWindowSeconds: 3600 } });
@@ -107,8 +114,27 @@ test("sepolia: relay transport error is reported, report still returned", () => 
   expect(out.failedChecks).toEqual(["vault-backing"]);
 });
 
+test("sepolia: a governance flag (guardian pause) alerts critical while vault checks stay green", () => {
+  const paused = govResults({ hookPausedUntil: { success: true, returnData: encodeFunctionResult({ abi: parseAbi(["function pausedUntil() view returns (uint256)"]), functionName: "pausedUntil", result: BigInt(FIXTURE_NOW + 7200) }) } });
+  mockSepolia(liveResults(), paused);
+  const sent = mockRelay(() => 200);
+  const { out } = run(enabled(sepoliaJson));
+  expect(out.failedChecks).toEqual(["deposits-paused"]);
+  expect(out.severity).toBe("critical");
+  expect(sent).toHaveLength(1);
+  expect((sent[0]!.body as { failedChecks: string[] }).failedChecks).toEqual(["deposits-paused"]);
+});
+
+test("sepolia: if the governance multicall fails, only its 11 checks fail", () => {
+  mockSepolia(liveResults(), new Error("gov rpc down"));
+  const { out } = run(parse(sepoliaJson));
+  expect(out.failedChecks).toHaveLength(11);
+  expect(out.checks.filter((c: { status: string }) => c.status === "pass")).toHaveLength(9);
+  expect(out.checks.find((c: { name: string }) => c.name === "hook-wiring").detail).toContain("gov rpc down");
+});
+
 test("sepolia: an RPC failure fails every check without throwing", () => {
-  mockSepolia(new Error("rpc down"));
+  mockSepolia(new Error("rpc down"), new Error("rpc down"));
   const { out } = run(parse(sepoliaJson));
   expect(out.ok).toBe(false);
   expect(out.checks.every((c: { status: string }) => c.status === "fail")).toBe(true);

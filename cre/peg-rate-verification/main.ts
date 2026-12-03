@@ -6,7 +6,8 @@
  *   native-token feeds on six chains, L2 sequencer uptime on Base/Arbitrum/OP, and Aave V3 USDC
  *   supply APY. Each chain is ONE Multicall3 aggregate3 read (CRE allows 15 EVM reads per run).
  * - `sepolia` (config.sepolia.json, target sepolia-settings): Base Sepolia testnet vault health,
- *   strategy wiring and backing, in ONE Multicall3 read.
+ *   strategy wiring and backing (one Multicall3 read) plus guardian / allocator-guard / reporter /
+ *   deposit-hook coverage (a second Multicall3 read; 2 of CRE's 15 reads).
  *
  * Optional `alerting` (OFF in every committed config) POSTs a failing report to a user-owned relay
  * through the CRE HTTP capability. Disabled means no HTTP call is ever made.
@@ -37,6 +38,7 @@ import { decodeAggregate3, encodeAggregate3, failure } from "./multicall";
 import type { CheckEntry } from "./report";
 import { buildVaultReport } from "./vaultReport";
 import { decodeSepolia, sepoliaCalls, sepoliaInputs } from "./sepolia";
+import { decodeGovernance, governanceCalls, governanceChecks } from "./governance";
 
 function evmClientFor(chainName: string): EVMClient {
   const network = getNetwork({ chainFamily: "evm", chainSelectorName: chainName });
@@ -111,7 +113,24 @@ const runSepolia = (runtime: Runtime<Config>, cfg: SepoliaConfig) => {
     decoded = decodeSepolia(null, errText(e));
   }
   const nowSeconds = Math.floor(runtime.now().getTime() / 1000);
-  const report = buildVaultReport(sepoliaInputs(cfg, decoded, nowSeconds));
+
+  // Second isolated multicall: guardian / allocator guard / reporter / hook coverage. If it fails,
+  // its checks fail with the reason; the first multicall's results are unaffected.
+  let extraChecks: CheckEntry[] = [];
+  const govCalls = governanceCalls(cfg);
+  if (govCalls.length > 0) {
+    let gov;
+    try {
+      const client = evmClientFor(cfg.chainName);
+      const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(govCalls)).result();
+      gov = decodeGovernance(decodeAggregate3(bytesToHex(reply.data), govCalls.length));
+    } catch (e) {
+      gov = decodeGovernance(null, errText(e));
+    }
+    extraChecks = governanceChecks(cfg, gov, nowSeconds);
+  }
+
+  const report = buildVaultReport({ ...sepoliaInputs(cfg, decoded, nowSeconds), extraChecks });
   logReport(runtime, "VeriYield Base Sepolia vault verification", report);
   return JSON.stringify({ ...report, alertDelivery: deliverAlert(runtime, "sepolia", report, nowSeconds) });
 };

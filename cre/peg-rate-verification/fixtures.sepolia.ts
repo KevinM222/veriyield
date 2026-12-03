@@ -32,3 +32,64 @@ export const LIVE_RESULTS: Record<SepoliaRead, CallResult> = {
 
 export const liveResults = (over: Partial<Record<SepoliaRead, CallResult>> = {}) => SEPOLIA_READS.map((k) => over[k] ?? LIVE_RESULTS[k]);
 export const aggregate3Reply = (results: CallResult[]): Hex => encodeFunctionResult({ abi: multicall3Abi, functionName: "aggregate3", result: results });
+
+// ---------------------------------------------------------------- governance (live, 3 Dec 2026)
+import { encodeFunctionResult as encResult, parseAbi } from "viem";
+import { GOVERNANCE_KEYS } from "./governance";
+
+export const GOV_LIVE = {
+  cap: 1_000_000_000_000n,
+  depositLimit: 999_990_000_000n, // cap - totalAssets
+  capAbs: 40_000_000_000n,
+  capBps: 8_000n,
+  epochMoveBps: 2_500n,
+  cooldown: 3_600n,
+  minIdleBps: 2_000n,
+  strategyLastReport: BigInt(FIXTURE_NOW - 65_000),
+};
+
+const G = sepoliaCfg.governance!;
+const resultFor = (sig: string, value: unknown): CallResult => {
+  const abi = parseAbi([`function ${sig}`] as never) as readonly { name: string }[];
+  return { success: true, returnData: encResult({ abi, functionName: abi[0]!.name, result: value } as never) };
+};
+
+/** One encoded sub-result per governance read, in multicall order, matching live Base Sepolia. */
+export const GOV_LIVE_RESULTS: Record<string, CallResult> = {
+  hookVault: resultFor("VAULT() view returns (address)", V.vault),
+  hookGuardianModule: resultFor("GUARDIAN_MODULE() view returns (address)", G.guardianModule),
+  hookTimelock: resultFor("TIMELOCK() view returns (address)", G.timelock48),
+  hookCap: resultFor("cap() view returns (uint256)", GOV_LIVE.cap),
+  hookLaunchUnpaused: resultFor("launchUnpaused() view returns (bool)", true),
+  hookPausedUntil: resultFor("pausedUntil() view returns (uint256)", 0n),
+  hookDepositLimit: resultFor("available_deposit_limit(address) view returns (uint256)", GOV_LIVE.depositLimit),
+  gmVault: resultFor("VAULT() view returns (address)", V.vault),
+  gmTimelock48: resultFor("TIMELOCK_48() view returns (address)", G.timelock48),
+  gmTimelock72: resultFor("TIMELOCK_72() view returns (address)", G.timelock72),
+  gmGuardian: resultFor("guardian() view returns (address)", G.guardian),
+  gmHook: resultFor("hook() view returns (address)", V.hook!),
+  gmHookSet: resultFor("hookSet() view returns (bool)", true),
+  gmClosed: resultFor("closed() view returns (bool)", true),
+  gmTwoKey: resultFor("twoKeyShutdown() view returns (bool)", false),
+  gmShutdownAt: resultFor("shutdownAt() view returns (uint256)", 0n),
+  gmShutdownConfirmed: resultFor("shutdownConfirmed() view returns (bool)", false),
+  agVault: resultFor("VAULT() view returns (address)", V.vault),
+  agGuardianModule: resultFor("GUARDIAN_MODULE() view returns (address)", G.guardianModule),
+  agTimelock: resultFor("TIMELOCK() view returns (address)", G.timelock72),
+  agAllocator: resultFor("allocators(address) view returns (bool)", true),
+  agConfig: resultFor("configs(address) view returns (bool approved, uint256 capAbs, uint256 capBps)", [true, GOV_LIVE.capAbs, GOV_LIVE.capBps]),
+  agEpochMoveBps: resultFor("epochMoveBps() view returns (uint256)", GOV_LIVE.epochMoveBps),
+  agCooldown: resultFor("cooldown() view returns (uint256)", GOV_LIVE.cooldown),
+  agMinIdleBps: resultFor("minIdleBps() view returns (uint256)", GOV_LIVE.minIdleBps),
+  reporterVault: resultFor("VAULT() view returns (address)", V.vault),
+  vaultStrategy: resultFor(
+    "strategies(address) view returns (uint256 activation, uint256 last_report, uint256 current_debt, uint256 max_debt)",
+    [BigInt(FIXTURE_NOW - 100_000), GOV_LIVE.strategyLastReport, LIVE.debt, GOV_LIVE.capAbs],
+  ),
+  vaultDepositHook: resultFor("deposit_hook() view returns (address)", V.hook!),
+  vaultRoleManager: resultFor("role_manager() view returns (address)", G.roleManager),
+  vaultTotalAssets: resultFor("totalAssets() view returns (uint256)", LIVE.totalAssets),
+  vaultTotalIdle: resultFor("totalIdle() view returns (uint256)", LIVE.idle),
+};
+
+export const govResults = (over: Record<string, CallResult> = {}) => GOVERNANCE_KEYS.map((k) => over[k] ?? GOV_LIVE_RESULTS[k]!);
