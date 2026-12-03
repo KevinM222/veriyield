@@ -20,7 +20,7 @@ import { portfolioTokensForChain } from './_lib/baseSepoliaPortfolio';
 import { withBaseSepoliaAaveTokens } from './_lib/baseSepoliaAaveTokens';
 import { BASE_SEPOLIA_CHAIN_ID } from './_lib/vaultDeployments';
 import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings, portfolioNativeSymbol } from './_lib/portfolioBalances';
-import { portfolioHeadline } from './_lib/statusCopy';
+import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings } from './_lib/statusCopy';
 import { VaultAccounting } from './_components/VaultAccounting';
 
 const mockPerformance = [
@@ -398,11 +398,29 @@ export default function Dashboard() {
   const totalUsdDisplay = anyLiveUsd
     ? formatUsd(usdParts.reduce((sum, value) => sum + value, 0))
     : null;
+  const nativeSymbol = portfolioNativeSymbol(nativeToken?.symbol, nativeBalance?.symbol);
+  const nativeIsZero = Boolean(nativeEntry?.ok && nativeEntry.raw === 0n);
+  const usdcEntry = visibleBalances.USDC;
+  const heldPriced = heldQuotes.some((row) => row.quote.status === 'live');
+  const headlineChoices = portfolioHeadlineChoices({
+    nativeIsZero,
+    totalUsd: totalUsdDisplay || '',
+    usdcText: nativeIsZero && usdcEntry?.ok && usdcEntry.raw > 0n ? `${usdcEntry.display} USDC` : '',
+    heldPriced,
+  });
   const displayBalance = portfolioHeadline({
     connected: isConnected,
     loading: Boolean(isConnected && portfolioSupported && balancesLoading),
     entry: nativeEntry,
-    symbol: portfolioNativeSymbol(nativeToken?.symbol, nativeBalance?.symbol),
+    symbol: nativeSymbol,
+    totalUsd: headlineChoices.totalUsd,
+    usdcText: headlineChoices.usdcText,
+  });
+  const nativeLine = nativeIsZero && nativeEntry?.ok ? `${nativeEntry.display} ${nativeSymbol}` : '';
+  const visibleHoldings = portfolioVisibleHoldings({
+    nativeLine,
+    headline: displayBalance,
+    held: heldQuotes,
   });
   const portfolioStatusText = !isConnected
     ? 'Wallet not connected'
@@ -472,7 +490,10 @@ export default function Dashboard() {
               <p className="text-sm text-gray-400 mt-3">…</p>
             ) : (
               <div className="mt-3 space-y-1">
-                {heldQuotes.map((token) => (
+                {visibleHoldings.showNative ? (
+                  <p className="text-sm text-gray-300">{nativeLine}</p>
+                ) : null}
+                {visibleHoldings.tokens.map((token) => (
                   <p key={token.symbol} className="text-sm text-gray-300">
                     {token.display} {token.symbol}
                     {token.quote.status === 'live' ? (

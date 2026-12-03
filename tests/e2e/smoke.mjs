@@ -775,9 +775,14 @@ test('portfolio shows the native balance and only deposit tokens the wallet hold
     session.scenario.tokenBalances.set('0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', 2_500_000n);
     await goto(session.page, '/dashboard');
     await connect(session.page);
-    await expectText(session.page, '2.5000 USDC');
-    const ethereum = await portfolioHeadlineText(session.page);
-    if (ethereum !== '0 ETH') throw new Error(`Ethereum headline was ${JSON.stringify(ethereum)}`);
+    await session.page.waitForFunction(() => {
+      const heading = [...document.querySelectorAll('h2')].find((node) => node.textContent.trim() === 'Portfolio');
+      const line = (heading?.parentElement?.querySelector('p')?.innerText || '').replace(/\s+/g, ' ').trim();
+      const body = document.body.innerText || '';
+      const usdcCopies = body.split('2.5000 USDC').length - 1;
+      const leadsWithValue = line.startsWith('$') || line === '2.5000 USDC';
+      return leadsWithValue && line !== '0 ETH' && body.includes('0 ETH') && usdcCopies === 1;
+    }, { timeout: 20000 });
     const held = await pageText(session.page);
     if (held.includes('This wallet holds none of the listed deposit tokens')) {
       throw new Error('a wallet holding USDC was shown as empty');

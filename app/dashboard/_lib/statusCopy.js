@@ -38,12 +38,36 @@ function isReadyBalance(entry) {
   );
 }
 
-export function portfolioHeadline({ connected, loading, entry, symbol }) {
+/**
+ * What may replace a zero native headline. A priced holding uses the USD
+ * total. USDC text is the fallback when that holding has no price yet.
+ * An empty wallet passes neither, so the headline stays "0 ETH" / "0 POL".
+ */
+export function portfolioHeadlineChoices({ nativeIsZero = false, totalUsd = '', usdcText = '', heldPriced = false } = {}) {
+  if (!nativeIsZero) return { totalUsd: '', usdcText: '' };
+  if (heldPriced && totalUsd) return { totalUsd, usdcText: '' };
+  if (usdcText) return { totalUsd: '', usdcText };
+  return { totalUsd: '', usdcText: '' };
+}
+
+export function portfolioHeadline({ connected, loading, entry, symbol, totalUsd, usdcText }) {
   if (!connected) return 'Connect wallet';
   if (loading) return LOADING_MARK;
   if (!isReadyBalance(entry)) return UNAVAILABLE_LABEL;
-  // A zero native balance stays visible. USD totals and other tokens render beside it.
+  if (entry.raw === 0n && totalUsd) return totalUsd;
+  if (entry.raw === 0n && usdcText) return usdcText;
   return symbol ? `${entry.display} ${symbol}` : entry.display;
+}
+
+/**
+ * Rows under the headline. A zero native amount stays visible when the
+ * headline is a USD or USDC total. The token used as that headline is not
+ * repeated.
+ */
+export function portfolioVisibleHoldings({ nativeLine = '', headline = '', held = [] } = {}) {
+  const showNative = Boolean(nativeLine && headline !== nativeLine);
+  const tokens = (held || []).filter((token) => `${token.display} ${token.symbol}` !== headline);
+  return { showNative, tokens };
 }
 
 export function availableAmountText({ connected, loading, entry }) {
