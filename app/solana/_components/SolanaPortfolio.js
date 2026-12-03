@@ -94,7 +94,7 @@ export function SolanaPortfolio() {
 
   useEffect(() => {
     setNow(Date.now());
-    const clock = window.setInterval(() => setNow(Date.now()), 15_000);
+    const clock = window.setInterval(() => setNow(Date.now()), 60_000);
     function syncOnline() {
       setOffline(typeof navigator !== 'undefined' && navigator.onLine === false);
     }
