@@ -109,6 +109,8 @@ contract PostDeployAssertions {
     function _assertModules(System memory s) internal view {
         GuardianModule gm = GuardianModule(s.guardianModule);
         if (gm.twoKeyShutdown()) revert AssertionFailed("two key");
+        if (gm.testnetMode()) revert AssertionFailed("testnet mode");
+        if (!gm.enforceSafeThreshold()) revert AssertionFailed("safe threshold");
         _eq(gm.OWNER_SAFE(), s.ownerSafe, "owner safe");
         _eq(gm.guardian(), s.guardian, "guardian");
         _eq(gm.VAULT(), s.vault, "gm vault");

@@ -21,3 +21,5 @@ The wallet also needs a little Base Sepolia ETH for gas.
 3. In the Testnet vault panel, deposit a small amount. Approve USDC if the wallet asks, then confirm the deposit. Stay on Base Sepolia and on the same account until both wallet prompts finish.
 4. Check the activity log for the USDC approval and the deposit. Each line names the transaction hash.
 5. Redeem. Aave rounding can revert a withdraw of the exact amount you deposited (`BadAmount`). A withdraw above the vault max is labeled with the smaller amount that will be sent. On the Redeem card, Redeem all uses every share with the max loss shown on that card (default 10 bps, cap 100 bps, never 10000). Expect slightly less USDC back than you deposited. If a withdraw reverts, raise max loss slightly, up to 100 bps, or use Redeem all.
+
+The Base Sepolia USDC/USD feed `0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165` can go stale. If its `updatedAt` is older than 25 hours, the deposit hook treats the price as unhealthy and `maxDeposit` returns 0, so a deposit will not go through until the feed updates.

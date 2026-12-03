@@ -181,6 +181,7 @@ contract InvariantTest is SystemTest {
 
     function setUp() public override {
         super.setUp();
+        pretendSafeOwner();
         unpause();
         handler = new Handler(launch, alice);
         targetContract(address(handler));

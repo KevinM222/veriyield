@@ -67,6 +67,7 @@ contract GovernanceTest is SystemTest {
         assertTrue(vault().isShutdown());
         assertGt(vault().maxRedeem(alice), 0);
 
+        pretendSafeOwner();
         vm.prank(owner);
         gm.enableTwoKeyShutdown();
         assertTrue(gm.twoKeyShutdown());
@@ -88,6 +89,7 @@ contract GovernanceTest is SystemTest {
         vm.prank(guardian);
         vm.expectRevert(GuardianModule.NotOwner.selector);
         gm.enableTwoKeyShutdown();
+        pretendSafeOwner();
         vm.prank(owner);
         gm.enableTwoKeyShutdown();
 

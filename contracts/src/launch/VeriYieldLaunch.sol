@@ -67,7 +67,9 @@ contract VeriYieldLaunch {
             );
         vault = vault_;
 
-        GuardianModule gm = new GuardianModule(ownerSafe_, guardian_, vault_, tl48, tl72, address(this), false, false);
+        // Mainnet profile: testnet mode off, Safe threshold enforced. Two-key
+        // shutdown then requires getThreshold() >= 2 on the owner Safe.
+        GuardianModule gm = new GuardianModule(ownerSafe_, guardian_, vault_, tl48, tl72, address(this), false, true);
         guardianModule = address(gm);
         _grantCanceller(tl48, address(gm));
         _grantCanceller(tl72, address(gm));

@@ -134,21 +134,36 @@ contract IntegrationTest is SystemTest {
         deposit(alice, DEPOSIT);
 
         LossyStrategy lossy = new LossyStrategy(IERC20(BaseConstants.USDC));
+        pretendSafeOwner();
         vm.prank(owner);
         GuardianModule(gmAddr).enableTwoKeyShutdown();
-        vm.prank(tl72);
-        AllocatorGuard(guardAddr)
-            .setParams(
-                AllocatorGuard.Params({
-                    strategy: address(lossy),
-                    approved: true,
-                    capAbs: 8_000e6,
-                    capBps: 8_000,
-                    epochMoveBps: BaseConstants.EPOCH_MOVE_BPS,
-                    cooldown: BaseConstants.COOLDOWN,
-                    minIdleBps: BaseConstants.MIN_IDLE_BPS
-                })
+        AllocatorGuard.Params memory loosened = AllocatorGuard.Params({
+            strategy: address(lossy),
+            approved: true,
+            capAbs: 8_000e6,
+            capBps: 8_000,
+            epochMoveBps: BaseConstants.EPOCH_MOVE_BPS,
+            cooldown: BaseConstants.COOLDOWN,
+            minIdleBps: BaseConstants.MIN_IDLE_BPS
+        });
+        // Approving a new strategy is a loosening, so the guardian confirms that hash.
+        vm.prank(guardian);
+        GuardianModule(gmAddr)
+            .confirmOperation(
+                keccak256(
+                    abi.encode(
+                        loosened.strategy,
+                        loosened.approved,
+                        loosened.capAbs,
+                        loosened.capBps,
+                        loosened.epochMoveBps,
+                        loosened.cooldown,
+                        loosened.minIdleBps
+                    )
+                )
             );
+        vm.prank(tl72);
+        AllocatorGuard(guardAddr).setParams(loosened);
         vm.prank(tl72);
         vault().add_strategy(address(lossy), true);
         vm.prank(tl72);
