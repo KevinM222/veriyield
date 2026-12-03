@@ -4,11 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePublicClient, useReadContracts, useSwitchChain, useWriteContract } from "wagmi";
 import {
   BASE_SEPOLIA_CHAIN_ID,
-  REDEEM_ALL_HINT,
   REDEEM_DEFAULT_MAX_LOSS_BPS,
   USDC_DECIMALS,
   WITHDRAW_DEFAULT_MAX_LOSS_BPS,
-  WITHDRAW_ROUNDING_HINT,
   canSubmitAmount,
   clampWithdrawAssets,
   erc20Abi,
@@ -17,24 +15,14 @@ import {
   parseTokenAmount,
   redeemMaxShares,
   runVaultFlow,
-  selectMaxLoss,
   withdrawSubmitLabel,
   testnetVaultGate,
   vaultUserAbi,
   vaultWrite,
 } from "../_lib/vaultActions";
+import { deriveVaultPanelState } from "../_lib/vaultPanelState";
 import { bigintReadLabel, humanizeWalletError } from "../_lib/statusCopy";
-
-const PHASE_LABEL = {
-  approve: "Approve USDC in your wallet…",
-  "approve-pending": "Approval pending…",
-  deposit: "Confirm the deposit in your wallet…",
-  "deposit-pending": "Deposit pending…",
-  withdraw: "Confirm the withdrawal in your wallet…",
-  "withdraw-pending": "Withdrawal pending…",
-  redeem: "Confirm the redeem in your wallet…",
-  "redeem-pending": "Redeem pending…",
-};
+import { VaultPanelView } from "./VaultPanelView";
 
 function pickBigint(data, index) {
   const entry = data?.[index];
@@ -75,6 +63,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   const [phase, setPhase] = useState("");
   const [message, setMessage] = useState("");
   const [tone, setTone] = useState("");
+  const [outcome, setOutcome] = useState(null);
   const chainIdRef = useRef(chainId);
   chainIdRef.current = chainId;
   const flowTokenRef = useRef(0);
@@ -157,16 +146,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   }, [chainId, phase, refreshReads]);
 
   const busy = Boolean(phase) || isSwitching;
-  const depositParsed = parseTokenAmount(depositText);
   const withdrawParsed = parseTokenAmount(withdrawText);
-  const redeemParsed = parseTokenAmount(redeemText);
-  const depositBlocker = actionBlocker(depositText, depositParsed, maxDeposit, usdcBalance);
-  const withdrawBlocker = withdrawFieldBlocker(withdrawText, withdrawParsed, maxWithdraw);
-  const redeemBlocker = actionBlocker(redeemText, redeemParsed, maxRedeem, shares);
-  const withdrawLossChoice = selectMaxLoss("withdraw", withdrawLoss);
-  const redeemLossChoice = selectMaxLoss("redeem", redeemLoss);
-  const depositNeedsApproval = depositParsed.ok && needsApproval(allowance, depositParsed.amount);
-  const withdrawClamped = withdrawParsed.ok ? clampWithdrawAssets(withdrawParsed.amount, maxWithdraw) : null;
 
   async function execute(kind, write, amountLabel, approveLabel, needsApprove, approveAmount) {
     if (!gate.enabled || !canRead || !address || busy) return;
@@ -184,6 +164,8 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     const flowToken = flowTokenRef.current + 1;
     flowTokenRef.current = flowToken;
     setMessage("");
+    setOutcome(null);
+    let submittedHash = "";
     const result = await runVaultFlow({
       kind,
       needsApprove,
@@ -202,14 +184,18 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
         if (flowTokenRef.current !== flowToken) return;
         setPhase(next);
       },
-      writeContract: (request) => writeContractAsync({
-        address: request.address,
-        abi: request.functionName === "approve" ? erc20Abi : vaultUserAbi,
-        functionName: request.functionName,
-        args: request.args,
-        chainId: request.chainId,
-        account: request.account,
-      }),
+      writeContract: async (request) => {
+        const hash = await writeContractAsync({
+          address: request.address,
+          abi: request.functionName === "approve" ? erc20Abi : vaultUserAbi,
+          functionName: request.functionName,
+          args: request.args,
+          chainId: request.chainId,
+          account: request.account,
+        });
+        if (typeof hash === "string") submittedHash = hash;
+        return hash;
+      },
       waitForReceipt: (hash) => publicClient.waitForTransactionReceipt({ hash }),
       refreshReads,
       onActivity,
@@ -218,6 +204,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     if (result.ok) {
       setTone("ok");
       setMessage(result.message);
+      setOutcome({ ok: true, message: result.message, hash: submittedHash });
       if (kind === "deposit") setDepositText("");
       if (kind === "withdraw") setWithdrawText("");
       if (kind === "redeem") setRedeemText("");
@@ -225,6 +212,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     }
     setTone("error");
     setMessage(result.error);
+    setOutcome({ ok: false, message: result.error, hash: submittedHash });
   }
 
   async function runWrite(kind, text, lossText, limit, balance) {
@@ -296,203 +284,79 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     );
   }
 
-  if (!gate.enabled) {
-    return (
-      <section className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
-        <h2 className="text-sm mb-2 text-cyan-400">Testnet vault</h2>
-        <p className="text-sm text-gray-300">{gate.label}</p>
-        <p className="text-xs text-gray-400 mt-2">Deposit and withdraw stay off until a broadcast deployment is published for Base Sepolia.</p>
-        <div className="mt-4 flex flex-col sm:flex-row gap-3">
-          <button type="button" disabled aria-label="Deposit unavailable until the Base Sepolia vault is deployed" className="bg-slate-700 text-slate-100 px-4 py-2 rounded-lg cursor-not-allowed opacity-60">Deposit</button>
-          <button type="button" disabled aria-label="Withdraw unavailable until the Base Sepolia vault is deployed" className="bg-slate-700 text-slate-100 px-4 py-2 rounded-lg cursor-not-allowed opacity-60">Withdraw</button>
-          <button type="button" disabled aria-label="Redeem unavailable until the Base Sepolia vault is deployed" className="bg-slate-700 text-slate-100 px-4 py-2 rounded-lg cursor-not-allowed opacity-60">Redeem</button>
-        </div>
-      </section>
-    );
+  const entryFailed = Array.isArray(data) && data.some((entry) => !entry || entry.status === "failure");
+  let readStatus = "off";
+  if (canRead) {
+    if (readsFailed || (entryFailed && !readsPending)) readStatus = "error";
+    else if (readsPending) readStatus = "loading";
+    else readStatus = "ready";
   }
 
+  const panel = deriveVaultPanelState({
+    gateEnabled: gate.enabled,
+    gateLabel: gate.label,
+    connected: isConnected,
+    address,
+    chainId,
+    readStatus,
+    usdcBalance,
+    allowance,
+    shares,
+    maxDeposit,
+    maxWithdraw,
+    maxRedeem,
+    phase,
+    switching: isSwitching,
+    outcome,
+    depositText,
+    withdrawText,
+    redeemText,
+    withdrawLoss,
+    redeemLoss,
+  });
+  const withdrawLabel = withdrawParsed.ok
+    ? withdrawSubmitLabel(withdrawParsed.amount, maxWithdraw)
+    : "Withdraw";
+
   return (
-    <section className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
-      <h2 className="text-sm mb-2 text-cyan-400">Testnet vault</h2>
-      <p className="text-xs text-gray-400 mb-3">Base Sepolia USDC vault. Amounts use 6 decimals. Nothing here runs on any other network.</p>
-
-      {!isConnected && (
-        <p role="status" aria-live="polite" className="text-sm text-gray-300 mb-3">Connect a wallet, then switch to Base Sepolia.</p>
+    <VaultPanelView
+      state={panel}
+      stats={canRead ? {
+        usdc: labeledRead(0, { unit: "USDC" }),
+        shares: labeledRead(2),
+        shareValue: shareValueText,
+        maxDeposit: labeledRead(3, { unit: "USDC", zeroMeansUnavailable: true }),
+        maxWithdraw: labeledRead(4, { unit: "USDC", zeroMeansUnavailable: true }),
+        maxRedeem: labeledRead(5, { unit: "shares", zeroMeansUnavailable: true }),
+        pending: readsPending && !readsFailed,
+      } : null}
+      feedback={message ? { tone, text: message } : null}
+      depositText={depositText}
+      withdrawText={withdrawText}
+      redeemText={redeemText}
+      withdrawLoss={withdrawLoss}
+      redeemLoss={redeemLoss}
+      withdrawLabel={withdrawLabel}
+      maxLabel="Redeem all"
+      onDepositText={setDepositText}
+      onWithdrawText={setWithdrawText}
+      onRedeemText={setRedeemText}
+      onWithdrawLoss={setWithdrawLoss}
+      onRedeemLoss={setRedeemLoss}
+      onDeposit={() => runWrite("deposit", depositText, "", maxDeposit, usdcBalance)}
+      onWithdraw={() => runWrite("withdraw", withdrawText, withdrawLoss, maxWithdraw, undefined)}
+      onRedeem={() => runWrite("redeem", redeemText, redeemLoss, maxRedeem, shares)}
+      onRedeemAll={runRedeemAll}
+      onSwitch={() => switchChain(
+        { chainId: BASE_SEPOLIA_CHAIN_ID },
+        {
+          onError(error) {
+            setTone("error");
+            setMessage(humanizeWalletError(error));
+          },
+        },
       )}
-      {isConnected && !onSepolia && (
-        <div className="mb-3">
-          <p role="status" aria-live="polite" className="text-sm text-gray-300 mb-2">Use the network button to switch to Base Sepolia.</p>
-          <button
-            type="button"
-            disabled={busy}
-            aria-busy={isSwitching}
-            aria-label={isSwitching ? "Switching to Base Sepolia" : "Switch to Base Sepolia"}
-            onClick={() => switchChain(
-              { chainId: BASE_SEPOLIA_CHAIN_ID },
-              {
-                onError(error) {
-                  setTone("error");
-                  setMessage(humanizeWalletError(error));
-                },
-              },
-            )}
-            className="bg-cyan text-black px-4 py-2 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {isSwitching ? "Switching to Base Sepolia…" : "Switch to Base Sepolia"}
-          </button>
-        </div>
-      )}
-
-      {canRead && (
-        <div className="space-y-1 mb-4" role="status" aria-live="polite" aria-busy={readsPending}>
-          <p className="text-sm text-gray-300">Wallet USDC: {labeledRead(0, { unit: "USDC" })}</p>
-          <p className="text-sm text-gray-300">Vault shares: {labeledRead(2)}</p>
-          <p className="text-sm text-gray-300">Share value: {shareValueText}</p>
-          <p className="text-xs text-gray-400">Deposit limit: {labeledRead(3, { unit: "USDC", zeroMeansUnavailable: true })}</p>
-          <p className="text-xs text-gray-400">Withdraw limit: {labeledRead(4, { unit: "USDC", zeroMeansUnavailable: true })}</p>
-          <p className="text-xs text-gray-400">Redeem limit: {labeledRead(5, { unit: "shares", zeroMeansUnavailable: true })}</p>
-        </div>
-      )}
-
-      <div className="grid gap-4 md:grid-cols-3">
-        <ActionField
-          title="Deposit"
-          text={depositText}
-          onText={setDepositText}
-          placeholder="USDC amount"
-          hint={depositBlocker && depositText.trim() ? depositBlocker : ""}
-          disabled={!canRead || busy || Boolean(depositBlocker)}
-          pending={phase.startsWith("approve") || phase.startsWith("deposit") ? PHASE_LABEL[phase] : ""}
-          label={depositNeedsApproval ? "Approve and deposit" : "Deposit"}
-          onSubmit={() => runWrite("deposit", depositText, "", maxDeposit, usdcBalance)}
-        />
-        <ActionField
-          title="Withdraw"
-          text={withdrawText}
-          onText={setWithdrawText}
-          placeholder="USDC assets"
-          hint={
-            withdrawBlocker && withdrawText.trim()
-              ? withdrawBlocker
-              : !withdrawLossChoice.ok
-                ? withdrawLossChoice.error
-                : withdrawClamped?.clamped
-                  ? `Limited to ${formatTokenAmount(withdrawClamped.assets)} USDC.`
-                  : ""
-          }
-          extraNote={WITHDRAW_ROUNDING_HINT}
-          lossLabel="Max loss (bps)"
-          lossValue={withdrawLoss}
-          onLoss={setWithdrawLoss}
-          lossNote="Default 0 bps. 10000 bps is not allowed."
-          disabled={!canRead || busy || Boolean(withdrawBlocker) || !withdrawLossChoice.ok}
-          pending={phase.startsWith("withdraw") ? PHASE_LABEL[phase] : ""}
-          label={withdrawParsed.ok ? withdrawSubmitLabel(withdrawParsed.amount, maxWithdraw) : "Withdraw"}
-          onSubmit={() => runWrite("withdraw", withdrawText, withdrawLoss, maxWithdraw, undefined)}
-        />
-        <ActionField
-          title="Redeem"
-          text={redeemText}
-          onText={setRedeemText}
-          placeholder="Shares"
-          hint={redeemBlocker && redeemText.trim() ? redeemBlocker : (redeemLossChoice.ok ? "" : redeemLossChoice.error)}
-          lossLabel="Max loss (bps)"
-          lossValue={redeemLoss}
-          onLoss={setRedeemLoss}
-          extraNote={REDEEM_ALL_HINT}
-          lossNote={`Default ${REDEEM_DEFAULT_MAX_LOSS_BPS.toString()} bps (0.10%). 10000 bps is not allowed.`}
-          disabled={!canRead || busy || Boolean(redeemBlocker) || !redeemLossChoice.ok}
-          pending={phase.startsWith("redeem") ? PHASE_LABEL[phase] : ""}
-          label="Redeem"
-          onSubmit={() => runWrite("redeem", redeemText, redeemLoss, maxRedeem, shares)}
-          onMax={runRedeemAll}
-          maxLabel="Redeem all"
-          maxDisabled={!canRead || busy || !redeemLossChoice.ok || shares == null || shares <= 0n || maxRedeem == null || maxRedeem <= 0n}
-        />
-      </div>
-
-      {phase ? <p role="status" aria-live="polite" aria-busy="true" className="text-sm text-cyan-300 mt-3">{PHASE_LABEL[phase]}</p> : null}
-      {message ? (
-        <p role={tone === "error" ? "alert" : "status"} aria-live={tone === "error" ? "assertive" : "polite"} className={`text-sm mt-3 ${tone === "error" ? "text-amber-200" : "text-gray-300"}`}>{message}</p>
-      ) : null}
-    </section>
-  );
-}
-
-function ActionField({
-  title,
-  text,
-  onText,
-  placeholder,
-  hint,
-  extraNote,
-  lossLabel,
-  lossValue,
-  onLoss,
-  lossNote,
-  disabled,
-  pending,
-  label,
-  onSubmit,
-  onMax,
-  maxLabel,
-  maxDisabled,
-}) {
-  return (
-    <div className="p-3 bg-gray-900/80 rounded-xl border border-gray-700">
-      <h3 className="text-sm font-semibold text-white mb-2">{title}</h3>
-      <input
-        type="text"
-        inputMode="decimal"
-        aria-label={placeholder || title}
-        aria-invalid={Boolean(hint)}
-        value={text}
-        onChange={(event) => onText(event.target.value)}
-        placeholder={placeholder}
-        disabled={Boolean(pending)}
-        className="w-full p-2 bg-gray-800 rounded-lg text-white border border-gray-600 disabled:opacity-60"
-      />
-      {lossLabel ? (
-        <label className="block mt-2 text-xs text-gray-400">
-          {lossLabel}
-          <input
-            type="text"
-            inputMode="numeric"
-            aria-label={lossLabel}
-            value={lossValue}
-            onChange={(event) => onLoss(event.target.value)}
-            disabled={Boolean(pending)}
-            className="mt-1 w-full p-2 bg-gray-800 rounded-lg text-white border border-gray-600 disabled:opacity-60"
-          />
-        </label>
-      ) : null}
-      {lossNote ? <p className="text-xs text-gray-500 mt-1">{lossNote}</p> : null}
-      {extraNote ? <p className="text-xs text-gray-500 mt-1">{extraNote}</p> : null}
-      {hint ? <p id={`vault-${title}-hint`} role="status" aria-live="polite" className="text-xs text-gray-300 mt-2">{hint}</p> : null}
-      <div className="mt-3 flex gap-2">
-        {onMax ? (
-          <button
-            type="button"
-            disabled={maxDisabled}
-            aria-label={maxLabel || "Max"}
-            onClick={onMax}
-            className="px-3 bg-slate-700 text-white py-2 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {maxLabel || "Max"}
-          </button>
-        ) : null}
-        <button
-          type="button"
-          disabled={disabled}
-          aria-busy={Boolean(pending)}
-          aria-label={pending || label}
-          aria-describedby={hint ? `vault-${title}-hint` : undefined}
-          onClick={onSubmit}
-          className="flex-1 bg-cyan text-black py-2 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {pending || label}
-        </button>
-      </div>
-    </div>
+      onRetry={() => { void refreshReads(); }}
+    />
   );
 }

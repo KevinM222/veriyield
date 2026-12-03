@@ -7,14 +7,20 @@ export const EMPTY_DEPOSIT_TOKENS = 'This wallet holds none of the listed deposi
 export const SOME_BALANCES_UNAVAILABLE = 'Some balances are unavailable.';
 export const CONNECT_WALLET_BALANCES = 'Connect a wallet to see token balances.';
 
-const WALLET_REJECTED = 'Transaction rejected.';
-const WALLET_FUNDS = 'This wallet does not have enough funds for this transaction.';
-const WALLET_RPC = 'The network request failed. Try again.';
-const WALLET_FAILED = 'The transaction could not be completed.';
+export const WALLET_REJECTED = 'Transaction rejected.';
+export const WALLET_FUNDS = 'This wallet does not have enough funds for this transaction.';
+export const WALLET_RPC = 'The network request failed. Try again.';
+export const WALLET_FAILED = 'The transaction could not be completed.';
+export const WALLET_CHAIN_MISMATCH = 'Switch back to Base Sepolia and the same account, then retry.';
+export const WALLET_BAD_AMOUNT = 'The vault rejected this amount because of rounding (BadAmount). Withdraw a little less, raise max loss up to 100 bps, or redeem all shares. 10000 bps is not allowed.';
+export const WALLET_PAUSED = 'The vault is paused, so this action is unavailable.';
 
 const REJECTED = /user rejected|user denied|denied transaction|action_rejected|userrejected|\b4001\b/i;
 const FUNDS = /insufficient funds|exceeds the balance of the account/i;
 const RPC = /http request failed|failed to fetch|network error|timed out|timeout|econnrefused|rate limit|too many requests|rpc request failed|\b429\b|\b503\b/i;
+const CHAIN_MISMATCH = /ConnectorChainMismatchError|ChainMismatchError|chain mismatch|connector account not found|ConnectorAccountNotFoundError/i;
+const BAD_AMOUNT = /BadAmount/i;
+const PAUSED = /EnforcedPause|ExpectedPause|Pausable|\bpaused?\b/i;
 
 function isReadyBalance(entry) {
   return Boolean(
@@ -148,8 +154,11 @@ export function humanizeWalletError(error) {
     current = current.cause;
   }
   const blob = parts.join(' ');
+  if (CHAIN_MISMATCH.test(blob)) return WALLET_CHAIN_MISMATCH;
   if (REJECTED.test(blob)) return WALLET_REJECTED;
   if (FUNDS.test(blob)) return WALLET_FUNDS;
+  if (BAD_AMOUNT.test(blob)) return WALLET_BAD_AMOUNT;
+  if (PAUSED.test(blob)) return WALLET_PAUSED;
   if (RPC.test(blob)) return WALLET_RPC;
   return WALLET_FAILED;
 }

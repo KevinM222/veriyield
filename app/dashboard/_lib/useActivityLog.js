@@ -83,7 +83,7 @@ export function ActivityLogList({ isConnected, entries }) {
             <p className="text-xs text-gray-400 mt-1">
               {item.chain} · <span title={item.address}>{shortAddress(item.address)}</span>
             </p>
-            {item.detail ? <p className="text-xs text-gray-400 mt-1">{item.detail}</p> : null}
+            {item.detail ? <p className="text-xs text-gray-400 mt-1 break-all">{item.detail}</p> : null}
           </div>
         ))}
       </div>

@@ -1,0 +1,220 @@
+import { describe, expect, it } from "vitest";
+import { dryRunVaultManifest, injectedVaultManifest } from "../../../tests/fixtures/baseSepoliaManifests";
+import { AAVE_BASE_SEPOLIA_FAUCET_URL } from "./firstRun";
+import { NETWORK_CHANGED_MESSAGE, testnetVaultGate } from "./vaultActions";
+import { PHASE_LABEL, VAULT_COPY, deriveVaultPanelState, sepoliaTxUrl } from "./vaultPanelState";
+
+const ADDRESS = "0x1111111111111111111111111111111111111111";
+const HASH = `0x${"ab".repeat(32)}`;
+
+function panel(overrides = {}) {
+  return deriveVaultPanelState({
+    gateEnabled: true,
+    gateLabel: "Base Sepolia testnet vault",
+    connected: true,
+    address: ADDRESS,
+    chainId: 84532,
+    readStatus: "ready",
+    usdcBalance: 5_000_000n,
+    allowance: 0n,
+    shares: 2_000_000n,
+    maxDeposit: 5_000_000n,
+    maxWithdraw: 1_500_000n,
+    maxRedeem: 2_000_000n,
+    phase: "",
+    switching: false,
+    outcome: null,
+    depositText: "",
+    withdrawText: "",
+    redeemText: "",
+    withdrawLoss: "0",
+    redeemLoss: "10",
+    ...overrides,
+  });
+}
+
+function enabled(state) {
+  return {
+    deposit: state.buttons.deposit.enabled,
+    withdraw: state.buttons.withdraw.enabled,
+    redeem: state.buttons.redeem.enabled,
+    redeemAll: state.buttons.redeemAll.enabled,
+    switch: state.switchChain.enabled,
+    retry: state.retry.enabled,
+  };
+}
+
+describe("deriveVaultPanelState", () => {
+  it("keeps a dry-run manifest inactive and a broadcast manifest able to open", () => {
+    const dry = testnetVaultGate(dryRunVaultManifest());
+    const inactive = panel({
+      gateEnabled: dry.enabled,
+      gateLabel: dry.label,
+      connected: false,
+      address: "",
+      chainId: 1,
+      readStatus: "off",
+    });
+    expect(dry.enabled).toBe(false);
+    expect(inactive.id).toBe("inactive");
+    expect(inactive.copy).toBe(dry.label);
+    expect(inactive.detail).toBe(VAULT_COPY.inactiveDetail);
+    expect(enabled(inactive)).toEqual({
+      deposit: false, withdraw: false, redeem: false, redeemAll: false, switch: false, retry: false,
+    });
+
+    const live = testnetVaultGate(injectedVaultManifest());
+    expect(live.enabled).toBe(true);
+    const open = panel({ gateEnabled: live.enabled, gateLabel: live.label, depositText: "1" });
+    expect(open.id).toBe("ready");
+    expect(open.buttons.deposit.enabled).toBe(true);
+    expect(open.buttons.deposit.label).toBe("Approve and deposit");
+  });
+
+  it("describes a disconnected wallet", () => {
+    const state = panel({ connected: false, address: "", chainId: 84532, readStatus: "off" });
+    expect(state.id).toBe("disconnected");
+    expect(state.copy).toBe(VAULT_COPY.disconnected);
+    expect(state.showStats).toBe(false);
+    expect(enabled(state).deposit).toBe(false);
+    expect(state.switchChain.visible).toBe(false);
+  });
+
+  it("asks for Base Sepolia and enables the switch until a flow is in progress", () => {
+    const wrong = panel({ chainId: 1, readStatus: "off" });
+    expect(wrong.id).toBe("wrong-network");
+    expect(wrong.copy).toBe(VAULT_COPY.wrongNetwork);
+    expect(wrong.switchChain.visible).toBe(true);
+    expect(wrong.switchChain.enabled).toBe(true);
+    expect(wrong.switchChain.label).toBe(VAULT_COPY.switchIdle);
+    expect(enabled(wrong).deposit).toBe(false);
+    expect(enabled(wrong).redeem).toBe(false);
+
+    const mid = panel({ chainId: 8453, phase: "deposit-pending", readStatus: "ready" });
+    expect(mid.id).toBe("switch-chain-mid-flow");
+    expect(mid.copy).toBe(NETWORK_CHANGED_MESSAGE);
+    expect(mid.switchChain.visible).toBe(true);
+    expect(mid.switchChain.enabled).toBe(false);
+    expect(enabled(mid)).toMatchObject({ deposit: false, withdraw: false, redeem: false, redeemAll: false });
+  });
+
+  it("shows a loading read and a failed read with retry, never a false zero", () => {
+    const loading = panel({ readStatus: "loading", usdcBalance: null, shares: null, maxDeposit: null });
+    expect(loading.id).toBe("loading");
+    expect(loading.copy).toBe(VAULT_COPY.loading);
+    expect(loading.copy).not.toMatch(/\b0\b/);
+    expect(enabled(loading).deposit).toBe(false);
+    expect(loading.retry.visible).toBe(false);
+
+    const failed = panel({
+      readStatus: "error",
+      usdcBalance: null,
+      shares: null,
+      maxDeposit: null,
+      maxWithdraw: null,
+      maxRedeem: null,
+    });
+    expect(failed.id).toBe("read-error");
+    expect(failed.copy).toBe(VAULT_COPY.readError);
+    expect(failed.retry.visible).toBe(true);
+    expect(failed.retry.enabled).toBe(true);
+    expect(enabled(failed).deposit).toBe(false);
+  });
+
+  it("explains zero USDC, zero shares, and a zero deposit limit", () => {
+    const zeroUsdc = panel({
+      usdcBalance: 0n,
+      shares: 0n,
+      maxDeposit: 5_000_000n,
+      maxWithdraw: 0n,
+      maxRedeem: 0n,
+      depositText: "1",
+    });
+    expect(zeroUsdc.id).toBe("zero-usdc");
+    expect(zeroUsdc.copy).toBe(VAULT_COPY.zeroUsdc);
+    expect(zeroUsdc.faucetUrl).toBe(AAVE_BASE_SEPOLIA_FAUCET_URL);
+    expect(zeroUsdc.notices.map((notice) => notice.id)).toEqual(["no-shares"]);
+    expect(zeroUsdc.buttons.deposit.enabled).toBe(false);
+    expect(zeroUsdc.buttons.redeem.enabled).toBe(false);
+    expect(zeroUsdc.buttons.redeemAll.enabled).toBe(false);
+
+    const noShares = panel({
+      usdcBalance: 5_000_000n,
+      shares: 0n,
+      maxWithdraw: 0n,
+      maxRedeem: 0n,
+      depositText: "1",
+      redeemText: "1",
+    });
+    expect(noShares.id).toBe("no-shares");
+    expect(noShares.copy).toBe(VAULT_COPY.noShares);
+    expect(noShares.buttons.deposit.enabled).toBe(true);
+    expect(noShares.buttons.redeem.enabled).toBe(false);
+    expect(noShares.buttons.redeemAll.enabled).toBe(false);
+
+    const paused = panel({
+      maxDeposit: 0n,
+      depositText: "1",
+      withdrawText: "1",
+      redeemText: "1",
+    });
+    expect(paused.id).toBe("paused");
+    expect(paused.copy).toBe(VAULT_COPY.paused);
+    expect(paused.buttons.deposit.enabled).toBe(false);
+    expect(paused.buttons.deposit.hint).toBe("Unavailable");
+    expect(paused.buttons.withdraw.enabled).toBe(true);
+    expect(paused.buttons.withdraw.label).toBe("Withdraw");
+    expect(paused.buttons.redeem.enabled).toBe(true);
+    expect(paused.buttons.redeemAll.enabled).toBe(true);
+  });
+
+  it("labels pending approve and pending deposit and disables the actions", () => {
+    const approve = panel({ phase: "approve", depositText: "1" });
+    expect(approve.id).toBe("pending-approve");
+    expect(approve.copy).toBe(PHASE_LABEL.approve);
+    expect(approve.buttons.deposit.shownLabel).toBe(PHASE_LABEL.approve);
+    expect(enabled(approve).deposit).toBe(false);
+    expect(approve.ariaLive).toBe("polite");
+
+    const pending = panel({ phase: "deposit-pending", depositText: "1" });
+    expect(pending.id).toBe("pending-deposit");
+    expect(pending.copy).toBe(PHASE_LABEL["deposit-pending"]);
+    expect(pending.buttons.deposit.enabled).toBe(false);
+    expect(pending.buttons.withdraw.enabled).toBe(false);
+  });
+
+  it("links a confirmed transaction on BaseScan and shows a readable failure", () => {
+    const confirmed = panel({
+      outcome: { ok: true, message: "Deposit confirmed.", hash: HASH },
+      depositText: "1",
+    });
+    expect(confirmed.id).toBe("confirmed");
+    expect(confirmed.copy).toBe("Deposit confirmed.");
+    expect(confirmed.explorerUrl).toBe(sepoliaTxUrl(HASH));
+    expect(confirmed.explorerUrl).toBe(`https://sepolia.basescan.org/tx/${HASH}`);
+    expect(confirmed.txHash).toBe(HASH);
+    expect(confirmed.buttons.deposit.enabled).toBe(true);
+
+    const failed = panel({
+      outcome: { ok: false, message: "The vault rejected this amount because of rounding (BadAmount). Withdraw a little less, raise max loss up to 100 bps, or redeem all shares. 10000 bps is not allowed.", hash: "0x123" },
+    });
+    expect(failed.id).toBe("failed");
+    expect(failed.copy).toMatch(/rounding/);
+    expect(failed.explorerUrl).toBeNull();
+    expect(failed.ariaLive).toBe("assertive");
+    expect(sepoliaTxUrl("0x123")).toBeNull();
+    expect(sepoliaTxUrl(HASH)).toMatch(/^https:\/\/sepolia\.basescan\.org\/tx\/0x/);
+  });
+
+  it("clamps the withdraw label and rejects a 10000 bps max loss", () => {
+    const clamped = panel({ withdrawText: "2", maxWithdraw: 1_500_000n });
+    expect(clamped.buttons.withdraw.enabled).toBe(true);
+    expect(clamped.buttons.withdraw.label).toBe("Withdraw 1.5 USDC");
+    expect(clamped.buttons.withdraw.hint).toBe("Limited to 1.5 USDC.");
+
+    const forbidden = panel({ withdrawText: "1", withdrawLoss: "10000" });
+    expect(forbidden.buttons.withdraw.enabled).toBe(false);
+    expect(forbidden.buttons.withdraw.hint).toMatch(/10000 bps is not allowed/);
+    expect(forbidden.buttons.redeemAll.enabled).toBe(true);
+  });
+});
