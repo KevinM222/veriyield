@@ -30,4 +30,9 @@ contracts/cache/
 contracts/broadcast/
 contracts/out/
 contracts/deployments/base-sepolia.next.json
+contracts/deployments/base-sepolia.v2check.json
+contracts/deployments/base-sepolia.v1.json
 contracts/deployments/fixture-broadcast.json
+contracts/deployments/fixture-broadcast-bad.json
+contracts/deployments/rehearsal-broadcast.json
+contracts/deployments/rehearsal-next.json

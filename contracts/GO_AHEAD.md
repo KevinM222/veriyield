@@ -1,0 +1,186 @@
+# Go-ahead commands (NOT YET RUN)
+
+Nothing in this file has been broadcast. Do not start a section until Kevin says to. Run every command from `contracts/`. Do not set `VERIYIELD_ALLOW_MAINNET`. Every script reverts on chain 8453. No private key is written into the repo. A broadcasting script reads `VERIYIELD_TESTNET_PRIVATE_KEY`, or `PRIVATE_KEY` only when that name is unset, and never logs it.
+
+v2 is a new system. It does not move shares or Aave funds off the vault at `0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2`. Holders redeem those shares on v1. The dashboard follows v1 until `deployments/base-sepolia.json` is replaced. `TestnetVault` has no holder index. Before a switch, the read-only remainder script prints `totalAssets`, `totalSupply`, `idle`, `debt`, the burn balance, and `otherShares` (supply minus the burn address).
+
+```bash
+forge script script/ReportV1Remainder.s.sol --tc ReportV1Remainder -vv
+```
+
+## Inputs
+
+Keeper on the live vault:
+
+| Variable | Value |
+| --- | --- |
+| `VERIYIELD_TESTNET_PRIVATE_KEY` | timelock proposer `0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5` |
+| `VERIYIELD_ENABLE_KEEPER` | `true` only for a broadcast |
+| `VERIYIELD_KEEPER_PHASE` | `schedule`, then `execute` |
+| `VERIYIELD_KEEPER` | address printed by the schedule step |
+
+The keeper script reads vault, strategy, reporter, guard, and timelock 72 from `deployments/base-sepolia.json` unless `VERIYIELD_MANIFEST` points at another file.
+
+v2 redeploy, all non-zero and different from each other and from the deployer:
+
+| Variable | Who |
+| --- | --- |
+| `VERIYIELD_TESTNET_PRIVATE_KEY` | deployer. Not the owner. Must hold at least `VERIYIELD_SEED` faucet USDC (default `10000000`). |
+| `VERIYIELD_OWNER` | proposer and executor on both timelocks |
+| `VERIYIELD_GUARDIAN` | guardian EOA |
+| `VERIYIELD_ALLOCATOR` | allocator EOA |
+| `VERIYIELD_PROPOSER2` | second proposer and executor. Not an admin. |
+| `VERIYIELD_SEED` | optional |
+
+Switch and rollback also use:
+
+| Variable | Who |
+| --- | --- |
+| `VERIYIELD_BROADCAST_ARTIFACT` | `broadcast/DeployTestnet.s.sol/84532/run-latest.json` |
+| `VERIYIELD_V2_MANIFEST` | `deployments/base-sepolia.next.json` |
+| `VERIYIELD_WRITE_MANIFEST` | `true` only to replace `deployments/base-sepolia.json` |
+| `VERIYIELD_ROLLBACK` | `true` only for a rollback |
+
+## Enable keeper on v1 (NOT YET RUN)
+
+Dry-run. No flag and no `--broadcast`. Forks Sepolia, warps the 60-second delay, and does not write the manifest.
+
+```bash
+forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper -vv
+```
+
+Broadcast the schedule. `--broadcast` without `VERIYIELD_ENABLE_KEEPER=true` reverts.
+
+```bash
+export VERIYIELD_ENABLE_KEEPER=true
+export VERIYIELD_KEEPER_PHASE=schedule
+unset VERIYIELD_MANIFEST
+forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper \
+  --rpc-url https://sepolia.base.org --broadcast
+```
+
+Copy `keeper` and wait until `readyAt` (60 seconds). Early execute reverts `DelayPending` and sends nothing.
+
+```bash
+export VERIYIELD_KEEPER=0x...
+export VERIYIELD_KEEPER_PHASE=execute
+forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper \
+  --rpc-url https://sepolia.base.org --broadcast
+```
+
+Read-only check:
+
+```bash
+forge script script/VerifyKeeperAndV2.s.sol --tc VerifyKeeperAndV2 -vv
+./script/verify-keeper-v2.sh
+```
+
+Record the keeper on a candidate file. This does not replace the live manifest.
+
+```bash
+unset VERIYIELD_BROADCAST_ARTIFACT
+unset VERIYIELD_WRITE_MANIFEST
+forge script script/WriteSepoliaManifest.s.sol --tc WriteSepoliaManifest -vv
+```
+
+## v2 redeploy (NOT YET RUN)
+
+Dry-run. Does not write the manifest.
+
+```bash
+forge script script/DeployTestnet.s.sol --tc DeployTestnet -vv
+```
+
+Broadcast. Do not set `VERIYIELD_WRITE_MANIFEST`. Foundry writes the artifact. The live manifest stays.
+
+```bash
+forge script script/DeployTestnet.s.sol --tc DeployTestnet \
+  --rpc-url https://sepolia.base.org --broadcast
+```
+
+Build the candidate and read the diff. `manifest diff` prints every key. `live manifest not replaced` means the live file was not written.
+
+```bash
+export VERIYIELD_BROADCAST_ARTIFACT=broadcast/DeployTestnet.s.sol/84532/run-latest.json
+unset VERIYIELD_WRITE_MANIFEST
+unset VERIYIELD_KEEPER
+forge script script/WriteSepoliaManifest.s.sol --tc WriteSepoliaManifest -vv
+```
+
+Check the candidate. It must not be the live path.
+
+```bash
+export VERIYIELD_V2_MANIFEST=deployments/base-sepolia.next.json
+forge script script/VerifyKeeperAndV2.s.sol --tc VerifyKeeperAndV2 -vv
+./script/verify-keeper-v2.sh
+```
+
+A keeper for v2 is granted only after the manifest points at v2, in the next section. A keeper granted on v1 does not move the v2 vault.
+
+## Switch manifest (NOT YET RUN)
+
+Run the v1 remainder script first and keep the numbers. Save the live file, then replace it. The writer prints the full old-to-new diff before the write. Set the flag only after that diff is the change you want. This is the step that points the dashboard at v2.
+
+```bash
+forge script script/ReportV1Remainder.s.sol --tc ReportV1Remainder -vv
+cp deployments/base-sepolia.json deployments/base-sepolia.v1.json
+export VERIYIELD_BROADCAST_ARTIFACT=broadcast/DeployTestnet.s.sol/84532/run-latest.json
+export VERIYIELD_WRITE_MANIFEST=true
+forge script script/WriteSepoliaManifest.s.sol --tc WriteSepoliaManifest -vv
+```
+
+Grant the v2 keeper against the file that is now live. Unset `VERIYIELD_KEEPER` so this deploys a new keeper.
+
+```bash
+unset VERIYIELD_KEEPER
+unset VERIYIELD_MANIFEST
+export VERIYIELD_ENABLE_KEEPER=true
+export VERIYIELD_KEEPER_PHASE=schedule
+forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper \
+  --rpc-url https://sepolia.base.org --broadcast
+```
+
+Wait until `readyAt`, then:
+
+```bash
+export VERIYIELD_KEEPER=0x...
+export VERIYIELD_KEEPER_PHASE=execute
+forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper \
+  --rpc-url https://sepolia.base.org --broadcast
+```
+
+## Rollback (NOT YET RUN)
+
+Two parts. Restoring the manifest does not move funds and does not clear the keeper. Clearing the keeper does not restore the manifest.
+
+Point the manifest back at the v1 copy. The script prints the diff of the current live file against `deployments/base-sepolia.v1.json` and does not write unless both flags are set.
+
+```bash
+forge script script/RestoreSepoliaV1.s.sol --tc RestoreSepoliaV1 -vv
+export VERIYIELD_ROLLBACK=true
+export VERIYIELD_WRITE_MANIFEST=true
+forge script script/RestoreSepoliaV1.s.sol --tc RestoreSepoliaV1 -vv
+```
+
+Remove the keeper on the vault it was granted on. If the keeper is on v2, set `VERIYIELD_MANIFEST` to the v2 file before restoring the live manifest, or leave the live file on v2 until this revoke is done. `revoke` on a broadcast also requires `VERIYIELD_ENABLE_KEEPER=true` and `VERIYIELD_ROLLBACK=true`.
+
+```bash
+export VERIYIELD_KEEPER=0x...
+export VERIYIELD_ENABLE_KEEPER=true
+export VERIYIELD_ROLLBACK=true
+export VERIYIELD_KEEPER_PHASE=revoke
+forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper \
+  --rpc-url https://sepolia.base.org --broadcast
+```
+
+Wait until `readyAt`, then:
+
+```bash
+export VERIYIELD_KEEPER_PHASE=revoke-execute
+forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper \
+  --rpc-url https://sepolia.base.org --broadcast
+```
+
+That calls `setAllocator(keeper, false)` through timelock 72. It does not touch USDC.
+
+Do not point any of these commands at chain 8453.

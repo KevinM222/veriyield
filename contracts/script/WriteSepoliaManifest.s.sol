@@ -7,6 +7,7 @@ import {stdJson} from "forge-std/StdJson.sol";
 
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
 import {SepoliaManifest} from "../src/testnet/SepoliaManifest.sol";
+import {SepoliaManifestJson} from "../src/testnet/SepoliaManifestJson.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 
 /// @notice Build a Base Sepolia manifest from a Foundry broadcast artifact.
@@ -35,13 +36,15 @@ contract WriteSepoliaManifest is Script {
         if (vm.getChainId() == BaseConstants.CHAIN_ID) revert MainnetBlocked();
 
         bool overwrite = vm.envOr("VERIYIELD_WRITE_MANIFEST", false);
-        dest = SepoliaManifest.outputPath(overwrite);
-        string memory artifact = vm.envOr("VERIYIELD_BROADCAST_ARTIFACT", string(""));
+        dest = overwrite
+            ? SepoliaManifest.livePath()
+            : vm.envOr("VERIYIELD_MANIFEST_OUT", SepoliaManifest.candidatePath());
+        string memory artifactPath = vm.envOr("VERIYIELD_BROADCAST_ARTIFACT", string(""));
         address keeper = vm.envOr("VERIYIELD_KEEPER", address(0));
 
         SepoliaManifest.System memory system;
-        if (bytes(artifact).length != 0) {
-            system = fromArtifact(artifact);
+        if (bytes(artifactPath).length != 0) {
+            system = fromArtifact(artifactPath);
             if (keeper != address(0)) system.keeper = keeper;
         } else if (keeper != address(0)) {
             system = fromLive();
@@ -50,12 +53,30 @@ contract WriteSepoliaManifest is Script {
             revert NothingToWrite();
         }
 
-        string memory rendered = SepoliaManifest.render(TestnetConstants.CHAIN_ID, overwrite, system);
+        string memory rendered = new SepoliaManifestJson().render(TestnetConstants.CHAIN_ID, overwrite, system);
+        string memory liveJson = vm.readFile(SepoliaManifest.livePath());
+        console2.log("manifest diff");
+        console2.log(diff(liveJson, rendered));
         vm.writeFile(dest, rendered);
         console2.log("wrote", dest);
         console2.log("vault", system.vault);
         console2.log("keeper", system.keeper);
-        console2.log("overwrite", overwrite);
+        if (overwrite) console2.log("replaced live manifest");
+        else console2.log("live manifest not replaced");
+    }
+
+    /// @notice Write a candidate manifest for one artifact. Never replaces the live file.
+    function writeCandidateTo(string memory artifactPath, string memory dest) external returns (string memory changes) {
+        SepoliaManifest.System memory system = fromArtifact(artifactPath);
+        string memory rendered = new SepoliaManifestJson().render(TestnetConstants.CHAIN_ID, false, system);
+        string memory liveJson = vm.readFile(SepoliaManifest.livePath());
+        changes = diff(liveJson, rendered);
+        vm.writeFile(dest, rendered);
+    }
+
+    /// @notice Same diff `run` prints before it writes. The live file is not touched.
+    function diff(string memory before, string memory next) public returns (string memory) {
+        return new SepoliaManifestJson().diff(before, next);
     }
 
     function fromArtifact(string memory path) public view returns (SepoliaManifest.System memory system) {
