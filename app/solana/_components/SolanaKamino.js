@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useSelectedWalletAccount } from '@solana/react';
 import { formatUpdatedAt } from '../_lib/format';
 import { isStale, viewProducts } from '../_lib/kaminoPlan';
+import { compareNote, toggleCompare } from '../_lib/goalPlan';
 import { SolanaDepositPlan } from './SolanaDepositPlan';
 
 async function loadKamino(address) {
@@ -37,6 +38,7 @@ export function SolanaKamino() {
   const [symbol, setSymbol] = useState('all');
   const [sort, setSort] = useState('apy');
   const [selectedId, setSelectedId] = useState('');
+  const [compareIds, setCompareIds] = useState([]);
   const [now, setNow] = useState(0);
 
   useEffect(() => {
@@ -71,6 +73,9 @@ export function SolanaKamino() {
     return seen;
   }, [data?.products]);
   const selected = (data?.products || []).find((product) => `${product.kind}:${product.id}` === selectedId) || null;
+  const compared = compareIds
+    .map((key) => (data?.products || []).find((product) => `${product.kind}:${product.id}` === key))
+    .filter(Boolean);
 
   return (
     <section className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan/20 shadow-xl" aria-labelledby="kamino-heading">
@@ -147,23 +152,35 @@ export function SolanaKamino() {
               {products.map((product) => {
                 const key = `${product.kind}:${product.id}`;
                 const pressed = key === selectedId;
+                const comparedOn = compareIds.includes(key);
                 return (
-                  <button
-                    key={key}
-                    type="button"
-                    aria-pressed={pressed}
-                    onClick={() => setSelectedId(key)}
-                    className={`flex min-h-11 w-full items-center justify-between gap-3 border-b border-gray-700/50 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan ${pressed ? 'bg-cyan/10' : ''}`}
-                  >
-                    <span className="min-w-0">
-                      <span className="block font-medium text-white">{product.name}</span>
-                      <span className="block truncate text-xs text-gray-400">{product.tokenName} · {product.kind}</span>
-                    </span>
-                    <span className="shrink-0 text-right">
-                      <span className="block font-mono text-sm text-gray-200">{product.supplyApy || 'Rate unavailable'}</span>
-                      <span className="block text-xs text-gray-400">{product.tvlUsd ? `${product.tvlUsd} TVL` : 'TVL unavailable'}</span>
-                    </span>
-                  </button>
+                  <div key={key} className="flex items-stretch gap-2 border-b border-gray-700/50">
+                    <button
+                      type="button"
+                      aria-pressed={pressed}
+                      onClick={() => setSelectedId(key)}
+                      className={`flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan ${pressed ? 'bg-cyan/10' : ''}`}
+                    >
+                      <span className="min-w-0">
+                        <span className="block font-medium text-white">{product.name}</span>
+                        <span className="block truncate text-xs text-gray-300">{product.tokenName} · {product.kind}</span>
+                      </span>
+                      <span className="shrink-0 text-right">
+                        <span className="block font-mono text-sm text-gray-200">{product.supplyApy || 'Rate unavailable'}</span>
+                        <span className="block text-xs text-gray-300">{product.tvlUsd ? `${product.tvlUsd} TVL` : 'TVL unavailable'}</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={comparedOn}
+                      aria-label={`Compare ${product.name}`}
+                      disabled={!comparedOn && compareIds.length >= 3}
+                      onClick={() => setCompareIds((current) => toggleCompare(current, key))}
+                      className="min-h-11 shrink-0 rounded-lg border border-gray-600 px-3 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {comparedOn ? 'Added' : 'Compare'}
+                    </button>
+                  </div>
                 );
               })}
             </div>
@@ -173,6 +190,27 @@ export function SolanaKamino() {
           <p className="mt-3 text-xs text-gray-400">
             Hand-checked tokens only: USDC, USDT, PYUSD, USD1, JitoSOL, mSOL, and JUP. Other Kamino markets stay hidden. The largest earn vault for each token is shown when its TVL is material.
           </p>
+          <div className="mt-4" role="region" aria-labelledby="kamino-compare-title">
+            <h3 id="kamino-compare-title" className="text-sm font-semibold uppercase tracking-wide text-gray-300">Compare</h3>
+            <p className="mt-1 text-xs text-gray-300">Choose 2 or 3 products. Rates are variable and delayed. This is not a quote.</p>
+            {compared.length < 2 ? (
+              <p className="mt-2 text-sm text-gray-300">Add at least two products to compare them.</p>
+            ) : (
+              <div className="mt-3 grid grid-cols-1 gap-3 min-[431px]:grid-cols-3">
+                {compared.map((product) => (
+                  <article key={`${product.kind}:${product.id}`} className="min-w-0 rounded-xl border border-gray-700 p-4">
+                    <h4 className="font-semibold text-white">{product.name}</h4>
+                    <p className="mt-2 text-sm text-gray-200">Token {product.symbol}</p>
+                    <p className="text-sm text-gray-200">Type {product.kind === 'Earn' ? 'Earn' : 'Lend'}</p>
+                    <p className="text-sm text-gray-200">APY {product.supplyApy || 'unavailable'}</p>
+                    <p className="text-sm text-gray-200">TVL {product.tvlUsd || 'unavailable'}</p>
+                    <p className="text-sm text-gray-200">{stale ? 'Data may be stale' : 'Data is fresh'}</p>
+                    <p className="mt-2 text-xs text-gray-300">{compareNote(product.kind)}</p>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
           <SolanaDepositPlan product={selected} positions={data.positions} kaminoUpdatedAt={data.updatedAt} />
           <h3 className="mt-5 text-sm font-semibold uppercase tracking-wide text-gray-400">Your position</h3>
           {data.positionState === 'disconnected' ? (

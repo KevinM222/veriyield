@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSelectedWalletAccount } from '@solana/react';
 import { buildDepositPlan, buildWithdrawPlan, rawToInput, tokenBalanceRaw } from '../_lib/kaminoPlan';
+import { buildGoalPlan } from '../_lib/goalPlan';
 import { planIsReady, planReadiness, planSummaryText } from '../_lib/readiness';
 import { asTokenRaw } from '../_lib/valuation';
 import { readSolanaBalances } from '../_lib/balances';
@@ -41,6 +42,8 @@ export function SolanaDepositPlan({ product, positions, kaminoUpdatedAt = 0 }) {
   const [mounted, setMounted] = useState(false);
   const [mode, setMode] = useState('deposit');
   const [amount, setAmount] = useState('');
+  const [target, setTarget] = useState('');
+  const [horizon, setHorizon] = useState('12');
   const [step, setStep] = useState(0);
   const [copied, setCopied] = useState(false);
   const [now, setNow] = useState(0);
@@ -49,7 +52,7 @@ export function SolanaDepositPlan({ product, positions, kaminoUpdatedAt = 0 }) {
   useEffect(() => {
     setMounted(true);
     setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -80,6 +83,7 @@ export function SolanaDepositPlan({ product, positions, kaminoUpdatedAt = 0 }) {
 
   useEffect(() => {
     setAmount('');
+    setTarget('');
     setStep(0);
   }, [product?.id, product?.kind, mode]);
 
@@ -132,6 +136,13 @@ export function SolanaDepositPlan({ product, positions, kaminoUpdatedAt = 0 }) {
   const balanceLabel = balanceRaw == null
     ? (address ? 'Balance unavailable' : 'Connect wallet')
     : `${formatDisplayAmount(balanceRaw, product?.decimals) || '0'} ${product?.symbol || ''}`;
+  const goal = mode === 'deposit' && product ? buildGoalPlan({
+    principalInput: amount,
+    decimals: product.decimals,
+    apyDecimal: product.supplyApyDecimal,
+    targetInput: target,
+    horizonInput: horizon,
+  }) : null;
   const summary = planSummaryText({
     mode,
     productName: product?.name || '',
@@ -228,10 +239,61 @@ export function SolanaDepositPlan({ product, positions, kaminoUpdatedAt = 0 }) {
           </div>
           <p id="kamino-amount-note" role="status" aria-live="polite" className="mt-2 min-h-5 text-sm text-gray-300">{note}</p>
           {mode === 'deposit' ? (
-            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <p className="text-sm text-gray-200">Daily {depositPlan?.yields?.daily ?? '—'}</p>
-              <p className="text-sm text-gray-200">Monthly {depositPlan?.yields?.monthly ?? '—'}</p>
-              <p className="text-sm text-gray-200">Yearly {depositPlan?.yields?.yearly ?? '—'}</p>
+            <div className="mt-3">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <p className="text-sm text-gray-200">Daily {depositPlan?.yields?.daily ?? '—'}</p>
+                <p className="text-sm text-gray-200">Monthly {depositPlan?.yields?.monthly ?? '—'}</p>
+                <p className="text-sm text-gray-200">Yearly {depositPlan?.yields?.yearly ?? '—'}</p>
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <label className="text-sm text-gray-300" htmlFor="kamino-target">
+                  Target amount ({product.symbol})
+                  <input
+                    id="kamino-target"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    value={target}
+                    onChange={(event) => setTarget(event.target.value)}
+                    className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
+                  />
+                </label>
+                <label className="text-sm text-gray-300" htmlFor="kamino-horizon">
+                  Time horizon (months)
+                  <input
+                    id="kamino-horizon"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={horizon}
+                    onChange={(event) => setHorizon(event.target.value)}
+                    className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
+                  />
+                </label>
+              </div>
+              <p className="mt-2 text-sm text-gray-200" role="status" aria-live="polite">
+                {goal?.status === 'ok' ? `Estimated time: ${goal.timeLabel}. ` : ''}
+                Simple estimate, not compounded. Rates change.
+              </p>
+              {goal?.status === 'ok' && goal.rows.length ? (
+                <table className="mt-2 w-full text-left text-sm text-gray-200">
+                  <caption className="sr-only">Month by month estimate, not compounded</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col" className="py-2 font-semibold">Month</th>
+                      <th scope="col" className="py-2 font-semibold">Added</th>
+                      <th scope="col" className="py-2 font-semibold">Balance</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {goal.rows.map((row) => (
+                      <tr key={row.month} className="border-t border-gray-700">
+                        <th scope="row" className="py-2 font-medium">{row.month}</th>
+                        <td className="py-2">{row.gained}</td>
+                        <td className="py-2">{row.balance}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : null}
             </div>
           ) : (
             <p className="mt-3 text-sm text-gray-200">Estimated value {withdrawPlan?.valueLabel || 'unavailable'}</p>

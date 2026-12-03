@@ -12,7 +12,7 @@ export default function SolanaPage() {
         <header className="sticky top-0 z-30 -mx-4 mb-8 flex flex-col gap-4 border-b border-white/10 bg-slate-950/95 px-4 pb-4 pt-[max(1rem,env(safe-area-inset-top))] backdrop-blur sm:-mx-6 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div className="min-w-0">
             <h1 className="text-4xl sm:text-5xl font-extrabold bg-gradient-to-r from-cyan via-blue-200 to-purple-200 bg-clip-text text-transparent">VeriYield</h1>
-            <p className="text-sm text-cyan/70 mt-1">
+            <p className="text-sm text-cyan mt-1">
               Solana mainnet
               <Link href="/dashboard" className="ml-3 inline-flex min-h-11 items-center whitespace-nowrap text-cyan hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan">Dashboard</Link>
             </p>
