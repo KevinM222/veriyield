@@ -1,0 +1,297 @@
+{
+ "ok": true,
+ "severity": "ok",
+ "failedChecks": [],
+ "alert": null,
+ "summary": "PASS: 39/39 checks passed",
+ "checks": [
+  {
+   "name": "ethereum:usdc-usd:price",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "Ethereum USDC/USD 0.999734 (band 0.98-1.02, -2.66 bps from $1)"
+  },
+  {
+   "name": "ethereum:usdc-usd:freshness",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Ethereum USDC/USD updated 33079s ago (max 86400s = heartbeat 82800s + 3600s)"
+  },
+  {
+   "name": "ethereum:eth-usd:price",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Ethereum ETH/USD 1571.46 (band 100-100000)"
+  },
+  {
+   "name": "ethereum:eth-usd:freshness",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Ethereum ETH/USD updated 1075s ago (max 7200s = heartbeat 3600s + 3600s)"
+  },
+  {
+   "name": "ethereum:aave-usdc-apy",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Ethereum Aave V3 USDC supply APY 3.685% (sanity 0-25%)"
+  },
+  {
+   "name": "base:usdc-usd:price",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "Base USDC/USD 0.999547 (band 0.98-1.02, -4.53 bps from $1)"
+  },
+  {
+   "name": "base:usdc-usd:freshness",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Base USDC/USD updated 7789s ago (max 90000s = heartbeat 86400s + 3600s)"
+  },
+  {
+   "name": "base:eth-usd:price",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Base ETH/USD 1570.28 (band 100-100000)"
+  },
+  {
+   "name": "base:eth-usd:freshness",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Base ETH/USD updated 964s ago (max 4800s = heartbeat 1200s + 3600s)"
+  },
+  {
+   "name": "base:sequencer",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "Base sequencer up for 13819363s (grace 3600s)"
+  },
+  {
+   "name": "base:aave-usdc-apy",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Base Aave V3 USDC supply APY 4.124% (sanity 0-25%)"
+  },
+  {
+   "name": "arbitrum:usdc-usd:price",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "Arbitrum USDC/USD 0.999654 (band 0.98-1.02, -3.46 bps from $1)"
+  },
+  {
+   "name": "arbitrum:usdc-usd:freshness",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Arbitrum USDC/USD updated 1127s ago (max 3855s = heartbeat 255s + 3600s)"
+  },
+  {
+   "name": "arbitrum:eth-usd:price",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Arbitrum ETH/USD 1568.43 (band 100-100000)"
+  },
+  {
+   "name": "arbitrum:eth-usd:freshness",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Arbitrum ETH/USD updated 920s ago (max 5355s = heartbeat 1755s + 3600s)"
+  },
+  {
+   "name": "arbitrum:sequencer",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "Arbitrum sequencer up for 17003263s (grace 3600s)"
+  },
+  {
+   "name": "arbitrum:aave-usdc-apy",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Arbitrum Aave V3 USDC supply APY 8.192% (sanity 0-25%)"
+  },
+  {
+   "name": "optimism:usdc-usd:price",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "OP Mainnet USDC/USD 0.999849 (band 0.98-1.02, -1.51 bps from $1)"
+  },
+  {
+   "name": "optimism:usdc-usd:freshness",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "OP Mainnet USDC/USD updated 69651s ago (max 90000s = heartbeat 86400s + 3600s)"
+  },
+  {
+   "name": "optimism:eth-usd:price",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "OP Mainnet ETH/USD 1574.23 (band 100-100000)"
+  },
+  {
+   "name": "optimism:eth-usd:freshness",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "OP Mainnet ETH/USD updated 1065s ago (max 4800s = heartbeat 1200s + 3600s)"
+  },
+  {
+   "name": "optimism:sequencer",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "OP Mainnet sequencer up for 2412679s (grace 3600s)"
+  },
+  {
+   "name": "optimism:aave-usdc-apy",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "OP Mainnet Aave V3 USDC supply APY 2.977% (sanity 0-25%)"
+  },
+  {
+   "name": "polygon:usdc-usd:price",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "Polygon USDC/USD 0.999760 (band 0.98-1.02, -2.40 bps from $1)"
+  },
+  {
+   "name": "polygon:usdc-usd:freshness",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Polygon USDC/USD updated 12s ago (max 3627s = heartbeat 27s + 3600s)"
+  },
+  {
+   "name": "polygon:eth-usd:price",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Polygon ETH/USD 1579.98 (band 100-100000)"
+  },
+  {
+   "name": "polygon:eth-usd:freshness",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Polygon ETH/USD updated 25s ago (max 3627s = heartbeat 27s + 3600s)"
+  },
+  {
+   "name": "polygon:pol-usd:price",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Polygon POL/USD 0.071716 (band 0.01-100)"
+  },
+  {
+   "name": "polygon:pol-usd:freshness",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Polygon POL/USD updated 12s ago (max 3627s = heartbeat 27s + 3600s)"
+  },
+  {
+   "name": "polygon:aave-usdc-apy",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Polygon Aave V3 USDC supply APY 3.017% (sanity 0-25%)"
+  },
+  {
+   "name": "avalanche:usdc-usd:price",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "Avalanche USDC/USD 0.999636 (band 0.98-1.02, -3.64 bps from $1)"
+  },
+  {
+   "name": "avalanche:usdc-usd:freshness",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Avalanche USDC/USD updated 1945s ago (max 90000s = heartbeat 86400s + 3600s)"
+  },
+  {
+   "name": "avalanche:eth-usd:price",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Avalanche ETH/USD 1578.23 (band 100-100000)"
+  },
+  {
+   "name": "avalanche:eth-usd:freshness",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Avalanche ETH/USD updated 90s ago (max 90000s = heartbeat 86400s + 3600s)"
+  },
+  {
+   "name": "avalanche:avax-usd:price",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Avalanche AVAX/USD 6.1717 (band 0.5-10000)"
+  },
+  {
+   "name": "avalanche:avax-usd:freshness",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Avalanche AVAX/USD updated 32s ago (max 3720s = heartbeat 120s + 3600s)"
+  },
+  {
+   "name": "avalanche:aave-usdc-apy",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Avalanche Aave V3 USDC supply APY 3.825% (sanity 0-25%)"
+  },
+  {
+   "name": "cross:usdc-usd:spread",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "USDC/USD spread 3.02 bps across 6 chains (low base 0.99954738, high optimism 0.99984882; warn > 50 bps, critical > 200 bps)"
+  },
+  {
+   "name": "cross:eth-usd:spread",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "ETH/USD spread 73.40 bps across 6 chains (low arbitrum 1568.4332, high polygon 1579.97852029; warn > 200 bps)"
+  }
+ ],
+ "chains": [
+  {
+   "id": "ethereum",
+   "label": "Ethereum",
+   "chainId": 1,
+   "passed": 5,
+   "total": 5,
+   "severity": "ok"
+  },
+  {
+   "id": "base",
+   "label": "Base",
+   "chainId": 8453,
+   "passed": 6,
+   "total": 6,
+   "severity": "ok"
+  },
+  {
+   "id": "arbitrum",
+   "label": "Arbitrum",
+   "chainId": 42161,
+   "passed": 6,
+   "total": 6,
+   "severity": "ok"
+  },
+  {
+   "id": "optimism",
+   "label": "OP Mainnet",
+   "chainId": 10,
+   "passed": 6,
+   "total": 6,
+   "severity": "ok"
+  },
+  {
+   "id": "polygon",
+   "label": "Polygon",
+   "chainId": 137,
+   "passed": 7,
+   "total": 7,
+   "severity": "ok"
+  },
+  {
+   "id": "avalanche",
+   "label": "Avalanche",
+   "chainId": 43114,
+   "passed": 7,
+   "total": 7,
+   "severity": "ok"
+  }
+ ],
+ "alertDelivery": {
+  "status": "disabled",
+  "detail": "alerting is disabled in config"
+ }
+}

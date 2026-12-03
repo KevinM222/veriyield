@@ -5,7 +5,9 @@
   "scripts": {
     "test": "vitest run",
     "test:handler": "bun test ./handler_spec.ts",
-    "verify:sources": "node ../scripts/verify-sources.mjs"
+    "verify:sources": "node ../scripts/verify-sources.mjs",
+    "monitor:report": "node ../scripts/monitor-report.mjs",
+    "predeploy": "node ../scripts/predeploy-check.mjs"
   },
   "dependencies": {
     "@chainlink/cre-sdk": "^1.23.0",

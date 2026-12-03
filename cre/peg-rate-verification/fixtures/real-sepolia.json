@@ -1,0 +1,133 @@
+{
+ "ok": true,
+ "severity": "ok",
+ "failedChecks": [],
+ "alert": null,
+ "summary": "PASS: 20/20 checks passed",
+ "checks": [
+  {
+   "name": "sepolia-usdc-feed-positive",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "Sepolia USDC/USD feed price 0.999635 (must be > 0)"
+  },
+  {
+   "name": "sepolia-usdc-feed-freshness",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "Sepolia USDC/USD feed updated 27322s ago (max 90000s)"
+  },
+  {
+   "name": "sepolia-usdc-peg",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "Sepolia USDC/USD 0.999635 (deviation -3.65 bps, band 0.98-1.02)"
+  },
+  {
+   "name": "vault-asset",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "vault asset() is the expected mock USDC 0xba50cd2a20f6da35d788639e581bca8d0b5d4d5f"
+  },
+  {
+   "name": "vault-totals-share-price",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "vault totalAssets 10000000, totalSupply 10000000, share price 1.000000 (band 0.99-2)"
+  },
+  {
+   "name": "vault-not-shutdown",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "vault isShutdown() is false"
+  },
+  {
+   "name": "vault-strategy-wiring",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "vault -> strategy -> aUSDC wiring matches the manifest"
+  },
+  {
+   "name": "vault-backing",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "backing 10000003 (vault cash + strategy assets) vs booked totalAssets 10000000, gap 0.003 bps (shortfall tolerance 1 bps)"
+  },
+  {
+   "name": "vault-unreported-yield",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "unreported gain 0.003 bps (max 100 bps); aUSDC accrued over booked debt: 3 units"
+  },
+  {
+   "name": "hook-wiring",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "deposit hook points at the vault, guardian module and 48h timelock; vault uses this hook"
+  },
+  {
+   "name": "guardian-wiring",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "guardian module is closed, has the expected guardian, hook, vault and timelocks"
+  },
+  {
+   "name": "allocator-wiring",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "allocator guard points at the vault, guardian module and 72h timelock; allocator is enabled; strategy is active on the vault"
+  },
+  {
+   "name": "reporter-roles-wiring",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "reporter points at the vault; vault role manager matches the manifest"
+  },
+  {
+   "name": "deposits-paused",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "deposits are open (launchUnpaused true, no active guardian pause)"
+  },
+  {
+   "name": "shutdown-flags",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "no shutdown recorded (shutdownAt 0, shutdownConfirmed false; two-key shutdown mode off)"
+  },
+  {
+   "name": "deposit-capacity",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "cap 1000000000000, totalAssets 10000000, utilization 0.10 bps, hook deposit limit 999990000000 (warn at 8000 bps)"
+  },
+  {
+   "name": "allocator-params",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "strategy approved; capAbs 40000000000, capBps 8000, epochMoveBps 2500, cooldown 3600s, minIdleBps 2000 (none looser than pinned limits)"
+  },
+  {
+   "name": "allocator-caps",
+   "status": "pass",
+   "severity": "critical",
+   "detail": "strategy debt 3999999 is 4000.00 bps of totalAssets (capBps 8000), capAbs 40000000000, vault max_debt 40000000000"
+  },
+  {
+   "name": "allocator-idle-floor",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "idle 6000001 is 6000.00 bps of totalAssets (floor 2000 bps)"
+  },
+  {
+   "name": "reporter-freshness",
+   "status": "pass",
+   "severity": "warning",
+   "detail": "strategy last reported 65247s ago (max 172800s)"
+  }
+ ],
+ "alertDelivery": {
+  "status": "disabled",
+  "detail": "alerting is disabled in config"
+ }
+}
