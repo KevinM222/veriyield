@@ -225,7 +225,7 @@ export function deriveVaultPanelState(input = {}) {
   const buttons = {
     deposit: buttonState({
       enabled: actionsReady && !depositBlocker,
-      label: actionsReady && !depositBlocker && depositNeedsApproval ? "Approve USDC" : "Deposit",
+      label: actionsReady && !depositBlocker && depositNeedsApproval ? "Approve, then deposit" : "Deposit",
       pending: depositPending,
       hint: depositHint,
     }),

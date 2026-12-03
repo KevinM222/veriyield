@@ -1,4 +1,4 @@
-import { LOADING_MARK, UNAVAILABLE_LABEL } from "./statusCopy";
+import { LOADING_MARK, UNAVAILABLE_LABEL, bigintReadLabel } from "./statusCopy";
 import { BASE_SEPOLIA_CHAIN_ID } from "./vaultDeployments";
 
 export const USDC_DECIMALS = 6;
@@ -30,13 +30,23 @@ export function formatUsdcAmount(value) {
   return fraction ? `${whole.toString()}.${fraction}` : whole.toString();
 }
 
-/** 6-decimal USDC amount with thousands separators, for the hook cap line. */
+/** 6-decimal USDC amount with thousands separators, for the hook cap and deposit limit. */
 export function formatUsdcCap(value) {
   const amount = formatUsdcAmount(value);
   if (!amount) return "Unavailable";
   const [whole, fraction] = amount.split(".");
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return `${fraction ? `${grouped}.${fraction}` : grouped} USDC`;
+}
+
+/** Deposit limit line. Same grouping as the hook cap. A real zero stays Unavailable. */
+export function depositLimitText(entry, { pending = false, failed = false } = {}) {
+  return bigintReadLabel(pending ? undefined : entry, {
+    queryError: failed,
+    hasData: !pending,
+    zeroMeansUnavailable: true,
+    format: formatUsdcCap,
+  });
 }
 
 export function classifyContractRead(entry, { pending = false, failed = false } = {}) {
