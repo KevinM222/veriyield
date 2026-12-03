@@ -73,7 +73,7 @@ export function SolanaConnectButton() {
         >
           Connect Solana wallet
         </button>
-        {statusText ? <p className="text-xs text-gray-300">{statusText}</p> : null}
+        <p className="text-xs text-gray-300" role="status" aria-live="polite">{statusText}</p>
         <SolanaWalletAutoConnect
           wallets={wallets}
           disabled={Boolean(selectedAccount)}
