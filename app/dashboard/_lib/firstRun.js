@@ -22,6 +22,13 @@ export function testUsdcFaucetDetail() {
 
 export const FIRST_RUN_DISMISS_KEY = "veriyield.firstRun.dismissed.v1";
 
+/** Completed Base Sepolia steps that the session log would otherwise forget. */
+export const FIRST_RUN_PROGRESS_PREFIX = "veriyield.firstRun.progress.v1.";
+
+export function emptyFirstRunProgress() {
+  return { deposit: false, activity: false, redeem: false };
+}
+
 export const BASE_SEPOLIA_DROPDOWN_HINT = "The testnet vault is on Base Sepolia. Choose Base Sepolia in the network dropdown at the top of the page.";
 
 export const CONNECTING_TITLE = "Connecting… check your wallet";
@@ -89,12 +96,17 @@ export function deriveFirstRunSteps(input = {}) {
   const shares = bigintOrNull(input.shares);
   const allowance = bigintOrNull(input.allowance);
   const entries = Array.isArray(input.activityEntries) ? input.activityEntries : [];
+  const remembered = input.remembered && typeof input.remembered === "object"
+    ? input.remembered
+    : emptyFirstRunProgress();
   const depositInLog = hasEvent(entries, "Deposit");
   const approvalInLog = hasEvent(entries, "USDC approval");
-  const redeemed = hasEvent(entries, "Redeem");
+  // A cleared log must not undo a deposit, activity, or redeem that already happened.
+  const redeemed = hasEvent(entries, "Redeem") || remembered.redeem === true;
   const holdsShares = shares != null && shares > 0n;
   const holdsUsdc = usdc != null && usdc > 0n;
-  const deposited = depositInLog || holdsShares || redeemed;
+  const deposited = depositInLog || holdsShares || redeemed || remembered.deposit === true;
+  const activitySeen = depositInLog || redeemed || remembered.activity === true;
   const obtainedUsdc = holdsUsdc || deposited;
   const ready = onSepolia && readStatus === "ready";
 
@@ -103,7 +115,7 @@ export function deriveFirstRunSteps(input = {}) {
     network: onSepolia ? "done" : "todo",
     usdc: "todo",
     deposit: deposited ? "done" : "todo",
-    activity: depositInLog || redeemed ? "done" : "todo",
+    activity: activitySeen ? "done" : "todo",
     redeem: redeemed ? "done" : "todo",
   };
 
@@ -186,11 +198,16 @@ export function deriveFirstRunSteps(input = {}) {
   }
 
   const redeemStep = steps.find((step) => step.id === "redeem");
-  if (redeemStep && ready && shares != null) {
+  if (redeemStep && (redeemed || (ready && shares != null))) {
     const sharesLine = `Vault shares: ${formatTokenAmount(shares)}.`;
     const loss = "The default is 10 bps, the cap is 100 bps, and 10000 bps is not allowed.";
-    if (redeemed) redeemStep.detail = `${sharesLine} Redeemed. ${loss}`;
-    else if (shares === 0n) redeemStep.detail = `${sharesLine} Redeem stays off until a deposit confirms. ${loss}`;
+    // A redeem that just landed still has the previous share balance until the
+    // refetch returns. Keep the done sentence, and wait for the fresh read
+    // before quoting a share count.
+    const sharesAreFresh = shares != null && input.sharesFresh !== false;
+    if (redeemed) {
+      redeemStep.detail = sharesAreFresh ? `${sharesLine} Redeemed. ${loss}` : `Redeemed. ${loss}`;
+    } else if (shares === 0n) redeemStep.detail = `${sharesLine} Redeem stays off until a deposit confirms. ${loss}`;
     else redeemStep.detail = `${sharesLine} Redeem shares in the Testnet vault panel. ${loss}`;
   }
 
@@ -242,4 +259,58 @@ export function browserLocalStorage() {
   } catch {
     return null;
   }
+}
+
+export function firstRunProgressKey(address) {
+  if (typeof address !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(address)) return "";
+  return `${FIRST_RUN_PROGRESS_PREFIX}${address.toLowerCase()}.${BASE_SEPOLIA_CHAIN_ID}`;
+}
+
+export function readFirstRunProgress(storage, address) {
+  const key = firstRunProgressKey(address);
+  if (!key || !storage || typeof storage.getItem !== "function") return emptyFirstRunProgress();
+  try {
+    const parsed = JSON.parse(storage.getItem(key) || "");
+    if (!parsed || typeof parsed !== "object") return emptyFirstRunProgress();
+    return {
+      deposit: parsed.deposit === true,
+      activity: parsed.activity === true,
+      redeem: parsed.redeem === true,
+    };
+  } catch {
+    return emptyFirstRunProgress();
+  }
+}
+
+export function writeFirstRunProgress(storage, address, progress) {
+  const key = firstRunProgressKey(address);
+  if (!key || !storage || typeof storage.setItem !== "function") return false;
+  const next = {
+    deposit: progress?.deposit === true,
+    activity: progress?.activity === true,
+    redeem: progress?.redeem === true,
+  };
+  try {
+    storage.setItem(key, JSON.stringify(next));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function mergeFirstRunProgress(current, next) {
+  return {
+    deposit: Boolean(current?.deposit || next?.deposit),
+    activity: Boolean(current?.activity || next?.activity),
+    redeem: Boolean(current?.redeem || next?.redeem),
+  };
+}
+
+export function progressFromSteps(model) {
+  const done = (id) => Boolean(model?.steps?.some((step) => step.id === id && step.status === "done"));
+  return {
+    deposit: done("deposit"),
+    activity: done("activity"),
+    redeem: done("redeem"),
+  };
 }
