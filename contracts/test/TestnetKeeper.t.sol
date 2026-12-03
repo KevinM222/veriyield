@@ -206,6 +206,50 @@ contract TestnetKeeperForkTest is Test {
         assertEq(TestnetVault(live.vault).totalIdle(), idle);
     }
 
+    function test_pullsIdleBackToTheFloorAfterARedeem() public {
+        _grant();
+        address lp = makeAddr("lp");
+        _deposit(lp, DEPOSIT);
+        assertTrue(keeper.allocate());
+
+        AllocatorGuard guard = AllocatorGuard(live.allocatorGuard);
+        TestnetVault vault = TestnetVault(live.vault);
+        // The epoch budget is spent and idle is still above the floor.
+        // A profit would raise the budget with assets, so this uses a redeem,
+        // which lowers idle without giving the epoch new room.
+        assertEq(keeper.preview().allocateSkip, keeper.SKIP_EPOCH());
+        uint256 idleBefore = vault.totalIdle();
+        uint256 minBefore = (vault.totalAssets() * guard.minIdleBps()) / BaseConstants.BPS;
+        assertGt(idleBefore, minBefore);
+        // 5/4 is the exact 1/0.8 boundary. The extra unit crosses it after
+        // integer rounding in the vault's asset and idle accounting.
+        uint256 redeemAssets = ((idleBefore - minBefore) * 5) / 4 + 10_000;
+        assertLt(redeemAssets, idleBefore);
+        vm.prank(lp);
+        vault.withdraw(redeemAssets, lp, lp, BaseConstants.MAX_LOSS_BPS);
+
+        uint256 idle = vault.totalIdle();
+        uint256 minIdle = (vault.totalAssets() * guard.minIdleBps()) / BaseConstants.BPS;
+        assertLt(idle, minIdle);
+        TestnetKeeper.Preview memory blocked = keeper.preview();
+        assertFalse(blocked.canAllocate);
+        assertEq(blocked.allocateSkip, keeper.SKIP_EPOCH());
+        assertFalse(keeper.allocate());
+        assertEq(vault.totalIdle(), idle);
+
+        vm.warp(guard.epochStart() + BaseConstants.EPOCH);
+        TestnetKeeper.Preview memory plan = keeper.preview();
+        assertTrue(plan.canAllocate);
+        assertLt(plan.targetDebt, plan.currentDebt);
+        uint256 debtBefore = vault.totalDebt();
+        assertTrue(keeper.allocate());
+        assertLt(vault.totalDebt(), debtBefore);
+        assertGt(vault.totalIdle(), idle);
+        assertGe(vault.totalIdle() + 1, (vault.totalAssets() * guard.minIdleBps()) / BaseConstants.BPS);
+        assertEq(IERC20(live.usdc).balanceOf(address(keeper)), 0);
+        assertEq(address(keeper).balance, 0);
+    }
+
     function test_callsRevertWhenChainBecomesMainnet() public {
         vm.chainId(BaseConstants.CHAIN_ID);
         vm.expectRevert(TestnetKeeper.MainnetBlocked.selector);
