@@ -69,6 +69,11 @@ export function clearActivityStorage(storage) {
   keys.forEach((key) => storage.removeItem(key));
 }
 
+export function clearAddressActivity(address, storage) {
+  if (!storage || !address) return;
+  storage.removeItem(activityStorageKey(address));
+}
+
 export function appendActivity(address, entries, draft, now = Date.now()) {
   const key = String(address).toLowerCase();
   const entry = {
@@ -122,6 +127,11 @@ export function reduceActivity(state, action, now = Date.now()) {
       );
     }
     return { address, chainId, entries };
+  }
+
+  if (action.type === 'clear') {
+    if (!state.address || state.entries.length === 0) return state;
+    return { ...state, entries: [] };
   }
 
   if (action.type === 'log') {

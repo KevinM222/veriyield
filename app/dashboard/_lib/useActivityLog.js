@@ -3,6 +3,7 @@
 import { useCallback, useLayoutEffect, useState } from 'react';
 import {
   clearActivityStorage,
+  clearAddressActivity,
   emptyActivityState,
   formatActivityTime,
   readAddressLog,
@@ -11,6 +12,7 @@ import {
   visibleEntries,
   writeAddressLog,
 } from './activityLog';
+import { confirmedActivityTxUrl } from './positionReadout';
 import { activityStatusCopy } from './statusCopy';
 
 function browserStorage() {
@@ -62,38 +64,78 @@ export function useActivityLog({ address, chainId, isConnected, status }) {
     });
   }, []);
 
+  const clear = useCallback(() => {
+    const storage = browserStorage();
+    setModel((current) => {
+      if (!current.address) return current;
+      const next = reduceActivity(current, { type: 'clear' });
+      if (next !== current) clearAddressActivity(current.address, storage);
+      return next;
+    });
+  }, []);
+
   return {
     entries: visibleEntries(model, { isConnected, address: addressKey }),
     log,
+    clear,
   };
 }
 
-export function ActivityLogList({ isConnected, entries }) {
+export function ActivityLogList({ isConnected, entries, onClear }) {
   const statusCopy = activityStatusCopy(isConnected, entries?.length || 0);
+  const canClear = Boolean(isConnected && onClear && entries?.length);
   let body;
   if (statusCopy) {
     body = <p role="status" aria-live="polite" className="text-sm text-gray-300">{statusCopy}</p>;
   } else {
     body = (
       <div className="space-y-4">
-        {entries.map((item) => (
-          <div key={item.id} className="border-b border-gray-700/50 pb-3 last:border-0">
-            <p className="text-xs text-gray-500">{formatActivityTime(item.timestamp)}</p>
-            <p className="font-medium text-sm mt-1 text-white">{item.event}</p>
-            <p className="text-xs text-gray-400 mt-1">
-              {item.chain} · <span title={item.address}>{shortAddress(item.address)}</span>
-            </p>
-            {item.detail ? <p className="text-xs text-gray-400 mt-1 break-all">{item.detail}</p> : null}
-          </div>
-        ))}
+        {entries.map((item) => {
+          const txUrl = confirmedActivityTxUrl(item);
+          return (
+            <div key={item.id} className="border-b border-gray-700/50 pb-3 last:border-0">
+              <p className="text-xs text-gray-500">{formatActivityTime(item.timestamp)}</p>
+              <p className="font-medium text-sm mt-1 text-white">{item.event}</p>
+              <p className="text-xs text-gray-400 mt-1">
+                {item.chain} · <span title={item.address}>{shortAddress(item.address)}</span>
+              </p>
+              {item.detail ? <p className="text-xs text-gray-400 mt-1 break-all">{item.detail}</p> : null}
+              {txUrl ? (
+                <p className="text-sm mt-1">
+                  <a
+                    href={txUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-11 items-center text-cyan underline break-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
+                  >
+                    View on BaseScan
+                  </a>
+                </p>
+              ) : null}
+            </div>
+          );
+        })}
       </div>
     );
   }
 
   return (
     <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl">
-      <h2 className="text-lg mb-2 text-cyan-400">Activity Log</h2>
-      <p className="text-xs text-gray-400 mb-4">Local session log on this device. Not on-chain history.</p>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-lg text-cyan-400">Activity Log</h2>
+          <p className="text-xs text-gray-400 mt-1">Local session log on this device. Not on-chain history.</p>
+        </div>
+        {canClear ? (
+          <button
+            type="button"
+            onClick={onClear}
+            className="min-h-11 shrink-0 rounded-lg border border-gray-600 bg-gray-800 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
+          >
+            Clear log
+          </button>
+        ) : null}
+      </div>
       {body}
     </div>
   );
