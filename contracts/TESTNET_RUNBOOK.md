@@ -60,6 +60,47 @@ Deposits are open, up to a 1,000,000 USDC cap, until the feed is stale or the gu
 
 The allocator guard allows 25% of vault assets (`epochMoveBps` 2500) per 24-hour epoch, then reverts `EpochMoveExceeded`. Moves also wait out a one-hour cooldown and must leave 20% of assets idle.
 
+## Keeper (not yet run)
+
+`TestnetKeeper` (`src/testnet/TestnetKeeper.sol`) is not deployed. This pull request does not broadcast it, does not call `setAllocator`, and does not change `deployments/base-sepolia.json`. The steps below are for Kevin to run later, with the owner key that already proposes on timelock 72 (`0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5`). Put that key in `VERIYIELD_TESTNET_PRIVATE_KEY` in the environment. Do not write it into the repo.
+
+The keeper has no owner and does not custody tokens. It cannot grant roles. `report()` is usable as soon as the contract exists, because `Reporter.reportStrategy` is permissionless. `allocate()` reverts `NotAllocator` until the timelock step below. `poke()` reports when it can and skips allocation until that grant.
+
+It calls `Reporter.reportStrategy` only when the 12-hour pace allows, or when booked debt is more than 1 wei above the live estimate. Otherwise it no-ops with `TOO_SOON`. It calls `AllocatorGuard.setTargetDebt` only for an increase that leaves at least 20% of assets idle, fits the 25% epoch budget and the strategy caps, and is outside the 1-hour cooldown. A blocked move no-ops with `EPOCH`, `COOLDOWN`, `IDLE_FLOOR`, or `NO_ROOM`. It does not pull idle back up if the floor is already met. Chain id 8453 reverts `MainnetBlocked`.
+
+**Not yet run.** From `contracts/`:
+
+```bash
+export RPC=https://sepolia.base.org
+export KEY=$VERIYIELD_TESTNET_PRIVATE_KEY
+export VAULT=0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2
+export STRATEGY=0x901A7B8633E3D5B90781bB80E4ed6f5eceF7EBFD
+export REPORTER=0x57bE0545518eA564DEe1e359719e7541fD701C3a
+export GUARD=0xc0ce57d45B5028fA982ddd9683069F5830b711E5
+export TL72=0xebfa105406cf8856A2a7147Cf4e1F13350261c8e
+
+KEEPER=$(forge create src/testnet/TestnetKeeper.sol:TestnetKeeper \
+  --rpc-url "$RPC" \
+  --private-key "$KEY" \
+  --constructor-args "$VAULT" "$STRATEGY" "$REPORTER" "$GUARD" \
+  --json | jq -r .deployedTo)
+
+DATA=$(cast calldata "setAllocator(address,bool)" "$KEEPER" true)
+
+cast send "$TL72" "schedule(address,uint256,bytes,bytes32,bytes32,uint256)" \
+  "$GUARD" 0 "$DATA" 0x0000000000000000000000000000000000000000000000000000000000000000 \
+  0x0000000000000000000000000000000000000000000000000000000000000000 60 \
+  --rpc-url "$RPC" --private-key "$KEY"
+
+# Wait at least 60 seconds, then:
+cast send "$TL72" "execute(address,uint256,bytes,bytes32,bytes32)" \
+  "$GUARD" 0 "$DATA" 0x0000000000000000000000000000000000000000000000000000000000000000 \
+  0x0000000000000000000000000000000000000000000000000000000000000000 \
+  --rpc-url "$RPC" --private-key "$KEY"
+```
+
+The signer must be the timelock proposer (`0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5`). Anyone can then call `poke()`. Do not point these commands at chain 8453.
+
 The USDC/USD feed can go quiet. The hook treats a round with `block.timestamp - updatedAt > 90_000` as unhealthy, and `maxDeposit` returns 0 until a new round. A round exactly 25 hours old still passes. There is no official L2 sequencer uptime feed on Base Sepolia. The testnet hook reads `TestnetSequencerBypass`, which reverts if it is constructed on chain id 8453. The mainnet hook ignores any passed feed and pins the Base mainnet sequencer feed.
 
 ## Why this is not a one-shot factory
