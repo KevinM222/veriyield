@@ -31,6 +31,15 @@ contract LaunchTest is SystemTest {
             timelock72: tl72
         });
         new PostDeployAssertions().assertAll(system);
+        GuardianModule gm = GuardianModule(gmAddr);
+        assertFalse(gm.testnetMode());
+        assertTrue(gm.enforceSafeThreshold());
+    }
+
+    function test_eoaOwnerCannotEnableTwoKey() public {
+        vm.prank(owner);
+        vm.expectRevert(GuardianModule.SafeThreshold.selector);
+        GuardianModule(gmAddr).enableTwoKeyShutdown();
     }
 
     /// @dev Spec v1.1 names TL72's roles. Their bits OR to 7303. DEBT_PURCHASER is not granted.

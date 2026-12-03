@@ -102,4 +102,10 @@ abstract contract SystemTest is Test {
     function vault() internal view returns (IYearnVault) {
         return vy;
     }
+
+    /// @dev The launch path requires getThreshold() >= 2. Fork owners are EOAs,
+    /// so this answers that query without giving the address code.
+    function pretendSafeOwner() internal {
+        vm.mockCall(owner, abi.encodeWithSignature("getThreshold()"), abi.encode(uint256(2)));
+    }
 }

@@ -40,7 +40,7 @@ contract GuardianModule is ReentrancyGuard {
     address public immutable DEPLOYER;
     /// @dev Testnet profile skips the Safe-threshold check. It does not weaken cancel rules.
     bool public immutable testnetMode;
-    /// @dev Production profile. Fork tests leave this false because the owner is an EOA.
+    /// @dev Mainnet launch sets this. Two-key shutdown then requires getThreshold() >= 2.
     bool public immutable enforceSafeThreshold;
 
     mapping(bytes32 => bool) public operationConfirmed;

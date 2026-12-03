@@ -18,12 +18,18 @@ import {TestnetDeployment, TestnetDeployer} from "../src/testnet/TestnetDeployer
 /// Foundry's own simulation does not enforce those limits.
 ///
 /// Broadcast is refused on every chain except 84532, and refused on 8453 even when
-/// VERIYIELD_ALLOW_MAINNET is set. The private key is read from
-/// VERIYIELD_TESTNET_PRIVATE_KEY, or PRIVATE_KEY if that is unset, and only while
-/// broadcasting. It is never logged. The manifest is written only on a real broadcast.
+/// VERIYIELD_ALLOW_MAINNET is set. A broadcast also reverts unless
+/// VERIYIELD_OWNER, VERIYIELD_GUARDIAN, and VERIYIELD_ALLOCATOR are set, non-zero,
+/// and different from the broadcasting deployer. Dry-runs and tests still fall
+/// back to labeled addresses. The private key is
+/// read from VERIYIELD_TESTNET_PRIVATE_KEY, or PRIVATE_KEY if that is unset, and
+/// only while broadcasting. It is never logged. The manifest is written only on
+/// a real broadcast.
 contract DeployTestnet is Script, TestnetDeployer {
     using Strings for uint256;
     using Strings for address;
+
+    error ActorsRequired();
 
     function run() external returns (TestnetDeployment memory system) {
         bool broadcasting =
@@ -41,15 +47,14 @@ contract DeployTestnet is Script, TestnetDeployer {
             revert WrongChain(block.chainid);
         }
 
-        address ownerSafe = vm.envOr("VERIYIELD_OWNER", makeAddr("owner"));
-        address guardian_ = vm.envOr("VERIYIELD_GUARDIAN", makeAddr("guardian"));
-        address allocator_ = vm.envOr("VERIYIELD_ALLOCATOR", makeAddr("allocator"));
+        (address ownerSafe, address guardian_, address allocator_) = _actors(broadcasting);
         uint256 seed = vm.envOr("VERIYIELD_SEED", TestnetConstants.SEED);
 
         address payer;
         if (broadcasting) {
             uint256 key = _broadcastKey();
             payer = vm.addr(key);
+            _checkBroadcastActors(payer, ownerSafe, guardian_, allocator_);
             if (IERC20(TestnetConstants.USDC).balanceOf(payer) < seed) revert SeedMissing();
             // One transaction per `new` and per wiring call. The signer is `payer`.
             vm.startBroadcast(key);
@@ -81,6 +86,56 @@ contract DeployTestnet is Script, TestnetDeployer {
         if (broadcasting) {
             vm.writeFile("./deployments/base-sepolia.json", _manifest(block.chainid, system));
         }
+    }
+
+    /// @notice Actor resolution for tests. Broadcast requires the three env vars.
+    /// A dry-run uses them when set and otherwise falls back to labeled addresses.
+    function actorsFor(bool broadcasting_) external returns (address ownerSafe, address guardian_, address allocator_) {
+        return _actors(broadcasting_);
+    }
+
+    /// @dev A real broadcast must not invent owner, guardian, or allocator.
+    function _actors(bool broadcasting_)
+        internal
+        returns (address ownerSafe, address guardian_, address allocator_)
+    {
+        if (broadcasting_) {
+            ownerSafe = _requiredActor("VERIYIELD_OWNER");
+            guardian_ = _requiredActor("VERIYIELD_GUARDIAN");
+            allocator_ = _requiredActor("VERIYIELD_ALLOCATOR");
+        } else {
+            ownerSafe = vm.envOr("VERIYIELD_OWNER", makeAddr("owner"));
+            guardian_ = vm.envOr("VERIYIELD_GUARDIAN", makeAddr("guardian"));
+            allocator_ = vm.envOr("VERIYIELD_ALLOCATOR", makeAddr("allocator"));
+        }
+    }
+
+    function _requiredActor(string memory key) internal view returns (address who) {
+        if (!vm.envExists(key)) revert ActorsRequired();
+        try vm.envAddress(key) returns (address parsed) {
+            who = parsed;
+        } catch {
+            revert ActorsRequired();
+        }
+        if (who == address(0)) revert ActorsRequired();
+    }
+
+    /// @notice Broadcast actors must be non-zero and distinct from the deployer.
+    function checkBroadcastActors(address payer, address ownerSafe, address guardian_, address allocator_)
+        external
+        pure
+    {
+        _checkBroadcastActors(payer, ownerSafe, guardian_, allocator_);
+    }
+
+    function _checkBroadcastActors(address payer, address ownerSafe, address guardian_, address allocator_)
+        internal
+        pure
+    {
+        if (
+            ownerSafe == address(0) || guardian_ == address(0) || allocator_ == address(0) || ownerSafe == payer
+                || guardian_ == payer || allocator_ == payer
+        ) revert ActorsRequired();
     }
 
     /// @dev Named key wins when both are set. Absent name falls through to PRIVATE_KEY.

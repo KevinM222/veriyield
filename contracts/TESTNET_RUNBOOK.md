@@ -44,15 +44,17 @@ Checked against `https://sepolia.base.org`:
 | aBasSepUSDC | `0x10F1A9D11CDf50041f3f8cB7191CBE2f31750ACC` | symbol `aBasSepUSDC`, underlying is the faucet USDC |
 | USDC/USD proxy | `0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165` | description `USDC / USD`, 8 decimals, answer `99984737` (~0.99985), `updatedAt` `1796039814` |
 
+The Base Sepolia USDC/USD feed (`0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165`) can go stale. The deposit hook treats a round older than 25 hours as unhealthy, and `maxDeposit` then returns 0 until the feed updates.
+
 There is no official L2 sequencer uptime feed on Base Sepolia. The Base mainnet feed `0xBCF85224fc0756B9Fa45aA7892530B47e10b6433` has no code there. The testnet hook reads `TestnetSequencerBypass`, which reverts if it is constructed on chain id 8453. The mainnet hook ignores any passed feed and pins the Base mainnet sequencer feed.
 
 ## What you provide
 
 - A throwaway deployer key that has only Base Sepolia ETH. Pass it as `VERIYIELD_TESTNET_PRIVATE_KEY`, or as `PRIVATE_KEY` when the named variable is unset. The script reads it only for a broadcast and does not print it. It is never read from the repo.
-- That same deployer must hold the seed USDC. It is the temporary admin: it deploys every contract, grants the guardian module the timelock canceller role, renounces timelock admin, and seals the role manager. After the script, it has no admin role. It is not the owner unless you also pass it as `VERIYIELD_OWNER`.
+- That same deployer must hold the seed USDC. It is the temporary admin: it deploys every contract, grants the guardian module the timelock canceller role, renounces timelock admin, and seals the role manager. After the script, it has no admin role. It must not also be `VERIYIELD_OWNER`, `VERIYIELD_GUARDIAN`, or `VERIYIELD_ALLOCATOR`.
 - Sepolia ETH for gas. A faucet such as `https://www.alchemy.com/faucets/base-sepolia` or the Coinbase faucet. There are many transactions (one per contract, plus the wiring calls).
 - Faucet USDC. The token owner is the only minter. Use the Aave Base Sepolia faucet UI, or on Basescan call `mint(address,uint256)` on the USDC as the owner. 10 USDC (`10000000` base units) covers the seed. The deployer must hold at least `VERIYIELD_SEED` (default 10 USDC) before broadcast.
-- Three distinct addresses: `VERIYIELD_OWNER`, `VERIYIELD_GUARDIAN`, `VERIYIELD_ALLOCATOR`. Any zero or any pair that is equal reverts `BadActors()`. Timelocks are 60 seconds on this profile. Deposits start open with a 1,000,000 USDC cap.
+- Three distinct addresses: `VERIYIELD_OWNER`, `VERIYIELD_GUARDIAN`, `VERIYIELD_ALLOCATOR`. A broadcast reverts `ActorsRequired` unless all three are set, non-zero, and different from the deployer. A dry-run or test leaves them unset and uses labeled addresses. Any pair that is equal reverts `BadActors()`. Timelocks are 60 seconds on this profile. Deposits start open with a 1,000,000 USDC cap.
 
 ## Dry-run (no broadcast)
 

@@ -265,15 +265,66 @@ contract DeployTestnetGuardTest is Test {
         vm.expectRevert(TestnetDeployer.MainnetBlocked.selector);
         script.run();
     }
+
+    function test_broadcastRequiresActorEnvAndDryRunFallsBack() public {
+        DeployTestnet script = new DeployTestnet();
+        bool unset = !vm.envExists("VERIYIELD_OWNER") && !vm.envExists("VERIYIELD_GUARDIAN")
+            && !vm.envExists("VERIYIELD_ALLOCATOR");
+        if (unset) {
+            vm.expectRevert(DeployTestnet.ActorsRequired.selector);
+            script.actorsFor(true);
+            (address dryOwner, address dryGuardian, address dryAllocator) = script.actorsFor(false);
+            assertEq(dryOwner, makeAddr("owner"));
+            assertEq(dryGuardian, makeAddr("guardian"));
+            assertEq(dryAllocator, makeAddr("allocator"));
+
+            vm.setEnv("VERIYIELD_OWNER", "0x0000000000000000000000000000000000000001");
+            vm.expectRevert(DeployTestnet.ActorsRequired.selector);
+            script.actorsFor(true);
+        }
+
+        vm.setEnv("VERIYIELD_OWNER", "0x0000000000000000000000000000000000000001");
+        vm.setEnv("VERIYIELD_GUARDIAN", "0x0000000000000000000000000000000000000002");
+        vm.setEnv("VERIYIELD_ALLOCATOR", "0x0000000000000000000000000000000000000003");
+        (address ownerSafe, address guardian_, address allocator_) = script.actorsFor(true);
+        assertEq(ownerSafe, address(1));
+        assertEq(guardian_, address(2));
+        assertEq(allocator_, address(3));
+        (ownerSafe, guardian_, allocator_) = script.actorsFor(false);
+        assertEq(ownerSafe, address(1));
+        assertEq(guardian_, address(2));
+        assertEq(allocator_, address(3));
+
+        vm.setEnv("VERIYIELD_OWNER", "0x0000000000000000000000000000000000000000");
+        vm.expectRevert(DeployTestnet.ActorsRequired.selector);
+        script.actorsFor(true);
+
+        vm.expectRevert(DeployTestnet.ActorsRequired.selector);
+        script.checkBroadcastActors(address(1), address(1), address(2), address(3));
+        vm.expectRevert(DeployTestnet.ActorsRequired.selector);
+        script.checkBroadcastActors(address(2), address(1), address(2), address(3));
+        vm.expectRevert(DeployTestnet.ActorsRequired.selector);
+        script.checkBroadcastActors(address(3), address(1), address(2), address(3));
+        vm.expectRevert(DeployTestnet.ActorsRequired.selector);
+        script.checkBroadcastActors(address(4), address(0), address(2), address(3));
+        script.checkBroadcastActors(address(4), address(1), address(2), address(3));
+    }
 }
 
 /// @notice Deploys the testnet profile on a Base Sepolia fork and runs the
 /// deposit, allocate, report, withdraw, pause, and shutdown path against the
 /// real Aave pool and the real USDC/USD proxy. No broadcast.
 contract SepoliaForkTest is TestnetChecks {
+    /// @dev A block https://sepolia.base.org still served. Latest-head runs move
+    /// the Aave index and the 1-wei redeem dust below is not stable.
+    uint256 internal constant SEPOLIA_FORK_BLOCK = 66_683_931;
+
     function test_sepoliaProfileDepositsIntoAave() public {
         string memory rpc = vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org"));
-        vm.createSelectFork(rpc);
+        try vm.createSelectFork(rpc, SEPOLIA_FORK_BLOCK) {}
+        catch {
+            vm.createSelectFork(rpc);
+        }
         assertEq(block.chainid, TestnetConstants.CHAIN_ID);
 
         (bool descOk, bytes memory descData) =
@@ -336,11 +387,21 @@ contract SepoliaForkTest is TestnetChecks {
         vm.prank(payer);
         Reporter(system.reporter).reportStrategy(system.strategy);
 
+        // Idle covers this, so the 0 bps exit pays the full amount. Aave's 1 wei
+        // is booked on report and shows up on the redeem below, not as a loss
+        // this withdraw swallows. 0 bps stays strict on a real shortfall.
+        uint256 beforeWithdraw = IERC20(TestnetConstants.USDC).balanceOf(payer);
         vm.prank(payer);
         vault.withdraw(100e6, payer, payer, 0);
+        assertEq(IERC20(TestnetConstants.USDC).balanceOf(payer), beforeWithdraw + 100e6);
         vm.prank(payer);
         vault.redeem(50e6, payer, payer, 10_000);
-        assertEq(IERC20(TestnetConstants.USDC).balanceOf(payer), 2_000e6 - amount - 100e6 + 100e6 + 50e6);
+        // Supply of 200 USDC has been observed 1 or 2 wei under on aUSDC. The
+        // redeem then pays at most 2 wei under 50 USDC. The 0 bps withdraw above
+        // still pays the full amount from idle, so the strategy exit stays strict.
+        assertApproxEqAbs(
+            IERC20(TestnetConstants.USDC).balanceOf(payer), 2_000e6 - amount - 100e6 + 100e6 + 50e6, 2
+        );
 
         vm.prank(system.guardian);
         GuardianModule(system.guardianModule).pauseDeposits();
