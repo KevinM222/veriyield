@@ -22,7 +22,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { alertingOffGate, configSanityGate, solanaConfigGate, solanaLiveGate, forbiddenCommandScan, manifestGate, secretScan, simulationGate, workflowYamlGate } from "./lib/gates.mjs";
+import { alertingOffGate, configSanityGate, liveMonitorWorkflowGate, solanaConfigGate, solanaLiveGate, forbiddenCommandScan, manifestGate, secretScan, simulationGate, workflowYamlGate } from "./lib/gates.mjs";
 import { creBinary, simulate } from "./lib/runSim.mjs";
 
 const creDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -82,6 +82,8 @@ record("static", "addresses-match-manifest", r, ms);
 record("static", "config-sanity", r, ms);
 [r, ms] = timed(() => solanaConfigGate(solanaCfg, readFileSync(join(creDir, "project.yaml"), "utf8")));
 record("static", "solana-config", r, ms);
+[r, ms] = timed(() => liveMonitorWorkflowGate(readFileSync(join(repo, ".github/workflows/cre-live-monitor.yml"), "utf8")));
+record("static", "live-monitor-workflow", r, ms);
 
 if (!offline) {
   // ---------------------------------------------------------------- build gates

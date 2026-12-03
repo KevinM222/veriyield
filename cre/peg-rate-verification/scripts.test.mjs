@@ -2,7 +2,7 @@
 // vitest runs it with the rest. Fixtures are real simulation results captured on 3 Dec 2026.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { alertingOffGate, configSanityGate, forbiddenCommandScan, manifestGate, secretScan, simulationGate, solanaConfigGate, solanaLiveGate, workflowYamlGate } from "../scripts/lib/gates.mjs";
+import { alertingOffGate, configSanityGate, forbiddenCommandScan, liveMonitorWorkflowGate, manifestGate, secretScan, simulationGate, solanaConfigGate, solanaLiveGate, workflowYamlGate } from "../scripts/lib/gates.mjs";
 import { compareRuns, explain, extractReport, summarize } from "../scripts/lib/summary.mjs";
 
 const load = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -244,5 +244,35 @@ describe("solana gates", () => {
     const r = workflowYamlGate(readFileSync(new URL("./workflow.yaml", import.meta.url), "utf8"));
     expect(r.ok).toBe(true);
     expect(r.detail).toContain("3 targets");
+  });
+});
+
+describe("live monitor workflow gate", () => {
+  const yml = readFileSync(new URL("../../.github/workflows/cre-live-monitor.yml", import.meta.url), "utf8");
+  const bad = (from, to) => liveMonitorWorkflowGate(yml.replace(from, to));
+
+  it("accepts the committed workflow", () => {
+    expect(liveMonitorWorkflowGate(yml).ok).toBe(true);
+  });
+  it("rejects pull_request_target, extra write permissions, secrets and unpinned actions", () => {
+    expect(bad("  pull_request:\n    paths", "  pull_request_target:\n    paths").detail).toContain("pull_request_target");
+    expect(bad("      issues: write", "      issues: write\n      contents: write").detail).toContain("write permission beyond issues: contents");
+    expect(bad("${{ secrets.GITHUB_TOKEN }}", "${{ secrets.ALCHEMY_KEY }}").detail).toContain("references secrets: ALCHEMY_KEY");
+    expect(bad("actions/checkout@v4", "actions/checkout@main").detail).toContain("not version-pinned");
+  });
+  it("rejects a missing timeout, concurrency, fork guard, dispatch or a six-field cron", () => {
+    expect(bad("timeout-minutes: 10", "").detail).toContain("no timeout-minutes");
+    expect(bad("concurrency:", "xconcurrency:").detail).toContain("no concurrency group");
+    expect(bad("github.event.repository.fork == false", "true").detail).toContain("no fork guard");
+    expect(bad("  workflow_dispatch:", "  other:").detail).toContain("no workflow_dispatch");
+    expect(bad('"11,41 * * * *"', '"0 11,41 * * * *"').detail).toContain("not five fields");
+  });
+  it("rejects a loosened top-level permission", () => {
+    expect(bad("permissions:\n  contents: read\n\n# One run", "permissions: write-all\n\n# One run").ok).toBe(false);
+  });
+  it("only the job asks for issues: write, the top level stays contents: read", () => {
+    const top = yml.split("jobs:")[0];
+    expect(top).toMatch(/permissions:\n  contents: read/);
+    expect(top).not.toMatch(/issues: write/);
   });
 });

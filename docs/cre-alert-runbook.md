@@ -17,6 +17,14 @@ The workflow only reads. It never pauses, withdraws or sends a transaction. Ever
 
 First step for any alert: re-run the simulation for that target (see [cre-deploy-access.md](cre-deploy-access.md), step 3). A failure that clears on the next run 15 minutes later was usually transient; one that repeats is real.
 
+## Alerts from the scheduled live monitor
+
+The scheduled GitHub workflow opens one issue per profile titled `CRE monitor alert: <profile> [cre-monitor:<profile>]` (labels
+`cre-monitor` and `critical` or `warning`) and closes it when healthy. The tables below apply unchanged: the issue lists check names.
+Confirm with `npm run monitor:live` (exit 0/1/2). Details, limits and how to silence it: [cre-live-monitor.md](cre-live-monitor.md).
+`<profile>:runner` means the harness itself crashed (a bug, not the chain). An issue whose reads all say `all N RPC endpoint(s) failed`
+is a public-RPC outage: check the endpoint list in `live.rpcs.json`.
+
 ## Mainnet monitor (`simulation-settings`)
 
 | Check | Severity | What it means | What to do |

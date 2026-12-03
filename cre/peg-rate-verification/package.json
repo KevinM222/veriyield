@@ -8,7 +8,8 @@
     "verify:sources": "node ../scripts/verify-sources.mjs",
     "monitor:report": "node ../scripts/monitor-report.mjs",
     "predeploy": "node ../scripts/predeploy-check.mjs",
-    "solana:live": "bun ../scripts/solana-live-check.ts"
+    "solana:live": "bun ../scripts/solana-live-check.ts",
+    "monitor:live": "bun ../scripts/monitor-live.ts"
   },
   "dependencies": {
     "@chainlink/cre-sdk": "^1.23.0",

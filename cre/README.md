@@ -129,6 +129,13 @@ Runs both real simulations (read-only) and prints a one-screen plain-English sum
 
 The "since last run" comparison is done by this helper, not by the workflow: CRE callbacks are stateless ("there is no persistent state between executions", [CRE docs](https://docs.chain.link/cre)), and the CRE docs/skill offer no storage capability, so a trend layer inside the workflow would have to call an external store. The helper keeps the last result in `cre/monitor-history/last.json` (git-ignored; never overwritten by runs that use injected configs). Trend inside a deployed workflow would need a relay you own that stores history; that is out of scope here.
 
+## Continuous monitoring without deploy access: `npm run monitor:live`
+
+Runs the same checks for all three profiles against public RPCs (no CRE login, keys or secrets; not a CRE run), prints the same
+report JSON / markdown, and exits 0 ok, 1 warning, 2 critical (3 harness error). `.github/workflows/cre-live-monitor.yml` runs it every
+~30 minutes with minimal permissions, uploads the report, and opens/updates/closes one deduped issue per profile. A bun parity test
+proves the harness and the CRE handler produce identical reports. See [docs/cre-live-monitor.md](../docs/cre-live-monitor.md).
+
 ## Pre-deploy check: `npm run predeploy`
 
 One command that says whether the monitor is in a state worth asking Kevin about. See [docs/cre-predeploy.md](../docs/cre-predeploy.md). `npm run predeploy -- --offline` runs only the static gates (CI does this). It never deploys.
@@ -161,6 +168,7 @@ npm ci          # or: bun install
 npx tsc --noEmit -p .
 npm test        # vitest: pure unit tests (report, monitor, cross-checks, vault, backing, alerting, config)
 npm run test:handler     # bun: runs the real handler on the CRE SDK test runtime (EvmMock + SolanaMock + HttpActionsMock)
+npm run monitor:live     # bun: all profiles against public RPCs (no CRE); --help for flags
 npm run solana:live      # bun: live read-only Solana run of the same pure code (CRE cannot simulate Solana without a funded key)
 npm run verify:sources   # optional, needs network: re-checks every address against its source
 ```
@@ -195,6 +203,7 @@ Install the CLI with `curl -sSL https://app.chain.link/cre/install.sh | bash` (d
 - `peg-rate-verification/vaultReport.ts`: Sepolia vault checks, strategy wiring and backing checks
 - `peg-rate-verification/sepolia.ts`: the Sepolia Multicall3 batch (14 reads) and its isolated decoding
 - `peg-rate-verification/solana.ts`: pure Solana feed decoder (port of `read_feed_v2`), checks, cross-check and report; `fixtures.solana.ts`, `fixtures/real-solana.json`, `solana.test.ts`
+- `peg-rate-verification/live.ts`, `liveCli.ts`, `issues.ts`, `live.rpcs.json`, `fakeChain.ts`, `live.test.ts`; `scripts/monitor-live.ts`: `npm run monitor:live` (all profiles, public RPCs, issue dedupe logic); `.github/workflows/cre-live-monitor.yml`
 - `scripts/solana-live-check.ts`: `npm run solana:live`, live read-only harness for the Solana profile
 - `peg-rate-verification/alerting.ts`: alert decision, payload, dedupe key and HTTP request (pure)
 - `peg-rate-verification/governance.ts`: the governance multicall (31 reads), isolated decoding and the 11 governance checks

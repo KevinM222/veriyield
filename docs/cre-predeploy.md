@@ -21,6 +21,7 @@ npm run predeploy -- --skip-sims # everything except the two simulations
 | static | `addresses-match-manifest` | any of 14 config addresses (vault, strategy, hook, aUSDC, feed, guardian, guardian module, allocator, allocator guard, reporter, role manager, both timelocks) differs from `contracts/deployments/base-sepolia.json`, or the manifest is not chain 84532 |
 | static | `config-sanity` | a feed source is not a docs.chain.link page, the Aave source is not the Aave address book, a cron is not six fields, or the chain count exceeds CRE's 15 reads |
 | static | `solana-config` | `config.solana.json` has a source that is not a docs.chain.link RDD reference, a stablecoin-kind feed (no official USDC/USD on Solana), more than 10 accounts in one read, a bad cron, or `project.yaml` lacks the `solana-settings` RPCs |
+| static | `live-monitor-workflow` | `.github/workflows/cre-live-monitor.yml` loses `contents: read`, gains a write permission other than job-level `issues`, uses `pull_request_target`, references a secret other than `GITHUB_TOKEN`, has an unpinned action, no timeout / concurrency / cron / `workflow_dispatch` / fork guard, or calls the `cre` CLI (see [cre-live-monitor.md](cre-live-monitor.md)) |
 | build | `typecheck (tsc)` | `npx tsc --noEmit -p .` reports errors |
 | build | `unit tests (vitest)` | any vitest test fails |
 | build | `handler tests (bun)` | `bun test ./handler_spec.ts` fails (the real handler on the CRE SDK test runtime) |
@@ -29,7 +30,7 @@ npm run predeploy -- --skip-sims # everything except the two simulations
 | sims | `simulation-settings`, `sepolia-settings` | a real simulation does not return a clean pass with the expected check count (39 and 26) and alert delivery `disabled` |
 | sims | `solana live read (no CRE sim)` | `npm run solana:live -- --json` is not a clean 5/5 pass. CRE cannot simulate a Solana workflow without a funded `CRE_SOLANA_PRIVATE_KEY`, which this repo forbids, so the same pure code is run against live public RPCs instead (see [chainlink-solana-feeds.md](chainlink-solana-feeds.md)) |
 
-The script ends with `ALL 15 GATES PASSED.` (7 when `--offline`) or `NOT READY: ... gate(s) failed: <names>` and exits 1. CI runs the offline gates on every PR that touches `cre/`.
+The script ends with `ALL 16 GATES PASSED.` (8 when `--offline`) or `NOT READY: ... gate(s) failed: <names>` and exits 1. CI runs the offline gates on every PR that touches `cre/`.
 
 ## What this does not decide
 

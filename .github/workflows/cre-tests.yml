@@ -6,6 +6,7 @@ on:
       - "cre/**"
       - "contracts/deployments/base-sepolia.json"
       - ".github/workflows/cre-tests.yml"
+      - ".github/workflows/cre-live-monitor.yml"
   workflow_dispatch:
 
 # Typecheck, unit tests and SDK-runtime handler tests for the CRE workflow only. No CRE login, no simulation, no deploy.

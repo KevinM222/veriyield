@@ -1,0 +1,90 @@
+name: cre-live-monitor
+
+# Continuous, read-only monitoring that does NOT need CRE deploy access: runs `npm run monitor:live`, which runs the
+# same check code as the CRE workflow (mainnet six-chain, Base Sepolia vault, Solana SOL/USD) against public RPCs.
+# No secrets, no keys, no CRE login, no deploy. See docs/cre-live-monitor.md.
+#
+# - schedule: every 30 minutes (GitHub cron can drift by several minutes and skip runs under load). Opens, updates
+#   and closes at most ONE deduped issue per profile.
+# - workflow_dispatch: manual run; the issue mode defaults to dry-run (prints the requests it would make).
+# - pull_request: only when this workflow or the live harness changes; report-only (issues off), never fails the PR.
+
+on:
+  schedule:
+    - cron: "11,41 * * * *"
+  workflow_dispatch:
+    inputs:
+      issues:
+        description: "Issue handling: off, dry-run (print only) or apply (open/update/close real issues)"
+        type: choice
+        options: [dry-run, off, apply]
+        default: dry-run
+  pull_request:
+    paths:
+      - ".github/workflows/cre-live-monitor.yml"
+      - "cre/scripts/monitor-live.ts"
+      - "cre/peg-rate-verification/live*.ts"
+      - "cre/peg-rate-verification/live.rpcs.json"
+      - "cre/peg-rate-verification/issues.ts"
+
+permissions:
+  contents: read
+
+# One run at a time; a slow run is never cancelled mid-issue-update, the next one waits.
+concurrency:
+  group: cre-live-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    # Never on forks. On pull_request only for branches of this repository (fork PRs get a read-only token and no run).
+    if: github.event.repository.fork == false && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    defaults:
+      run:
+        working-directory: cre/peg-rate-verification
+    env:
+      # schedule -> apply; manual -> the chosen input (default dry-run); pull_request -> off
+      ISSUES_MODE: ${{ github.event_name == 'schedule' && 'apply' || (github.event_name == 'workflow_dispatch' && inputs.issues || 'off') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cre/peg-rate-verification/package-lock.json
+      - name: Install
+        run: npm ci --no-audit --no-fund
+      - uses: oven-sh/setup-bun@v2
+      - name: Run live monitor (read-only, public RPCs)
+        id: live
+        # A pull_request run is report-only: RPC trouble must never fail someone's PR.
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          bun ../scripts/monitor-live.ts --confirm-delay 60 --issues "$ISSUES_MODE" --issues-min warning --out "$RUNNER_TEMP/live"
+          code=$?
+          echo "monitor exit code: $code (0 ok, 1 warning, 2 critical, 3 harness error)"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          # Findings (1, 2) are reported through the issue and the job summary; only a harness error fails the job.
+          if [ "$code" -ge 3 ]; then exit "$code"; fi
+          # In apply mode a failed issue update must not be silent.
+          if [ "$ISSUES_MODE" = "apply" ] && [ -f "$RUNNER_TEMP/live/issues.json" ] && grep -q '"error"' "$RUNNER_TEMP/live/issues.json"; then
+            echo "::error::issue handling failed; see issues.json in the artifact"
+            exit 4
+          fi
+          exit 0
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cre-live-monitor-report
+          path: ${{ runner.temp }}/live
+          if-no-files-found: ignore
+          retention-days: 14

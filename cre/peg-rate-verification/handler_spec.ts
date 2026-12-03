@@ -17,6 +17,8 @@ import sepoliaJson from "./config.sepolia.json";
 import solanaJson from "./config.solana.json";
 import { EVM_REAL, NOW as SOLANA_NOW, REAL_DATA, ROUND_TS } from "./fixtures.solana";
 import realSolana from "./fixtures/real-solana.json";
+import { fakeChain, type FakeOptions } from "./fakeChain";
+import { runProfile } from "./live";
 import { aggregate3Reply, FIXTURE_NOW, flowResults, govResults, liveResults } from "./fixtures.sepolia";
 import { onCronTrigger } from "./main";
 import { aaveDataProviderAbi, aggregatorV3Abi, multicall3Abi, type CallResult } from "./multicall";
@@ -381,3 +383,56 @@ test("solana: a chainSelector that does not match the chain name is refused", ()
   expect(out.checks[0].detail).toContain("does not match solana-mainnet");
   expect(out.ok).toBe(false);
 });
+
+// ---------------- Parity: CRE handler vs the live harness (monitor:live) ----------------
+// The same fake chain feeds both paths. Identical reports prove the harness runs the same check code and the
+// same read plan as the CRE workflow, so `monitor:live` results can stand in for a CRE run.
+
+function wireFake(o: FakeOptions) {
+  const f = fakeChain(o);
+  const names = new Set<string>([
+    ...parse(simulationJson).monitor!.chains.map((c) => c.chainName),
+    parse(sepoliaJson).sepolia!.chainName,
+    ...(parse(solanaJson).solana!.crossChecks ?? []).map((c) => c.chainName),
+  ]);
+  for (const name of names) {
+    EvmMock.testInstance(selectorOf(name)).callContract = (req) => {
+      const b = req.blockNumber as unknown as { absVal: Uint8Array; sign: bigint };
+      const block = Number(b.sign) < 0 && b.absVal[0] === 2 ? "latest" : "finalized";
+      return { data: b64(f.evm(name, bytesToHex(req.call!.to), bytesToHex(req.call!.data), block)) };
+    };
+  }
+  SolanaMock.testInstance(solSelector()).getMultipleAccountsWithOpts = (() => {
+    const a = f.solana()[0]!;
+    return { value: [{ account: { lamports: String(a.lamports), owner: Buffer.from(a.owner).toString("base64"), data: { encoding: "ENCODING_TYPE_BASE64", raw: Buffer.from(a.data).toString("base64") }, executable: false } }] } as never;
+  }) as never;
+  return f;
+}
+
+const parityCases: [string, "monitor" | "sepolia" | "solana", unknown, Partial<FakeOptions>][] = [
+  ["mainnet healthy", "monitor", simulationJson, {}],
+  ["mainnet USDC off-peg on Base (critical)", "monitor", simulationJson, { prices: { base: { "USDC/USD": 0.9 } } }],
+  ["mainnet one chain down", "monitor", simulationJson, { down: { "polygon-mainnet": "rpc down" } }],
+  ["sepolia healthy", "sepolia", sepoliaJson, {}],
+  ["sepolia RPC down", "sepolia", sepoliaJson, { down: { "ethereum-testnet-sepolia-base-1": "sepolia rpc down" } }],
+  ["solana healthy", "solana", solanaJson, {}],
+  ["solana wrong owner (critical)", "solana", solanaJson, { solanaOwner: new Uint8Array(32) }],
+  ["solana stale round", "solana", solanaJson, { solanaData: undefined }],
+];
+
+for (const [label, profile, cfgJson, over] of parityCases) {
+  test(`parity: ${label}: CRE handler and monitor:live return identical reports`, async () => {
+    const opts: FakeOptions = { now: FIXTURE_NOW, ...over };
+    // "stale round": retime the Solana round far into the past relative to now
+    if (label.includes("stale")) opts.solanaData = (await import("./fakeChain")).solanaDataAt(FIXTURE_NOW - 1000);
+    const f = wireFake(opts);
+    const cre = run(parse(cfgJson), FIXTURE_NOW).out;
+    const callsAfterCre = f.seen.length;
+    const live = await runProfile(profile, parse(cfgJson), f.transport, { now: () => FIXTURE_NOW });
+    expect(JSON.parse(JSON.stringify(live.report))).toEqual(cre);
+    // same read plan: the harness made the same number of EVM reads as the handler did
+    expect(f.seen.length - callsAfterCre).toBe(callsAfterCre);
+    const sig = (xs: typeof f.seen) => xs.map((x) => `${x.chain}|${x.to}|${x.block}|${x.subcalls}`).sort();
+    expect(sig(f.seen.slice(callsAfterCre))).toEqual(sig(f.seen.slice(0, callsAfterCre)));
+  });
+}
