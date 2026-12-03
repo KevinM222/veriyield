@@ -51,6 +51,12 @@ const EXPLAIN = [
   [/^allocator-caps$/, "The strategy holds more than the allocator caps allow."],
   [/^allocator-idle-floor$/, "Idle cash is below the allocator guard's floor; withdrawals may be constrained."],
   [/^reporter-freshness$/, "The strategy has not been reported for too long; interest is not being booked."],
+  [/^vault-idle-cash-shortfall$/, "The vault holds less USDC than it books as idle: money left without being booked. Treat as serious."],
+  [/^vault-idle-cash-surplus$/, "The vault holds USDC it does not book as idle (a direct transfer or donation). Harmless to depositors, but find the source."],
+  [/^vault-conversion-consistency$/, "pricePerShare/convertToAssets/convertToShares disagree with the vault's own totals; do not trust share maths until explained."],
+  [/^seed-shares-locked$/, "The launch seed shares at the dead address are below the configured minimum."],
+  [/^withdraw-liquidity$/, "One configured-size withdrawal could not be paid from idle cash plus what Aave can return."],
+  [/^read-lag$/, "This run read an old block; deposits and withdrawals newer than it are invisible."],
   [/^vault-|^sepolia-/, "A vault or Sepolia feed check failed; see the detail and docs/cre-alert-runbook.md."],
 ];
 export const explain = (name) => EXPLAIN.find(([re]) => re.test(name))?.[1] ?? "See docs/cre-alert-runbook.md.";
@@ -85,6 +91,13 @@ function sepoliaLines(r) {
   const bk = check(r, "vault-backing");
   const gap = num(/gap (-?[\d.]+) bps/, bk?.detail);
   if (gap != null) L.push(`  Backing vs booked assets: ${gap >= 0 ? "+" : ""}${gap} bps (${gap >= 0 ? "fully backed" : "SHORT"})`);
+  const wl = check(r, "withdraw-liquidity");
+  if (wl) L.push(`  Withdraw liquidity: ${wl.status === "pass" ? "covered" : "NOT COVERED"} (${wl.detail.replace(/^a /, "a ").split(": ").slice(1).join(": ") || wl.detail})`);
+  const ic = check(r, "vault-idle-cash-shortfall");
+  if (ic) L.push(`  Booked idle vs real cash: ${ic.status === "pass" ? "reconciled" : "MISMATCH"}`);
+  const rl = check(r, "read-lag");
+  const blk = /read at (\w+) block (\d+), (-?\d+)s old/.exec(rl?.detail ?? "");
+  if (blk) L.push(`  Read ${blk[1]} block ${blk[2]}, ${dur(Number(blk[3]))} old`);
   const dep = check(r, "deposits-paused");
   if (dep) L.push(`  Deposits: ${dep.status === "pass" ? "open" : "BLOCKED"}`);
   const cap = check(r, "deposit-capacity");

@@ -21,6 +21,7 @@ import {
   HTTPClient,
   type HTTPSendRequester,
   LAST_FINALIZED_BLOCK_NUMBER,
+  LATEST_BLOCK_NUMBER,
   Runner,
   bytesToBase64,
   bytesToHex,
@@ -38,6 +39,7 @@ import { decodeAggregate3, encodeAggregate3, failure } from "./multicall";
 import type { CheckEntry } from "./report";
 import { buildVaultReport } from "./vaultReport";
 import { decodeSepolia, sepoliaCalls, sepoliaInputs } from "./sepolia";
+import { decodeFlow, flowCalls, flowChecks } from "./flow";
 import { decodeGovernance, governanceCalls, governanceChecks } from "./governance";
 
 function evmClientFor(chainName: string): EVMClient {
@@ -46,10 +48,16 @@ function evmClientFor(chainName: string): EVMClient {
   return new EVMClient(network.chainSelector.selector);
 }
 
-function readView(runtime: Runtime<Config>, client: EVMClient, to: string, data: `0x${string}`) {
+function readView(
+  runtime: Runtime<Config>,
+  client: EVMClient,
+  to: string,
+  data: `0x${string}`,
+  block: "finalized" | "latest" = "finalized",
+) {
   return client.callContract(runtime, {
     call: encodeCallMsg({ from: zeroAddress, to: to as Address, data }),
-    blockNumber: LAST_FINALIZED_BLOCK_NUMBER,
+    blockNumber: block === "latest" ? LATEST_BLOCK_NUMBER : LAST_FINALIZED_BLOCK_NUMBER,
   });
 }
 
@@ -107,7 +115,7 @@ const runSepolia = (runtime: Runtime<Config>, cfg: SepoliaConfig) => {
   let decoded;
   try {
     const client = evmClientFor(cfg.chainName);
-    const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(calls)).result();
+    const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(calls), cfg.readBlock ?? "finalized").result();
     decoded = decodeSepolia(decodeAggregate3(bytesToHex(reply.data), calls.length));
   } catch (e) {
     decoded = decodeSepolia(null, errText(e));
@@ -122,12 +130,26 @@ const runSepolia = (runtime: Runtime<Config>, cfg: SepoliaConfig) => {
     let gov;
     try {
       const client = evmClientFor(cfg.chainName);
-      const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(govCalls)).result();
+      const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(govCalls), cfg.readBlock ?? "finalized").result();
       gov = decodeGovernance(decodeAggregate3(bytesToHex(reply.data), govCalls.length));
     } catch (e) {
       gov = decodeGovernance(null, errText(e));
     }
     extraChecks = governanceChecks(cfg, gov, nowSeconds);
+  }
+
+  // Third isolated multicall: flow reconciliation (idle vs cash, share maths, seed, withdraw liquidity, read lag).
+  const flowCallList = flowCalls(cfg);
+  if (flowCallList.length > 0) {
+    let flow;
+    try {
+      const client = evmClientFor(cfg.chainName);
+      const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(flowCallList), cfg.readBlock ?? "finalized").result();
+      flow = decodeFlow(decodeAggregate3(bytesToHex(reply.data), flowCallList.length));
+    } catch (e) {
+      flow = decodeFlow(null, errText(e));
+    }
+    extraChecks = [...extraChecks, ...flowChecks(cfg, flow, nowSeconds)];
   }
 
   const report = buildVaultReport({ ...sepoliaInputs(cfg, decoded, nowSeconds), extraChecks });

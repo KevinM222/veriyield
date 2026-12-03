@@ -108,7 +108,7 @@ if (!offline) {
   } else {
     for (const [label, target, cfg, n] of [
       ["mainnet monitor", "simulation-settings", monitorCfg, 39],
-      ["sepolia vault", "sepolia-settings", sepoliaCfg, 20],
+      ["sepolia vault", "sepolia-settings", sepoliaCfg, 26],
     ]) {
       t = Date.now();
       const s = simulate(creDir, target);

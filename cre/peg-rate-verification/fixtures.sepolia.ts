@@ -93,3 +93,56 @@ export const GOV_LIVE_RESULTS: Record<string, CallResult> = {
 };
 
 export const govResults = (over: Record<string, CallResult> = {}) => GOVERNANCE_KEYS.map((k) => over[k] ?? GOV_LIVE_RESULTS[k]!);
+
+// ---------------------------------------------------------------- flow reconciliation (live, 3 Dec 2026)
+import { FLOW_KEYS } from "./flow";
+
+/** Live Base Sepolia at head (block 67,026,646, 19:46:38 UTC), 3 min after the 5,000 USDC deposit + withdraw. */
+export const FLOW_LIVE = {
+  totalAssets: 10_000_000n,
+  totalSupply: 10_000_000n,
+  idle: 6_000_001n,
+  pricePerShare: 1_000_000n,
+  convertToAssets: 1_000_000n,
+  convertToShares: 1_000_000n,
+  decimals: 6,
+  deadShares: 10_000_000n,
+  cash: 6_000_001n,
+  stratAssets: 4_000_003n,
+  aaveLiquidity: 64_660_366_832_149n,
+  blockNumber: 67_026_646n,
+  blockTimestamp: BigInt(FIXTURE_NOW - 30),
+};
+/**
+ * Real snapshot at block 67,023,585 (19:36:25 UTC): the block of Kevin's 5,000 USDC deposit.
+ * Shares minted 1:1, all of it idle, share price unchanged.
+ */
+export const FLOW_POST_DEPOSIT = {
+  ...FLOW_LIVE,
+  totalAssets: 5_010_000_000n,
+  totalSupply: 5_010_000_000n,
+  idle: 5_006_000_001n,
+  cash: 5_006_000_001n,
+  blockNumber: 67_023_585n,
+};
+
+const flowEnc = (sig: string, value: unknown): CallResult => resultFor(sig, value);
+export const flowLiveResults = (s: typeof FLOW_LIVE = FLOW_LIVE): Record<string, CallResult> => ({
+  totalAssets: flowEnc("totalAssets() view returns (uint256)", s.totalAssets),
+  totalSupply: flowEnc("totalSupply() view returns (uint256)", s.totalSupply),
+  totalIdle: flowEnc("totalIdle() view returns (uint256)", s.idle),
+  pricePerShare: flowEnc("pricePerShare() view returns (uint256)", s.pricePerShare),
+  convertToAssets: flowEnc("convertToAssets(uint256) view returns (uint256)", s.convertToAssets),
+  convertToShares: flowEnc("convertToShares(uint256) view returns (uint256)", s.convertToShares),
+  vaultDecimals: flowEnc("decimals() view returns (uint8)", s.decimals),
+  deadShares: flowEnc("balanceOf(address) view returns (uint256)", s.deadShares),
+  vaultCash: flowEnc("balanceOf(address) view returns (uint256)", s.cash),
+  strategyAssets: flowEnc("totalAssets() view returns (uint256)", s.stratAssets),
+  aaveLiquidity: flowEnc("balanceOf(address) view returns (uint256)", s.aaveLiquidity),
+  blockNumber: flowEnc("getBlockNumber() view returns (uint256)", s.blockNumber),
+  blockTimestamp: flowEnc("getCurrentBlockTimestamp() view returns (uint256)", s.blockTimestamp),
+});
+export const flowResults = (over: Record<string, CallResult> = {}, base: typeof FLOW_LIVE = FLOW_LIVE) => {
+  const live = flowLiveResults(base);
+  return FLOW_KEYS.map((k) => over[k] ?? live[k]!);
+};

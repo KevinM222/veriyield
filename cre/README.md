@@ -9,7 +9,7 @@ One workflow (`peg-rate-verification/`), two targets:
 | Target | Config | What it checks |
 | --- | --- | --- |
 | `simulation-settings` | `config.simulation.json` (`monitor` profile) | 39 checks on six mainnets: Chainlink USDC/USD, ETH/USD and native-token feeds; L2 sequencer uptime on Base, Arbitrum and OP Mainnet; Aave V3 USDC supply APY; cross-chain USDC/USD and ETH/USD divergence |
-| `sepolia-settings` | `config.sepolia.json` (`sepolia` profile) | 20 checks on the live Base Sepolia testnet vault: its USDC/USD feed, vault state, vault -> strategy -> aUSDC wiring, backing, plus read-only coverage of the deposit hook, guardian module, allocator guard and reporter |
+| `sepolia-settings` | `config.sepolia.json` (`sepolia` profile) | 26 checks on the live Base Sepolia testnet vault: its USDC/USD feed, vault state, vault -> strategy -> aUSDC wiring, backing, read-only coverage of the deposit hook, guardian module, allocator guard and reporter, and flow reconciliation (idle vs cash, share maths, seed shares, withdraw liquidity, read lag) |
 
 Every address and its source is listed in [docs/cre-feeds.md](../docs/cre-feeds.md). What each failing check means and what to do about it: [docs/cre-alert-runbook.md](../docs/cre-alert-runbook.md).
 
@@ -66,7 +66,7 @@ All six chains are on the tenant's supported list (`cre workflow supported-chain
 
 ### Governance coverage (guardian, allocator guard, reporter, hook)
 
-Eleven more checks read the contracts that guard the vault. They use a second Multicall3 call (31 sub-calls), so the Sepolia profile uses 2 of CRE's 15 reads. If that call fails, only these 11 checks fail. Every function exists in `contracts/src` and was confirmed live with `eth_call` on `https://sepolia.base.org`.
+Eleven more checks read the contracts that guard the vault. They use a second Multicall3 call (31 sub-calls), so with the vault multicall that is 2 of CRE's 15 reads (3 with flow reconciliation below). If that call fails, only these 11 checks fail. Every function exists in `contracts/src` and was confirmed live with `eth_call` on `https://sepolia.base.org`.
 
 | Check | Severity if it fails | What it verifies |
 | --- | --- | --- |
@@ -83,6 +83,23 @@ Eleven more checks read the contracts that guard the vault. They use a second Mu
 | `reporter-freshness` | warning | the vault's `last_report` for the strategy is under 48h old |
 
 The pinned `allocatorExpected` values are the live limits read on 3 Dec 2026; raising them in `config.sepolia.json` is the deliberate way to accept a governance change. Addresses (`governance` block) are copied from the manifest and `config.test.ts` fails on drift.
+
+### Flow reconciliation (deposits and withdrawals)
+
+Six more checks (`flow` block in `config.sepolia.json`, `flow.ts`) confirm a deposit/withdraw cycle leaves the books and the real balances consistent. They use a third isolated Multicall3 call (13 sub-calls), so the Sepolia profile uses 3 of CRE's 15 reads. Every function (`pricePerShare`, `convertToAssets`, `convertToShares`, `decimals`, `balanceOf`, `totalIdle`, Multicall3 `getBlockNumber` / `getCurrentBlockTimestamp`) was confirmed live with `eth_call` on `https://sepolia.base.org`.
+
+| Check | Severity | What it verifies |
+| --- | --- | --- |
+| `vault-idle-cash-shortfall` | critical | booked `totalIdle()` is covered by `usdc.balanceOf(vault)` (1 unit tolerance) |
+| `vault-idle-cash-surplus` | warning | the vault holds no more than 1 USDC beyond booked idle (a direct transfer / donation) |
+| `vault-conversion-consistency` | critical | `pricePerShare()`, `convertToAssets(1 share)` and `convertToShares(1 unit)` match `totalAssets()`/`totalSupply()` within 1 unit; `decimals()` is 6; dead-address shares do not exceed supply; the detail also reports shares held by everyone except the seed |
+| `seed-shares-locked` | warning | at least `seedSharesMin` (10 USDC worth) of shares still sit at `0x…dEaD` |
+| `withdraw-liquidity` | warning | one `maxSingleWithdrawalUnits` (5,000 USDC, capped at `totalAssets`) exit is payable from idle cash plus `min(strategy.totalAssets, usdc.balanceOf(aUSDC))`, the USDC Aave can return right now |
+| `read-lag` | warning | the block the run read is at most `maxReadLagSeconds` (300) old, and the detail names the block and tag |
+
+Not repeated here because other checks already cover them: backing vs booked assets (`vault-backing`), the share-price band (`vault-totals-share-price`), cap use (`deposit-capacity`), idle floor (`allocator-idle-floor`). `totalAssets == totalIdle + totalDebt` is true by construction in `TestnetVault`, so it is not checked.
+
+`sepolia.readBlock` (`"latest"` or `"finalized"`, default finalized when omitted) picks the block for all three Sepolia reads. The committed config uses `latest`: on 3 Dec 2026 Base Sepolia's finalized block was 22.8 minutes behind the head, so a 5,000 USDC deposit that was open for 6 min 41 s (19:36:25 to 19:43:06 UTC) was invisible to every finalized-block run. `latest` on a testnet can in principle reorg; the mainnet monitor stays on finalized.
 
 All 14 vault/feed reads (feed, vault, strategy, token balances) go through one Multicall3 `aggregate3` call with `allowFailure`, so a revert fails only the checks that use it. On 3 Dec 2026 the vault held 6,000,001 idle + 4,000,002 in Aave against 10,000,000 booked: backing +0.002 bps, i.e. 2 units of Aave interest not yet reported.
 

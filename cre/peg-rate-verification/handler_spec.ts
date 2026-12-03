@@ -14,7 +14,7 @@ import { bytesToHex, decodeFunctionData, encodeFunctionResult, parseAbi, type He
 import { configSchema, type Config } from "./config";
 import simulationJson from "./config.simulation.json";
 import sepoliaJson from "./config.sepolia.json";
-import { aggregate3Reply, FIXTURE_NOW, govResults, liveResults } from "./fixtures.sepolia";
+import { aggregate3Reply, FIXTURE_NOW, flowResults, govResults, liveResults } from "./fixtures.sepolia";
 import { onCronTrigger } from "./main";
 import { aaveDataProviderAbi, aggregatorV3Abi, multicall3Abi, type CallResult } from "./multicall";
 import { RAY } from "./report";
@@ -51,15 +51,21 @@ function mockRelay(reply: (req: Sent) => number | Error) {
   return sent;
 }
 
-function mockSepolia(results: CallResult[] | Error, gov: CallResult[] | Error = govResults()) {
+/** Block selector of every Sepolia multicall in the current test: "-2" is latest, "-3" is finalized. */
+let blocks: string[] = [];
+function mockSepolia(results: CallResult[] | Error, gov: CallResult[] | Error = govResults(), flow: CallResult[] | Error = flowResults()) {
   const cfg = parse(sepoliaJson).sepolia!;
   let calls = 0;
+  blocks = [];
   EvmMock.testInstance(selectorOf(cfg.chainName)).callContract = (req) => {
     calls++;
     expect(bytesToHex(req.call!.to).toLowerCase()).toBe(cfg.multicall3.toLowerCase());
-    // The profile makes exactly two multicalls: vault/feed (14 sub-calls) and governance (31).
+    // The profile makes exactly three multicalls: vault/feed (14 sub-calls), governance (31), flow (13).
     const n = decodeFunctionData({ abi: multicall3Abi, data: bytesToHex(req.call!.data) }).args[0].length;
-    const r = n === 14 ? results : gov;
+    const r = n === 14 ? results : n === 31 ? gov : flow;
+    // Block selector on the wire: |value| 2 with sign -1 is latest, 3 with sign -1 is finalized (cre-sdk 1.23.0).
+    const b = req.blockNumber as unknown as { absVal: Uint8Array; sign: bigint };
+    blocks.push(`${Number(b.sign) < 0 ? "-" : ""}${b.absVal[0]}`);
     if (r instanceof Error) throw r;
     return { data: b64(aggregate3Reply(r)) };
   };
@@ -68,15 +74,18 @@ function mockSepolia(results: CallResult[] | Error, gov: CallResult[] | Error = 
 
 // ---------------- Sepolia profile ----------------
 
-test("sepolia: live state passes 20/20 with two reads, and alerting (off) makes no HTTP call", () => {
+test("sepolia: live state passes 26/26 with three reads, and alerting (off) makes no HTTP call", () => {
   const reads = mockSepolia(liveResults());
   const sent = mockRelay(() => 200);
   const { out, logs } = run(parse(sepoliaJson));
-  expect(out.summary).toBe("PASS: 20/20 checks passed");
-  expect(reads()).toBe(2);
+  expect(out.summary).toBe("PASS: 26/26 checks passed");
+  expect(reads()).toBe(3);
+  // The committed config reads the latest block on all three multicalls.
+  expect(blocks).toHaveLength(3);
+  for (const b of blocks) expect(b).toBe("-2");
   expect(out.alertDelivery).toEqual({ status: "disabled", detail: "alerting is disabled in config" });
   expect(sent).toHaveLength(0);
-  expect(logs.some((l) => l.includes("PASS: 20/20"))).toBe(true);
+  expect(logs.some((l) => l.includes("PASS: 26/26"))).toBe(true);
 });
 
 const enabled = (j: unknown, minSeverity = "critical") => parse({ ...(j as object), alerting: { enabled: true, relayUrl: RELAY, minSeverity, dedupeWindowSeconds: 3600 } });
@@ -125,16 +134,45 @@ test("sepolia: a governance flag (guardian pause) alerts critical while vault ch
   expect((sent[0]!.body as { failedChecks: string[] }).failedChecks).toEqual(["deposits-paused"]);
 });
 
+test("sepolia: readBlock omitted means finalized on every multicall", () => {
+  mockSepolia(liveResults());
+  const j = JSON.parse(JSON.stringify(sepoliaJson));
+  delete j.sepolia.readBlock;
+  const { out } = run(parse(j));
+  expect(blocks).toHaveLength(3);
+  for (const b of blocks) expect(b).toBe("-3");
+  // The finalized lag is exactly what the flow read-lag check exists to show (fixture block is 30s old, so it still passes here).
+  expect(out.checks.find((c: { name: string }) => c.name === "read-lag").detail).toContain("read at finalized block");
+});
+
+test("sepolia: a flow breach (idle cash short of booked idle) alerts critical while other checks stay green", () => {
+  const short = flowResults({ vaultCash: { success: true, returnData: encodeFunctionResult({ abi: parseAbi(["function balanceOf(address) view returns (uint256)"]), functionName: "balanceOf", result: 5_000_000n }) } });
+  mockSepolia(liveResults(), govResults(), short);
+  const sent = mockRelay(() => 200);
+  const { out } = run(enabled(sepoliaJson));
+  expect(out.failedChecks).toEqual(["vault-idle-cash-shortfall", "withdraw-liquidity"]);
+  expect(out.severity).toBe("critical");
+  expect(sent).toHaveLength(1);
+});
+
+test("sepolia: if the flow multicall fails, only its 6 checks fail", () => {
+  mockSepolia(liveResults(), govResults(), new Error("flow rpc down"));
+  const { out } = run(parse(sepoliaJson));
+  expect(out.failedChecks).toHaveLength(6);
+  expect(out.checks.filter((c: { status: string }) => c.status === "pass")).toHaveLength(20);
+  expect(out.checks.find((c: { name: string }) => c.name === "read-lag").detail).toContain("flow rpc down");
+});
+
 test("sepolia: if the governance multicall fails, only its 11 checks fail", () => {
   mockSepolia(liveResults(), new Error("gov rpc down"));
   const { out } = run(parse(sepoliaJson));
   expect(out.failedChecks).toHaveLength(11);
-  expect(out.checks.filter((c: { status: string }) => c.status === "pass")).toHaveLength(9);
+  expect(out.checks.filter((c: { status: string }) => c.status === "pass")).toHaveLength(15);
   expect(out.checks.find((c: { name: string }) => c.name === "hook-wiring").detail).toContain("gov rpc down");
 });
 
 test("sepolia: an RPC failure fails every check without throwing", () => {
-  mockSepolia(new Error("rpc down"), new Error("rpc down"));
+  mockSepolia(new Error("rpc down"), new Error("rpc down"), new Error("rpc down"));
   const { out } = run(parse(sepoliaJson));
   expect(out.ok).toBe(false);
   expect(out.checks.every((c: { status: string }) => c.status === "fail")).toBe(true);

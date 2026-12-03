@@ -59,7 +59,7 @@ Answer 0 = up, 1 = down, anything else = invalid. A sequencer that came back up 
 
 ## Multicall3
 
-Each chain's reads go through one `aggregate3` call on Multicall3 `0xcA11bde05977b3631167028862bE2a173976CA11` (https://github.com/mds1/multicall3; contract code confirmed on each chain's public RPC). CRE allows 15 EVM reads per execution (`cre workflow limits export` → `ChainRead.CallLimit`); batching keeps the monitor at 6 reads instead of ~45, and `allowFailure: true` means one bad feed cannot hide the others. The same address is used on Base Sepolia (code confirmed via `https://sepolia.base.org`), where all 14 vault/strategy/feed reads are one `aggregate3` call.
+Each chain's reads go through one `aggregate3` call on Multicall3 `0xcA11bde05977b3631167028862bE2a173976CA11` (https://github.com/mds1/multicall3; contract code confirmed on each chain's public RPC). CRE allows 15 EVM reads per execution (`cre workflow limits export` → `ChainRead.CallLimit`); batching keeps the monitor at 6 reads instead of ~45, and `allowFailure: true` means one bad feed cannot hide the others. The same address is used on Base Sepolia (code confirmed via `https://sepolia.base.org`), where the 14 vault/strategy/feed reads, 31 governance reads and 13 flow-reconciliation reads are three `aggregate3` calls (3 of 15 reads).
 
 ## Base Sepolia (target `sepolia-settings`)
 

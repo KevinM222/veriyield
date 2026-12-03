@@ -57,6 +57,19 @@ Testnet only: no real funds. These alerts are a rehearsal for the mainnet vault.
 | `allocator-idle-floor` | warning | Idle cash is below the allocator guard's `minIdleBps` of `totalAssets` | Withdrawals may be constrained. Normal after a large deposit that was allocated, or after yield; rebalance within the guard's limits. |
 | `reporter-freshness` | warning | The strategy has not been reported on the vault for more than 48h | Aave interest is accruing but not booked. Anyone can call `Reporter.reportStrategy(strategy)` (rate-limited by contract; healthy reports are paced to 12h). A keeper bot would automate this; none exists on testnet. |
 
+### Flow reconciliation checks (Sepolia)
+
+These check that deposits and withdrawals leave the books, the real balances and the share maths consistent. `TestnetVault` emits no Deposit/Withdraw events, so they look at state (ERC20 `Transfer` logs on the share token and USDC are the only on-chain trace of a flow). The config reads the **latest** block (`sepolia.readBlock`); finalized blocks on Base Sepolia trail the head by about 23 minutes.
+
+| Check | Severity | What it means | What to do |
+| --- | --- | --- | --- |
+| `vault-idle-cash-shortfall` | critical | The vault's booked `totalIdle()` is more than `usdc.balanceOf(vault)` by more than `flow.cashShortfallToleranceUnits` (1) | USDC left the vault without being booked: a bug, a stray transfer out, or a rounding issue larger than 1 unit. Compare the detail's two numbers, then look at the vault's recent USDC `Transfer` logs (from the vault) and the last `update_debt` / `process_report` calls. Stop allocating until explained. Also expect `vault-backing` and `withdraw-liquidity` to fail with it. |
+| `vault-idle-cash-surplus` | warning | The vault holds more than `flow.cashSurplusWarnUnits` (1 USDC) of USDC that it does not book as idle | Someone sent USDC straight to the vault (donation) or a booking step is behind. Harmless to depositors, but find the sender in the vault's USDC `Transfer` logs. |
+| `vault-conversion-consistency` | critical | `pricePerShare()`, `convertToAssets(1 share)` or `convertToShares(1 unit)` differ from what `totalAssets()`/`totalSupply()` imply by more than `flow.conversionToleranceUnits` (1), vault `decimals()` is not 6, or dead-address shares exceed `totalSupply` | The share maths and the totals disagree: do not deposit or withdraw until explained (a mispriced share mints or burns the wrong amount). Likely a contract change or a bad upgrade; compare with the manifest and `vault-totals-share-price`. |
+| `seed-shares-locked` | warning | Shares held by `0x…dEaD` are below `flow.seedSharesMin` (10 USDC worth) | The launch seed that protects against first-depositor price games is smaller than configured: someone burned/moved it, or the vault was redeployed. If intended, update `seedSharesMin` in a PR. |
+| `withdraw-liquidity` | warning | One withdrawal of `flow.maxSingleWithdrawalUnits` (5,000 USDC, capped at `totalAssets`) cannot be paid from idle cash plus what the strategy can pull (`min(strategy.totalAssets, usdc.balanceOf(aUSDC))`) | A large exit could revert or be partial. Compare the detail's idle, strategy and Aave-liquidity numbers; deallocate within the allocator guard's limits or raise idle. A tiny testnet vault passes automatically (the target is capped at `totalAssets`). |
+| `read-lag` | warning | The block this run read is older than `flow.maxReadLagSeconds` (300s) | With `readBlock` set to `finalized` this fires every run (about 20+ minutes on Base Sepolia): a deposit that opens and closes inside that window is never seen. Set `readBlock` to `latest` (the committed value) or accept the delay. |
+
 ## Read failures
 
 | Symptom | Meaning | What to do |

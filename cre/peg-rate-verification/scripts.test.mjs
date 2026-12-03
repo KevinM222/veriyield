@@ -36,7 +36,7 @@ describe("summarize (real fixtures)", () => {
   const s = summarize({ monitor: mainnet, sepolia }, null, { now: NOW });
   it("says HEALTHY with the total check count and ET timestamp", () => {
     expect(s.worst).toBe("ok");
-    expect(s.text).toContain("OVERALL: HEALTHY (59/59 checks passing)");
+    expect(s.text).toContain("OVERALL: HEALTHY (65/65 checks passing)");
     expect(s.text).toContain("2:40 PM ET");
   });
   it("shows the key numbers in plain English", () => {
@@ -44,7 +44,10 @@ describe("summarize (real fixtures)", () => {
     expect(s.text).toContain("ETH: chains differ by 73.4 bps");
     expect(s.text).toContain("L2 sequencers: base up, arbitrum up, optimism up");
     expect(s.text).toContain("Aave USDC supply APY: 2.98% to 8.19% across 6 chains");
-    expect(s.text).toContain("Backing vs booked assets: +0.003 bps (fully backed)");
+    expect(s.text).toContain("Backing vs booked assets: +0.004 bps (fully backed)");
+    expect(s.text).toContain("Withdraw liquidity: covered (6.000001 USDC idle + 3.999999 USDC pulled from the strategy");
+    expect(s.text).toContain("Booked idle vs real cash: reconciled");
+    expect(s.text).toMatch(/Read latest block \d+, (\d+s|\d+ min) old/);
     expect(s.text).toContain("Deposits: open");
     expect(s.text).toContain("Strategy holds 40.0% of assets (cap 80%)");
     expect(s.text).toContain("Shutdown: none recorded");
@@ -87,6 +90,22 @@ describe("summarize with problems", () => {
     for (const c of mainnet.checks.slice(0, 10)) r = withCheck(r, c.name, { status: "fail", detail: "x" });
     const many = summarize({ monitor: r, sepolia }, null, { now: NOW });
     expect(many.text).toContain("... and 2 more");
+  });
+});
+
+describe("summarize flow problems", () => {
+  it("a cash shortfall and a stale read are flagged with plain-English explanations", () => {
+    let rep = withCheck(sepolia, "vault-idle-cash-shortfall", { status: "fail", detail: "booked idle 6000001 units but the vault holds only 5000000 units of USDC: 1000001 units missing (tolerance 1)" });
+    rep = withCheck(rep, "withdraw-liquidity", { status: "fail", detail: "a 10 USDC withdrawal is NOT covered: idle 5 USDC + strategy pullable 4 USDC" });
+    rep = withCheck(rep, "read-lag", { status: "fail", detail: "read at finalized block 67019807, 1368s old (max 300s): flows newer than this are not visible to this run" });
+    const s = summarize({ monitor: mainnet, sepolia: rep }, null, { now: NOW });
+    expect(s.worst).toBe("critical");
+    expect(s.text).toContain("Booked idle vs real cash: MISMATCH");
+    expect(s.text).toContain("Withdraw liquidity: NOT COVERED");
+    expect(s.text).toContain("Read finalized block 67019807, 23 min old");
+    expect(s.text).toContain("holds less USDC than it books as idle");
+    expect(s.text).toContain("could not be paid from idle cash plus what Aave can return");
+    expect(s.text).toContain("old block");
   });
 });
 
@@ -178,10 +197,10 @@ describe("predeploy static gates", () => {
   });
   it("simulation gate demands a clean, full, alert-disabled pass", () => {
     expect(simulationGate("m", mainnet, 39).ok).toBe(true);
-    expect(simulationGate("s", sepolia, 20).ok).toBe(true);
-    expect(simulationGate("s", sepolia, 21).detail).toContain("20 checks ran, expected 21");
-    expect(simulationGate("s", withCheck(sepolia, "vault-backing", { status: "fail" }), 20).ok).toBe(false);
-    expect(simulationGate("s", { ...sepolia, alertDelivery: { status: "sent" } }, 20).detail).toContain("expected \"disabled\"");
+    expect(simulationGate("s", sepolia, 26).ok).toBe(true);
+    expect(simulationGate("s", sepolia, 27).detail).toContain("26 checks ran, expected 27");
+    expect(simulationGate("s", withCheck(sepolia, "vault-backing", { status: "fail" }), 26).ok).toBe(false);
+    expect(simulationGate("s", { ...sepolia, alertDelivery: { status: "sent" } }, 26).detail).toContain("expected \"disabled\"");
     expect(simulationGate("s", null).ok).toBe(false);
   });
 });

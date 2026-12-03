@@ -139,12 +139,38 @@ export const governanceSchema = z.object({
   maxReportAgeSeconds: z.number().int().positive(),
 });
 
+/**
+ * Flow reconciliation (flow.ts): units are raw 6-decimal USDC units (1_000_000 = 1 USDC).
+ * Optional; absent means the flow checks are skipped.
+ */
+export const flowSchema = z.object({
+  /** USDC the vault may be short of its booked idle before this fails (rounding). */
+  cashShortfallToleranceUnits: z.number().int().min(0),
+  /** Warn when the vault holds more USDC than it books as idle by more than this. */
+  cashSurplusWarnUnits: z.number().int().min(0),
+  /** Allowed rounding difference between the vault's conversion functions and its totals. */
+  conversionToleranceUnits: z.number().int().min(0),
+  /** Minimum shares that must stay locked at the dead address (the launch seed). */
+  seedSharesMin: z.number().int().min(0),
+  /** One withdrawal of this size (capped at totalAssets) must be payable from idle + Aave right now. */
+  maxSingleWithdrawalUnits: z.number().int().positive(),
+  /** Warn when the block this run read is older than this. */
+  maxReadLagSeconds: z.number().int().positive(),
+});
+
 export const sepoliaSchema = z.object({
+  /**
+   * Block the Sepolia reads use. "finalized" (when omitted) is the safest for prices but on Base Sepolia
+   * trails the head by ~20+ minutes, so a flow that opens and closes inside that window is never
+   * seen. "latest" shows current state; on a testnet vault monitor that is the better trade.
+   */
+  readBlock: z.enum(["finalized", "latest"]).optional(),
   chainName: z.string(),
   /** Multicall3 on Base Sepolia; all Sepolia reads go through one aggregate3 call. */
   multicall3: address,
   backing: backingSchema,
   governance: governanceSchema.optional(),
+  flow: flowSchema.optional(),
   usdcUsdFeed: address,
   pegMin: z.number(),
   pegMax: z.number(),
@@ -168,6 +194,7 @@ export const configSchema = z
 
 export type CrossCheckConfig = z.infer<typeof crossCheckSchema>;
 export type AlertingConfig = z.infer<typeof alertingSchema>;
+export type FlowConfig = z.infer<typeof flowSchema>;
 export type GovernanceConfig = z.infer<typeof governanceSchema>;
 export type BackingConfig = z.infer<typeof backingSchema>;
 export type FeedConfig = z.infer<typeof feedSchema>;

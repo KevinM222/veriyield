@@ -66,7 +66,7 @@ cre workflow simulate peg-rate-verification \
   --trigger-index 0
 ```
 
-A healthy run ends with `PASS: 20/20 checks passed (severity ok)`.
+A healthy run ends with `PASS: 26/26 checks passed (severity ok)`.
 
 Both targets are simulation-only. Neither one deploys anything. What each check means is in [cre/README.md](../cre/README.md), what to do when one fails is in [cre-alert-runbook.md](cre-alert-runbook.md), and every address with its source is in [cre-feeds.md](cre-feeds.md).
 
