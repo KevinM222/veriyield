@@ -2,6 +2,7 @@
 pragma solidity 0.8.28;
 
 import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
+import {VeriYieldTimelock} from "../VeriYieldTimelock.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
@@ -66,7 +67,7 @@ contract VeriYieldLaunch {
             );
         vault = vault_;
 
-        GuardianModule gm = new GuardianModule(ownerSafe_, guardian_, vault_, tl48, tl72, address(this));
+        GuardianModule gm = new GuardianModule(ownerSafe_, guardian_, vault_, tl48, tl72, address(this), false, false);
         guardianModule = address(gm);
         _grantCanceller(tl48, address(gm));
         _grantCanceller(tl72, address(gm));
@@ -74,7 +75,8 @@ contract VeriYieldLaunch {
         Reporter reporter_ = new Reporter(vault_);
         reporter = address(reporter_);
 
-        OracleDepositHook hook_ = new OracleDepositHook(vault_, address(gm), tl48);
+        OracleDepositHook hook_ =
+            new OracleDepositHook(vault_, address(gm), tl48, address(0), address(0), 0, false, false);
         hook = address(hook_);
         gm.setHook(address(hook_));
 
@@ -92,8 +94,9 @@ contract VeriYieldLaunch {
         AllocatorGuard guard = new AllocatorGuard(vault_, address(gm), tl72, allocator_, address(strategy_));
         allocatorGuard = address(guard);
 
-        VeriYieldRoleManager rm =
-            new VeriYieldRoleManager(tl72, address(this), address(gm), address(guard), address(reporter_));
+        VeriYieldRoleManager rm = new VeriYieldRoleManager(
+            tl72, tl48, address(this), address(gm), address(guard), address(reporter_), address(0), address(0)
+        );
         roleManager = address(rm);
 
         _configureVault(vault_, address(strategy_), address(hook_));
@@ -128,8 +131,8 @@ contract VeriYieldLaunch {
         proposers[0] = ownerSafe_;
         address[] memory executors = new address[](1);
         executors[0] = ownerSafe_;
-        TimelockController a = new TimelockController(48 hours, proposers, executors, address(this));
-        TimelockController b = new TimelockController(72 hours, proposers, executors, address(this));
+        TimelockController a = new VeriYieldTimelock(48 hours, proposers, executors, address(this), 48 hours);
+        TimelockController b = new VeriYieldTimelock(72 hours, proposers, executors, address(this), 72 hours);
         tl48 = address(a);
         tl72 = address(b);
     }
@@ -156,7 +159,8 @@ contract VeriYieldLaunch {
         yearn.set_role(address(this), temp);
         yearn.set_deposit_limit(type(uint256).max, false);
         IERC20(BaseConstants.USDC).forceApprove(vault_, BaseConstants.SEED);
-        yearn.deposit(BaseConstants.SEED, BaseConstants.BURN);
+        uint256 seeded = yearn.deposit(BaseConstants.SEED, BaseConstants.BURN);
+        if (seeded != BaseConstants.SEED) revert SeedMissing();
         yearn.set_deposit_hook(hook_, false);
         yearn.add_strategy(strategy_, true);
         yearn.update_max_debt_for_strategy(strategy_, BaseConstants.AAVE_CAP_ABS);

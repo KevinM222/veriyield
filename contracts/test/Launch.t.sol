@@ -33,15 +33,44 @@ contract LaunchTest is SystemTest {
         new PostDeployAssertions().assertAll(system);
     }
 
-    function test_roleBitsMatchNamedRoles() public pure {
-        assertEq(VaultRoles.TL72_ROLES, 7303);
-        assertEq(VaultRoles.TL48_ROLES, 256);
+    /// @dev Spec v1.1 names TL72's roles. Their bits OR to 7303. DEBT_PURCHASER is not granted.
+    /// The printed total 7431 is that mask with MAX_DEBT removed and
+    /// DEPOSIT_LIMIT added, so 7303 is the mask that matches the role list.
+    function test_tl72MaskMatchesNamedRolesAndOnChainGrants() public view {
+        uint256 named = VaultRoles.ADD_STRATEGY_MANAGER | VaultRoles.REVOKE_STRATEGY_MANAGER
+            | VaultRoles.FORCE_REVOKE_MANAGER | VaultRoles.MAX_DEBT_MANAGER | VaultRoles.MINIMUM_IDLE_MANAGER
+            | VaultRoles.PROFIT_UNLOCK_MANAGER | VaultRoles.DEBT_PURCHASER;
+
+        assertEq(named, 7303, "named TL72 bits");
+        assertEq(VaultRoles.SPEC_NAMED_TL72, named);
+        assertEq(VaultRoles.TL72_ROLES, named - VaultRoles.DEBT_PURCHASER, "granted mask drops buy_debt");
+        assertEq(VaultRoles.TL72_ROLES, 3207);
+        assertEq(vault().roles(tl72), VaultRoles.TL72_ROLES, "TL72 on-chain grant");
+        assertEq(vault().roles(tl72) & VaultRoles.DEBT_PURCHASER, 0);
+
+        assertEq(vault().roles(tl72) & VaultRoles.ADD_STRATEGY_MANAGER, VaultRoles.ADD_STRATEGY_MANAGER);
+        assertEq(vault().roles(tl72) & VaultRoles.REVOKE_STRATEGY_MANAGER, VaultRoles.REVOKE_STRATEGY_MANAGER);
+        assertEq(vault().roles(tl72) & VaultRoles.FORCE_REVOKE_MANAGER, VaultRoles.FORCE_REVOKE_MANAGER);
+        assertEq(vault().roles(tl72) & VaultRoles.MAX_DEBT_MANAGER, VaultRoles.MAX_DEBT_MANAGER);
+        assertEq(vault().roles(tl72) & VaultRoles.MINIMUM_IDLE_MANAGER, VaultRoles.MINIMUM_IDLE_MANAGER);
+        assertEq(vault().roles(tl72) & VaultRoles.PROFIT_UNLOCK_MANAGER, VaultRoles.PROFIT_UNLOCK_MANAGER);
+
+        // 7431 = 7303 - 128 + 256. It cannot set max debt and can set the deposit limit.
+        assertEq(7431, named - VaultRoles.MAX_DEBT_MANAGER + VaultRoles.DEPOSIT_LIMIT_MANAGER);
+        assertEq(vault().roles(tl72) & VaultRoles.DEPOSIT_LIMIT_MANAGER, 0);
+        assertEq(vault().roles(tl72) & VaultRoles.FORBIDDEN, 0);
+        assertEq(vault().roles(tl72) & VaultRoles.EMERGENCY_MANAGER, 0);
+        assertEq(vault().roles(tl72) & VaultRoles.DEBT_MANAGER, 0);
+        assertEq(vault().roles(tl72) & VaultRoles.REPORTING_MANAGER, 0);
+
+        assertEq(vault().roles(tl48), VaultRoles.DEPOSIT_LIMIT_MANAGER);
+        assertEq(vault().roles(guardAddr), VaultRoles.DEBT_MANAGER);
+        assertEq(vault().roles(reporterAddr), VaultRoles.REPORTING_MANAGER);
+        assertEq(
+            vault().roles(gmAddr), VaultRoles.EMERGENCY_MANAGER | VaultRoles.MAX_DEBT_MANAGER | VaultRoles.DEBT_MANAGER
+        );
         assertEq(VaultRoles.GUARDIAN_ROLES, 8384);
-        assertEq(VaultRoles.FORBIDDEN, 8 | 16 | 512);
-        // The printed 7431 mask is a different, worse set of bits.
-        assertTrue(VaultRoles.TL72_ROLES != 7431);
-        assertEq(7431 & VaultRoles.DEPOSIT_LIMIT_MANAGER, VaultRoles.DEPOSIT_LIMIT_MANAGER);
-        assertEq(7431 & VaultRoles.MAX_DEBT_MANAGER, 0);
+        assertEq(VaultRoles.TL48_ROLES, 256);
     }
 
     function test_roleBitsEnforcedByVault() public {
@@ -64,7 +93,9 @@ contract LaunchTest is SystemTest {
     function test_forbiddenAndPinnedRoles() public {
         VeriYieldRoleManager rm = VeriYieldRoleManager(rmAddr);
         vm.startPrank(tl72);
-        vm.expectRevert(abi.encodeWithSelector(VeriYieldRoleManager.ForbiddenRole.selector, VaultRoles.ACCOUNTANT_MANAGER));
+        vm.expectRevert(
+            abi.encodeWithSelector(VeriYieldRoleManager.ForbiddenRole.selector, VaultRoles.ACCOUNTANT_MANAGER)
+        );
         rm.setRole(alice, VaultRoles.ACCOUNTANT_MANAGER);
         vm.expectRevert(abi.encodeWithSelector(VeriYieldRoleManager.ForbiddenRole.selector, VaultRoles.QUEUE_MANAGER));
         rm.addRole(alice, VaultRoles.QUEUE_MANAGER);
@@ -72,13 +103,19 @@ contract LaunchTest is SystemTest {
             abi.encodeWithSelector(VeriYieldRoleManager.ForbiddenRole.selector, VaultRoles.WITHDRAW_LIMIT_MANAGER)
         );
         rm.addRole(alice, VaultRoles.WITHDRAW_LIMIT_MANAGER);
-        vm.expectRevert(abi.encodeWithSelector(VeriYieldRoleManager.ForbiddenRole.selector, VaultRoles.EMERGENCY_MANAGER));
+        vm.expectRevert(
+            abi.encodeWithSelector(VeriYieldRoleManager.ForbiddenRole.selector, VaultRoles.EMERGENCY_MANAGER)
+        );
         rm.addRole(alice, VaultRoles.EMERGENCY_MANAGER);
         vm.expectRevert(abi.encodeWithSelector(VeriYieldRoleManager.ForbiddenRole.selector, VaultRoles.DEBT_MANAGER));
         rm.addRole(alice, VaultRoles.DEBT_MANAGER);
-        vm.expectRevert(abi.encodeWithSelector(VeriYieldRoleManager.ForbiddenRole.selector, VaultRoles.REPORTING_MANAGER));
+        vm.expectRevert(
+            abi.encodeWithSelector(VeriYieldRoleManager.ForbiddenRole.selector, VaultRoles.REPORTING_MANAGER)
+        );
         rm.addRole(alice, VaultRoles.REPORTING_MANAGER);
-        vm.expectRevert(abi.encodeWithSelector(VeriYieldRoleManager.ForbiddenRole.selector, VaultRoles.EMERGENCY_MANAGER));
+        vm.expectRevert(
+            abi.encodeWithSelector(VeriYieldRoleManager.ForbiddenRole.selector, VaultRoles.EMERGENCY_MANAGER)
+        );
         rm.removeRole(gmAddr, VaultRoles.EMERGENCY_MANAGER);
         vm.stopPrank();
 
@@ -113,12 +150,7 @@ contract LaunchTest is SystemTest {
         calls[1] = abi.encodeWithSignature("setPerformanceFee(uint16)", uint16(100));
         calls[2] = abi.encodeWithSignature("setPendingManagement(address)", alice);
         calls[3] = abi.encodeWithSignature("set_auto_allocate(bool)", true);
-        address[4] memory modules = [
-            gmAddr,
-            lockAddr,
-            guardAddr,
-            rmAddr
-        ];
+        address[4] memory modules = [gmAddr, lockAddr, guardAddr, rmAddr];
         for (uint256 m = 0; m < modules.length; ++m) {
             for (uint256 i = 0; i < calls.length; ++i) {
                 (bool ok,) = modules[m].call(calls[i]);

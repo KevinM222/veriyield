@@ -8,6 +8,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
 import {IFiatToken} from "../src/interfaces/IFiatToken.sol";
 import {VeriYieldLaunch} from "../src/launch/VeriYieldLaunch.sol";
+import {MainnetGuard} from "../src/launch/MainnetGuard.sol";
 
 /// @notice Fork-only deployment. `forge script --broadcast` reverts.
 /// The constructor runs the post-deploy assertions and reverts if any fail.
@@ -15,9 +16,12 @@ contract DeployFork is Script {
     error BroadcastDisabled();
 
     function run() external returns (VeriYieldLaunch launch) {
-        if (vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) || vm.isContext(VmSafe.ForgeContext.ScriptResume)) {
-            revert BroadcastDisabled();
-        }
+        bool broadcast =
+            vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) || vm.isContext(VmSafe.ForgeContext.ScriptResume);
+        // Named opt-in. This script never sets VERIYIELD_ALLOW_MAINNET, and it
+        // still refuses every broadcast below, including when the flag is present.
+        MainnetGuard.assertBroadcastAllowed(block.chainid, broadcast, vm.envOr("VERIYIELD_ALLOW_MAINNET", false));
+        if (broadcast) revert BroadcastDisabled();
         string memory rpc = vm.envOr("BASE_RPC_URL", string("https://mainnet.base.org"));
         uint256 blockNumber = vm.envOr("FORK_BLOCK", uint256(0));
         if (blockNumber == 0) vm.createSelectFork(rpc);

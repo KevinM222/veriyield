@@ -15,6 +15,17 @@ interface IHookDeRisk {
 
 interface ITimelockCancel {
     function cancel(bytes32 id) external;
+    function hashOperation(address target, uint256 value, bytes calldata data, bytes32 predecessor, bytes32 salt)
+        external
+        view
+        returns (bytes32);
+}
+
+interface ITimelockAdmin {
+    function updateDelay(uint256 newDelay) external;
+    function grantRole(bytes32 role, address account) external;
+    function revokeRole(bytes32 role, address account) external;
+    function renounceRole(bytes32 role, address callerConfirmation) external;
 }
 
 /// @title GuardianModule
@@ -27,6 +38,12 @@ contract GuardianModule is ReentrancyGuard {
     address public immutable TIMELOCK_48;
     address public immutable TIMELOCK_72;
     address public immutable DEPLOYER;
+    /// @dev Testnet profile skips the Safe-threshold check. It does not weaken cancel rules.
+    bool public immutable testnetMode;
+    /// @dev Production profile. Fork tests leave this false because the owner is an EOA.
+    bool public immutable enforceSafeThreshold;
+
+    mapping(bytes32 => bool) public operationConfirmed;
 
     address public guardian;
     address public hook;
@@ -54,6 +71,7 @@ contract GuardianModule is ReentrancyGuard {
     event TwoKeyShutdownEnabled(address indexed by);
     event GuardianChanged(address indexed oldGuardian, address indexed newGuardian);
     event TimelockOpCancelled(address indexed timelock, bytes32 id);
+    event OperationConfirmed(bytes32 indexed op);
     event HookSet(address indexed hook);
     event ConfigurationClosed();
 
@@ -68,6 +86,8 @@ contract GuardianModule is ReentrancyGuard {
     error LossTooHigh();
     error BadTarget();
     error AlreadyShutdown();
+    error ProtectedOp();
+    error SafeThreshold();
 
     uint8 public constant MODE_GUARDIAN = 0;
     uint8 public constant MODE_TWO_KEY = 1;
@@ -78,19 +98,24 @@ contract GuardianModule is ReentrancyGuard {
         address vault_,
         address timelock48_,
         address timelock72_,
-        address deployer_
+        address deployer_,
+        bool testnetMode_,
+        bool enforceSafeThreshold_
     ) {
         if (
             ownerSafe_ == address(0) || guardian_ == address(0) || vault_ == address(0) || timelock48_ == address(0)
                 || timelock72_ == address(0) || deployer_ == address(0)
         ) revert BadTarget();
         if (ownerSafe_ == guardian_) revert BadTarget();
+        if (testnetMode_ && enforceSafeThreshold_) revert BadTarget();
         OWNER_SAFE = ownerSafe_;
         guardian = guardian_;
         VAULT = vault_;
         TIMELOCK_48 = timelock48_;
         TIMELOCK_72 = timelock72_;
         DEPLOYER = deployer_;
+        testnetMode = testnetMode_;
+        enforceSafeThreshold = enforceSafeThreshold_;
     }
 
     modifier onlyGuardian() {
@@ -121,8 +146,9 @@ contract GuardianModule is ReentrancyGuard {
     function setGuardian(address newGuardian) external {
         if (msg.sender != TIMELOCK_72) revert NotTimelock();
         if (newGuardian == address(0) || newGuardian == OWNER_SAFE) revert BadTarget();
-        emit GuardianChanged(guardian, newGuardian);
+        address previous = guardian;
         guardian = newGuardian;
+        emit GuardianChanged(previous, newGuardian);
     }
 
     function pauseDeposits() external onlyGuardian {
@@ -145,7 +171,7 @@ contract GuardianModule is ReentrancyGuard {
         emit MaxDebtLowered(strategy, oldMax, newMax);
     }
 
-    function deallocate(address strategy, uint256 targetDebt, uint256 maxLossBps) external onlyGuardian nonReentrant {
+    function deallocate(address strategy, uint256 targetDebt, uint256 maxLossBps) external nonReentrant onlyGuardian {
         uint256 current = IYearnVault(VAULT).strategies(strategy).current_debt;
         if (targetDebt > current) revert NotLower();
         if (!IYearnVault(VAULT).isShutdown() && maxLossBps > BaseConstants.MAX_LOSS_BPS) revert LossTooHigh();
@@ -159,19 +185,44 @@ contract GuardianModule is ReentrancyGuard {
         emit StrategyShutdown(strategy);
     }
 
-    function emergencyWithdraw(address strategy, uint256 amount) external onlyGuardian nonReentrant {
+    function emergencyWithdraw(address strategy, uint256 amount) external nonReentrant onlyGuardian {
         if (IStrategyControl(strategy).emergencyAdmin() != address(this)) revert BadTarget();
         IStrategyControl(strategy).emergencyWithdraw(amount);
         emit EmergencyWithdraw(strategy, amount);
     }
 
-    function cancelTimelockOp(address timelock, bytes32 id) external onlyGuardian {
+    /// @notice Guardian pre-confirms one loosening hash. Required only when
+    /// {enforceSafeThreshold} is set. The hash is chosen by the caller of the
+    /// hook or the allocator guard.
+    function confirmOperation(bytes32 op) external onlyGuardian {
+        operationConfirmed[op] = true;
+        emit OperationConfirmed(op);
+    }
+
+    function requiresLooseningConfirm() external view returns (bool) {
+        return enforceSafeThreshold;
+    }
+
+    /// @notice Cancel one scheduled timelock operation. The payload is checked
+    /// here so the guardian cannot cancel setGuardian, a timelock role change,
+    /// or updateDelay. The owner Safe is also a canceller and can cancel those
+    /// directly on the timelock.
+    function cancelTimelockOp(
+        address timelock,
+        address target,
+        uint256 value,
+        bytes calldata data,
+        bytes32 predecessor,
+        bytes32 salt
+    ) external onlyGuardian {
         if (timelock != TIMELOCK_48 && timelock != TIMELOCK_72) revert BadTarget();
+        if (_protected(timelock, target, data)) revert ProtectedOp();
+        bytes32 id = ITimelockCancel(timelock).hashOperation(target, value, data, predecessor, salt);
         ITimelockCancel(timelock).cancel(id);
         emit TimelockOpCancelled(timelock, id);
     }
 
-    function shutdownVault() external onlyGuardian nonReentrant {
+    function shutdownVault() external nonReentrant onlyGuardian {
         if (twoKeyShutdown) revert TwoKeyOn();
         _shutdown(msg.sender, MODE_GUARDIAN);
     }
@@ -183,7 +234,7 @@ contract GuardianModule is ReentrancyGuard {
         emit ShutdownProposed(msg.sender, expiry);
     }
 
-    function confirmShutdown() external onlyOwner nonReentrant {
+    function confirmShutdown() external nonReentrant onlyOwner {
         uint256 expiry = shutdownProposalExpiry;
         if (expiry == 0 || block.timestamp > expiry) revert NoProposal();
         shutdownProposalExpiry = 0;
@@ -196,9 +247,27 @@ contract GuardianModule is ReentrancyGuard {
 
     function enableTwoKeyShutdown() external onlyOwner {
         if (twoKeyShutdown) revert TwoKeyOn();
+        if (enforceSafeThreshold) {
+            (bool ok, bytes memory data) = OWNER_SAFE.staticcall(abi.encodeWithSignature("getThreshold()"));
+            uint256 threshold = ok && data.length >= 32 ? abi.decode(data, (uint256)) : 0;
+            if (threshold < 2) revert SafeThreshold();
+        }
         twoKeyShutdown = true;
         twoKeyEnabledAt = block.timestamp;
         emit TwoKeyShutdownEnabled(msg.sender);
+    }
+
+    function _protected(address timelock, address target, bytes calldata data) internal view returns (bool) {
+        if (data.length < 4) return true;
+        bytes4 sel = bytes4(data);
+        if (target == address(this) && sel == this.setGuardian.selector) return true;
+        if (target == timelock) {
+            if (sel == ITimelockAdmin.updateDelay.selector) return true;
+            if (sel == ITimelockAdmin.grantRole.selector) return true;
+            if (sel == ITimelockAdmin.revokeRole.selector) return true;
+            if (sel == ITimelockAdmin.renounceRole.selector) return true;
+        }
+        return false;
     }
 
     function _shutdown(address by, uint8 mode) internal {

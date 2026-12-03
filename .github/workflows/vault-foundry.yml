@@ -20,4 +20,5 @@ jobs:
         working-directory: contracts
         env:
           BASE_RPC_URL: https://mainnet.base.org
+          BASE_SEPOLIA_RPC_URL: https://sepolia.base.org
         run: forge test -vv

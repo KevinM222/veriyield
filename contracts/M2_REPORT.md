@@ -1,5 +1,8 @@
 # M2 report — VeriYield vault on a Base fork
 
+M3 hardening (fuzz campaign, static-analysis triage, the TL72 mask, and the
+USDC/USD heartbeat) is in `contracts/M3_REPORT.md`.
+
 Fork only. No broadcast, no private key, no funded account. USDC in the tests is
 minted on the fork through Circle's master minter. Pinned fork block: **63924848**
 on `https://mainnet.base.org` (chain id 8453). If that block is pruned, the test

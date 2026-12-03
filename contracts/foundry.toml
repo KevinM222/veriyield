@@ -7,7 +7,11 @@ evm_version = "cancun"
 optimizer = true
 optimizer_runs = 200
 auto_detect_remappings = false
-fs_permissions = [{ access = "read", path = "./" }]
+# Foundry rewrites `new` in tests and scripts into cheatcode deploys. That rewrite
+# fails `forge build --sizes` with "stack too deep" and then recompiles. The testnet
+# script has to emit a real CREATE per contract, so leave the rewrite off.
+dynamic_test_linking = false
+fs_permissions = [{ access = "read", path = "./" }, { access = "write", path = "./deployments" }]
 
 remappings = [
     "forge-std/=lib/forge-std/src/",
@@ -20,8 +24,8 @@ runs = 256
 max_test_rejects = 500_000
 
 [invariant]
-runs = 20
-depth = 15
+runs = 40
+depth = 25
 fail_on_revert = false
 
 # Dependency pins (also git submodules under lib/):

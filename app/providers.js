@@ -1,7 +1,7 @@
 'use client';
 
 import { WagmiProvider, fallback, http } from 'wagmi';
-import { base, mainnet, arbitrum, optimism, polygon, avalanche, robinhood } from 'wagmi/chains';
+import { base, baseSepolia, mainnet, arbitrum, optimism, polygon, avalanche, robinhood } from 'wagmi/chains';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RainbowKitProvider, getDefaultConfig } from '@rainbow-me/rainbowkit';
 import '@rainbow-me/rainbowkit/styles.css';
@@ -33,7 +33,7 @@ const robinhoodChain = {
   iconBackground: '#111111',
 };
 
-const chains = [base, mainnet, arbitrum, optimism, polygon, avalanche, robinhoodChain];
+const chains = [base, mainnet, arbitrum, optimism, polygon, avalanche, robinhoodChain, baseSepolia];
 
 const queryClient = new QueryClient();
 

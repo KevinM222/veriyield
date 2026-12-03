@@ -97,9 +97,13 @@ contract AllocatorGuardTest is Test {
         }
     }
 
-    function testFuzz_looseningRequiresTwoKey(uint128 capAbs, uint16 capBps, uint16 epochBps, uint16 idleBps, bool approve)
-        public
-    {
+    function testFuzz_looseningRequiresTwoKey(
+        uint128 capAbs,
+        uint16 capBps,
+        uint16 epochBps,
+        uint16 idleBps,
+        bool approve
+    ) public {
         uint256 nextCap = bound(capAbs, 0, 100_000e6);
         uint256 nextBps = bound(capBps, 0, 10_000);
         uint256 nextEpoch = bound(epochBps, 0, 10_000);
@@ -138,7 +142,11 @@ contract AllocatorGuardTest is Test {
         guard.setTargetDebt(strategy, 1_000e6, 0);
     }
 
-    function _expected(uint256 assets_, uint256 current_, uint256 target_, uint256 loss_) internal pure returns (bytes4) {
+    function _expected(uint256 assets_, uint256 current_, uint256 target_, uint256 loss_)
+        internal
+        pure
+        returns (bytes4)
+    {
         if (target_ == current_) return AllocatorGuard.NoChange.selector;
         if (target_ > BaseConstants.AAVE_CAP_ABS) return AllocatorGuard.AboveCapAbs.selector;
         if (target_ > (assets_ * BaseConstants.AAVE_CAP_BPS) / BaseConstants.BPS) {

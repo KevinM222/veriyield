@@ -1,0 +1,69 @@
+'use client';
+
+import { useReadContract } from 'wagmi';
+import {
+  AGGREGATOR_V3_ABI,
+  PRICE_REFETCH_MS,
+  ethUsdLine,
+  feedForChain,
+  readDecimals,
+  readRoundFields,
+} from './chainlinkEthUsd';
+
+function queryChainId(queryKey) {
+  const params = queryKey?.[1];
+  if (!params || typeof params !== 'object') return undefined;
+  return params.chainId;
+}
+
+function sameChain(query, chainId) {
+  return queryChainId(query.queryKey) === chainId && !query.isPlaceholderData;
+}
+
+export function useChainlinkEthUsd(chainId, connected) {
+  const feed = connected ? feedForChain(chainId) : null;
+  const enabled = Boolean(feed);
+  const round = useReadContract({
+    abi: AGGREGATOR_V3_ABI,
+    address: feed || undefined,
+    functionName: 'latestRoundData',
+    chainId: enabled ? chainId : undefined,
+    query: {
+      enabled,
+      refetchInterval: PRICE_REFETCH_MS,
+    },
+  });
+  const decimalsQuery = useReadContract({
+    abi: AGGREGATOR_V3_ABI,
+    address: feed || undefined,
+    functionName: 'decimals',
+    chainId: enabled ? chainId : undefined,
+    query: {
+      enabled,
+      refetchInterval: PRICE_REFETCH_MS,
+    },
+  });
+
+  const roundFields = sameChain(round, chainId) ? readRoundFields(round.data) : null;
+  const decimals = sameChain(decimalsQuery, chainId) ? readDecimals(decimalsQuery.data) : null;
+  const ready = Boolean(roundFields && decimals != null);
+  const failed = enabled && (
+    (round.isError && !roundFields)
+    || (decimalsQuery.isError && decimals == null)
+  );
+
+  return ethUsdLine({
+    connected: Boolean(connected),
+    chainId,
+    answer: ready ? roundFields.answer : null,
+    decimals: ready ? decimals : null,
+    updatedAt: ready ? roundFields.updatedAt : null,
+    failed,
+    nowMs: Date.now(),
+  });
+}
+
+export function ChainlinkEthUsdLine({ chainId, connected }) {
+  const view = useChainlinkEthUsd(chainId, connected);
+  return <p className="text-sm text-gray-300 mt-2">{view.text}</p>;
+}

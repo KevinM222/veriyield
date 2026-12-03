@@ -48,7 +48,12 @@ contract AllocatorGuard is ReentrancyGuard {
     event AllocationRequested(address indexed caller, address indexed strategy, uint256 target, uint256 maxLossBps);
     event AllocationExecuted(address indexed strategy, uint256 oldDebt, uint256 newDebt);
     event ParamsUpdated(
-        address indexed strategy, bool approved, uint256 capAbs, uint256 capBps, uint256 epochMoveBps, uint256 minIdleBps
+        address indexed strategy,
+        bool approved,
+        uint256 capAbs,
+        uint256 capBps,
+        uint256 epochMoveBps,
+        uint256 minIdleBps
     );
     event AllocatorSet(address indexed who, bool ok);
 
@@ -75,9 +80,8 @@ contract AllocatorGuard is ReentrancyGuard {
         GUARDIAN_MODULE = guardianModule_;
         TIMELOCK = timelock_;
         allocators[allocator_] = true;
-        configs[aaveStrategy_] = StrategyConfig({
-            approved: true, capAbs: BaseConstants.AAVE_CAP_ABS, capBps: BaseConstants.AAVE_CAP_BPS
-        });
+        configs[aaveStrategy_] =
+            StrategyConfig({approved: true, capAbs: BaseConstants.AAVE_CAP_ABS, capBps: BaseConstants.AAVE_CAP_BPS});
         epochMoveBps = BaseConstants.EPOCH_MOVE_BPS;
         cooldown = BaseConstants.COOLDOWN;
         minIdleBps = BaseConstants.MIN_IDLE_BPS;
@@ -136,23 +140,48 @@ contract AllocatorGuard is ReentrancyGuard {
 
     /// @notice Absolute caps, the epoch budget, the cooldown, and the idle floor.
     /// Any change that lets more capital move, or move sooner, requires two-key shutdown.
-    function setParams(Params calldata next) external {
+    function setParams(Params calldata next) external nonReentrant {
         if (msg.sender != TIMELOCK) revert NotTimelock();
         if (next.strategy == address(0)) revert BadParams();
-        if (next.capBps > BaseConstants.BPS || next.epochMoveBps > BaseConstants.BPS || next.minIdleBps > BaseConstants.BPS)
-        {
+        if (
+            next.capBps > BaseConstants.BPS || next.epochMoveBps > BaseConstants.BPS
+                || next.minIdleBps > BaseConstants.BPS
+        ) {
             revert BadParams();
         }
         StrategyConfig memory old = configs[next.strategy];
         bool loosening = (next.approved && !old.approved) || next.capAbs > old.capAbs || next.capBps > old.capBps
             || next.epochMoveBps > epochMoveBps || next.cooldown < cooldown || next.minIdleBps < minIdleBps;
         if (loosening && !ITwoKey(GUARDIAN_MODULE).twoKeyShutdown()) revert TwoKeyRequired();
+        if (loosening && !_looseningOk(_paramsHash(next))) revert TwoKeyRequired();
 
         configs[next.strategy] = StrategyConfig({approved: next.approved, capAbs: next.capAbs, capBps: next.capBps});
         epochMoveBps = next.epochMoveBps;
         cooldown = next.cooldown;
         minIdleBps = next.minIdleBps;
         emit ParamsUpdated(next.strategy, next.approved, next.capAbs, next.capBps, next.epochMoveBps, next.minIdleBps);
+    }
+
+    function _paramsHash(Params calldata next) internal pure returns (bytes32) {
+        return keccak256(
+            abi.encode(
+                next.strategy,
+                next.approved,
+                next.capAbs,
+                next.capBps,
+                next.epochMoveBps,
+                next.cooldown,
+                next.minIdleBps
+            )
+        );
+    }
+
+    /// @dev Production guardians pre-confirm the exact params hash. Lab and testnet do not.
+    function _looseningOk(bytes32 op) internal view returns (bool) {
+        (bool ok, bytes memory data) = GUARDIAN_MODULE.staticcall(abi.encodeWithSignature("requiresLooseningConfirm()"));
+        if (!ok || data.length < 32 || !abi.decode(data, (bool))) return true;
+        (ok, data) = GUARDIAN_MODULE.staticcall(abi.encodeWithSignature("operationConfirmed(bytes32)", op));
+        return ok && data.length >= 32 && abi.decode(data, (bool));
     }
 
     function _rollEpoch() internal {

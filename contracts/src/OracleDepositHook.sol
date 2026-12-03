@@ -17,12 +17,16 @@ contract OracleDepositHook {
 
     IAggregatorV3 public immutable priceFeed;
     IAggregatorV3 public immutable sequencerFeed;
+    /// @dev True only for the Base Sepolia profile. The constructor reverts on chain 8453.
+    bool public immutable TESTNET_PROFILE;
 
     uint256 public cap;
-    /// @dev False until TL48 calls {unpauseDeposits}. Independent of the 14-day guardian pause.
+    /// @dev False until TL48 calls {unpauseDeposits}, unless the testnet profile starts open.
     bool public launchUnpaused;
     /// @dev Guardian pause expiry. Zero means no guardian pause.
     uint256 public pausedUntil;
+    /// @dev Cumulative guardian pause time. Further extension is {extendPause} via TL48.
+    uint256 public pauseUsed;
 
     event CapUpdated(uint256 oldCap, uint256 newCap);
     event DepositsPausedUntil(uint256 until);
@@ -33,15 +37,43 @@ contract OracleDepositHook {
     error TwoKeyRequired();
     error NotARaise();
     error NotLower();
+    error PauseBudget();
+    error TestnetOnMainnet();
 
-    constructor(address vault_, address guardianModule_, address timelock_) {
-        if (vault_ == address(0) || guardianModule_ == address(0) || timelock_ == address(0)) revert NotTimelock();
+    /// @param priceFeed_ Ignored unless `testnetProfile_` is true. Mainnet pins the Base feed.
+    /// @param sequencerFeed_ Ignored unless `testnetProfile_` is true. Must be a
+    /// {TestnetSequencerBypass}. Mainnet pins `BaseConstants.SEQUENCER_FEED`.
+    constructor(
+        address vault_,
+        address guardianModule_,
+        address timelock_,
+        address priceFeed_,
+        address sequencerFeed_,
+        uint256 initialCap_,
+        bool startUnpaused_,
+        bool testnetProfile_
+    ) {
+        if (vault_ == address(0) || guardianModule_ == address(0) || timelock_ == address(0)) {
+            revert NotTimelock();
+        }
         VAULT = vault_;
         GUARDIAN_MODULE = guardianModule_;
         TIMELOCK = timelock_;
-        priceFeed = IAggregatorV3(BaseConstants.USDC_USD_FEED);
-        sequencerFeed = IAggregatorV3(BaseConstants.SEQUENCER_FEED);
-        cap = BaseConstants.DEPOSIT_CAP;
+        TESTNET_PROFILE = testnetProfile_;
+        if (testnetProfile_) {
+            if (block.chainid == BaseConstants.CHAIN_ID) revert TestnetOnMainnet();
+            if (priceFeed_ == address(0) || sequencerFeed_ == address(0)) revert NotTimelock();
+            (bool ok, bytes memory data) =
+                sequencerFeed_.staticcall(abi.encodeWithSignature("isTestnetSequencerBypass()"));
+            if (!ok || data.length < 32 || !abi.decode(data, (bool))) revert NotTimelock();
+            priceFeed = IAggregatorV3(priceFeed_);
+            sequencerFeed = IAggregatorV3(sequencerFeed_);
+            launchUnpaused = startUnpaused_;
+        } else {
+            priceFeed = IAggregatorV3(BaseConstants.USDC_USD_FEED);
+            sequencerFeed = IAggregatorV3(BaseConstants.SEQUENCER_FEED);
+        }
+        cap = initialCap_ == 0 ? BaseConstants.DEPOSIT_CAP : initialCap_;
     }
 
     /// @notice Yearn calls this before every deposit. Any failed check returns 0.
@@ -59,6 +91,19 @@ contract OracleDepositHook {
 
     function pauseFor(uint256 until) external {
         if (msg.sender != GUARDIAN_MODULE) revert NotGuardian();
+        uint256 start = pausedUntil > block.timestamp ? pausedUntil : block.timestamp;
+        if (until > start) {
+            uint256 extra = until - start;
+            if (pauseUsed + extra > BaseConstants.PAUSE_MAX) revert PauseBudget();
+            pauseUsed += extra;
+        }
+        pausedUntil = until;
+        emit DepositsPausedUntil(until);
+    }
+
+    /// @notice TL48 can extend a pause after the guardian's 14-day budget is spent.
+    function extendPause(uint256 until) external {
+        if (msg.sender != TIMELOCK) revert NotTimelock();
         pausedUntil = until;
         emit DepositsPausedUntil(until);
     }
@@ -73,6 +118,7 @@ contract OracleDepositHook {
     function raiseCap(uint256 newCap) external {
         if (msg.sender != TIMELOCK) revert NotTimelock();
         if (!_twoKey()) revert TwoKeyRequired();
+        if (!_looseningOk(keccak256(abi.encode("raiseCap", newCap)))) revert TwoKeyRequired();
         if (newCap <= cap) revert NotARaise();
         emit CapUpdated(cap, newCap);
         cap = newCap;
@@ -87,6 +133,14 @@ contract OracleDepositHook {
 
     function _twoKey() internal view returns (bool enabled) {
         (bool ok, bytes memory data) = GUARDIAN_MODULE.staticcall(abi.encodeWithSignature("twoKeyShutdown()"));
+        return ok && data.length >= 32 && abi.decode(data, (bool));
+    }
+
+    /// @dev When the guardian does not require a confirmation, this returns true.
+    function _looseningOk(bytes32 op) internal view returns (bool) {
+        (bool ok, bytes memory data) = GUARDIAN_MODULE.staticcall(abi.encodeWithSignature("requiresLooseningConfirm()"));
+        if (!ok || data.length < 32 || !abi.decode(data, (bool))) return true;
+        (ok, data) = GUARDIAN_MODULE.staticcall(abi.encodeWithSignature("operationConfirmed(bytes32)", op));
         return ok && data.length >= 32 && abi.decode(data, (bool));
     }
 
@@ -105,9 +159,13 @@ contract OracleDepositHook {
     }
 
     function _sequencerOk() internal view returns (bool) {
-        try sequencerFeed.latestRoundData() returns (uint80, int256 answer, uint256 startedAt, uint256, uint80) {
+        try sequencerFeed.latestRoundData() returns (
+            uint80, int256 answer, uint256 startedAt, uint256 updatedAt, uint80
+        ) {
             // 0 = sequencer up, 1 = down.
             if (answer != 0 || startedAt == 0) return false;
+            // Sanity only. A short max-age would brick deposits: this feed does not heartbeat.
+            if (updatedAt == 0 || updatedAt > block.timestamp) return false;
             if (block.timestamp < startedAt) return false;
             return block.timestamp - startedAt > BaseConstants.SEQUENCER_GRACE;
         } catch {

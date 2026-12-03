@@ -132,7 +132,7 @@ contract GovernanceTest is SystemTest {
         tl.execute(vaultAddr, 0, data, bytes32(0), salt);
 
         vm.prank(guardian);
-        GuardianModule(gmAddr).cancelTimelockOp(address(tl), id);
+        GuardianModule(gmAddr).cancelTimelockOp(address(tl), vaultAddr, 0, data, bytes32(0), salt);
         vm.warp(block.timestamp + 72 hours + 1);
         vm.prank(owner);
         vm.expectRevert();
@@ -277,7 +277,9 @@ contract GovernanceTest is SystemTest {
         // P9-P10 pinned roles.
         VeriYieldRoleManager rm = VeriYieldRoleManager(rmAddr);
         vm.prank(tl72);
-        vm.expectRevert(abi.encodeWithSelector(VeriYieldRoleManager.ForbiddenRole.selector, VaultRoles.EMERGENCY_MANAGER));
+        vm.expectRevert(
+            abi.encodeWithSelector(VeriYieldRoleManager.ForbiddenRole.selector, VaultRoles.EMERGENCY_MANAGER)
+        );
         rm.addRole(alice, VaultRoles.EMERGENCY_MANAGER);
         vm.prank(tl72);
         vm.expectRevert(abi.encodeWithSelector(VeriYieldRoleManager.ForbiddenRole.selector, VaultRoles.DEBT_MANAGER));
