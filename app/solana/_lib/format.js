@@ -46,3 +46,24 @@ export function formatAmount(raw, decimals) {
   if (wholeOut === 0n && digits === '0000') return '<0.0001';
   return `${wholeOut.toString()}.${digits}`;
 }
+
+export function formatUpdatedAt(timestamp) {
+  const value = Number(timestamp);
+  if (!Number.isFinite(value) || value <= 0) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+export function formatDisplayAmount(raw, decimals) {
+  const text = formatAmount(raw, decimals);
+  if (!text || text.startsWith('<')) return text;
+  const [whole, frac] = text.split('.');
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return frac == null ? grouped : `${grouped}.${frac}`;
+}
