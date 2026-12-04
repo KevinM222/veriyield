@@ -12,7 +12,7 @@
     "lint": "next lint",
     "test": "node --import ./tests/esm-loader.mjs --test tests/*.test.js tests/*.test.mjs && vitest run",
     "test:e2e": "node tests/e2e/run.mjs",
-    "test:solana": "node --import ./tests/esm-loader.mjs --test tests/solanaMobile.test.mjs tests/kaminoView.test.mjs tests/kaminoPlan.test.mjs tests/valuation.test.mjs tests/tokenMeta.test.mjs tests/planPreflight.test.mjs tests/goalCompare.test.mjs tests/watchlist.test.mjs tests/kaminoDetails.test.mjs",
+    "test:solana": "node --import ./tests/esm-loader.mjs --test tests/solanaMobile.test.mjs tests/kaminoView.test.mjs tests/kaminoPlan.test.mjs tests/valuation.test.mjs tests/tokenMeta.test.mjs tests/planPreflight.test.mjs tests/goalCompare.test.mjs tests/watchlist.test.mjs tests/kaminoDetails.test.mjs tests/overview.test.mjs",
     "verify:feeds": "vite-node scripts/verify-chainlink-feeds.mjs",
     "verify:aave": "vite-node scripts/verify-aave-usdc-apy.mjs"
   },
