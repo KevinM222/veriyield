@@ -1,4 +1,5 @@
 import { shortenAddress } from './format';
+import { detailFromReserve, detailFromVault } from './kaminoDetails';
 
 const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const UI_AMOUNT = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
@@ -123,6 +124,7 @@ export function selectProducts(reserves, vaultStats, tokens, options = {}) {
       supplyApy: formatRate(row.supplyApy),
       supplyApyDecimal: rateText(row.supplyApy),
       decimals: token.decimals,
+      details: detailFromReserve(row),
     });
   }
 
@@ -141,6 +143,7 @@ export function selectProducts(reserves, vaultStats, tokens, options = {}) {
       supplyApy: formatRate(row?.apy?.total),
       supplyApyDecimal: rateText(row?.apy?.total),
       decimals: token.decimals,
+      details: detailFromVault(row, address),
     });
   }
   vaultCandidates.sort((left, right) => right.tvl - left.tvl);
@@ -170,6 +173,7 @@ export function selectProducts(reserves, vaultStats, tokens, options = {}) {
       supplyApyDecimal: row.supplyApyDecimal,
       tvlUsd: formatUsd(row.tvl),
       tvlNumber: row.tvl,
+      details: row.details || null,
     }))
     .sort((left, right) => {
       const symbolOrder = (order.get(left.symbol) ?? 99) - (order.get(right.symbol) ?? 99);
