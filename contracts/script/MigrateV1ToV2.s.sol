@@ -28,8 +28,10 @@ import {DeployTestnet} from "./DeployTestnet.s.sol";
 /// even when `VERIYIELD_ALLOW_MAINNET` is set. `PRIVATE_KEY` is not read.
 ///
 /// v1 has no EIP-2612 permit. The broadcast approves the migrator, then calls
-/// `migrate`. `VERIYIELD_MIGRATE_SHARES` defaults to the full balance.
-/// `VERIYIELD_MIGRATOR` reuses a deployed migrator instead of deploying another.
+/// `migrate`. `VERIYIELD_MIGRATE_SHARES` defaults to the full balance. v2 shares
+/// are minted to the signer. `VERIYIELD_MIGRATOR`, when set, must be this
+/// contract's runtime code. `maxLoss` is at most 100 bps and `minSharesOut`
+/// must be greater than 0.
 contract MigrateV1ToV2 is Script {
     using stdJson for string;
 
@@ -40,6 +42,9 @@ contract MigrateV1ToV2 is Script {
     error ManifestMismatch(address given, address expected);
     error LiveManifestChanged();
     error SeedMissing();
+    error UnexpectedMigrator(address who);
+    error MaxLoss(uint256 bps);
+    error MinShares();
 
     uint256 internal constant SAMPLE = 1_000e6;
 
@@ -87,8 +92,8 @@ contract MigrateV1ToV2 is Script {
         TestnetVault(v1).deposit(SAMPLE, holder);
         uint256 shares = TestnetVault(v1).balanceOf(holder);
         IERC20(v1).approve(address(migrator), shares);
-        (uint256 preview,, uint256 room) = migrator.quote(v1, v2, holder, holder, shares);
-        (uint256 assets, uint256 out) = migrator.migrate(v1, v2, type(uint256).max, 10, preview * 99 / 100, holder);
+        (uint256 preview,, uint256 room) = migrator.quote(v1, v2, holder, shares);
+        (uint256 assets, uint256 out) = migrator.migrate(v1, v2, type(uint256).max, 10, preview * 99 / 100);
         vm.stopPrank();
 
         console2.log("dry-run");
@@ -134,19 +139,21 @@ contract MigrateV1ToV2 is Script {
         matchOrRevert(v1, vm.readFile(SepoliaManifest.livePath()).readAddress(".vault"));
         _requireV2Manifest(v2);
 
-        address receiver = vm.envOr("VERIYIELD_MIGRATE_RECEIVER", holder);
         uint256 shares = vm.envOr("VERIYIELD_MIGRATE_SHARES", type(uint256).max);
         uint256 maxLoss = vm.envOr("VERIYIELD_MAX_LOSS_BPS", uint256(10));
+        if (maxLoss > 100) revert MaxLoss(maxLoss);
         address existing = vm.envOr("VERIYIELD_MIGRATOR", address(0));
         uint256 balance = TestnetVault(v1).balanceOf(holder);
         uint256 amount = shares == type(uint256).max ? balance : shares;
         uint256 minOut = _minOut(v1, v2, amount);
+        if (amount > 0 && minOut == 0) revert MinShares();
+        if (existing != address(0)) assertMigratorCode(existing);
 
         vm.startBroadcast(key);
         TestnetMigrator migrator = existing == address(0) ? new TestnetMigrator() : TestnetMigrator(payable(existing));
         if (amount > 0) {
             IERC20(v1).approve(address(migrator), amount);
-            migrator.migrate(v1, v2, shares, maxLoss, minOut, receiver);
+            migrator.migrate(v1, v2, shares, maxLoss, minOut);
         }
         vm.stopBroadcast();
 
@@ -155,6 +162,12 @@ contract MigrateV1ToV2 is Script {
         console2.log("v1 shares", amount);
         console2.log("minSharesOut", minOut);
         if (amount == 0) console2.log("holder has no v1 shares; migrator deployed only");
+    }
+
+    /// @notice Revert unless `existing` is this compilation of {TestnetMigrator}.
+    /// Checked before the v1 approval, so a reused address cannot be an arbitrary contract.
+    function assertMigratorCode(address existing) public view {
+        if (existing.codehash != keccak256(type(TestnetMigrator).runtimeCode)) revert UnexpectedMigrator(existing);
     }
 
     function _minOut(address v1, address v2, uint256 amount) internal view returns (uint256 minOut) {

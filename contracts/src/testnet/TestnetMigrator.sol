@@ -21,39 +21,46 @@ interface IMigratableVault {
 /// The caller approves this contract for their v1 shares (the live vault is
 /// OpenZeppelin `ERC20`, not `ERC20Permit`, so there is no permit entrypoint).
 /// Shares are pulled, redeemed to this contract, and deposited into v2 for
-/// `receiver`. `shares == type(uint256).max` means the caller's full balance.
+/// the caller. `shares == type(uint256).max` means the caller's full balance.
 ///
 /// Nothing is custodied. There is no owner, no admin, and no sweep. A call
-/// that cannot finish with zero USDC and zero of either vault's shares reverts,
-/// and so does a call made before the redeem when v2 would not accept the
-/// previewed assets (cap, pause, stale feed, or shutdown: `maxDeposit` is 0
-/// or short). The redeem uses the 4-arg form so `maxLossBps` bounds an Aave
-/// 1-wei shortfall, and the deposit uses the assets actually received.
+/// reverts when it would leave this contract holding more USDC or more of
+/// either vault's shares than it held at the start, so a 1-wei donation does
+/// not brick later calls. It also reverts before the redeem when v2 would not
+/// accept the previewed assets (cap, pause, stale feed, or shutdown:
+/// `maxDeposit` is 0 or short). The redeem uses the 4-arg form so `maxLossBps`
+/// bounds an Aave 1-wei shortfall, and the deposit uses the assets actually
+/// received. `maxLossBps` is at most 100. `minSharesOut` must be greater than 0.
 ///
-/// Chain 8453 reverts in the constructor and on every call.
+/// Deployment and every call are allowed only on Base Sepolia (84532) and on
+/// the local test chain (31337).
 contract TestnetMigrator is ReentrancyGuard {
     using SafeERC20 for IERC20;
 
-    uint256 internal constant MAX_LOSS_BPS = 10_000;
+    uint256 internal constant SEPOLIA = 84532;
+    uint256 internal constant LOCAL = 31337;
+    /// @dev 100 bps is 1%. Enough for an Aave 1-wei rounding gap on a normal balance.
+    uint256 internal constant MAX_LOSS_BPS = 100;
 
-    /// @notice `user` is the share holder. `receiver` gets the v2 shares.
+    /// @notice `user` is the share holder and the account that receives the v2 shares.
     event Migrated(address indexed user, address indexed receiver, uint256 v1Shares, uint256 assets, uint256 v2Shares);
 
-    error MainnetBlocked();
-    error BadReceiver();
+    error WrongChain(uint256 chainId);
     error BadVault();
     error AssetMismatch(address v1Asset, address v2Asset);
     error MaxLoss(uint256 bps);
+    error MinShares();
     error ZeroShares();
     error InsufficientShares(uint256 have, uint256 want);
-    /// @dev `room` is v2 `maxDeposit(receiver)`. Checked before any pull or redeem.
+    /// @dev `room` is v2 `maxDeposit` for the caller. Checked before any pull or redeem.
     error DepositUnavailable(uint256 assets, uint256 room);
     error Slippage(uint256 sharesOut, uint256 minSharesOut);
+    /// @dev Ending balances. Set when any of them is above the balance at the start of the call.
     error NotEmpty(uint256 usdc, uint256 v1Shares, uint256 v2Shares);
     error NoCustody();
 
     constructor() {
-        if (block.chainid == 8453) revert MainnetBlocked();
+        _onlySepoliaOrLocal();
     }
 
     /// @notice Reject ETH. This contract does not hold it.
@@ -61,55 +68,60 @@ contract TestnetMigrator is ReentrancyGuard {
         revert NoCustody();
     }
 
-    /// @notice Read-only preview of the share amount, the v1 asset value, and v2 room.
-    /// Reverts for the same reasons {migrate} would, before any token move.
-    function quote(address v1Vault, address v2Vault, address holder, address receiver, uint256 shares)
+    /// @notice Read-only preview of the share amount, the v1 asset value, and v2 room
+    /// for `holder`. Reverts for the same reasons {migrate} would, before any token move.
+    function quote(address v1Vault, address v2Vault, address holder, uint256 shares)
         external
         view
         returns (uint256 shareAmount, uint256 assets, uint256 room)
     {
-        if (block.chainid == 8453) revert MainnetBlocked();
-        return _preview(v1Vault, v2Vault, holder, receiver, shares);
+        _onlySepoliaOrLocal();
+        return _preview(v1Vault, v2Vault, holder, shares);
     }
 
     /// @param shares `type(uint256).max` redeems the caller's full v1 balance.
-    /// @param maxLossBps Passed to v1 `redeem`. 10_000 is 100%. A 1-wei Aave
+    /// @param maxLossBps Passed to v1 `redeem`. At most 100 (1%). A 1-wei Aave
     /// shortfall needs a non-zero bound; the assets deposited are what v1 paid.
-    /// @param minSharesOut Reverts when v2 mints fewer shares than this.
-    function migrate(
-        address v1Vault,
-        address v2Vault,
-        uint256 shares,
-        uint256 maxLossBps,
-        uint256 minSharesOut,
-        address receiver
-    ) external nonReentrant returns (uint256 assets, uint256 sharesOut) {
-        if (block.chainid == 8453) revert MainnetBlocked();
+    /// @param minSharesOut Reverts when this is 0 or when v2 mints fewer shares.
+    function migrate(address v1Vault, address v2Vault, uint256 shares, uint256 maxLossBps, uint256 minSharesOut)
+        external
+        nonReentrant
+        returns (uint256 assets, uint256 sharesOut)
+    {
+        _onlySepoliaOrLocal();
         if (maxLossBps > MAX_LOSS_BPS) revert MaxLoss(maxLossBps);
-        (uint256 shareAmount,,) = _preview(v1Vault, v2Vault, msg.sender, receiver, shares);
+        if (minSharesOut == 0) revert MinShares();
+        (uint256 shareAmount,,) = _preview(v1Vault, v2Vault, msg.sender, shares);
 
         address token = IMigratableVault(v1Vault).asset();
+        uint256 usdcBefore = IERC20(token).balanceOf(address(this));
+        uint256 v1Before = IERC20(v1Vault).balanceOf(address(this));
+        uint256 v2Before = IERC20(v2Vault).balanceOf(address(this));
+
         IERC20(v1Vault).safeTransferFrom(msg.sender, address(this), shareAmount);
         // Redeem-all of the shares just pulled. Owner is this contract, so no
         // second allowance is required. `maxLossBps` covers an Aave 1-wei gap.
         assets = IMigratableVault(v1Vault).redeem(shareAmount, address(this), address(this), maxLossBps);
-        uint256 roomNow = IMigratableVault(v2Vault).maxDeposit(receiver);
+        uint256 roomNow = IMigratableVault(v2Vault).maxDeposit(msg.sender);
         if (assets == 0 || assets > roomNow) revert DepositUnavailable(assets, roomNow);
 
         IERC20(token).forceApprove(v2Vault, assets);
-        sharesOut = IMigratableVault(v2Vault).deposit(assets, receiver);
+        sharesOut = IMigratableVault(v2Vault).deposit(assets, msg.sender);
         IERC20(token).forceApprove(v2Vault, 0);
         if (sharesOut < minSharesOut) revert Slippage(sharesOut, minSharesOut);
-        _assertEmpty(token, v1Vault, v2Vault);
-        emit Migrated(msg.sender, receiver, shareAmount, assets, sharesOut);
+        _assertNoIncrease(token, v1Vault, v2Vault, usdcBefore, v1Before, v2Before);
+        emit Migrated(msg.sender, msg.sender, shareAmount, assets, sharesOut);
     }
 
-    function _preview(address v1Vault, address v2Vault, address holder, address receiver, uint256 shares)
+    function _onlySepoliaOrLocal() internal view {
+        if (block.chainid != SEPOLIA && block.chainid != LOCAL) revert WrongChain(block.chainid);
+    }
+
+    function _preview(address v1Vault, address v2Vault, address holder, uint256 shares)
         internal
         view
         returns (uint256 shareAmount, uint256 assets, uint256 room)
     {
-        if (receiver == address(0) || receiver == address(this)) revert BadReceiver();
         if (v1Vault == address(0) || v2Vault == address(0) || v1Vault == v2Vault) revert BadVault();
         address v1Asset = IMigratableVault(v1Vault).asset();
         address v2Asset = IMigratableVault(v2Vault).asset();
@@ -121,17 +133,28 @@ contract TestnetMigrator is ReentrancyGuard {
         if (shareAmount > balance) revert InsufficientShares(balance, shareAmount);
 
         assets = IMigratableVault(v1Vault).convertToAssets(shareAmount);
-        room = IMigratableVault(v2Vault).maxDeposit(receiver);
+        room = IMigratableVault(v2Vault).maxDeposit(holder);
         // Cap, pause, stale feed, and shutdown all surface as a short `maxDeposit`.
         // Revert here, before `transferFrom` and `redeem`, so a failed v2 deposit
         // cannot leave USDC in this contract.
         if (assets == 0 || assets > room) revert DepositUnavailable(assets, room);
     }
 
-    function _assertEmpty(address token, address v1Vault, address v2Vault) internal view {
+    /// @dev A donation that arrived before this call is left in place. The call
+    /// itself must not add USDC or shares.
+    function _assertNoIncrease(
+        address token,
+        address v1Vault,
+        address v2Vault,
+        uint256 usdcBefore,
+        uint256 v1Before,
+        uint256 v2Before
+    ) internal view {
         uint256 usdc = IERC20(token).balanceOf(address(this));
         uint256 v1Shares = IERC20(v1Vault).balanceOf(address(this));
         uint256 v2Shares = IERC20(v2Vault).balanceOf(address(this));
-        if (usdc != 0 || v1Shares != 0 || v2Shares != 0) revert NotEmpty(usdc, v1Shares, v2Shares);
+        if (usdc > usdcBefore || v1Shares > v1Before || v2Shares > v2Before) {
+            revert NotEmpty(usdc, v1Shares, v2Shares);
+        }
     }
 }

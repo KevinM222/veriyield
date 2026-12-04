@@ -36,11 +36,6 @@
         "name": "minSharesOut",
         "type": "uint256",
         "internalType": "uint256"
-      },
-      {
-        "name": "receiver",
-        "type": "address",
-        "internalType": "address"
       }
     ],
     "outputs": [
@@ -73,11 +68,6 @@
       },
       {
         "name": "holder",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "receiver",
         "type": "address",
         "internalType": "address"
       },
@@ -161,11 +151,6 @@
   },
   {
     "type": "error",
-    "name": "BadReceiver",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "BadVault",
     "inputs": []
   },
@@ -203,11 +188,6 @@
   },
   {
     "type": "error",
-    "name": "MainnetBlocked",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "MaxLoss",
     "inputs": [
       {
@@ -216,6 +196,11 @@
         "internalType": "uint256"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "MinShares",
+    "inputs": []
   },
   {
     "type": "error",
@@ -270,6 +255,17 @@
       },
       {
         "name": "minSharesOut",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "WrongChain",
+    "inputs": [
+      {
+        "name": "chainId",
         "type": "uint256",
         "internalType": "uint256"
       }

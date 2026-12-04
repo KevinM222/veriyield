@@ -119,7 +119,7 @@ A keeper for v2 is granted only after the manifest points at v2, in the next sec
 
 ## Migrate v1 shares into v2 (NOT YET RUN)
 
-The holder signs this. v1 (`0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2`) is ERC20, not EIP-2612, so there is no permit. The script approves the migrator for the signer's shares, then redeems them and deposits the USDC that came back into v2. `type(uint256).max` shares means the full balance. The migrator has no owner and no sweep. It reverts before the redeem when v2 `maxDeposit` is short (cap, pause, or a stale feed), and it reverts on chain 8453.
+The holder signs this. v1 (`0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2`) is ERC20, not EIP-2612, so there is no permit. The script approves the migrator for the signer's shares, then redeems them and deposits the USDC that came back into v2 for that same signer. `type(uint256).max` shares means the full balance. The migrator has no owner and no sweep. It reverts before the redeem when v2 `maxDeposit` is short (cap, pause, or a stale feed). It accepts only chain 84532. A 1-wei gift of USDC or shares already on the migrator does not block the next call. The call reverts if it would leave the migrator holding more than it held at the start.
 
 Dry-run. No flag and no `--broadcast`. Forks Sepolia, deploys a simulated v2, migrates a fresh 1,000 USDC position, and does not write the live manifest. A private key is not read.
 
@@ -129,7 +129,7 @@ forge script script/MigrateV1ToV2.s.sol --tc MigrateV1ToV2 -vv
 
 Broadcast only after the candidate manifest exists and both addresses are the ones in the files. `VERIYIELD_V1_VAULT` must be the vault in `deployments/base-sepolia.json`. `VERIYIELD_V2_VAULT` must be the vault in `VERIYIELD_V2_MANIFEST` (default `deployments/base-sepolia.next.json`). Any other address reverts. `--broadcast` without `VERIYIELD_MIGRATE=true` reverts. The key is `VERIYIELD_TESTNET_PRIVATE_KEY` and is never logged. `PRIVATE_KEY` is not read.
 
-Unset `VERIYIELD_MIGRATOR` to deploy a new migrator. Set it to reuse one. Unset `VERIYIELD_MIGRATE_SHARES` to move the full balance. Unset `VERIYIELD_MIN_SHARES_OUT` to require 99% of the quoted v2 shares. `VERIYIELD_MAX_LOSS_BPS` defaults to 10, which covers an Aave 1-wei shortfall on a normal balance.
+Unset `VERIYIELD_MIGRATOR` to deploy a new migrator. Set it only to a migrator deployed from this contract: the script checks `address.codehash` against this build's runtime code and reverts before the approval if it does not match. Unset `VERIYIELD_MIGRATE_SHARES` to move the full balance. Unset `VERIYIELD_MIN_SHARES_OUT` to require 99% of the quoted v2 shares, which must be at least 1. `VERIYIELD_MAX_LOSS_BPS` defaults to 10 and cannot be above 100. That covers an Aave 1-wei shortfall on a normal balance.
 
 ```bash
 export VERIYIELD_MIGRATE=true

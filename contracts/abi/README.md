@@ -5,7 +5,7 @@ These files are plain JSON ABI arrays. Import them directly (`import vaultAbi fr
 | File | Contract | Use |
 | --- | --- | --- |
 | `TestnetVault.json` | `TestnetVault` | Base Sepolia vault only. User deposit and withdraw surface. |
-| `TestnetMigrator.json` | `TestnetMigrator` | v1 to v2 share migration. `migrate` pulls v1 shares, redeems, and deposits into v2. No permit. |
+| `TestnetMigrator.json` | `TestnetMigrator` | v1 to v2 share migration. `migrate` pulls the caller's v1 shares, redeems, and deposits into v2 for that caller. No permit. |
 | `OracleDepositHook.json` | `OracleDepositHook` | Full ABI. Same contract on the testnet profile and the mainnet profile. |
 | `GuardianModule.json` | `GuardianModule` | Full ABI. Same contract on both profiles. |
 
