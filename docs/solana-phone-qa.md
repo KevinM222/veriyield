@@ -16,11 +16,19 @@ Manual checks for a real phone. The page is read-only. Nothing should open a sig
 3. Turn on airplane mode. Confirm the offline line. Turn the network back on and confirm balances refresh.
 4. Leave the tab for over a minute, return, and confirm the stale line, then Refresh balances.
 
+## Allocation
+
+1. With no wallet, confirm the empty line that asks you to connect.
+2. With a funded wallet, confirm verified tokens show a percent and a USD amount, and the bars stay inside the screen.
+3. Confirm an unverified token is counted and is not given a percent.
+
 ## Kamino
 
 1. Confirm lend and earn rows, filters, and the stale note after two minutes.
 2. With no position, confirm “No Kamino position yet”.
 3. With a position, confirm amount, value, and the estimated annual yield line.
+4. Open Details on a lend row. Confirm supply and borrow APY, and a dash where a figure is missing. The note says withdrawals depend on available liquidity, and that rates are variable and delayed.
+5. Open Details on an earn row. Confirm utilization and available liquidity when those figures are present.
 
 ## Planner
 
