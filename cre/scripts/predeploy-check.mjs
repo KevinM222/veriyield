@@ -12,7 +12,8 @@
  *   build   tsc, unit tests (vitest), handler tests (bun, CRE SDK test runtime)
  *   sources every address re-verified against Chainlink and Aave sources (network)
  *   cre     `cre whoami` (read-only login check)
- *   sims    both real simulations must be a clean pass with alerting disabled
+ *   sims    both real simulations must be a clean pass with alerting disabled; the Solana profile gets a
+ *           live read-only run of the same code instead (CRE can't simulate it without a funded key)
  *
  * This script NEVER deploys, never runs `cre account access`, never passes --broadcast and
  * touches no secrets. A PASS only means "ready for Kevin's decision".
@@ -21,7 +22,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { alertingOffGate, configSanityGate, forbiddenCommandScan, manifestGate, secretScan, simulationGate, workflowYamlGate } from "./lib/gates.mjs";
+import { alertingOffGate, configSanityGate, liveMonitorWorkflowGate, solanaConfigGate, solanaLiveGate, forbiddenCommandScan, manifestGate, secretScan, simulationGate, workflowYamlGate } from "./lib/gates.mjs";
 import { creBinary, simulate } from "./lib/runSim.mjs";
 
 const creDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -72,12 +73,17 @@ record("static", "no-deploy-commands", r, ms);
 record("static", "workflow-yaml-do-not-deploy", r, ms);
 const monitorCfg = json(join(pkgDir, "config.simulation.json"));
 const sepoliaCfg = json(join(pkgDir, "config.sepolia.json"));
-[r, ms] = timed(() => alertingOffGate({ "config.simulation.json": monitorCfg, "config.sepolia.json": sepoliaCfg }));
+const solanaCfg = json(join(pkgDir, "config.solana.json"));
+[r, ms] = timed(() => alertingOffGate({ "config.simulation.json": monitorCfg, "config.sepolia.json": sepoliaCfg, "config.solana.json": solanaCfg }));
 record("static", "alerting-off", r, ms);
 [r, ms] = timed(() => manifestGate(sepoliaCfg, json(join(repo, "contracts/deployments/base-sepolia.json"))));
 record("static", "addresses-match-manifest", r, ms);
 [r, ms] = timed(() => configSanityGate(monitorCfg, sepoliaCfg));
 record("static", "config-sanity", r, ms);
+[r, ms] = timed(() => solanaConfigGate(solanaCfg, readFileSync(join(creDir, "project.yaml"), "utf8")));
+record("static", "solana-config", r, ms);
+[r, ms] = timed(() => liveMonitorWorkflowGate(readFileSync(join(repo, ".github/workflows/cre-live-monitor.yml"), "utf8")));
+record("static", "live-monitor-workflow", r, ms);
 
 if (!offline) {
   // ---------------------------------------------------------------- build gates
@@ -115,6 +121,17 @@ if (!offline) {
       const g = s.report ? simulationGate(label, s.report, n) : { ok: false, detail: `${label}: ${s.error}` };
       record("sims", `${target}`, g, Date.now() - t);
     }
+    // The Solana profile cannot be simulated without a funded CRE_SOLANA_PRIVATE_KEY (forbidden here), so
+    // it is checked by a live read-only run of the same pure code instead. See docs/chainlink-solana-feeds.md.
+    t = Date.now();
+    const live = run("bun", [join(creDir, "scripts/solana-live-check.ts"), "--json"], pkgDir);
+    let liveReport = null;
+    try {
+      liveReport = JSON.parse(live.out);
+    } catch {
+      /* not JSON: report below */
+    }
+    record("sims", "solana live read (no CRE sim)", liveReport ? solanaLiveGate(liveReport, 5) : { ok: false, detail: live.error ? "bun not found" : lastLine(live.out, /error|fail/i) || "no output" }, Date.now() - t);
   }
 }
 

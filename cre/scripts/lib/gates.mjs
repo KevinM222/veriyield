@@ -122,3 +122,68 @@ export function simulationGate(label, report, expectedChecks) {
   if (report.alertDelivery?.status !== "disabled") return { ok: false, detail: `${label}: alert delivery is "${report.alertDelivery?.status}", expected "disabled" for committed configs` };
   return { ok: true, detail: `${label}: ${report.summary}` };
 }
+
+/**
+ * Static sanity for the Solana profile (no network): sources are docs.chain.link RDD references, the
+ * cross-check points at a configured feed, the read fits one getMultipleAccounts call, the cron is six
+ * fields and project.yaml has both RPCs for the solana-settings target.
+ * @param {object} solanaConfig   parsed config.solana.json
+ * @param {string} projectYaml    text of cre/project.yaml
+ */
+export function solanaConfigGate(solanaConfig, projectYaml) {
+  const s = solanaConfig.solana;
+  const problems = [];
+  if (!s) return { ok: false, detail: "config.solana.json has no solana profile" };
+  if (!/^\S+( \S+){5}$/.test(solanaConfig.cronSchedule)) problems.push("cron is not six fields");
+  if (s.feeds.length > 10) problems.push("more than 10 accounts in one getMultipleAccounts (public RPC limit)");
+  if (new Set(s.feeds.map((f) => f.transmissionsAccount)).size !== s.feeds.length) problems.push("duplicate Transmissions account");
+  for (const f of s.feeds) {
+    if (!/\(RDD solana-mainnet, path [a-z0-9-]+\)/.test(f.source) || !/^https:\/\/docs\.chain\.link\//.test(f.source)) problems.push(`${f.id}: source is not a docs.chain.link RDD solana-mainnet reference`);
+    if (f.kind === "stablecoin") problems.push(`${f.id}: no official USDC/USD or other USD-stablecoin feed is monitored on Solana here; do not add one without a docs source`);
+  }
+  for (const c of s.crossChecks ?? []) {
+    if (!/\(RDD [a-z0-9-]+, path [a-z0-9-]+\)/.test(c.source) || !/^https:\/\/docs\.chain\.link\//.test(c.source)) problems.push(`cross-check ${c.feedId}: source is not a docs.chain.link RDD reference`);
+  }
+  const block = projectYaml.split(/^solana-settings:/m)[1] ?? "";
+  const rpcs = [...block.matchAll(/chain-name:\s*(\S+)/g)].map((m) => m[1]);
+  for (const need of [s.chainName, ...(s.crossChecks ?? []).map((c) => c.chainName)]) if (!rpcs.includes(need)) problems.push(`project.yaml solana-settings has no RPC for ${need}`);
+  return problems.length ? { ok: false, detail: problems.slice(0, 4).join("; ") } : { ok: true, detail: `${s.feeds.length} feed(s) in one read, ${(s.crossChecks ?? []).length} cross-check(s), docs.chain.link sources, RPCs in project.yaml` };
+}
+
+/** A live (non-CRE) Solana harness report must be a clean pass of exactly `expectedChecks` checks. */
+export function solanaLiveGate(report, expectedChecks) {
+  if (!report) return { ok: false, detail: "solana live read: no report returned" };
+  if (!report.ok || report.severity !== "ok") return { ok: false, detail: `solana live read: ${report.summary}` };
+  const n = report.checks?.length ?? 0;
+  if (expectedChecks && n !== expectedChecks) return { ok: false, detail: `solana live read: ${n} checks ran, expected ${expectedChecks}` };
+  return { ok: true, detail: `solana live read: ${report.summary}` };
+}
+
+/**
+ * The scheduled live-monitor workflow must stay read-only and secret-free:
+ * minimal permissions (contents: read, issues: write only), a timeout, a concurrency group, a cron and
+ * workflow_dispatch, version-pinned actions, no pull_request_target, and no secrets except the built-in GITHUB_TOKEN.
+ * @param {string} yamlText   text of .github/workflows/cre-live-monitor.yml
+ */
+export function liveMonitorWorkflowGate(yamlText) {
+  const problems = [];
+  const lines = yamlText.split("\n").filter((l) => !/^\s*#/.test(l));
+  const text = lines.join("\n");
+  if (/pull_request_target/.test(text)) problems.push("uses pull_request_target");
+  if (!/^permissions:\s*\n\s+contents:\s*read\s*$/m.test(text)) problems.push("top-level permissions must be exactly contents: read");
+  const writes = [...text.matchAll(/^\s+([a-z-]+):\s*write\s*$/gm)].map((m) => m[1]);
+  const extra = writes.filter((w) => w !== "issues");
+  if (extra.length) problems.push(`write permission beyond issues: ${[...new Set(extra)].join(", ")}`);
+  if (/\bwrite-all\b|permissions:\s*write/.test(text)) problems.push("write-all permissions");
+  if (!/timeout-minutes:\s*\d+/.test(text)) problems.push("no timeout-minutes");
+  if (!/^concurrency:/m.test(text)) problems.push("no concurrency group");
+  if (!/cron:\s*"[^"]+"/.test(text)) problems.push("no cron schedule");
+  else for (const m of text.matchAll(/cron:\s*"([^"]+)"/g)) if (m[1].trim().split(/\s+/).length !== 5) problems.push(`cron "${m[1]}" is not five fields`);
+  if (!/workflow_dispatch:/.test(text)) problems.push("no workflow_dispatch");
+  for (const m of text.matchAll(/uses:\s*(\S+)/g)) if (!/@(v\d+(\.\d+)*|[0-9a-f]{40})$/.test(m[1])) problems.push(`action ${m[1]} is not version-pinned`);
+  const secretRefs = [...text.matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]).filter((n) => n !== "GITHUB_TOKEN");
+  if (secretRefs.length) problems.push(`references secrets: ${[...new Set(secretRefs)].join(", ")}`);
+  if (/cre\s+(workflow|account|secrets)\b/.test(text)) problems.push("calls the cre CLI");
+  if (!/github\.event\.repository\.fork == false/.test(text)) problems.push("no fork guard");
+  return problems.length ? { ok: false, detail: problems.slice(0, 4).join("; ") } : { ok: true, detail: "cron + dispatch, contents: read (+ issues: write at job level), timeout, concurrency, pinned actions, no secrets beyond GITHUB_TOKEN, fork-guarded" };
+}

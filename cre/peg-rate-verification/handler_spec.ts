@@ -8,12 +8,17 @@
  * Named *_spec.ts so vitest (which runs the pure unit tests) does not pick it up.
  */
 import { expect } from "bun:test";
-import { getNetwork } from "@chainlink/cre-sdk";
-import { EvmMock, HttpActionsMock, newTestRuntime, test } from "@chainlink/cre-sdk/test";
+import { getNetwork, solanaAddressToBytes } from "@chainlink/cre-sdk";
+import { EvmMock, HttpActionsMock, newTestRuntime, SolanaMock, test } from "@chainlink/cre-sdk/test";
 import { bytesToHex, decodeFunctionData, encodeFunctionResult, parseAbi, type Hex } from "viem";
 import { configSchema, type Config } from "./config";
 import simulationJson from "./config.simulation.json";
 import sepoliaJson from "./config.sepolia.json";
+import solanaJson from "./config.solana.json";
+import { EVM_REAL, NOW as SOLANA_NOW, REAL_DATA, ROUND_TS } from "./fixtures.solana";
+import realSolana from "./fixtures/real-solana.json";
+import { fakeChain, type FakeOptions } from "./fakeChain";
+import { runProfile } from "./live";
 import { aggregate3Reply, FIXTURE_NOW, flowResults, govResults, liveResults } from "./fixtures.sepolia";
 import { onCronTrigger } from "./main";
 import { aaveDataProviderAbi, aggregatorV3Abi, multicall3Abi, type CallResult } from "./multicall";
@@ -27,8 +32,8 @@ const RELAY = "https://relay.example.org/veriyield";
 
 type Sent = { url: string; method: string; headers: Record<string, string[]>; body: unknown; store: boolean | undefined };
 
-function run(config: Config) {
-  const runtime = newTestRuntime<Config>(null, { timeProvider: () => FIXTURE_NOW * 1000 }, config);
+function run(config: Config, nowSeconds = FIXTURE_NOW) {
+  const runtime = newTestRuntime<Config>(null, { timeProvider: () => nowSeconds * 1000 }, config);
   const out = JSON.parse(onCronTrigger(runtime as never) as string);
   return { out, logs: runtime.getLogs() };
 }
@@ -244,3 +249,190 @@ test("monitor: a warning does not alert when minSeverity is critical", () => {
   expect(out.alertDelivery.status).toBe("below-threshold");
   expect(sent).toHaveLength(0);
 });
+
+// ---------------- Solana profile ----------------
+
+const solSelector = () => getNetwork({ chainFamily: "solana", chainSelectorName: "solana-mainnet" })!.chainSelector.selector;
+type SolReq = { accounts: Uint8Array[]; opts?: { encoding: unknown; commitment: unknown } };
+const solanaHealthy = () => ({
+  value: [{ account: { lamports: realSolana.solana.lamports, owner: realSolana.solana.owner ? b58ToB64(realSolana.solana.owner) : "", data: { encoding: "ENCODING_TYPE_BASE64", raw: Buffer.from(REAL_DATA).toString("base64") }, executable: false } }],
+});
+/** base58 -> base64 through the SDK's own helper, the same conversion the handler uses. */
+function b58ToB64(a: string) {
+  return Buffer.from(solanaAddressToBytes(a)).toString("base64");
+}
+
+/** Mocks one Solana read and one Ethereum cross-check read; returns call recorders. */
+function mockSolana(opts: { reply?: () => unknown; evmAnswer?: bigint; evmUpdatedAt?: bigint; evmError?: Error } = {}) {
+  const cfg = parse(solanaJson).solana!;
+  const solCalls: SolReq[] = [];
+  SolanaMock.testInstance(solSelector()).getMultipleAccountsWithOpts = ((req: SolReq) => {
+    solCalls.push(req);
+    if (opts.reply) return opts.reply() as never;
+    return solanaHealthy() as never;
+  }) as never;
+  const evmTargets: string[] = [];
+  EvmMock.testInstance(selectorOf(cfg.crossChecks![0]!.chainName)).callContract = (req) => {
+    if (opts.evmError) throw opts.evmError;
+    evmTargets.push(bytesToHex(req.call!.to).toLowerCase());
+    const { args } = decodeFunctionData({ abi: multicall3Abi, data: bytesToHex(req.call!.data) });
+    const results = args[0].map((c): CallResult =>
+      c.callData.slice(0, 10) === "0x313ce567"
+        ? { success: true, returnData: encodeFunctionResult({ abi: aggregatorV3Abi, functionName: "decimals", result: 8 }) }
+        : {
+            success: true,
+            returnData: encodeFunctionResult({
+              abi: aggregatorV3Abi,
+              functionName: "latestRoundData",
+              result: [1n, opts.evmAnswer ?? EVM_REAL.answer!, 0n, opts.evmUpdatedAt ?? EVM_REAL.updatedAt!, 1n] as never,
+            }),
+          },
+    );
+    return { data: b64(encodeFunctionResult({ abi: multicall3Abi, functionName: "aggregate3", result: results })) };
+  };
+  return { solCalls, evmTargets, cfg };
+}
+const solRun = (j: unknown = solanaJson) => run(parse(j), SOLANA_NOW);
+
+test("solana: live SOL/USD bytes pass 5/5 with one Solana read and one Ethereum read, alerting (off) sends nothing", () => {
+  const m = mockSolana();
+  const sent = mockRelay(() => 200);
+  const { out, logs } = solRun();
+  expect(out.summary).toBe("PASS: 5/5 checks passed");
+  expect(out.feeds[0]).toMatchObject({ id: "sol-usd", ok: true, price: 67.36730948, ageSeconds: SOLANA_NOW - ROUND_TS });
+  expect(m.solCalls).toHaveLength(1);
+  expect(m.evmTargets).toEqual([m.cfg.crossChecks![0]!.multicall3.toLowerCase()]);
+  expect(out.alertDelivery).toEqual({ status: "disabled", detail: "alerting is disabled in config" });
+  expect(sent).toHaveLength(0);
+  expect(logs.some((l) => l.includes("PASS: 5/5"))).toBe(true);
+});
+
+test("solana: the request names the Transmissions account (base64 of its 32 bytes) and finalized commitment", () => {
+  const m = mockSolana();
+  solRun();
+  const req = m.solCalls[0]!;
+  expect(req.accounts).toHaveLength(1);
+  expect(Buffer.from(req.accounts[0]!).toString("base64")).toBe(b58ToB64("CH31Xns5z3M1cTAbKW34jcxPPciazARpijcHj9rxtemt"));
+  expect(String(req.opts?.commitment)).toMatch(/FINALIZED|1/);
+  expect(String(req.opts?.encoding)).toMatch(/BASE64|2/);
+});
+
+test("solana: commitment confirmed is honored", () => {
+  const m = mockSolana();
+  const j = JSON.parse(JSON.stringify(solanaJson));
+  j.solana.commitment = "confirmed";
+  solRun(j);
+  expect(String(m.solCalls[0]!.opts?.commitment)).toMatch(/CONFIRMED|2/);
+});
+
+test("solana: a Solana RPC failure fails every check without throwing", () => {
+  mockSolana({ reply: () => { throw new Error("solana rpc down"); } });
+  const { out } = solRun();
+  expect(out.ok).toBe(false);
+  expect(out.failedChecks).toHaveLength(5);
+  expect(out.checks[0].detail).toContain("solana rpc down");
+});
+
+test("solana: a wrong account owner is critical and, with alerting on, posts one alert", () => {
+  const wrong = solanaHealthy();
+  wrong.value[0]!.account.owner = b58ToB64("cjg3oHmg9uuPsP8D6g29NWvhySJkdYdAo9D25PRbKXJ");
+  mockSolana({ reply: () => wrong });
+  const sent = mockRelay(() => 202);
+  const { out } = solRun(enabled(solanaJson));
+  expect(out.severity).toBe("critical");
+  expect(out.failedChecks).toContain("solana:sol-usd:account");
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.body).toMatchObject({ schema: "veriyield.cre.alert/v1", profile: "solana", severity: "critical" });
+});
+
+test("solana: a missing account fails closed", () => {
+  mockSolana({ reply: () => ({ value: [{}] }) });
+  const { out } = solRun();
+  expect(out.checks[0].detail).toContain("account missing or empty");
+});
+
+test("solana: a stale Solana round (older than heartbeat + margin) warns only on freshness", () => {
+  mockSolana();
+  const { out } = run(parse(solanaJson), ROUND_TS + 301);
+  expect(out.failedChecks).toEqual(["solana:sol-usd:freshness"]);
+  expect(out.severity).toBe("warning");
+});
+
+test("solana: Solana vs Ethereum divergence of 4% warns, 13% is critical", () => {
+  mockSolana({ evmAnswer: BigInt(Math.round(67.3673 * 1.04 * 1e8)), evmUpdatedAt: BigInt(SOLANA_NOW - 100) });
+  let r = solRun();
+  expect(r.out.failedChecks).toEqual(["cross:sol-usd:solana-vs-ethereum-mainnet"]);
+  expect(r.out.severity).toBe("warning");
+  mockSolana({ evmAnswer: BigInt(Math.round(67.3673 * 1.13 * 1e8)), evmUpdatedAt: BigInt(SOLANA_NOW - 100) });
+  r = solRun();
+  expect(r.out.severity).toBe("critical");
+});
+
+test("solana: if the Ethereum read fails only the cross-check fails", () => {
+  mockSolana({ evmError: new Error("eth rpc down") });
+  const { out } = solRun();
+  expect(out.failedChecks).toEqual(["cross:sol-usd:solana-vs-ethereum-mainnet"]);
+  expect(out.checks[4].detail).toContain("eth rpc down");
+});
+
+test("solana: a chainSelector that does not match the chain name is refused", () => {
+  mockSolana();
+  const j = JSON.parse(JSON.stringify(solanaJson));
+  j.solana.chainSelector = "16423721717087811551"; // devnet's selector
+  const { out } = solRun(j);
+  expect(out.checks[0].detail).toContain("does not match solana-mainnet");
+  expect(out.ok).toBe(false);
+});
+
+// ---------------- Parity: CRE handler vs the live harness (monitor:live) ----------------
+// The same fake chain feeds both paths. Identical reports prove the harness runs the same check code and the
+// same read plan as the CRE workflow, so `monitor:live` results can stand in for a CRE run.
+
+function wireFake(o: FakeOptions) {
+  const f = fakeChain(o);
+  const names = new Set<string>([
+    ...parse(simulationJson).monitor!.chains.map((c) => c.chainName),
+    parse(sepoliaJson).sepolia!.chainName,
+    ...(parse(solanaJson).solana!.crossChecks ?? []).map((c) => c.chainName),
+  ]);
+  for (const name of names) {
+    EvmMock.testInstance(selectorOf(name)).callContract = (req) => {
+      const b = req.blockNumber as unknown as { absVal: Uint8Array; sign: bigint };
+      const block = Number(b.sign) < 0 && b.absVal[0] === 2 ? "latest" : "finalized";
+      return { data: b64(f.evm(name, bytesToHex(req.call!.to), bytesToHex(req.call!.data), block)) };
+    };
+  }
+  SolanaMock.testInstance(solSelector()).getMultipleAccountsWithOpts = (() => {
+    const a = f.solana()[0]!;
+    return { value: [{ account: { lamports: String(a.lamports), owner: Buffer.from(a.owner).toString("base64"), data: { encoding: "ENCODING_TYPE_BASE64", raw: Buffer.from(a.data).toString("base64") }, executable: false } }] } as never;
+  }) as never;
+  return f;
+}
+
+const parityCases: [string, "monitor" | "sepolia" | "solana", unknown, Partial<FakeOptions>][] = [
+  ["mainnet healthy", "monitor", simulationJson, {}],
+  ["mainnet USDC off-peg on Base (critical)", "monitor", simulationJson, { prices: { base: { "USDC/USD": 0.9 } } }],
+  ["mainnet one chain down", "monitor", simulationJson, { down: { "polygon-mainnet": "rpc down" } }],
+  ["sepolia healthy", "sepolia", sepoliaJson, {}],
+  ["sepolia RPC down", "sepolia", sepoliaJson, { down: { "ethereum-testnet-sepolia-base-1": "sepolia rpc down" } }],
+  ["solana healthy", "solana", solanaJson, {}],
+  ["solana wrong owner (critical)", "solana", solanaJson, { solanaOwner: new Uint8Array(32) }],
+  ["solana stale round", "solana", solanaJson, { solanaData: undefined }],
+];
+
+for (const [label, profile, cfgJson, over] of parityCases) {
+  test(`parity: ${label}: CRE handler and monitor:live return identical reports`, async () => {
+    const opts: FakeOptions = { now: FIXTURE_NOW, ...over };
+    // "stale round": retime the Solana round far into the past relative to now
+    if (label.includes("stale")) opts.solanaData = (await import("./fakeChain")).solanaDataAt(FIXTURE_NOW - 1000);
+    const f = wireFake(opts);
+    const cre = run(parse(cfgJson), FIXTURE_NOW).out;
+    const callsAfterCre = f.seen.length;
+    const live = await runProfile(profile, parse(cfgJson), f.transport, { now: () => FIXTURE_NOW });
+    expect(JSON.parse(JSON.stringify(live.report))).toEqual(cre);
+    // same read plan: the harness made the same number of EVM reads as the handler did
+    expect(f.seen.length - callsAfterCre).toBe(callsAfterCre);
+    const sig = (xs: typeof f.seen) => xs.map((x) => `${x.chain}|${x.to}|${x.block}|${x.subcalls}`).sort();
+    expect(sig(f.seen.slice(callsAfterCre))).toEqual(sig(f.seen.slice(0, callsAfterCre)));
+  });
+}

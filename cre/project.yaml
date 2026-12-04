@@ -24,3 +24,12 @@ sepolia-settings:
   rpcs:
     - chain-name: ethereum-testnet-sepolia-base-1
       url: https://sepolia.base.org
+
+# Target "solana-settings": Solana mainnet Data Feeds read (config.solana.json) plus the Ethereum SOL/USD
+# cross-check. Public RPCs, no API keys. Solana chain name is the CRE chain selector name.
+solana-settings:
+  rpcs:
+    - chain-name: solana-mainnet
+      url: https://solana-rpc.publicnode.com
+    - chain-name: ethereum-mainnet
+      url: https://ethereum-rpc.publicnode.com

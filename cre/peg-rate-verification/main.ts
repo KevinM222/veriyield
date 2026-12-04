@@ -1,13 +1,17 @@
 /**
  * VeriYield CRE monitor (simulation only — do not deploy this workflow to a DON).
  *
- * One cron workflow, two config profiles:
+ * One cron workflow, three config profiles:
  * - `monitor` (config.simulation.json, target simulation-settings): Chainlink USDC/USD, ETH/USD and
  *   native-token feeds on six chains, L2 sequencer uptime on Base/Arbitrum/OP, and Aave V3 USDC
  *   supply APY. Each chain is ONE Multicall3 aggregate3 read (CRE allows 15 EVM reads per run).
  * - `sepolia` (config.sepolia.json, target sepolia-settings): Base Sepolia testnet vault health,
  *   strategy wiring and backing (one Multicall3 read) plus guardian / allocator-guard / reporter /
  *   deposit-hook coverage (a second Multicall3 read; 2 of CRE's 15 reads).
+ *
+ * - `solana` (config.solana.json, target solana-settings): Chainlink Data Feeds on Solana mainnet,
+ *   read-only through the CRE Solana capability (one getMultipleAccountsWithOpts read) and decoded
+ *   fail-closed (solana.ts), plus an optional cross-check against the same pair on an EVM chain.
  *
  * Optional `alerting` (OFF in every committed config) POSTs a failing report to a user-owned relay
  * through the CRE HTTP capability. Disabled means no HTTP call is ever made.
@@ -23,20 +27,23 @@ import {
   LAST_FINALIZED_BLOCK_NUMBER,
   LATEST_BLOCK_NUMBER,
   Runner,
+  SolanaClient,
   bytesToBase64,
   bytesToHex,
   consensusIdenticalAggregation,
   encodeCallMsg,
   getNetwork,
   handler,
+  solanaAddressToBytes,
   type Runtime,
 } from "@chainlink/cre-sdk";
 import { type Address, zeroAddress } from "viem";
 import { ackFromStatus, type AlertDelivery, type AlertRequest, planAlert } from "./alerting";
-import { configSchema, type Config, type MonitorConfig, type SepoliaConfig } from "./config";
+import { configSchema, type Config, type MonitorConfig, type SepoliaConfig, type SolanaConfig } from "./config";
 import { buildMonitorReport, chainCalls, decodeChain, type ChainReadings } from "./monitor";
-import { decodeAggregate3, encodeAggregate3, failure } from "./multicall";
+import { decimalsCall, decodeAggregate3, decodeFeed, encodeAggregate3, failure, latestRoundDataCall } from "./multicall";
 import type { CheckEntry } from "./report";
+import { buildSolanaReport, type EvmCrossReading, type SolanaAccountReading, type SolanaReads } from "./solana";
 import { buildVaultReport } from "./vaultReport";
 import { decodeSepolia, sepoliaCalls, sepoliaInputs } from "./sepolia";
 import { decodeFlow, flowCalls, flowChecks } from "./flow";
@@ -157,6 +164,57 @@ const runSepolia = (runtime: Runtime<Config>, cfg: SepoliaConfig) => {
   return JSON.stringify({ ...report, alertDelivery: deliverAlert(runtime, "sepolia", report, nowSeconds) });
 };
 
+const runSolana = (runtime: Runtime<Config>, cfg: SolanaConfig) => {
+  // One Solana read (getMultipleAccountsWithOpts, consensus-verified by the Solana capability DON) for
+  // every feed's Transmissions account. Any failure becomes failing checks with the reason.
+  let reads: SolanaReads;
+  try {
+    const net = getNetwork({ chainFamily: "solana", chainSelectorName: cfg.chainName });
+    if (!net) throw new Error(`Unknown CRE chain name: ${cfg.chainName}`);
+    if (String(net.chainSelector.selector) !== cfg.chainSelector) {
+      throw new Error(`chainSelector ${cfg.chainSelector} does not match ${cfg.chainName} (${net.chainSelector.selector})`);
+    }
+    const reply = new SolanaClient(net.chainSelector.selector)
+      .getMultipleAccountsWithOpts(runtime, {
+        accounts: cfg.feeds.map((f) => bytesToBase64(solanaAddressToBytes(f.transmissionsAccount))),
+        opts: {
+          // The accounts are 248 bytes; base64 is also required above 128 bytes.
+          encoding: "ENCODING_TYPE_BASE64",
+          commitment: cfg.commitment === "confirmed" ? "COMMITMENT_TYPE_CONFIRMED" : "COMMITMENT_TYPE_FINALIZED",
+        },
+      })
+      .result();
+    if (reply.value.length !== cfg.feeds.length) throw new Error(`Solana returned ${reply.value.length} accounts, expected ${cfg.feeds.length}`);
+    const accounts: SolanaAccountReading[] = reply.value.map((w) => {
+      const a = w.account;
+      if (!a) return null;
+      // Only raw (base64-decoded) bytes are decoded; any other encoding yields an empty body and fails closed.
+      return { owner: a.owner, data: a.data?.body.case === "raw" ? a.data.body.value : new Uint8Array(0), lamports: a.lamports };
+    });
+    reads = { accounts };
+  } catch (e) {
+    reads = { accounts: null, error: errText(e) };
+  }
+
+  // Optional cross-check: the same pair on an EVM chain, one Multicall3 read per entry.
+  const evm: (EvmCrossReading | undefined)[] = (cfg.crossChecks ?? []).map((c) => {
+    try {
+      const calls = [latestRoundDataCall(c.feed as `0x${string}`), decimalsCall(c.feed as `0x${string}`)];
+      const reply = readView(runtime, evmClientFor(c.chainName), c.multicall3, encodeAggregate3(calls)).result();
+      const results = decodeAggregate3(bytesToHex(reply.data), calls.length);
+      const f = decodeFeed(results[0], results[1]);
+      return f.ok ? { ok: true as const, answer: f.answer, updatedAt: f.updatedAt, decimals: f.decimals } : { ok: false as const, error: f.error };
+    } catch (e) {
+      return { ok: false as const, error: errText(e) };
+    }
+  });
+
+  const nowSeconds = Math.floor(runtime.now().getTime() / 1000);
+  const report = buildSolanaReport(cfg, reads, evm, nowSeconds);
+  logReport(runtime, "VeriYield Solana Data Feeds", report);
+  return JSON.stringify({ ...report, alertDelivery: deliverAlert(runtime, "solana", report, nowSeconds) });
+};
+
 /** POST one alert to the configured relay; every node must reach the same small acknowledgement. */
 const postAlert = (sender: HTTPSendRequester, request: AlertRequest): string => {
   const response = sender
@@ -199,8 +257,9 @@ const deliverAlert = (
 export const onCronTrigger = (runtime: Runtime<Config>) => {
   const config = runtime.config;
   if (config.sepolia) return runSepolia(runtime, config.sepolia);
+  if (config.solana) return runSolana(runtime, config.solana);
   if (config.monitor) return runMonitor(runtime, config.monitor);
-  throw new Error('config must contain "monitor" or "sepolia"');
+  throw new Error('config must contain "monitor", "sepolia" or "solana"');
 };
 
 const initWorkflow = (config: Config) => {

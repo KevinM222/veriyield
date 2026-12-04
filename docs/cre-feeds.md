@@ -92,9 +92,20 @@ Functions read on Sepolia: vault `asset`, `totalAssets`, `totalSupply`, `isShutd
 
 No sequencer uptime feed exists on Base Sepolia, so there is no sequencer check there.
 
+## Solana (profile `solana`, target `solana-settings`)
+
+| Item | Value | Source |
+| --- | --- | --- |
+| SOL / USD price account (Transmissions) | `CH31Xns5z3M1cTAbKW34jcxPPciazARpijcHj9rxtemt` (8 decimals, 180 s heartbeat) | https://reference-data-directory.vercel.app/feeds-solana-mainnet.json (path `sol-usd`) |
+| Store program (owner of the price account) | `HEvSKofvBgfaexv23kMabbYqxasxU3mQ4ibBMEmJWHny` | https://docs.chain.link/data-feeds/solana/using-data-feeds-solana |
+| Ethereum SOL / USD proxy used for the cross-check | `0x4ffC43a60e009B551865A93d232E33Fce9f01507` (8 decimals, 86,400 s heartbeat) | https://reference-data-directory.vercel.app/feeds-mainnet.json (path `sol-usd`) |
+
+There is **no USDC / USD feed on Solana mainnet**. Full list, layout, caveats and the Solana-bot integration design:
+[chainlink-solana-feeds.md](chainlink-solana-feeds.md). Cross-chain design notes: [chainlink-ccip-design.md](chainlink-ccip-design.md).
+
 ## Not included
 
 - **Robinhood Chain**: not in this monitor. It is not one of the six chains here, the CRE tenant chain list (`cre workflow supported-chains`) shows only `robinhood-testnet`, and the earlier feed audit found no standard Chainlink feed set for it.
 - **Sequencer feeds on Ethereum, Polygon, Avalanche**: none exist (not rollups with a Chainlink sequencer feed).
-- **Chainlink Data Streams**: not used. Streams are pulled from the Data Streams API with subscription credentials, which this simulation-only, no-secrets workflow deliberately does not hold. The on-chain Data Feeds above cover the same assets.
+- **Chainlink Data Streams**: not used (feasibility, cost and credentials: [chainlink-ccip-design.md](chainlink-ccip-design.md), section 7). Streams are pulled from the Data Streams API with subscription credentials, which this simulation-only, no-secrets workflow deliberately does not hold. The on-chain Data Feeds above cover the same assets.
 - **Aave on Base Sepolia**: the vault uses Aave's testnet mock USDC; there is no APY check on Sepolia.
