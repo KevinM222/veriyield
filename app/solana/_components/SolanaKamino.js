@@ -1,11 +1,22 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSelectedWalletAccount } from '@solana/react';
 import { formatUpdatedAt } from '../_lib/format';
 import { isStale, viewProducts } from '../_lib/kaminoPlan';
 import { compareNote, toggleCompare } from '../_lib/goalPlan';
+import {
+  acknowledgeWatch,
+  emptyWatch,
+  formatChangeSummary,
+  formatRateChange,
+  loadWatch,
+  MAX_WATCH,
+  planWatchVisit,
+  saveWatch,
+  toggleWatch,
+} from '../_lib/watchlist';
 import { SolanaDepositPlan } from './SolanaDepositPlan';
 
 async function loadKamino(address) {
@@ -39,11 +50,15 @@ export function SolanaKamino() {
   const [sort, setSort] = useState('apy');
   const [selectedId, setSelectedId] = useState('');
   const [compareIds, setCompareIds] = useState([]);
+  const [watch, setWatch] = useState(emptyWatch);
+  const [visit, setVisit] = useState(null);
   const [now, setNow] = useState(0);
+  const visitStarted = useRef(false);
 
   useEffect(() => {
     setMounted(true);
     setNow(Date.now());
+    setWatch(loadWatch(window.localStorage));
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
@@ -57,14 +72,25 @@ export function SolanaKamino() {
     refetchOnWindowFocus: false,
   });
   const data = query.data;
+  useEffect(() => {
+    if (visitStarted.current || !data?.products?.length) return;
+    visitStarted.current = true;
+    const loaded = loadWatch(window.localStorage);
+    const plan = planWatchVisit(loaded, data.products, Date.now());
+    setVisit(plan);
+    setWatch(plan.next);
+    saveWatch(window.localStorage, plan.next);
+  }, [data?.products]);
   const updatedLabel = formatUpdatedAt(data?.updatedAt);
   const stale = isStale(data?.updatedAt, now);
   const loading = !data && (query.isPending || query.isFetching) && !query.isRefetching;
   const failed = query.isError && !data;
-  const products = useMemo(
-    () => viewProducts(data?.products, { kind, symbol, sort }),
-    [data?.products, kind, symbol, sort],
-  );
+  const products = useMemo(() => {
+    const rows = viewProducts(data?.products, { kind: kind === 'watching' ? 'all' : kind, symbol, sort });
+    if (kind !== 'watching') return rows;
+    const wanted = new Set(watch.ids);
+    return rows.filter((product) => wanted.has(product.id));
+  }, [data?.products, kind, symbol, sort, watch.ids]);
   const symbols = useMemo(() => {
     const seen = [];
     for (const product of data?.products || []) {
@@ -76,6 +102,25 @@ export function SolanaKamino() {
   const compared = compareIds
     .map((key) => (data?.products || []).find((product) => `${product.kind}:${product.id}` === key))
     .filter(Boolean);
+  const watched = watch.ids
+    .map((id) => (data?.products || []).find((product) => product.id === id))
+    .filter(Boolean);
+  const changeById = new Map((visit?.changes || []).map((change) => [change.id, change]));
+
+  function onStar(product) {
+    setWatch((current) => {
+      const next = toggleWatch(current, product.id, product.supplyApyDecimal, Date.now());
+      saveWatch(window.localStorage, next);
+      return next;
+    });
+  }
+
+  function dismissChanges() {
+    const next = acknowledgeWatch(loadWatch(window.localStorage), data?.products, Date.now());
+    saveWatch(window.localStorage, next);
+    setWatch(next);
+    setVisit((current) => (current ? { ...current, showSummary: false } : current));
+  }
 
   return (
     <section className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan/20 shadow-xl" aria-labelledby="kamino-heading">
@@ -116,8 +161,35 @@ export function SolanaKamino() {
           {data.partial ? (
             <p className="mt-3 text-sm text-gray-400" role="status">Some Kamino figures are unavailable.</p>
           ) : null}
-          <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Filter by lend or earn">
-            {[['all', 'All'], ['Lend', 'Lend'], ['Earn', 'Earn']].map(([value, label]) => (
+          {visit?.showSummary ? (
+            <div className="mt-4 rounded-xl border border-gray-700 p-4" role="status">
+              <p className="text-sm text-gray-200">{formatChangeSummary(visit.moves)}</p>
+              <button
+                type="button"
+                onClick={dismissChanges}
+                className="mt-3 min-h-11 rounded-lg border border-gray-600 bg-gray-800 px-4 text-sm font-semibold text-white hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
+              >
+                Dismiss
+              </button>
+            </div>
+          ) : null}
+          <div className="mt-4" role="region" aria-labelledby="kamino-watch-title">
+            <h3 id="kamino-watch-title" className="text-sm font-semibold uppercase tracking-wide text-gray-300">Watchlist</h3>
+            {watched.length ? (
+              <ul className="mt-2 flex flex-wrap gap-2">
+                {watched.map((product) => (
+                  <li key={product.id} className="min-h-11 max-w-full rounded-lg border border-gray-700 px-3 py-2 text-sm text-gray-200">
+                    {product.name}
+                    <span className="ml-2 font-mono text-gray-300">{product.supplyApy || 'Rate unavailable'}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-sm text-gray-300">Nothing watched yet. Star a product to keep it on this device.</p>
+            )}
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Filter products">
+            {[['all', 'All'], ['Lend', 'Lend'], ['Earn', 'Earn'], ['watching', 'Watching']].map(([value, label]) => (
               <button
                 key={value}
                 type="button"
@@ -153,6 +225,8 @@ export function SolanaKamino() {
                 const key = `${product.kind}:${product.id}`;
                 const pressed = key === selectedId;
                 const comparedOn = compareIds.includes(key);
+                const watchedOn = watch.ids.includes(product.id);
+                const changeText = watchedOn ? formatRateChange(changeById.get(product.id), now) : '';
                 return (
                   <div key={key} className="flex items-stretch gap-2 border-b border-gray-700/50">
                     <button
@@ -164,11 +238,22 @@ export function SolanaKamino() {
                       <span className="min-w-0">
                         <span className="block font-medium text-white">{product.name}</span>
                         <span className="block truncate text-xs text-gray-300">{product.tokenName} · {product.kind}</span>
+                        {changeText ? <span className="mt-1 block text-xs text-gray-300">{changeText}</span> : null}
                       </span>
                       <span className="shrink-0 text-right">
                         <span className="block font-mono text-sm text-gray-200">{product.supplyApy || 'Rate unavailable'}</span>
                         <span className="block text-xs text-gray-300">{product.tvlUsd ? `${product.tvlUsd} TVL` : 'TVL unavailable'}</span>
                       </span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={watchedOn}
+                      aria-label={watchedOn ? `Remove ${product.name} from watchlist` : `Add ${product.name} to watchlist`}
+                      disabled={!watchedOn && watch.ids.length >= MAX_WATCH}
+                      onClick={() => onStar(product)}
+                      className="min-h-11 min-w-11 shrink-0 rounded-lg border border-gray-600 px-3 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {watchedOn ? '★' : '☆'}
                     </button>
                     <button
                       type="button"
@@ -185,7 +270,11 @@ export function SolanaKamino() {
               })}
             </div>
           ) : (
-            <p className="mt-2 text-sm text-gray-300">No products match this filter.</p>
+            <p className="mt-2 text-sm text-gray-300">
+              {kind === 'watching' && !watch.ids.length
+                ? 'Nothing watched yet. Star a product to keep it on this device.'
+                : 'No products match this filter.'}
+            </p>
           )}
           <p className="mt-3 text-xs text-gray-400">
             Hand-checked tokens only: USDC, USDT, PYUSD, USD1, JitoSOL, mSOL, and JUP. Other Kamino markets stay hidden. The largest earn vault for each token is shown when its TVL is material.
