@@ -25,6 +25,7 @@ import { bigintReadLabel } from "../_lib/statusCopy";
 import {
   classifyContractRead,
   classifyShareValueRead,
+  depositLimitText,
   formatPositionStats,
 } from "../_lib/positionReadout";
 import { VaultPanelView } from "./VaultPanelView";
@@ -343,7 +344,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
         usdc: position.usdc.text,
         shares: position.shares.text,
         shareValue: position.shareValue.text,
-        maxDeposit: labeledRead(3, { unit: "USDC", zeroMeansUnavailable: true }),
+        maxDeposit: depositLimitText(data?.[3], { pending: readsPending, failed: readsFailed }),
         maxWithdraw: labeledRead(4, { unit: "USDC", zeroMeansUnavailable: true }),
         maxRedeem: labeledRead(5, { unit: "shares", zeroMeansUnavailable: true }),
         pending: (readsPending && !readsFailed) || position.loading,

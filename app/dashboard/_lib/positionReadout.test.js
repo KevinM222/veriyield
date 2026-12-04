@@ -13,6 +13,7 @@ import {
   confirmedActivityTxUrl,
   formatPositionStats,
   formatUsdcAmount,
+  depositLimitText,
   formatUsdcCap,
   vaultStatusCopy,
 } from "./positionReadout";
@@ -30,6 +31,10 @@ describe("6-decimal USDC position math", () => {
     expect(formatUsdcAmount(1_000_001n)).toBe("1.000001");
     expect(formatUsdcAmount(1_000_010n)).toBe("1.00001");
     expect(formatUsdcCap(1_000_000_000_000n)).toBe("1,000,000 USDC");
+    expect(depositLimitText({ status: "success", result: 997_490_000_000n }, { pending: false, failed: false })).toBe("997,490 USDC");
+    expect(depositLimitText({ status: "success", result: 0n }, { pending: false, failed: false })).toBe("Unavailable");
+    expect(depositLimitText(undefined, { pending: true, failed: false })).toBe("…");
+    expect(depositLimitText(undefined, { pending: true, failed: true })).toBe("Unavailable");
     expect(formatUsdcCap(1_500_000n)).toBe("1.5 USDC");
     expect(formatUsdcCap(null)).toBe("Unavailable");
     expect(formatUsdcAmount(10_000_000n)).toBe("10");

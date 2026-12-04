@@ -262,7 +262,8 @@ describe("VaultPanelView", () => {
     expect(controls(approved, "Redeem all")).toHaveLength(1);
 
     const needsApprove = htmlFor(state({ allowance: 0n }));
-    expect(controls(needsApprove, "Approve USDC")).toHaveLength(1);
+    expect(controls(needsApprove, "Approve, then deposit")).toHaveLength(1);
+    expect(controls(needsApprove, "Approve USDC")).toHaveLength(0);
     expect(controls(needsApprove, "Deposit")).toHaveLength(0);
     expect(controls(needsApprove, "Withdraw")).toHaveLength(1);
     expect(controls(needsApprove, "Redeem")).toHaveLength(1);

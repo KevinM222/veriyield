@@ -461,7 +461,7 @@ test('Base Sepolia position is pending, then a nonzero position enables deposit,
     session.scenario.allowance = 0n;
     session.scenario.shares = 1_500_000n;
     session.scenario.shareValue = 1_500_000n;
-    session.scenario.maxDeposit = 100_000_000n;
+    session.scenario.maxDeposit = 997_490_000_000n;
     session.scenario.maxWithdraw = 10_000_000n;
     session.scenario.maxRedeem = 1_500_000n;
     session.scenario.totalAssets = 50_000_000n;
@@ -505,6 +505,7 @@ test('Base Sepolia position is pending, then a nonzero position enables deposit,
     }
     await expectText(session.page, '1.5000 vyUSDC-test');
     await expectText(session.page, '2.0000 USDC');
+    await expectText(session.page, 'Deposit limit: 997,490 USDC');
     const settled = await pageText(session.page);
     if (settled.includes('WPOL') || /\bPOL\b/.test(settled)) {
       throw new Error('Base Sepolia portfolio listed a Polygon token');
@@ -513,7 +514,7 @@ test('Base Sepolia position is pending, then a nonzero position enables deposit,
     const deposit = await vaultButtons(session.page, 'Deposit');
     const withdraw = await vaultButtons(session.page, 'Withdraw');
     const redeem = await vaultButtons(session.page, 'Redeem');
-    if (!deposit || deposit[0].text !== 'Approve USDC' || deposit[0].disabled) {
+    if (!deposit || deposit[0].text !== 'Approve, then deposit' || deposit[0].disabled) {
       throw new Error(`deposit button was ${JSON.stringify(deposit)}`);
     }
     if (!withdraw || withdraw[0].text !== 'Withdraw' || withdraw[0].disabled) {
@@ -600,7 +601,7 @@ test('a full withdraw reads back as a true zero, not a pending or failed positio
     const withdraw = await vaultButtons(session.page, 'Withdraw');
     if (!withdraw || !withdraw[0].disabled) throw new Error(`withdraw stayed enabled at a zero limit: ${JSON.stringify(withdraw)}`);
     await typeAmount(session.page, 'USDC amount', '1');
-    await expectText(session.page, 'Approve USDC');
+    await expectText(session.page, 'Approve, then deposit');
     const deposit = await vaultButtons(session.page, 'Deposit');
     if (!deposit || deposit[0].disabled) throw new Error(`deposit stayed disabled after USDC returned: ${JSON.stringify(deposit)}`);
     await assertNeverSigned(session);
@@ -691,17 +692,17 @@ test('a rejected vault prompt is shown once and clears on the next action', { ti
     await typeAmount(session.page, 'USDC amount', '1');
     await session.page.waitForFunction(() => {
       const heading = [...document.querySelectorAll('h3')].find((item) => item.textContent.trim() === 'Deposit');
-      const button = heading && [...heading.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Approve USDC');
+      const button = heading && [...heading.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Approve, then deposit');
       return Boolean(button && !button.disabled);
     }, { timeout: 15000 });
     const clicked = await session.page.evaluate(() => {
       const heading = [...document.querySelectorAll('h3')].find((item) => item.textContent.trim() === 'Deposit');
-      const button = [...heading.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Approve USDC');
+      const button = [...heading.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Approve, then deposit');
       if (!button || button.disabled) return false;
       button.click();
       return true;
     });
-    if (!clicked) throw new Error('Approve USDC was not clickable');
+    if (!clicked) throw new Error('Approve, then deposit was not clickable');
     await expectText(session.page, rejected);
     const once = await pageText(session.page);
     const copies = once.split(rejected).length - 1;
@@ -920,6 +921,24 @@ test('vault buttons explain disconnected, wrong network, and a zero USDC balance
     if (!redeem || redeem.some((button) => !button.disabled)) {
       throw new Error(`zero-share redeem was ${JSON.stringify(redeem)}`);
     }
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('the dashboard header scrolls away on a phone', { timeout: 60000 }, async () => {
+  const session = await openSession();
+  try {
+    await session.page.setViewport({ width: 390, height: 844 });
+    await goto(session.page, '/dashboard');
+    await expectText(session.page, 'Connect a wallet');
+    await expectText(session.page, 'Solana Dashboard');
+    const connectButtons = await session.page.$$('[data-testid="rk-connect-button"]');
+    if (connectButtons.length !== 1) throw new Error(`expected one connect button, saw ${connectButtons.length}`);
+    await session.page.evaluate(() => window.scrollTo(0, 700));
+    const top = await session.page.$eval('header', (node) => node.getBoundingClientRect().top);
+    if (top >= 0) throw new Error(`header stayed on screen at ${top}px`);
     await assertNeverSigned(session);
   } finally {
     await session.close();

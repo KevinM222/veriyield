@@ -67,7 +67,16 @@ describe("deriveVaultPanelState", () => {
     const open = panel({ gateEnabled: live.enabled, gateLabel: live.label, depositText: "1" });
     expect(open.id).toBe("ready");
     expect(open.buttons.deposit.enabled).toBe(true);
-    expect(open.buttons.deposit.label).toBe("Approve USDC");
+    expect(open.buttons.deposit.label).toBe("Approve, then deposit");
+  });
+
+  it("says a deposit follows the USDC approval and leaves the button enabled", () => {
+    const needsApproval = panel({ allowance: 0n, depositText: "1" });
+    expect(needsApproval.buttons.deposit.enabled).toBe(true);
+    expect(needsApproval.buttons.deposit.label).toBe("Approve, then deposit");
+    const funded = panel({ allowance: 5_000_000n, depositText: "1" });
+    expect(funded.buttons.deposit.enabled).toBe(true);
+    expect(funded.buttons.deposit.label).toBe("Deposit");
   });
 
   it("describes a disconnected wallet", () => {
@@ -348,7 +357,7 @@ describe("deriveVaultPanelState", () => {
 
     const shortAllowance = panel({ allowance: 0n, depositText: "1" });
     expect(shortAllowance.buttons.deposit.enabled).toBe(true);
-    expect(shortAllowance.buttons.deposit.label).toBe("Approve USDC");
+    expect(shortAllowance.buttons.deposit.label).toBe("Approve, then deposit");
     expect(shortAllowance.buttons.deposit.hint).toMatch(/allowance/i);
 
     const partial = panel({
