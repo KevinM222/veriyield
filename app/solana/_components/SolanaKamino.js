@@ -4,8 +4,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSelectedWalletAccount } from '@solana/react';
 import { formatUpdatedAt } from '../_lib/format';
-import { isStale, viewProducts } from '../_lib/kaminoPlan';
-import { compareNote, toggleCompare } from '../_lib/goalPlan';
+import { isStale } from '../_lib/kaminoPlan';
+import { compareNote } from '../_lib/goalPlan';
+import {
+  compareColumns,
+  listProducts,
+  loadCompare,
+  retainCompare,
+  saveCompare,
+  toggleComparePick,
+} from '../_lib/kaminoCompare';
 import { WITHDRAWAL_NOTE, detailLines } from '../_lib/kaminoDetails';
 import {
   acknowledgeWatch,
@@ -40,7 +48,7 @@ export function SolanaKamino() {
   const [symbol, setSymbol] = useState('all');
   const [sort, setSort] = useState('apy');
   const [selectedId, setSelectedId] = useState('');
-  const [compareIds, setCompareIds] = useState([]);
+  const [compareIds, setCompareIds] = useState(null);
   const [detailId, setDetailId] = useState('');
   const [watch, setWatch] = useState(emptyWatch);
   const [visit, setVisit] = useState(null);
@@ -51,6 +59,7 @@ export function SolanaKamino() {
     setMounted(true);
     setNow(Date.now());
     setWatch(loadWatch(window.localStorage));
+    setCompareIds(loadCompare(window.localStorage));
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
@@ -73,12 +82,19 @@ export function SolanaKamino() {
     setWatch(plan.next);
     saveWatch(window.localStorage, plan.next);
   }, [data?.products]);
+  useEffect(() => {
+    if (!Array.isArray(compareIds) || !data?.products?.length) return;
+    const next = retainCompare(compareIds, data.products);
+    if (next.join('|') === compareIds.join('|')) return;
+    saveCompare(window.localStorage, next);
+    setCompareIds(next);
+  }, [compareIds, data?.products]);
   const updatedLabel = formatUpdatedAt(data?.updatedAt);
   const stale = isStale(data?.updatedAt, now);
   const loading = !data && (query.isPending || query.isFetching) && !query.isRefetching;
   const failed = query.isError && !data;
   const products = useMemo(() => {
-    const rows = viewProducts(data?.products, { kind: kind === 'watching' ? 'all' : kind, symbol, sort });
+    const rows = listProducts(data?.products, { kind: kind === 'watching' ? 'all' : kind, symbol, sort });
     if (kind !== 'watching') return rows;
     const wanted = new Set(watch.ids);
     return rows.filter((product) => wanted.has(product.id));
@@ -91,9 +107,18 @@ export function SolanaKamino() {
     return seen;
   }, [data?.products]);
   const selected = (data?.products || []).find((product) => `${product.kind}:${product.id}` === selectedId) || null;
-  const compared = compareIds
+  const picks = Array.isArray(compareIds) ? compareIds : [];
+  const compared = picks
     .map((key) => (data?.products || []).find((product) => `${product.kind}:${product.id}` === key))
     .filter(Boolean);
+
+  function onCompare(key) {
+    setCompareIds((current) => {
+      const next = toggleComparePick(current || [], key);
+      saveCompare(window.localStorage, next);
+      return next;
+    });
+  }
   const watched = watch.ids
     .map((id) => (data?.products || []).find((product) => product.id === id))
     .filter(Boolean);
@@ -206,7 +231,7 @@ export function SolanaKamino() {
               <select aria-label="Sort products" value={sort} onChange={(event) => setSort(event.target.value)} className={`${controlClass} mt-1 w-full`}>
                 <option value="apy">Highest APY</option>
                 <option value="tvl">Highest TVL</option>
-                <option value="token">Token</option>
+                <option value="name">Name</option>
               </select>
             </label>
           </div>
@@ -216,7 +241,7 @@ export function SolanaKamino() {
               {products.map((product) => {
                 const key = `${product.kind}:${product.id}`;
                 const pressed = key === selectedId;
-                const comparedOn = compareIds.includes(key);
+                const comparedOn = picks.includes(key);
                 const watchedOn = watch.ids.includes(product.id);
                 const changeText = watchedOn ? formatRateChange(changeById.get(product.id), now) : '';
                 const detailsOpen = detailId === key;
@@ -254,8 +279,8 @@ export function SolanaKamino() {
                       type="button"
                       aria-pressed={comparedOn}
                       aria-label={`Compare ${product.name}`}
-                      disabled={!comparedOn && compareIds.length >= 3}
-                      onClick={() => setCompareIds((current) => toggleCompare(current, key))}
+                      disabled={!comparedOn && picks.length >= 3}
+                      onClick={() => onCompare(key)}
                       className="min-h-11 shrink-0 rounded-lg border border-gray-600 px-3 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       {comparedOn ? 'Added' : 'Compare'}
@@ -299,19 +324,23 @@ export function SolanaKamino() {
           </p>
           <div className="mt-4" role="region" aria-labelledby="kamino-compare-title">
             <h3 id="kamino-compare-title" className="text-sm font-semibold uppercase tracking-wide text-gray-300">Compare</h3>
-            <p className="mt-1 text-xs text-gray-300">Choose 2 or 3 products. Rates are variable and delayed. This is not a quote.</p>
-            {compared.length < 2 ? (
+            <p className="mt-1 text-xs text-gray-300">Choose up to 3 products. Rates are variable and delayed. This is not a quote.</p>
+            {compared.length === 0 ? (
               <p className="mt-2 text-sm text-gray-300">Add at least two products to compare them.</p>
             ) : (
               <div className="mt-3 grid grid-cols-1 gap-3 min-[431px]:grid-cols-3">
                 {compared.map((product) => (
                   <article key={`${product.kind}:${product.id}`} className="min-w-0 rounded-xl border border-gray-700 p-4">
-                    <h4 className="font-semibold text-white">{product.name}</h4>
-                    <p className="mt-2 text-sm text-gray-200">Token {product.symbol}</p>
-                    <p className="text-sm text-gray-200">Type {product.kind === 'Earn' ? 'Earn' : 'Lend'}</p>
-                    <p className="text-sm text-gray-200">APY {product.supplyApy || 'unavailable'}</p>
-                    <p className="text-sm text-gray-200">TVL {product.tvlUsd || 'unavailable'}</p>
-                    <p className="text-sm text-gray-200">{stale ? 'Data may be stale' : 'Data is fresh'}</p>
+                    <h4 className="break-words font-semibold text-white">{product.name}</h4>
+                    <dl className="mt-2 min-w-0">
+                      {compareColumns(product).map((column) => (
+                        <div key={column.key} className="min-w-0 py-1">
+                          <dt className="text-xs text-gray-300">{column.label}</dt>
+                          <dd className="break-words text-sm text-gray-200">{column.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <p className="mt-2 text-sm text-gray-200">{stale ? 'Data may be stale' : 'Data is fresh'}</p>
                     <p className="mt-2 text-xs text-gray-300">{compareNote(product.kind)}</p>
                   </article>
                 ))}
