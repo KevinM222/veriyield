@@ -113,11 +113,23 @@ export function reduceActivity(state, action, now = Date.now()) {
     const stored = (action.stored || []).filter((entry) => entry && entry.address === address);
     let entries = stored;
     if (state.address !== address) {
-      entries = appendActivity(address, stored, {
-        event: 'Wallet connected',
-        chainId,
-        chain: chainLabel(chainId),
-      }, now);
+      // Restoring this tab's log must not add a second Wallet connected line.
+      if (state.address == null && stored.length > 0) {
+        const previousChain = stored[0]?.chainId ?? null;
+        if (previousChain != null && chainId != null && previousChain !== chainId) {
+          entries = appendActivity(address, stored, {
+            event: 'Network switched',
+            chainId,
+            chain: chainLabel(chainId),
+          }, now);
+        }
+      } else {
+        entries = appendActivity(address, stored, {
+          event: 'Wallet connected',
+          chainId,
+          chain: chainLabel(chainId),
+        }, now);
+      }
     } else if (state.chainId != null && chainId != null && state.chainId !== chainId) {
       entries = appendActivity(
         address,
@@ -136,13 +148,14 @@ export function reduceActivity(state, action, now = Date.now()) {
 
   if (action.type === 'log') {
     if (!state.address) return state;
+    const chainId = action.chainId ?? state.chainId;
     return {
       ...state,
       entries: appendActivity(state.address, state.entries, {
         event: action.event,
         detail: action.detail,
-        chainId: state.chainId,
-        chain: chainLabel(state.chainId),
+        chainId,
+        chain: chainLabel(chainId),
       }, now),
     };
   }

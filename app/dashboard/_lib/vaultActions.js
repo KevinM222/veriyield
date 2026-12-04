@@ -26,6 +26,7 @@ export const MAX_LOSS_BPS_LIMIT = 100n;
 export const FORBIDDEN_MAX_LOSS_BPS = 10_000n;
 export const NETWORK_CHANGED_MESSAGE = "Network changed during the transaction. Choose Base Sepolia in the network dropdown at the top of the page and try again.";
 export const CHAIN_ACCOUNT_MISMATCH_MESSAGE = WALLET_CHAIN_MISMATCH;
+export const REPLACED_TX_MESSAGE = "Transaction was replaced and was not confirmed.";
 
 const WITHDRAW_FINAL_MESSAGE = new Set([
   WALLET_REJECTED,
@@ -183,6 +184,32 @@ export function vaultWrite(kind, { assets, shares, receiver, owner, maxLoss }) {
   };
 }
 
+const LIFECYCLE_NAMES = {
+  approve: "USDC approval",
+  deposit: "Deposit",
+  withdraw: "Withdrawal",
+  redeem: "Redeem",
+};
+
+export function vaultLifecycleEntry({ kind, phase, error, hash, chainId = BASE_SEPOLIA_CHAIN_ID } = {}) {
+  const phaseKind = typeof phase === "string" ? phase.replace(/-pending$/, "") : kind;
+  const name = LIFECYCLE_NAMES[phaseKind] || LIFECYCLE_NAMES[kind];
+  if (!name) return null;
+  const tx = typeof hash === "string" && /^0x[0-9a-fA-F]{64}$/.test(hash) ? ` Transaction ${hash}.` : "";
+  if (typeof phase === "string" && phase.endsWith("-pending")) {
+    return { event: `${name} pending`, detail: `Waiting for confirmation.${tx}`, chainId };
+  }
+  if (phase) return null;
+  const message = String(error || "");
+  if (!message || message === REPLACED_TX_MESSAGE) return null;
+  const rejected = /cancelled in your wallet/i.test(message);
+  return {
+    event: `${name} ${rejected ? "rejected" : "failed"}`,
+    detail: rejected ? "Rejected in the wallet before it was sent." : `Not confirmed.${tx}`,
+    chainId,
+  };
+}
+
 export function realActivityCopy(kind, amountLabel, hash) {
   const events = {
     approve: "USDC approval",
@@ -312,6 +339,15 @@ export async function runVaultFlow(input) {
   // Chain changes after that point do not rewrite a success into a failure.
   function applyReceipt(kind, hash, label, receipt) {
     if (!receipt || typeof receipt.status !== "string") return null;
+    const receiptHash = typeof receipt.transactionHash === "string" ? receipt.transactionHash : "";
+    if (receiptHash && receiptHash.toLowerCase() !== String(hash).toLowerCase()) {
+      input.onActivity?.(
+        "Transaction replaced",
+        `Replaced before confirmation. Original transaction ${hash} was not confirmed.`,
+        BASE_SEPOLIA_CHAIN_ID,
+      );
+      return { ok: false, error: REPLACED_TX_MESSAGE };
+    }
     if (receipt.status !== "success") {
       return {
         ok: false,
@@ -321,7 +357,7 @@ export async function runVaultFlow(input) {
       };
     }
     const copy = realActivityCopy(kind, label, hash);
-    if (copy) input.onActivity?.(copy.event, copy.detail);
+    if (copy) input.onActivity?.(copy.event, copy.detail, BASE_SEPOLIA_CHAIN_ID);
     return {
       ok: true,
       error: "",

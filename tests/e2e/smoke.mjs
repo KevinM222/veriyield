@@ -939,6 +939,61 @@ test('the dashboard header scrolls away on a phone', { timeout: 60000 }, async (
     await session.page.evaluate(() => window.scrollTo(0, 700));
     const top = await session.page.$eval('header', (node) => node.getBoundingClientRect().top);
     if (top >= 0) throw new Error(`header stayed on screen at ${top}px`);
+    const overflow = await session.page.evaluate(() => {
+      const view = document.documentElement.clientWidth;
+      return [...document.querySelectorAll('main *')].filter((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && (rect.right > view + 1 || rect.left < -1);
+      }).slice(0, 5).map((node) => `${node.tagName} ${(node.textContent || '').trim().slice(0, 48)}`);
+    });
+    if (overflow.length) throw new Error(`phone layout overflowed: ${overflow.join(' | ')}`);
+    await expectText(session.page, 'Illustrative sample (30d) — not account performance');
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('guardrail Save keeps the profile for this browser session', { timeout: 60000 }, async () => {
+  const session = await openSession();
+  try {
+    await goto(session.page, '/dashboard');
+    await expectText(session.page, 'Adjust Guardrails');
+    await session.page.waitForFunction(() => {
+      const button = [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Adjust Guardrails');
+      if (!button) return false;
+      if (!document.querySelector('select')) button.click();
+      return Boolean(document.querySelector('select'));
+    }, { timeout: 10000 });
+    await session.page.select('select', 'Conservative');
+    await session.page.evaluate(() => {
+      const label = [...document.querySelectorAll('label')].find((node) => node.textContent.includes('Max Exposure'));
+      const input = label.parentElement.querySelector('input');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(input, '12');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await session.page.waitForFunction(() => {
+      const label = [...document.querySelectorAll('label')].find((node) => node.textContent.includes('Max Exposure'));
+      return label?.parentElement?.querySelector('input')?.value === '12';
+    });
+    await session.page.evaluate(() => {
+      const button = [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Save');
+      button.click();
+    });
+    await expectText(session.page, 'Guardrails saved for this browser session (simulated): Conservative, max exposure 12%.');
+    const stored = await session.page.evaluate(() => window.sessionStorage.getItem('veriyield.guardrails.v1'));
+    if (stored !== '{"risk":"Conservative","maxExposure":"12"}') {
+      throw new Error(`guardrails were not stored: ${stored}`);
+    }
+    await session.page.reload({ waitUntil: 'networkidle0' });
+    await expectText(session.page, 'Conservative');
+    const profile = await session.page.evaluate(() => {
+      const heading = [...document.querySelectorAll('h2')].find((node) => node.textContent.includes('Risk Profile'));
+      return heading?.parentElement?.innerText || '';
+    });
+    if (!profile.includes('Conservative')) throw new Error(`profile was not restored: ${profile}`);
+    if (/\bBalanced\b/.test(profile)) throw new Error(`profile still showed Balanced: ${profile}`);
     await assertNeverSigned(session);
   } finally {
     await session.close();

@@ -97,19 +97,35 @@ export function formatPositionStats({ shares, shareValue, usdc } = {}) {
   };
 }
 
+const ACTIVITY_EXPLORERS = {
+  1: { prefix: "https://etherscan.io/tx/", label: "View on Etherscan" },
+  8453: { prefix: "https://basescan.org/tx/", label: "View on BaseScan" },
+  42161: { prefix: "https://arbiscan.io/tx/", label: "View on Arbiscan" },
+  10: { prefix: "https://optimistic.etherscan.io/tx/", label: "View on Etherscan" },
+  137: { prefix: "https://polygonscan.com/tx/", label: "View on PolygonScan" },
+  43114: { prefix: "https://snowtrace.io/tx/", label: "View on Snowtrace" },
+  84532: { prefix: BASESCAN_SEPOLIA_TX_PREFIX, label: "View on BaseScan" },
+};
+
 export function basescanSepoliaTxUrl(hash) {
   if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) return null;
   return `${BASESCAN_SEPOLIA_TX_PREFIX}${hash}`;
 }
 
-export function confirmedActivityTxUrl(entry) {
+export function confirmedActivityLink(entry) {
   if (!entry || typeof entry !== "object") return null;
   if (!CONFIRMED_ACTIVITY_EVENTS.has(entry.event)) return null;
   const detail = String(entry.detail || "");
   if (/simulated/i.test(detail) || /simulated/i.test(String(entry.event || ""))) return null;
   const match = detail.match(TX_HASH);
   if (!match) return null;
-  return basescanSepoliaTxUrl(match[1]);
+  const known = entry.chainId == null ? ACTIVITY_EXPLORERS[84532] : ACTIVITY_EXPLORERS[Number(entry.chainId)];
+  if (!known) return null;
+  return { href: `${known.prefix}${match[1]}`, label: known.label };
+}
+
+export function confirmedActivityTxUrl(entry) {
+  return confirmedActivityLink(entry)?.href || null;
 }
 
 export function vaultStatusCopy(chainId, status) {

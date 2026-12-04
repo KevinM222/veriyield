@@ -15,6 +15,7 @@ import {
   parseTokenAmount,
   redeemMaxShares,
   runVaultFlow,
+  vaultLifecycleEntry,
   withdrawSubmitLabel,
   testnetVaultGate,
   vaultUserAbi,
@@ -205,6 +206,8 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       onPhase: (next) => {
         if (flowTokenRef.current !== flowToken) return;
         setPhase(next);
+        const pending = vaultLifecycleEntry({ phase: next, hash: submittedHash });
+        if (pending) onActivity?.(pending.event, pending.detail, pending.chainId);
       },
       writeContract: async (request) => {
         const hash = await writeContractAsync({
@@ -223,6 +226,12 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       onActivity,
     });
     if (flowTokenRef.current !== flowToken) return;
+    const lifecycle = vaultLifecycleEntry({
+      kind,
+      error: result.ok ? "" : result.error,
+      hash: submittedHash,
+    });
+    if (lifecycle) onActivity?.(lifecycle.event, lifecycle.detail, lifecycle.chainId);
     if (result.ok) {
       showNotice(reduceVaultNotice(null, { type: "flow-ok", message: result.message, hash: submittedHash }));
       if (kind === "deposit") setDepositText("");

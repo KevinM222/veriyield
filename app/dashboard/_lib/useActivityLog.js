@@ -12,7 +12,7 @@ import {
   visibleEntries,
   writeAddressLog,
 } from './activityLog';
-import { confirmedActivityTxUrl } from './positionReadout';
+import { confirmedActivityLink } from './positionReadout';
 import { activityStatusCopy } from './statusCopy';
 
 function browserStorage() {
@@ -55,10 +55,15 @@ export function useActivityLog({ address, chainId, isConnected, status }) {
     });
   }, [addressKey, chainKey, isConnected, status]);
 
-  const log = useCallback((event, detail = '') => {
+  const log = useCallback((event, detail = '', chainId) => {
     const storage = browserStorage();
     setModel((current) => {
-      const next = reduceActivity(current, { type: 'log', event, detail });
+      const next = reduceActivity(current, {
+        type: 'log',
+        event,
+        detail,
+        chainId: chainId ?? current.chainId,
+      });
       if (next !== current && next.address) writeAddressLog(next.address, next.entries, storage);
       return next;
     });
@@ -91,7 +96,7 @@ export function ActivityLogList({ isConnected, entries, onClear }) {
     body = (
       <div className="space-y-4">
         {entries.map((item) => {
-          const txUrl = confirmedActivityTxUrl(item);
+          const txLink = confirmedActivityLink(item);
           return (
             <div key={item.id} className="border-b border-gray-700/50 pb-3 last:border-0">
               <p className="text-xs text-gray-500">{formatActivityTime(item.timestamp)}</p>
@@ -100,15 +105,15 @@ export function ActivityLogList({ isConnected, entries, onClear }) {
                 {item.chain} · <span title={item.address}>{shortAddress(item.address)}</span>
               </p>
               {item.detail ? <p className="text-xs text-gray-400 mt-1 break-all">{item.detail}</p> : null}
-              {txUrl ? (
+              {txLink ? (
                 <p className="text-sm mt-1">
                   <a
-                    href={txUrl}
+                    href={txLink.href}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex min-h-11 items-center text-cyan underline break-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
                   >
-                    View on BaseScan
+                    {txLink.label}
                   </a>
                 </p>
               ) : null}
