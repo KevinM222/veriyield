@@ -36,3 +36,5 @@ contracts/deployments/fixture-broadcast.json
 contracts/deployments/fixture-broadcast-bad.json
 contracts/deployments/rehearsal-broadcast.json
 contracts/deployments/rehearsal-next.json
+contracts/echidna/corpus/
+contracts/echidna/medusa-corpus/

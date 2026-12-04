@@ -53,13 +53,40 @@ forge script script/DeployFork.s.sol --tc DeployFork
 Override with `BASE_RPC_URL`. The tests pin block `63924848` and fall back to
 latest if that block is no longer served.
 
-The checked-in invariant profile is 40 runs at depth 25. The million-call
-campaign is local and is not what CI runs:
+The checked-in invariant profile is 50 runs at depth 25 (`fail_on_revert` is
+false, so the property checks live in the `invariant_` functions). The
+Yearn suite (`YearnInvariantTest`, `GuardianFuzzTest`) forks Base at block
+63,924,848, deploys a real VaultV3 from the factory, and uses the deployed
+TokenizedStrategy implementation. The asset is mock USDC etched at the Base
+USDC address, the Chainlink feeds are mock aggregators etched at the
+production feed addresses, and the strategy is a mock that simply holds the
+asset. The million-call campaign is local and is not what CI runs:
 
 ```bash
 FOUNDRY_INVARIANT_RUNS=1000 FOUNDRY_INVARIANT_DEPTH=1000 \
   forge test --match-contract CampaignInvariantTest
 ```
+
+## Echidna and Medusa
+
+`test/echidna/YearnEchidna.sol` is an assertion harness for the same Yearn
+wiring. It is not part of `forge test`. It has to run on a Base fork because
+VaultV3 and TokenizedStrategy are the deployed bytecode, not contracts this
+repo compiles.
+
+```bash
+cd contracts
+echidna test/echidna/YearnEchidna.sol --contract YearnEchidna \
+  --config echidna/echidna.yaml \
+  --rpc-url https://mainnet.base.org --rpc-block 63924848
+
+medusa fuzz --config echidna/medusa.json
+```
+
+`echidna/echidna.yaml` is the local campaign (10,000 tests). The GitHub
+workflow `.github/workflows/vault-fuzz.yml` is manual (`workflow_dispatch`)
+and `continue-on-error`, and it runs a 200-call smoke so a missing binary or
+a fork hiccup does not fail the normal Foundry CI.
 
 ## Launch numbers
 
