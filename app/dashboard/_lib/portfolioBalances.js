@@ -1,6 +1,13 @@
 import { formatUnits } from "viem";
 import { EMPTY_DEPOSIT_TOKENS, SOME_BALANCES_UNAVAILABLE } from "./statusCopy";
 
+/** Deposit-list symbol wins over a balance payload that still says MATIC. */
+export function portfolioNativeSymbol(listedSymbol, reportedSymbol) {
+  if (listedSymbol) return listedSymbol;
+  if (reportedSymbol) return reportedSymbol;
+  return "ETH";
+}
+
 export function formatBalance(raw, decimals) {
   try {
     const numeric = Number(formatUnits(raw, decimals));

@@ -12,6 +12,7 @@ import {
   balanceViewState,
   collectHeldTokens,
   describeHeldToken,
+  heldTokenAmountText,
   presentHoldings,
   shouldRefreshOnFocus,
 } from '../_lib/tokenMeta';
@@ -262,6 +263,12 @@ export function SolanaPortfolio() {
           <p className="text-3xl font-bold text-white">Connect wallet</p>
           <p className="text-sm text-gray-300 mt-3">Connect a Solana wallet to view balances.</p>
           <p className="text-xs text-gray-400 mt-3">Wallet not connected</p>
+          <div className="mt-4">
+            <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">
+              Hand-checked tokens this page tracks
+            </p>
+            <TrackedTokenList />
+          </div>
         </>
       ) : (
         <>
@@ -285,7 +292,7 @@ export function SolanaPortfolio() {
                     </div>
                   </div>
                   <div className="shrink-0 text-right">
-                    <p className="font-mono text-sm text-gray-200">{token.decimals == null ? `${token.raw.toString()} raw` : displayAmount(token.raw, token.decimals)}</p>
+                    <p className="font-mono text-sm text-gray-200">{heldTokenAmountText(token)}</p>
                     <p className="text-xs text-gray-400">{token.verified ? (valuation?.lines.find((line) => line.key === token.mint)?.label || (prices.isError ? 'USD unavailable' : '')) : 'Not priced'}</p>
                   </div>
                 </div>

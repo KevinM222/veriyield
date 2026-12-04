@@ -27,6 +27,7 @@ export const VAULT_COPY = {
   readError: "The vault balances could not be read. Try again.",
   zeroUsdc: `This wallet has 0 vault USDC on Base Sepolia. ${testUsdcFaucetDetail()}`,
   noShares: "No vault shares yet. Redeem stays off until a deposit confirms.",
+  needsAllowance: "USDC allowance does not cover this amount.",
   paused: "Deposits are unavailable. The vault may be paused, or the USDC price feed is stale, so the deposit limit is 0.",
   retry: "Retry",
   explorer: "View transaction on BaseScan",
@@ -169,44 +170,79 @@ export function deriveVaultPanelState(input = {}) {
   const redeemLoss = selectMaxLoss("redeem", input.redeemLoss ?? String(REDEEM_DEFAULT_MAX_LOSS_BPS));
   const depositNeedsApproval = depositParsed.ok && needsApproval(allowance, depositParsed.amount);
   const withdrawClamped = withdrawParsed.ok ? clampWithdrawAssets(withdrawParsed.amount, maxWithdraw) : null;
+  const readsReady = canRead && readStatus === "ready";
+  const readsFailed = canRead && readStatus === "error";
+  const outsideHint = !connected
+    ? VAULT_COPY.disconnected
+    : !onSepolia
+      ? (phase ? NETWORK_CHANGED_MESSAGE : VAULT_COPY.wrongNetwork)
+      : "";
 
-  const depositHint = depositBlocker && String(depositText).trim() ? depositBlocker : "";
-  const withdrawHint = withdrawBlocker && String(withdrawText).trim()
-    ? withdrawBlocker
-    : !withdrawLoss.ok
-      ? withdrawLoss.error
-      : withdrawClamped?.clamped
-        ? `Limited to ${formatTokenAmount(withdrawClamped.assets)} USDC.`
-        : "";
-  const redeemHint = redeemBlocker && String(redeemText).trim()
-    ? redeemBlocker
-    : (redeemLoss.ok ? "" : redeemLoss.error);
+  function typed(text) {
+    return String(text ?? "").trim().length > 0;
+  }
+
+  // A typed amount on a closed gate must not say the limit is still loading.
+  function gateHint(text, blocker, readyHint) {
+    if (!typed(text)) return "";
+    if (outsideHint) return outsideHint;
+    if (readsFailed) return VAULT_COPY.readError;
+    if (!readsReady) return blocker;
+    return readyHint;
+  }
+
+  const depositHint = gateHint(
+    depositText,
+    depositBlocker,
+    maxDeposit === 0n
+      ? depositLimitPresentation(input, maxDeposit).text
+      : depositBlocker
+        || (depositNeedsApproval ? VAULT_COPY.needsAllowance : ""),
+  );
+  const withdrawHint = gateHint(
+    withdrawText,
+    withdrawBlocker,
+    shares === 0n
+      ? VAULT_COPY.noShares
+      : withdrawBlocker
+        || (!withdrawLoss.ok ? withdrawLoss.error : "")
+        || (withdrawClamped?.clamped ? `Limited to ${formatTokenAmount(withdrawClamped.assets)} USDC.` : ""),
+  ) || (!typed(withdrawText) && !withdrawLoss.ok ? withdrawLoss.error : "");
+  const redeemHint = gateHint(
+    redeemText,
+    redeemBlocker,
+    shares === 0n
+      ? VAULT_COPY.noShares
+      : redeemBlocker || (redeemLoss.ok ? "" : redeemLoss.error),
+  ) || (!typed(redeemText) && !redeemLoss.ok ? redeemLoss.error : "");
 
   const depositPending = phase.startsWith("approve") || phase.startsWith("deposit") ? (PHASE_LABEL[phase] || "") : "";
   const withdrawPending = phase.startsWith("withdraw") ? (PHASE_LABEL[phase] || "") : "";
   const redeemPending = phase.startsWith("redeem") ? (PHASE_LABEL[phase] || "") : "";
 
+  const actionsReady = readsReady && !busy;
+  const holdsShares = shares != null && shares > 0n;
   const buttons = {
     deposit: buttonState({
-      enabled: canRead && !busy && !depositBlocker,
-      label: depositNeedsApproval ? "Approve USDC" : "Deposit",
+      enabled: actionsReady && !depositBlocker,
+      label: actionsReady && !depositBlocker && depositNeedsApproval ? "Approve USDC" : "Deposit",
       pending: depositPending,
       hint: depositHint,
     }),
     withdraw: buttonState({
-      enabled: canRead && !busy && !withdrawBlocker && withdrawLoss.ok,
+      enabled: actionsReady && holdsShares && !withdrawBlocker && withdrawLoss.ok,
       label: withdrawParsed.ok ? withdrawSubmitLabel(withdrawParsed.amount, maxWithdraw) : "Withdraw",
       pending: withdrawPending,
       hint: withdrawHint,
     }),
     redeem: buttonState({
-      enabled: canRead && !busy && !redeemBlocker && redeemLoss.ok,
+      enabled: actionsReady && holdsShares && !redeemBlocker && redeemLoss.ok,
       label: "Redeem",
       pending: redeemPending,
       hint: redeemHint,
     }),
     redeemAll: buttonState({
-      enabled: canRead && !busy && redeemLoss.ok && shares != null && shares > 0n && maxRedeem != null && maxRedeem > 0n,
+      enabled: actionsReady && redeemLoss.ok && holdsShares && maxRedeem != null && maxRedeem > 0n,
       label: "Redeem all",
       pending: "",
       hint: "",

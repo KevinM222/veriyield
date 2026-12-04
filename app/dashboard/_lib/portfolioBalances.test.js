@@ -4,6 +4,7 @@ import {
   balanceEntriesFromReads,
   holdingsStatusMessage,
   portfolioListedHoldings,
+  portfolioNativeSymbol,
 } from "./portfolioBalances";
 import { withBaseSepoliaAaveTokens } from "./baseSepoliaAaveTokens";
 import { portfolioTokensForChain } from "./baseSepoliaPortfolio";
@@ -73,6 +74,14 @@ describe("portfolio balance rows", () => {
     expect(listed.anyFailed).toBe(true);
     expect(holdingsStatusMessage({ anyFailed: true, heldCount: listed.held.length, nativeRaw: null }))
       .toBe(SOME_BALANCES_UNAVAILABLE);
+  });
+
+  it("keeps the deposit-list native name when a balance payload still says MATIC", () => {
+    expect(portfolioNativeSymbol("POL", "MATIC")).toBe("POL");
+    expect(portfolioNativeSymbol("WPOL", "WMATIC")).toBe("WPOL");
+    expect(portfolioNativeSymbol("AVAX", "AVAX")).toBe("AVAX");
+    expect(portfolioNativeSymbol("", "ETH")).toBe("ETH");
+    expect(portfolioNativeSymbol(undefined, undefined)).toBe("ETH");
   });
 
   it("can price the Base Sepolia list, including WBTC and LINK", () => {

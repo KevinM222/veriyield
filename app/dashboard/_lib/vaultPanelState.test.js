@@ -195,7 +195,8 @@ describe("deriveVaultPanelState", () => {
     expect(capFull.buttons.deposit.enabled).toBe(false);
     expect(capFull.buttons.withdraw.enabled).toBe(true);
     expect(paused.buttons.deposit.enabled).toBe(false);
-    expect(paused.buttons.deposit.hint).toBe("Unavailable");
+    expect(paused.buttons.deposit.hint).toBe(VAULT_COPY.paused);
+    expect(paused.buttons.deposit.hint).not.toBe("Unavailable");
     expect(paused.buttons.withdraw.enabled).toBe(true);
     expect(paused.buttons.withdraw.label).toBe("Withdraw");
     expect(paused.buttons.redeem.enabled).toBe(true);
@@ -250,6 +251,125 @@ describe("deriveVaultPanelState", () => {
     expect(forbidden.buttons.withdraw.enabled).toBe(false);
     expect(forbidden.buttons.withdraw.hint).toMatch(/10000 bps is not allowed/);
     expect(forbidden.buttons.redeemAll.enabled).toBe(true);
+  });
+
+  it("names why deposit, withdraw, and redeem are off", () => {
+    const disconnected = panel({
+      connected: false,
+      address: "",
+      chainId: 84532,
+      readStatus: "off",
+      depositText: "1",
+      withdrawText: "1",
+      redeemText: "1",
+    });
+    expect(disconnected.buttons.deposit.enabled).toBe(false);
+    expect(disconnected.buttons.withdraw.enabled).toBe(false);
+    expect(disconnected.buttons.redeem.enabled).toBe(false);
+    expect(disconnected.buttons.deposit.hint).toBe(VAULT_COPY.disconnected);
+    expect(disconnected.buttons.withdraw.hint).toBe(VAULT_COPY.disconnected);
+    expect(disconnected.buttons.deposit.hint).not.toMatch(/still loading/i);
+    expect(disconnected.buttons.deposit.label).toBe("Deposit");
+
+    const wrong = panel({
+      chainId: 137,
+      readStatus: "off",
+      depositText: "1",
+      withdrawText: "1",
+      redeemText: "1",
+    });
+    expect(wrong.buttons.deposit.enabled).toBe(false);
+    expect(wrong.buttons.withdraw.enabled).toBe(false);
+    expect(wrong.buttons.redeem.enabled).toBe(false);
+    expect(wrong.buttons.redeemAll.enabled).toBe(false);
+    expect(wrong.buttons.deposit.hint).toBe(VAULT_COPY.wrongNetwork);
+    expect(wrong.buttons.redeem.hint).toBe(VAULT_COPY.wrongNetwork);
+    expect(wrong.buttons.deposit.hint).not.toMatch(/still loading/i);
+
+    const zeroBalance = panel({
+      usdcBalance: 0n,
+      allowance: 0n,
+      shares: 2_000_000n,
+      maxDeposit: 5_000_000n,
+      depositText: "1",
+    });
+    expect(zeroBalance.buttons.deposit.enabled).toBe(false);
+    expect(zeroBalance.buttons.deposit.label).toBe("Deposit");
+    expect(zeroBalance.buttons.deposit.hint).toBe("Amount is above your balance.");
+
+    const noShares = panel({
+      usdcBalance: 5_000_000n,
+      shares: 0n,
+      maxWithdraw: 0n,
+      maxRedeem: 0n,
+      withdrawText: "1",
+      redeemText: "1",
+    });
+    expect(noShares.buttons.withdraw.enabled).toBe(false);
+    expect(noShares.buttons.redeem.enabled).toBe(false);
+    expect(noShares.buttons.redeemAll.enabled).toBe(false);
+    expect(noShares.buttons.withdraw.hint).toBe(VAULT_COPY.noShares);
+    expect(noShares.buttons.redeem.hint).toBe(VAULT_COPY.noShares);
+
+    const now = 1_700_000_000n;
+    const pausedWindow = panel({
+      maxDeposit: 0n,
+      depositText: "1",
+      withdrawText: "1",
+      redeemText: "1",
+      depositLimitFacts: {
+        pausedUntil: now + 60n,
+        nowSeconds: now,
+        feedUpdatedAt: now - 10n,
+        cap: 100n,
+        totalAssets: 1n,
+      },
+    });
+    expect(pausedWindow.buttons.deposit.enabled).toBe(false);
+    expect(pausedWindow.buttons.deposit.hint).toMatch(/pause window/i);
+    expect(pausedWindow.buttons.withdraw.enabled).toBe(true);
+    expect(pausedWindow.buttons.redeem.enabled).toBe(true);
+
+    const capFull = panel({
+      maxDeposit: 0n,
+      depositText: "1",
+      withdrawText: "1",
+      depositLimitFacts: {
+        pausedUntil: 0n,
+        nowSeconds: now,
+        feedUpdatedAt: now - 10n,
+        cap: 100n,
+        totalAssets: 100n,
+      },
+    });
+    expect(capFull.buttons.deposit.enabled).toBe(false);
+    expect(capFull.buttons.deposit.hint).toMatch(/deposit cap/);
+    expect(capFull.buttons.withdraw.enabled).toBe(true);
+
+    const shortAllowance = panel({ allowance: 0n, depositText: "1" });
+    expect(shortAllowance.buttons.deposit.enabled).toBe(true);
+    expect(shortAllowance.buttons.deposit.label).toBe("Approve USDC");
+    expect(shortAllowance.buttons.deposit.hint).toMatch(/allowance/i);
+
+    const partial = panel({
+      readStatus: "error",
+      usdcBalance: null,
+      allowance: null,
+      shares: 2_000_000n,
+      maxDeposit: 5_000_000n,
+      maxWithdraw: 1_500_000n,
+      maxRedeem: 2_000_000n,
+      depositText: "1",
+      withdrawText: "1",
+      redeemText: "1",
+    });
+    expect(partial.id).toBe("read-error");
+    expect(partial.buttons.deposit.enabled).toBe(false);
+    expect(partial.buttons.withdraw.enabled).toBe(false);
+    expect(partial.buttons.redeem.enabled).toBe(false);
+    expect(partial.buttons.redeemAll.enabled).toBe(false);
+    expect(partial.buttons.withdraw.hint).toBe(VAULT_COPY.readError);
+    expect(partial.buttons.deposit.label).toBe("Deposit");
   });
 
   it("shows a wallet rejection once and clears it when the next action starts", () => {

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { SOLANA_TOKENS } from '../app/solana/_lib/tokens.js';
+import { heldTokenAmountText } from '../app/solana/_lib/tokenMeta.js';
 
 test('the Solana dashboard renders the hand-checked token list', () => {
   const source = readFileSync(new URL('../app/solana/_components/SolanaPortfolio.js', import.meta.url), 'utf8');
@@ -35,4 +36,13 @@ test('the Solana dashboard renders the hand-checked token list', () => {
     'JUP',
   ]);
   assert.equal(html.includes('MATIC'), false);
+});
+
+test('canned Solana tokens render an amount line without a raw balance', () => {
+  for (const token of SOLANA_TOKENS) {
+    assert.equal(heldTokenAmountText(token), '—');
+  }
+  assert.equal(heldTokenAmountText({ raw: 1_000_000n, decimals: 6 }), '1.0000');
+  assert.equal(heldTokenAmountText({ raw: 1n, decimals: null }), '1 raw');
+  assert.equal(heldTokenAmountText({ raw: { bad: true }, decimals: null }), 'unavailable');
 });

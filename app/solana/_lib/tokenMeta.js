@@ -1,4 +1,4 @@
-import { shortenAddress } from './format';
+import { formatDisplayAmount, shortenAddress } from './format';
 import { SOLANA_TOKENS } from './tokens';
 
 // Extra mainnet mints beyond the hand-checked yield list. Names are local constants.
@@ -18,6 +18,23 @@ export function sanitizeTokenLabel(value, max = 32) {
   text = text.replace(/\s+/g, ' ').trim();
   if (!text) return '';
   return Array.from(text).slice(0, limit).join('');
+}
+
+/**
+ * Amount text for one held row. A canned token has no raw balance, so this
+ * returns an em dash instead of reading a missing field.
+ */
+export function heldTokenAmountText(token) {
+  if (token?.raw == null) return '—';
+  if (token.decimals == null) {
+    try {
+      return `${BigInt(token.raw).toString()} raw`;
+    } catch {
+      return 'unavailable';
+    }
+  }
+  const text = formatDisplayAmount(token.raw, token.decimals);
+  return text == null ? 'unavailable' : text;
 }
 
 export function tokenInitials(symbol) {

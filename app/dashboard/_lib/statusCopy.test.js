@@ -14,7 +14,9 @@ import {
   humanizeWalletError,
   optionBalanceText,
   portfolioHeadline,
+  portfolioHeadlineChoices,
   portfolioStatusLine,
+  portfolioVisibleHoldings,
 } from './statusCopy';
 
 const readyZero = { ok: true, raw: 0n, display: '0', decimals: 18 };
@@ -32,7 +34,7 @@ describe('portfolio balance labels', () => {
       connected: true,
       loading: false,
       entry: readyZero,
-      symbol: 'ETH',
+      symbol: 'POL',
       totalUsd: '$7,500.00',
       usdcText: '7500 USDC',
     })).toBe('$7,500.00');
@@ -44,6 +46,63 @@ describe('portfolio balance labels', () => {
       usdcText: '7500 USDC',
     })).toBe('7500 USDC');
     expect(portfolioHeadline({ connected: true, loading: false, entry: readyOne, symbol: 'ETH', totalUsd: '$7,500.00' })).toBe('1.0000 ETH');
+  });
+
+  it('leads with USD or USDC only when a priced token is held, and still lists zero native', () => {
+    expect(portfolioHeadlineChoices({
+      nativeIsZero: true,
+      totalUsd: '$7,500.00',
+      usdcText: '7500.0000 USDC',
+      heldPriced: true,
+    })).toEqual({ totalUsd: '$7,500.00', usdcText: '' });
+    expect(portfolioHeadlineChoices({
+      nativeIsZero: true,
+      totalUsd: '',
+      usdcText: '7500.0000 USDC',
+      heldPriced: false,
+    })).toEqual({ totalUsd: '', usdcText: '7500.0000 USDC' });
+    expect(portfolioHeadlineChoices({
+      nativeIsZero: true,
+      totalUsd: '$0.00',
+      usdcText: '',
+      heldPriced: false,
+    })).toEqual({ totalUsd: '', usdcText: '' });
+
+    const priced = portfolioHeadline({
+      connected: true,
+      loading: false,
+      entry: readyZero,
+      symbol: 'ETH',
+      totalUsd: '$7,500.00',
+    });
+    expect(priced).toBe('$7,500.00');
+    expect(portfolioVisibleHoldings({
+      nativeLine: '0 ETH',
+      headline: priced,
+      held: [{ symbol: 'USDC', display: '7500.0000' }],
+    })).toEqual({
+      showNative: true,
+      tokens: [{ symbol: 'USDC', display: '7500.0000' }],
+    });
+
+    const unpriced = portfolioHeadline({
+      connected: true,
+      loading: false,
+      entry: readyZero,
+      symbol: 'ETH',
+      usdcText: '7500.0000 USDC',
+    });
+    expect(portfolioVisibleHoldings({
+      nativeLine: '0 ETH',
+      headline: unpriced,
+      held: [{ symbol: 'USDC', display: '7500.0000' }],
+    })).toEqual({ showNative: true, tokens: [] });
+
+    expect(portfolioVisibleHoldings({
+      nativeLine: '0 POL',
+      headline: '0 POL',
+      held: [],
+    })).toEqual({ showNative: false, tokens: [] });
   });
 
   it('keeps a real zero in the amount line and the asset menu', () => {
