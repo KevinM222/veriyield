@@ -19,8 +19,14 @@ Manual checks for a real phone. The page is read-only. Nothing should open a sig
 ## Allocation
 
 1. With no wallet, confirm the empty line that asks you to connect.
-2. With a funded wallet, confirm verified tokens show a percent and a USD amount, and the bars stay inside the screen.
+2. With a funded wallet, confirm verified tokens show a percent and a USD amount, and the bars stay inside the screen. Wallet and Kamino each have a share.
 3. Confirm an unverified token is counted and is not given a percent.
+4. A Kamino position with a USD value appears as its own row labeled Kamino. A position with no USD value is counted and not given a percent.
+
+## Yield
+
+1. With no Kamino position, confirm “No Kamino position yet”.
+2. With a position, confirm the variable APY, a monthly amount, a yearly amount, and a combined rate. The card says the figure is estimated, variable, delayed, and not compounded.
 
 ## Kamino
 
