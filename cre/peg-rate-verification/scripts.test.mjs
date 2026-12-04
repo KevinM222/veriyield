@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { alertingOffGate, configSanityGate, forbiddenCommandScan, liveMonitorWorkflowGate, manifestGate, secretScan, simulationGate, solanaConfigGate, solanaLiveGate, workflowYamlGate } from "../scripts/lib/gates.mjs";
+import { assessChain, buildTargets, formatReport, probeEndpoint, updatedAtOf } from "../scripts/lib/rpcProbe.mjs";
 import { compareRuns, explain, extractReport, summarize } from "../scripts/lib/summary.mjs";
 
 const load = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -274,5 +275,128 @@ describe("live monitor workflow gate", () => {
     const top = yml.split("jobs:")[0];
     expect(top).toMatch(/permissions:\n  contents: read/);
     expect(top).not.toMatch(/issues: write/);
+  });
+});
+
+// ------------------------------------------------------------------------------------- rpc probe (npm run probe:rpcs)
+
+describe("rpc probe", () => {
+  const rpcs = load("./live.rpcs.json");
+  const word = (n) => BigInt(n).toString(16).padStart(64, "0");
+  const round = (updatedAt) => `0x${word(1)}${word(300000000000)}${word(updatedAt - 5)}${word(updatedAt)}${word(1)}`;
+  const reply = (result) => ({ ok: true, status: 200, json: async () => ({ jsonrpc: "2.0", id: 1, result }) });
+  const fail = (status) => ({ ok: false, status, json: async () => ({}) });
+  const mock = (handlers) => async (url, init) => {
+    const body = JSON.parse(init.body);
+    const h = handlers[new URL(url).host];
+    if (!h) throw new Error("ECONNRESET");
+    return h(body);
+  };
+  const evm = { url: "https://a.example/rpc", kind: "evm", chainId: 137, feed: "0xF9680D99D6C9589e2a93a78A04A279e509205945" };
+
+  it("updatedAt is the fourth word of latestRoundData; junk is null", () => {
+    expect(updatedAtOf(round(1_700_000_123))).toBe(1_700_000_123);
+    expect(updatedAtOf("0x")).toBeNull();
+    expect(updatedAtOf("nope")).toBeNull();
+    expect(updatedAtOf(undefined)).toBeNull();
+  });
+
+  it("a healthy endpoint answers eth_chainId and a finalized eth_call, and the call asks for the finalized tag", async () => {
+    const seen = [];
+    const f = mock({ "a.example": (b) => { seen.push(b); return reply(b.method === "eth_chainId" ? "0x89" : round(1_700_000_000)); } });
+    const r = await probeEndpoint(f, evm);
+    expect(r).toMatchObject({ host: "a.example", ok: true, updatedAt: 1_700_000_000 });
+    expect(seen.map((b) => b.method)).toEqual(["eth_chainId", "eth_call"]);
+    expect(seen[1].params[1]).toBe("finalized");
+    expect(seen[1].params[0].data).toBe("0xfeaf968c");
+  });
+
+  it("flags a wrong chain id, a 403 on the finalized call (the Arbitrum publicnode case), an rpc error and a dead host without leaking the path", async () => {
+    const wrong = await probeEndpoint(mock({ "a.example": () => reply("0x1") }), evm);
+    expect(wrong).toMatchObject({ ok: false });
+    expect(wrong.problem).toContain("expected 137");
+    const forbidden = await probeEndpoint(mock({ "a.example": (b) => (b.method === "eth_chainId" ? reply("0x89") : fail(403)) }), evm);
+    expect(forbidden).toMatchObject({ ok: false, problem: "HTTP 403" });
+    const rpcErr = await probeEndpoint(mock({ "a.example": (b) => (b.method === "eth_chainId" ? reply("0x89") : { ok: true, json: async () => ({ error: { code: -32000, message: "historical state not available" } }) }) }), evm);
+    expect(rpcErr.problem).toContain("rpc error -32000");
+    const dead = await probeEndpoint(mock({}), { ...evm, url: "https://dead.example/v2/SECRETKEY" });
+    expect(dead).toMatchObject({ host: "dead.example", ok: false });
+    expect(JSON.stringify(dead)).not.toContain("SECRETKEY");
+  });
+
+  it("solana: getHealth ok vs anything else", async () => {
+    const t = { url: "https://s.example", kind: "solana" };
+    expect((await probeEndpoint(mock({ "s.example": () => reply("ok") }), t)).ok).toBe(true);
+    expect((await probeEndpoint(mock({ "s.example": () => reply("behind") }), t)).ok).toBe(false);
+  });
+
+  it("assessChain: first answering endpoint is the reference; a lagging fallback is not comparable; severity follows usable count", () => {
+    const ok = (host, updatedAt) => ({ host, ok: true, updatedAt, ms: 1 });
+    const a = assessChain([ok("p", 1000), ok("q", 1100), ok("r", 1900)]);
+    expect(a.rows.map((r) => r.verdict)).toEqual(["ok", "ok", "lag"]);
+    expect(a.usable).toBe(2);
+    expect(a.severity).toBe("ok");
+    expect(assessChain([ok("p", 1000), ok("r", 1900)]).severity).toBe("warning");
+    const down = { host: "p", ok: false, updatedAt: null, ms: 1, problem: "HTTP 403" };
+    expect(assessChain([down, ok("q", 5), ok("r", 6)]).rows[1].skew).toBe(0); // reference is the first that answers
+    expect(assessChain([down, down]).severity).toBe("critical");
+    expect(assessChain([ok("p", 1000), ok("q", 1300)], { lagToleranceSeconds: 299 }).rows[1].verdict).toBe("lag");
+  });
+
+  it("buildTargets covers every chain in live.rpcs.json with the right chain id and a known feed", () => {
+    const groups = buildTargets(rpcs, monitorCfg, sepoliaCfg);
+    const names = Object.keys(rpcs).filter((k) => !k.startsWith("_"));
+    expect(groups.map((g) => g.chain)).toEqual(names);
+    const pol = groups.find((g) => g.chain === "polygon-mainnet");
+    expect(pol.targets.every((t) => t.chainId === 137 && t.feed === "0xF9680D99D6C9589e2a93a78A04A279e509205945")).toBe(true);
+    expect(groups.find((g) => g.chain === "ethereum-testnet-sepolia-base-1").targets[0].chainId).toBe(84532);
+    expect(groups.find((g) => g.chain === "solana-mainnet").targets[0].kind).toBe("solana");
+  });
+
+  it("the committed fallback list has at least two endpoints for every chain, https only, no keys, no duplicates", () => {
+    for (const [name, urls] of Object.entries(rpcs)) {
+      if (name.startsWith("_")) continue;
+      expect(urls.length, name).toBeGreaterThanOrEqual(2);
+      expect(new Set(urls).size, name).toBe(urls.length);
+      for (const u of urls) {
+        expect(u.startsWith("https://"), u).toBe(true);
+        expect(/[?#@]|\/v\d\/[A-Za-z0-9]{16,}|api[-_]?key/i.test(u), u).toBe(false);
+      }
+    }
+    expect(rpcs["polygon-mainnet"].length).toBeGreaterThanOrEqual(4);
+    expect(rpcs["ethereum-mainnet-arbitrum-1"]).not.toContain("https://arbitrum-one-rpc.publicnode.com"); // returns 403 for finalized eth_call (4 Dec 2026)
+  });
+
+  it("formatReport prints one line per endpoint with the verdict", () => {
+    const text = formatReport([{ chain: "x", assessment: assessChain([{ host: "p", ok: true, updatedAt: 1, ms: 5 }, { host: "q", ok: false, updatedAt: null, ms: 9, problem: "HTTP 403" }]) }]);
+    expect(text).toContain("x: 1 usable of 2 (warning)");
+    expect(text).toContain("[FAIL] q");
+    expect(text).toContain("HTTP 403");
+  });
+});
+
+describe("sepolia staleness config matches the vault's hook (read-only look at contracts/)", () => {
+  const sol = readFileSync(new URL("../../contracts/src/libraries/BaseConstants.sol", import.meta.url), "utf8");
+  const num = (name) => {
+    const m = sol.match(new RegExp(`${name}\\s*=\\s*([0-9_]+)(\\s*hours)?;`));
+    if (!m) throw new Error(`${name} not found in BaseConstants.sol`);
+    return Number(m[1].replaceAll("_", "")) * (m[2] ? 3600 : 1);
+  };
+  it("heartbeat + margin in config.sepolia.json equals BaseConstants.STALENESS (PRICE_HEARTBEAT + STALENESS_MARGIN = 90,000 s)", () => {
+    const cutoff = num("PRICE_HEARTBEAT") + num("STALENESS_MARGIN");
+    expect(cutoff).toBe(90_000);
+    expect(sepoliaCfg.sepolia.feedHeartbeatSeconds).toBe(num("PRICE_HEARTBEAT"));
+    expect(sepoliaCfg.sepolia.stalenessMarginSeconds).toBe(num("STALENESS_MARGIN"));
+    // the early-warning window sits strictly inside the open period: grace past the heartbeat, headroom before the cutoff
+    const s = sepoliaCfg.sepolia;
+    expect(s.feedHeartbeatSeconds + s.feedLateGraceSeconds).toBeLessThan(cutoff - s.feedCriticalHeadroomSeconds);
+  });
+});
+
+describe("explain() for the sepolia freshness check", () => {
+  it("has its own text that says deposits stop and withdrawals do not", () => {
+    const text = explain("sepolia-usdc-feed-freshness");
+    expect(text).toContain("90,000");
+    expect(text).toContain("withdrawals do not");
   });
 });

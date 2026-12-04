@@ -142,3 +142,16 @@ describe("Sepolia report from multicall results", () => {
     expect(r.backing).toBeUndefined();
   });
 });
+
+describe("sepolia feed early-warning inputs come from config", () => {
+  it("maxAge = heartbeat + margin; grace and headroom from config, defaults 300 and 900 when absent", () => {
+    const d = decodeSepolia(results());
+    const a = sepoliaInputs(cfg, d, NOW).feed;
+    expect(a.maxAgeSeconds).toBe(cfg.feedHeartbeatSeconds + cfg.stalenessMarginSeconds);
+    expect(a.heartbeatSeconds).toBe(cfg.feedHeartbeatSeconds);
+    const custom = sepoliaInputs({ ...cfg, feedLateGraceSeconds: 60, feedCriticalHeadroomSeconds: 1800, feedHeartbeatSeconds: 1000, stalenessMarginSeconds: 500 }, d, NOW).feed;
+    expect(custom).toMatchObject({ maxAgeSeconds: 1500, heartbeatSeconds: 1000, lateGraceSeconds: 60, criticalHeadroomSeconds: 1800 });
+    const { feedLateGraceSeconds: _g, feedCriticalHeadroomSeconds: _h, ...bare } = cfg;
+    expect(sepoliaInputs(bare, d, NOW).feed).toMatchObject({ lateGraceSeconds: 300, criticalHeadroomSeconds: 900 });
+  });
+});
