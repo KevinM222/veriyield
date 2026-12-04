@@ -11,6 +11,7 @@ import {GuardianModule} from "../src/GuardianModule.sol";
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
 import {VaultRoles} from "../src/libraries/VaultRoles.sol";
 import {SepoliaManifest} from "../src/testnet/SepoliaManifest.sol";
+import {SepoliaManifestJson} from "../src/testnet/SepoliaManifestJson.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 import {TestnetDeployment, TestnetDeployer} from "../src/testnet/TestnetDeployer.sol";
 import {TestnetKeeper} from "../src/testnet/TestnetKeeper.sol";
@@ -69,6 +70,9 @@ contract EnableKeeperForkTest is Test {
         vm.createSelectFork(rpc, GO_AHEAD_BLOCK);
         vm.setEnv("VERIYIELD_ENABLE_KEEPER", "false");
         vm.setEnv("VERIYIELD_WRITE_MANIFEST", "false");
+        vm.setEnv("VERIYIELD_KEEPER", "0x0000000000000000000000000000000000000000");
+        vm.setEnv("VERIYIELD_MANIFEST", "./deployments/base-sepolia.json");
+        vm.setEnv("VERIYIELD_KEEPER_PHASE", "schedule");
     }
 
     function test_dryRunSchedulesAndExecutesAfterSixtySeconds() public {
@@ -140,12 +144,14 @@ contract VerifyV2ForkTest is Test, TestnetDeployer {
         vm.expectRevert(abi.encodeWithSelector(VerifyKeeperAndV2.CheckFailed.selector, "owner is deployer"));
         verify.checkV2System(system);
 
-        string memory rendered = SepoliaManifest.render(TestnetConstants.CHAIN_ID, false, SepoliaManifest.fromDeployment(deployed, address(0)));
-        vm.writeFile("./deployments/base-sepolia.next.json", rendered);
-        verify.checkV2("./deployments/base-sepolia.next.json");
+        string memory rendered = new SepoliaManifestJson().render(
+            TestnetConstants.CHAIN_ID, false, SepoliaManifest.fromDeployment(deployed, address(0))
+        );
+        vm.writeFile("./deployments/base-sepolia.v2check.json", rendered);
+        verify.checkV2("./deployments/base-sepolia.v2check.json");
         vm.expectRevert(abi.encodeWithSelector(VerifyKeeperAndV2.CheckFailed.selector, "live path"));
         verify.checkV2("./deployments/base-sepolia.json");
-        vm.removeFile("./deployments/base-sepolia.next.json");
+        vm.removeFile("./deployments/base-sepolia.v2check.json");
         assertEq(vm.readFile("./deployments/base-sepolia.json"), before);
         assertEq(TestnetVault(deployed.vault).roles(deployed.timelock72), VaultRoles.TL72_ROLES);
         assertTrue(GuardianModule(deployed.guardianModule).OWNER_SAFE() != deployed.deployer);
@@ -155,6 +161,10 @@ contract VerifyV2ForkTest is Test, TestnetDeployer {
 /// @notice Manifest rendering from a broadcast artifact. No RPC and no live-file write.
 contract SepoliaManifestTest is Test {
     using stdJson for string;
+
+    function setUp() public {
+        vm.setEnv("VERIYIELD_MANIFEST_OUT", "./deployments/base-sepolia.next.json");
+    }
 
     function test_artifactBecomesACandidateAndLeavesTheLiveFile() public {
         string memory before = vm.readFile("./deployments/base-sepolia.json");
@@ -208,11 +218,11 @@ contract SepoliaManifestTest is Test {
     }
 
     function test_wrongChainArtifactReverts() public {
-        vm.writeFile("./deployments/fixture-broadcast.json", '{"chain":1,"transactions":[]}');
+        vm.writeFile("./deployments/fixture-broadcast-bad.json", '{"chain":1,"transactions":[]}');
         WriteSepoliaManifest writer = new WriteSepoliaManifest();
         vm.expectRevert(abi.encodeWithSelector(WriteSepoliaManifest.WrongArtifactChain.selector, uint256(1)));
-        writer.fromArtifact("./deployments/fixture-broadcast.json");
-        vm.removeFile("./deployments/fixture-broadcast.json");
+        writer.fromArtifact("./deployments/fixture-broadcast-bad.json");
+        vm.removeFile("./deployments/fixture-broadcast-bad.json");
     }
 
     function test_runWithoutAnInputReverts() public {

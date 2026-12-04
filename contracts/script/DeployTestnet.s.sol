@@ -8,6 +8,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {MainnetGuard} from "../src/launch/MainnetGuard.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 import {SepoliaManifest} from "../src/testnet/SepoliaManifest.sol";
+import {SepoliaManifestJson} from "../src/testnet/SepoliaManifestJson.sol";
 import {TestnetDeployment, TestnetDeployer} from "../src/testnet/TestnetDeployer.sol";
 
 /// @notice Base Sepolia deploy. Dry-run by default (`forge script` with no `--broadcast`).
@@ -87,18 +88,36 @@ contract DeployTestnet is Script, TestnetDeployer {
         console2.log("chain", block.chainid);
 
         if (broadcasting && writesLiveManifest()) {
-            vm.writeFile(
-                SepoliaManifest.livePath(),
-                SepoliaManifest.render(block.chainid, true, SepoliaManifest.fromDeployment(system, address(0)))
-            );
+            vm.writeFile(SepoliaManifest.livePath(), this.manifestFor(block.chainid, system));
         } else if (broadcasting) {
             console2.log("manifest left unchanged");
         }
     }
 
+    /// @notice Live manifest JSON for one deployment. Separate from {run} so the
+    /// deployment struct does not overflow the stack there.
+    function manifestFor(uint256 chainId, TestnetDeployment memory system) external returns (string memory) {
+        return new SepoliaManifestJson().render(chainId, true, SepoliaManifest.fromDeployment(system, address(0)));
+    }
+
     /// @notice True only when a broadcast is allowed to replace the live manifest.
     function writesLiveManifest() public view returns (bool) {
         return vm.envOr("VERIYIELD_WRITE_MANIFEST", false);
+    }
+
+    /// @notice Dry-run deploy with explicit actors. Does not read env and does not write a manifest.
+    /// The fork rehearsal uses this so a parallel test cannot change the actors mid-deploy.
+    function dryRunFor(address ownerSafe, address guardian_, address allocator_, address proposer2)
+        external
+        returns (TestnetDeployment memory system)
+    {
+        if (block.chainid == MainnetGuard.BASE_MAINNET) revert MainnetBlocked();
+        uint256 seed = TestnetConstants.SEED;
+        address payer = makeAddr("sepolia-deployer");
+        _mint(payer, seed);
+        vm.startPrank(payer);
+        system = _deploy(payer, ownerSafe, guardian_, allocator_, seed, proposer2);
+        vm.stopPrank();
     }
 
     /// @notice Actor resolution for tests. Broadcast requires the three env vars.
