@@ -9,7 +9,8 @@
     "monitor:report": "node ../scripts/monitor-report.mjs",
     "predeploy": "node ../scripts/predeploy-check.mjs",
     "solana:live": "bun ../scripts/solana-live-check.ts",
-    "monitor:live": "bun ../scripts/monitor-live.ts"
+    "monitor:live": "bun ../scripts/monitor-live.ts",
+    "probe:rpcs": "node ../scripts/probe-rpcs.mjs"
   },
   "dependencies": {
     "@chainlink/cre-sdk": "^1.23.0",

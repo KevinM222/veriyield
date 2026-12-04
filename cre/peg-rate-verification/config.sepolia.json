@@ -47,6 +47,8 @@
     "pegMax": 1.02,
     "feedHeartbeatSeconds": 86400,
     "stalenessMarginSeconds": 3600,
+    "feedLateGraceSeconds": 300,
+    "feedCriticalHeadroomSeconds": 900,
     "vault": {
       "vault": "0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2",
       "expectedAsset": "0xba50cd2a20f6da35d788639e581bca8d0b5d4d5f",
