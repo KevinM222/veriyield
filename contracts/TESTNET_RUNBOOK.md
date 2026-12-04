@@ -1,6 +1,6 @@
 # Base Sepolia runbook
 
-The live testnet vault is on chain id **84532** only. Mainnet (8453) stays blocked, including a mainnet fork, whether or not `VERIYIELD_ALLOW_MAINNET` is set. Do not set that variable. Do not broadcast a new deploy. A second broadcast would deploy another system and overwrite `deployments/base-sepolia.json`. No real funds are involved. The asset is Aave's faucet USDC.
+The live testnet vault is on chain id **84532** only. Mainnet (8453) stays blocked, including a mainnet fork, whether or not `VERIYIELD_ALLOW_MAINNET` is set. Do not set that variable. Do not broadcast until the checklist below is explicitly approved. A v2 broadcast deploys another system. It does not overwrite `deployments/base-sepolia.json` unless `VERIYIELD_WRITE_MANIFEST=true`. No real funds are involved. The asset is Aave's faucet USDC.
 
 `deployments/base-sepolia.json` is that live deployment (`"broadcast": true`).
 
@@ -66,40 +66,13 @@ The allocator guard allows 25% of vault assets (`epochMoveBps` 2500) per 24-hour
 
 The keeper has no owner and does not custody tokens. It cannot grant roles. `report()` is usable as soon as the contract exists, because `Reporter.reportStrategy` is permissionless. `allocate()` reverts `NotAllocator` until the timelock step below. `poke()` reports when it can and skips allocation until that grant.
 
-It calls `Reporter.reportStrategy` only when the 12-hour pace allows, or when booked debt is more than 1 wei above the live estimate. Otherwise it no-ops with `TOO_SOON`. It calls `AllocatorGuard.setTargetDebt` only for an increase that leaves at least 20% of assets idle, fits the 25% epoch budget and the strategy caps, and is outside the 1-hour cooldown. A blocked move no-ops with `EPOCH`, `COOLDOWN`, `IDLE_FLOOR`, or `NO_ROOM`. It does not pull idle back up if the floor is already met. Chain id 8453 reverts `MainnetBlocked`.
+It calls `Reporter.reportStrategy` only when the 12-hour pace allows, or when booked debt is more than 1 wei above the live estimate. Otherwise it no-ops with `TOO_SOON`. It calls `AllocatorGuard.setTargetDebt` in either direction, inside the 25% epoch budget, the strategy caps, and the 1-hour cooldown:
 
-**Not yet run.** From `contracts/`:
+- Idle above 20% is supplied to Aave, and the move stops at the floor.
+- Idle already equal to 20% no-ops with `IDLE_FLOOR`.
+- Idle under 20% is pulled back out of Aave toward the floor. A spent epoch no-ops with `EPOCH` and leaves the shortfall in place until the next epoch. A cooldown no-ops with `COOLDOWN`. The pull is not a separate privilege: it is the same `setTargetDebt` the guard already allows for a decrease. A reported profit raises total assets, so the 25% budget can grow inside the same epoch and the pull can fit before the epoch rolls. A redeem that drops idle does not add budget.
 
-```bash
-export RPC=https://sepolia.base.org
-export KEY=$VERIYIELD_TESTNET_PRIVATE_KEY
-export VAULT=0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2
-export STRATEGY=0x901A7B8633E3D5B90781bB80E4ed6f5eceF7EBFD
-export REPORTER=0x57bE0545518eA564DEe1e359719e7541fD701C3a
-export GUARD=0xc0ce57d45B5028fA982ddd9683069F5830b711E5
-export TL72=0xebfa105406cf8856A2a7147Cf4e1F13350261c8e
-
-KEEPER=$(forge create src/testnet/TestnetKeeper.sol:TestnetKeeper \
-  --rpc-url "$RPC" \
-  --private-key "$KEY" \
-  --constructor-args "$VAULT" "$STRATEGY" "$REPORTER" "$GUARD" \
-  --json | jq -r .deployedTo)
-
-DATA=$(cast calldata "setAllocator(address,bool)" "$KEEPER" true)
-
-cast send "$TL72" "schedule(address,uint256,bytes,bytes32,bytes32,uint256)" \
-  "$GUARD" 0 "$DATA" 0x0000000000000000000000000000000000000000000000000000000000000000 \
-  0x0000000000000000000000000000000000000000000000000000000000000000 60 \
-  --rpc-url "$RPC" --private-key "$KEY"
-
-# Wait at least 60 seconds, then:
-cast send "$TL72" "execute(address,uint256,bytes,bytes32,bytes32)" \
-  "$GUARD" 0 "$DATA" 0x0000000000000000000000000000000000000000000000000000000000000000 \
-  0x0000000000000000000000000000000000000000000000000000000000000000 \
-  --rpc-url "$RPC" --private-key "$KEY"
-```
-
-The signer must be the timelock proposer (`0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5`). Anyone can then call `poke()`. Do not point these commands at chain 8453.
+Chain id 8453 reverts `MainnetBlocked`. The ordered commands are in [First keeper run and v2 run](#first-keeper-run-and-v2-run-not-yet-run). Do not run the old `forge create` / `cast send` sequence. The signer must be the timelock proposer (`0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5`). Anyone can then call `poke()`.
 
 The USDC/USD feed can go quiet. The hook treats a round with `block.timestamp - updatedAt > 90_000` as unhealthy, and `maxDeposit` returns 0 until a new round. A round exactly 25 hours old still passes. There is no official L2 sequencer uptime feed on Base Sepolia. The testnet hook reads `TestnetSequencerBypass`, which reverts if it is constructed on chain id 8453. The mainnet hook ignores any passed feed and pins the Base mainnet sequencer feed.
 
@@ -155,7 +128,7 @@ v2, relative to the live vault:
 - The user surface is unchanged: 4-arg `withdraw` and `redeem`, `maxDeposit`, `maxWithdraw`, `maxRedeem`, `decimals` 6, `pricePerShare`, `totalAssets`, and `convertToAssets`.
 - A broadcast reverts unless `VERIYIELD_OWNER`, `VERIYIELD_GUARDIAN`, `VERIYIELD_ALLOCATOR`, and `VERIYIELD_PROPOSER2` are set, non-zero, and different from each other and from the deployer. `VERIYIELD_PROPOSER2` is a proposer and executor on both 60-second timelocks. It is not an admin. The owner is not the deployer.
 
-When that broadcast is actually run, `script/DeployTestnet.s.sol` overwrites `contracts/deployments/base-sepolia.json` with `"broadcast": true` and new addresses. Every deployed address changes. Update these keys from the script log, and do not keep the v1 values:
+A v2 broadcast does not write `deployments/base-sepolia.json`. `script/WriteSepoliaManifest.s.sol` writes `deployments/base-sepolia.next.json` from the broadcast artifact. It replaces the live file only when `VERIYIELD_WRITE_MANIFEST=true`. Every deployed address changes. Do not keep the v1 values:
 
 | Manifest key | v1 today | After a v2 broadcast |
 | --- | --- | --- |
@@ -172,22 +145,132 @@ When that broadcast is actually run, `script/DeployTestnet.s.sol` overwrites `co
 | `timelock48` | `0x2E4EF8b0c529e67D14ff08D324c2b3abE5fe643f` | new 60-second timelock |
 | `timelock72` | `0xebfa105406cf8856A2a7147Cf4e1F13350261c8e` | new 60-second timelock |
 | `proposer2` | absent | `VERIYIELD_PROPOSER2` |
+| `keeper` | absent | keeper address, only after the grant below |
+| `deployer` | absent | broadcasting EOA |
+| `owner` | absent | `VERIYIELD_OWNER` |
 
 `usdc`, `aavePool`, `aUsdc`, and `usdcUsdFeed` stay the same external addresses. The v1 vault is not migrated. Shares and Aave deposits there stay where they are until someone redeems them on v1.
 
-**Not yet run.** From `contracts/`, only when a new system is intended:
+The named TL72 role OR is **7303**. The granted mask is **3207** (7303 without `DEBT_PURCHASER`). The printed total **7431** is 7303 with `MAX_DEBT` removed and `DEPOSIT_LIMIT` added. Do not grant 7431. `VerifyKeeperAndV2` and `./script/verify-keeper-v2.sh` revert unless the live vault's timelock 72 roles equal 3207.
+
+## First keeper run and v2 run (NOT YET RUN)
+
+Nothing in this section has been broadcast. Do not start it until Kevin says to. From `contracts/`. Do not set `VERIYIELD_ALLOW_MAINNET`. Every script reverts on chain 8453. No private key is written into the repo. The key is read only while a script is actually broadcasting, from `VERIYIELD_TESTNET_PRIVATE_KEY`, or from `PRIVATE_KEY` only when that named variable is unset. It is never logged.
+
+Decide which run this is:
+
+- **Keeper on the live vault.** Skip the v2 steps. The keeper binds to the addresses already in `deployments/base-sepolia.json`.
+- **v2, then a keeper for that new system.** Do the v2 steps first, replace the manifest only after the candidate verifies, then run the keeper steps so the keeper binds to v2. A keeper granted on v1 does not move the v2 vault.
+
+### 1. Dry-run the keeper grant
+
+No flag and no `--broadcast`. This forks Sepolia, deploys a simulated keeper, schedules `setAllocator(keeper, true)` on timelock 72, warps 60 seconds, and executes. It does not send a transaction and does not write the manifest.
 
 ```bash
-# VERIYIELD_TESTNET_PRIVATE_KEY is already in the environment.
-# It is the deployer only, not the owner, and it is never written into the repo.
-export VERIYIELD_OWNER=0x...                # different from the deployer
-export VERIYIELD_GUARDIAN=0x...
-export VERIYIELD_ALLOCATOR=0x...
-export VERIYIELD_PROPOSER2=0x...            # different from deployer, owner, guardian, allocator
-# optional: export VERIYIELD_SEED=10000000
+forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper -vv
+```
 
+### 2. Dry-run a v2 deploy
+
+Skip this when the keeper is for the live vault. No `--broadcast`. This does not write the manifest.
+
+```bash
+forge script script/DeployTestnet.s.sol --tc DeployTestnet -vv
+```
+
+### 3. Broadcast the keeper schedule
+
+Kevin provides `VERIYIELD_TESTNET_PRIVATE_KEY`: the timelock proposer `0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5`. `VERIYIELD_ENABLE_KEEPER=true` is the go-ahead. `--broadcast` without that flag reverts.
+
+```bash
+export VERIYIELD_ENABLE_KEEPER=true
+export VERIYIELD_KEEPER_PHASE=schedule
+forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper \
+  --rpc-url https://sepolia.base.org --broadcast
+```
+
+The log prints `keeper` and `readyAt`. The delay is the timelock's 60 seconds. Copy the keeper address.
+
+### 4. Execute the keeper grant after the delay
+
+```bash
+export VERIYIELD_KEEPER=0x...   # keeper address from step 3
+export VERIYIELD_KEEPER_PHASE=execute
+forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper \
+  --rpc-url https://sepolia.base.org --broadcast
+```
+
+If `readyAt` is still in the future the script reverts `DelayPending` and sends nothing. Running it again after the grant is a no-op.
+
+### 5. Read-only keeper check
+
+```bash
+forge script script/VerifyKeeperAndV2.s.sol --tc VerifyKeeperAndV2 -vv
+./script/verify-keeper-v2.sh
+```
+
+Both read `VERIYIELD_KEEPER`. Neither broadcasts. `verification ok` means the keeper's vault, strategy, reporter, and guard match the manifest, `allocators(keeper)` is true, the keeper has no `owner()`, no vault role, and no ETH, USDC, or aUSDC, and `preview()` succeeds on 84532.
+
+### 6. Record the keeper without replacing the live manifest
+
+```bash
+unset VERIYIELD_BROADCAST_ARTIFACT
+unset VERIYIELD_WRITE_MANIFEST
+# VERIYIELD_KEEPER is still the address from step 4.
+forge script script/WriteSepoliaManifest.s.sol --tc WriteSepoliaManifest -vv
+```
+
+That writes `deployments/base-sepolia.next.json` with `"broadcast": false` and the `keeper` key. `deployments/base-sepolia.json` is unchanged. Replace it only in step 10, and only if that is intended.
+
+### 7. Broadcast v2
+
+Skip this for a keeper-only run. Kevin provides four addresses, all non-zero and different from each other and from the deployer key's address:
+
+| Variable | Who it is |
+| --- | --- |
+| `VERIYIELD_TESTNET_PRIVATE_KEY` | deployer. Must hold at least `VERIYIELD_SEED` faucet USDC (default `10000000`). Not the owner. |
+| `VERIYIELD_OWNER` | timelock proposer and executor. Not the deployer. |
+| `VERIYIELD_GUARDIAN` | guardian EOA |
+| `VERIYIELD_ALLOCATOR` | allocator EOA |
+| `VERIYIELD_PROPOSER2` | second proposer and executor on both timelocks. Not an admin. |
+| `VERIYIELD_SEED` | optional, default `10000000` |
+
+Do not set `VERIYIELD_WRITE_MANIFEST` yet. Foundry writes `broadcast/DeployTestnet.s.sol/84532/run-latest.json`. The live manifest stays.
+
+```bash
 forge script script/DeployTestnet.s.sol --tc DeployTestnet \
   --rpc-url https://sepolia.base.org --broadcast
 ```
 
-Do not set `VERIYIELD_ALLOW_MAINNET`. Do not point this command at chain 8453.
+### 8. Build the candidate manifest
+
+```bash
+export VERIYIELD_BROADCAST_ARTIFACT=broadcast/DeployTestnet.s.sol/84532/run-latest.json
+forge script script/WriteSepoliaManifest.s.sol --tc WriteSepoliaManifest -vv
+```
+
+Review `deployments/base-sepolia.next.json`. `"broadcast"` is false.
+
+### 9. Read-only v2 check
+
+```bash
+export VERIYIELD_V2_MANIFEST=deployments/base-sepolia.next.json
+unset VERIYIELD_KEEPER   # the v1 keeper is not wired to v2
+forge script script/VerifyKeeperAndV2.s.sol --tc VerifyKeeperAndV2 -vv
+./script/verify-keeper-v2.sh
+```
+
+This checks `Deposit`, `Withdraw`, and `Reported` in the vault bytecode, `emergencyAdmin` equal to the guardian module, `proposer2` as proposer and executor on both timelocks, the deployer with no vault role and no timelock admin or proposer role, and owner different from the deployer.
+
+### 10. Replace the live manifest, then grant the v2 keeper
+
+Only after step 9 prints `verification ok`:
+
+```bash
+export VERIYIELD_WRITE_MANIFEST=true
+forge script script/WriteSepoliaManifest.s.sol --tc WriteSepoliaManifest -vv
+```
+
+That is the step that overwrites `deployments/base-sepolia.json`. The dashboard follows the new vault after this file changes. Then repeat steps 3 through 6. `EnableTestnetKeeper` reads the manifest, so the keeper it deploys is bound to v2. Unset `VERIYIELD_KEEPER` before step 3 so it deploys a new one.
+
+Do not point any of these commands at chain 8453.

@@ -4,10 +4,10 @@ pragma solidity 0.8.28;
 import {Script, console2} from "forge-std/Script.sol";
 import {VmSafe} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
 
 import {MainnetGuard} from "../src/launch/MainnetGuard.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
+import {SepoliaManifest} from "../src/testnet/SepoliaManifest.sol";
 import {TestnetDeployment, TestnetDeployer} from "../src/testnet/TestnetDeployer.sol";
 
 /// @notice Base Sepolia deploy. Dry-run by default (`forge script` with no `--broadcast`).
@@ -25,12 +25,10 @@ import {TestnetDeployment, TestnetDeployer} from "../src/testnet/TestnetDeployer
 /// both timelocks. It is not an admin. Dry-runs and tests still fall
 /// back to labeled addresses. The private key is
 /// read from VERIYIELD_TESTNET_PRIVATE_KEY, or PRIVATE_KEY if that is unset, and
-/// only while broadcasting. It is never logged. The manifest is written only on
-/// a real broadcast.
+/// only while broadcasting. It is never logged. The live manifest is written
+/// only on a real broadcast when VERIYIELD_WRITE_MANIFEST=true. A broadcast
+/// without that flag leaves deployments/base-sepolia.json unchanged.
 contract DeployTestnet is Script, TestnetDeployer {
-    using Strings for uint256;
-    using Strings for address;
-
     error ActorsRequired();
 
     function run() external returns (TestnetDeployment memory system) {
@@ -88,9 +86,19 @@ contract DeployTestnet is Script, TestnetDeployer {
         console2.log("proposer2", system.proposer2);
         console2.log("chain", block.chainid);
 
-        if (broadcasting) {
-            vm.writeFile("./deployments/base-sepolia.json", _manifest(block.chainid, system));
+        if (broadcasting && writesLiveManifest()) {
+            vm.writeFile(
+                SepoliaManifest.livePath(),
+                SepoliaManifest.render(block.chainid, true, SepoliaManifest.fromDeployment(system, address(0)))
+            );
+        } else if (broadcasting) {
+            console2.log("manifest left unchanged");
         }
+    }
+
+    /// @notice True only when a broadcast is allowed to replace the live manifest.
+    function writesLiveManifest() public view returns (bool) {
+        return vm.envOr("VERIYIELD_WRITE_MANIFEST", false);
     }
 
     /// @notice Actor resolution for tests. Broadcast requires the three env vars.
@@ -192,57 +200,5 @@ contract DeployTestnet is Script, TestnetDeployer {
         vm.prank(TestnetConstants.USDC_OWNER);
         (ok,) = TestnetConstants.USDC.call(abi.encodeWithSignature("mint(address,uint256)", to, amount));
         if (!ok) revert SeedMissing();
-    }
-
-    function _manifest(uint256 chainId, TestnetDeployment memory system) internal pure returns (string memory) {
-        return string.concat(_manifestAssets(chainId, system), _manifestRoles(system));
-    }
-
-    function _manifestAssets(uint256 chainId, TestnetDeployment memory system) internal pure returns (string memory) {
-        return string.concat(
-            '{"kind":"base-sepolia-testnet","chainId":',
-            chainId.toString(),
-            ',"broadcast":true',
-            ',"usdc":"',
-            TestnetConstants.USDC.toHexString(),
-            '","aavePool":"',
-            TestnetConstants.AAVE_POOL.toHexString(),
-            '","aUsdc":"',
-            TestnetConstants.AUSDC.toHexString(),
-            '","usdcUsdFeed":"',
-            TestnetConstants.USDC_USD_FEED.toHexString(),
-            '","vault":"',
-            system.vault.toHexString(),
-            '","strategy":"',
-            system.strategy.toHexString(),
-            '","hook":"',
-            system.hook.toHexString()
-        );
-    }
-
-    function _manifestRoles(TestnetDeployment memory system) internal pure returns (string memory) {
-        return string.concat(
-            '","sequencerBypass":"',
-            system.sequencerBypass.toHexString(),
-            '","guardian":"',
-            system.guardian.toHexString(),
-            '","guardianModule":"',
-            system.guardianModule.toHexString(),
-            '","allocator":"',
-            system.allocator.toHexString(),
-            '","allocatorGuard":"',
-            system.allocatorGuard.toHexString(),
-            '","reporter":"',
-            system.reporter.toHexString(),
-            '","roleManager":"',
-            system.roleManager.toHexString(),
-            '","timelock48":"',
-            system.timelock48.toHexString(),
-            '","timelock72":"',
-            system.timelock72.toHexString(),
-            '","proposer2":"',
-            system.proposer2.toHexString(),
-            '","note":"live Base Sepolia broadcast"}'
-        );
     }
 }
