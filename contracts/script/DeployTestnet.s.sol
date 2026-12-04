@@ -24,13 +24,14 @@ import {TestnetDeployment, TestnetDeployer} from "../src/testnet/TestnetDeployer
 /// VERIYIELD_PROPOSER2 are set, non-zero, and different from each other and from
 /// the broadcasting deployer. The second address is a proposer and executor on
 /// both timelocks. It is not an admin. Dry-runs and tests still fall
-/// back to labeled addresses. The private key is
-/// read from VERIYIELD_TESTNET_PRIVATE_KEY, or PRIVATE_KEY if that is unset, and
-/// only while broadcasting. It is never logged. The live manifest is written
-/// only on a real broadcast when VERIYIELD_WRITE_MANIFEST=true. A broadcast
-/// without that flag leaves deployments/base-sepolia.json unchanged.
+/// back to labeled addresses. The private key is read from
+/// VERIYIELD_TESTNET_PRIVATE_KEY only while broadcasting, and is never logged.
+/// `PRIVATE_KEY` is not read. The live manifest is written only on a real
+/// broadcast when VERIYIELD_WRITE_MANIFEST=true. A broadcast without that flag
+/// leaves deployments/base-sepolia.json unchanged.
 contract DeployTestnet is Script, TestnetDeployer {
     error ActorsRequired();
+    error TestnetKeyRequired();
 
     function run() external returns (TestnetDeployment memory system) {
         bool broadcasting =
@@ -88,7 +89,7 @@ contract DeployTestnet is Script, TestnetDeployer {
         console2.log("chain", block.chainid);
 
         if (broadcasting && writesLiveManifest()) {
-            vm.writeFile(SepoliaManifest.livePath(), this.manifestFor(block.chainid, system));
+            _writeLiveManifest(block.chainid, system);
         } else if (broadcasting) {
             console2.log("manifest left unchanged");
         }
@@ -96,8 +97,20 @@ contract DeployTestnet is Script, TestnetDeployer {
 
     /// @notice Live manifest JSON for one deployment. Separate from {run} so the
     /// deployment struct does not overflow the stack there.
-    function manifestFor(uint256 chainId, TestnetDeployment memory system) external returns (string memory) {
+    function manifestFor(uint256 chainId, TestnetDeployment memory system) public returns (string memory) {
         return new SepoliaManifestJson().render(chainId, true, SepoliaManifest.fromDeployment(system, address(0)));
+    }
+
+    /// @dev Direct call. `this.manifestFor` would execute `address(this)` and
+    /// forge 1.8 rejects that inside a script.
+    function _writeLiveManifest(uint256 chainId, TestnetDeployment memory system) internal {
+        vm.writeFile(SepoliaManifest.livePath(), manifestFor(chainId, system));
+    }
+
+    /// @notice Reverts unless `VERIYIELD_TESTNET_PRIVATE_KEY` is set. Does not
+    /// return or log the key. `PRIVATE_KEY` is ignored.
+    function requireBroadcastKey() external view {
+        _broadcastKey();
     }
 
     /// @notice True only when a broadcast is allowed to replace the live manifest.
@@ -205,12 +218,15 @@ contract DeployTestnet is Script, TestnetDeployer {
         ) revert ActorsRequired();
     }
 
-    /// @dev Named key wins when both are set. Absent name falls through to PRIVATE_KEY.
+    /// @dev Only `VERIYIELD_TESTNET_PRIVATE_KEY`. A generic `PRIVATE_KEY` is not a fallback.
     function _broadcastKey() internal view returns (uint256 key) {
+        if (!vm.envExists("VERIYIELD_TESTNET_PRIVATE_KEY")) revert TestnetKeyRequired();
         try vm.envUint("VERIYIELD_TESTNET_PRIVATE_KEY") returns (uint256 named) {
+            if (named == 0) revert TestnetKeyRequired();
             return named;
-        } catch {}
-        return vm.envUint("PRIVATE_KEY");
+        } catch {
+            revert TestnetKeyRequired();
+        }
     }
 
     function _mint(address to, uint256 amount) internal {

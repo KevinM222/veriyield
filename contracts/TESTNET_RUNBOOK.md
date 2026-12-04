@@ -62,7 +62,7 @@ The allocator guard allows 25% of vault assets (`epochMoveBps` 2500) per 24-hour
 
 ## Keeper (not yet run)
 
-`TestnetKeeper` (`src/testnet/TestnetKeeper.sol`) is not deployed. This pull request does not broadcast it, does not call `setAllocator`, and does not change `deployments/base-sepolia.json`. The steps below are for Kevin to run later, with the owner key that already proposes on timelock 72 (`0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5`). Put that key in `VERIYIELD_TESTNET_PRIVATE_KEY` in the environment. Do not write it into the repo.
+`TestnetKeeper` (`src/testnet/TestnetKeeper.sol`) is not deployed. This pull request does not broadcast it, does not call `setAllocator`, and does not change `deployments/base-sepolia.json`. The steps below are for Kevin to run later, with the owner key that already proposes on timelock 72 (`0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5`). Put that key in `VERIYIELD_TESTNET_PRIVATE_KEY` in the environment. Do not write it into the repo. The scripts do not read `PRIVATE_KEY`.
 
 The keeper has no owner and does not custody tokens. It cannot grant roles. `report()` is usable as soon as the contract exists, because `Reporter.reportStrategy` is permissionless. `allocate()` reverts `NotAllocator` until the timelock step below. `poke()` reports when it can and skips allocation until that grant.
 
@@ -128,7 +128,7 @@ v2, relative to the live vault:
 - The user surface is unchanged: 4-arg `withdraw` and `redeem`, `maxDeposit`, `maxWithdraw`, `maxRedeem`, `decimals` 6, `pricePerShare`, `totalAssets`, and `convertToAssets`.
 - A broadcast reverts unless `VERIYIELD_OWNER`, `VERIYIELD_GUARDIAN`, `VERIYIELD_ALLOCATOR`, and `VERIYIELD_PROPOSER2` are set, non-zero, and different from each other and from the deployer. `VERIYIELD_PROPOSER2` is a proposer and executor on both 60-second timelocks. It is not an admin. The owner is not the deployer.
 
-A v2 broadcast does not write `deployments/base-sepolia.json`. `script/WriteSepoliaManifest.s.sol` writes `deployments/base-sepolia.next.json` from the broadcast artifact. It replaces the live file only when `VERIYIELD_WRITE_MANIFEST=true`. Every deployed address changes. Do not keep the v1 values:
+A v2 broadcast does not write `deployments/base-sepolia.json`. `script/WriteSepoliaManifest.s.sol` writes `deployments/base-sepolia.next.json` from the broadcast artifact. It replaces the live file only when `VERIYIELD_WRITE_MANIFEST=true`, the artifact has a successful receipt for every transaction, and vault, strategy, and the other contract addresses in that file have code on Base Sepolia. A dry-run artifact cannot flip the dashboard onto an address with no code. `script/RestoreSepoliaV1.s.sol` writes the live file back only from a snapshot whose vault is `0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2` and whose `broadcast` flag is true. Every deployed address changes. Do not keep the v1 values:
 
 | Manifest key | v1 today | After a v2 broadcast |
 | --- | --- | --- |

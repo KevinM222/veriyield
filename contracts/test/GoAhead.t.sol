@@ -18,6 +18,7 @@ import {TestnetKeeper} from "../src/testnet/TestnetKeeper.sol";
 import {TestnetVault} from "../src/testnet/TestnetVault.sol";
 import {DeployTestnet} from "../script/DeployTestnet.s.sol";
 import {EnableTestnetKeeper} from "../script/EnableTestnetKeeper.s.sol";
+import {RestoreSepoliaV1} from "../script/RestoreSepoliaV1.s.sol";
 import {VerifyKeeperAndV2} from "../script/VerifyKeeperAndV2.s.sol";
 import {VerifyLiveSepolia} from "../script/VerifyLiveSepolia.s.sol";
 import {WriteSepoliaManifest} from "../script/WriteSepoliaManifest.s.sol";
@@ -52,6 +53,21 @@ contract GoAheadGuardTest is Test {
         assertTrue(deploy.writesLiveManifest());
         assertEq(SepoliaManifest.outputPath(false), "./deployments/base-sepolia.next.json");
         assertEq(SepoliaManifest.outputPath(true), "./deployments/base-sepolia.json");
+    }
+
+    function test_broadcastKeyIgnoresAGenericPrivateKey() public {
+        vm.setEnv("PRIVATE_KEY", "0x2");
+        vm.setEnv("VERIYIELD_TESTNET_PRIVATE_KEY", "0x1");
+        new DeployTestnet().requireBroadcastKey();
+        new EnableTestnetKeeper().requireBroadcastKey();
+        vm.setEnv("VERIYIELD_TESTNET_PRIVATE_KEY", "0");
+        DeployTestnet deploy = new DeployTestnet();
+        EnableTestnetKeeper enabler = new EnableTestnetKeeper();
+        vm.expectRevert(DeployTestnet.TestnetKeyRequired.selector);
+        deploy.requireBroadcastKey();
+        vm.expectRevert(EnableTestnetKeeper.TestnetKeyRequired.selector);
+        enabler.requireBroadcastKey();
+        vm.setEnv("VERIYIELD_TESTNET_PRIVATE_KEY", "0x1");
     }
 
     function test_namedTl72MaskIs7303AndTheGrantDropsDebtPurchaser() public pure {
@@ -110,6 +126,44 @@ contract EnableKeeperForkTest is Test {
         TestnetKeeper(payable(keeper)).preview();
 
         assertEq(vm.readFile("./deployments/base-sepolia.json"), before);
+    }
+
+    function test_scheduleTwiceWithoutAKeeperRevertsInsteadOfDeployingAnother() public {
+        vm.recordLogs();
+        EnableTestnetKeeper script = new EnableTestnetKeeper();
+        vm.setEnv("VERIYIELD_KEEPER", "0x0000000000000000000000000000000000000000");
+        vm.setEnv("VERIYIELD_KEEPER_PHASE", "schedule");
+        address first = script.runWith("schedule", address(0));
+        vm.expectRevert(abi.encodeWithSelector(EnableTestnetKeeper.KeeperGrantPending.selector, first));
+        script.runWith("schedule", address(0));
+        assertFalse(AllocatorGuard(new VerifyLiveSepolia().manifest().allocatorGuard).allocators(first));
+    }
+
+    function test_scheduleRefusesWhenTheProposerAlreadyDeployedAKeeper() public {
+        EnableTestnetKeeper script = new EnableTestnetKeeper();
+        VerifyLiveSepolia.Manifest memory live = new VerifyLiveSepolia().manifest();
+        address proposer = GuardianModule(live.guardianModule).OWNER_SAFE();
+        vm.prank(proposer);
+        TestnetKeeper created = new TestnetKeeper(live.vault, live.strategy, live.reporter, live.allocatorGuard);
+        script.scheduleStep(
+            false, proposer, live, address(created), script.allocatorCalldata(address(created)), script.SALT()
+        );
+        vm.expectRevert(abi.encodeWithSelector(EnableTestnetKeeper.KeeperGrantPending.selector, address(created)));
+        script.runWith("schedule", address(0));
+    }
+
+    function test_scheduleRefusesWhenThatKeeperIsAlreadyAnAllocator() public {
+        EnableTestnetKeeper script = new EnableTestnetKeeper();
+        VerifyLiveSepolia.Manifest memory live = new VerifyLiveSepolia().manifest();
+        address proposer = GuardianModule(live.guardianModule).OWNER_SAFE();
+        vm.prank(proposer);
+        TestnetKeeper created = new TestnetKeeper(live.vault, live.strategy, live.reporter, live.allocatorGuard);
+        bytes memory grant = script.allocatorCalldata(address(created));
+        script.scheduleStep(false, proposer, live, address(created), grant, script.SALT());
+        script.warpAndExecute(proposer, live, address(created), grant, script.SALT(), true);
+        assertTrue(AllocatorGuard(live.allocatorGuard).allocators(address(created)));
+        vm.expectRevert(abi.encodeWithSelector(EnableTestnetKeeper.KeeperAlreadyAllocator.selector, address(created)));
+        script.runWith("schedule", address(0));
     }
 }
 
@@ -233,6 +287,98 @@ contract SepoliaManifestTest is Test {
         writer.run();
     }
 
+    function test_dryRunArtifactCannotReplaceTheLiveManifest() public {
+        string memory before = vm.readFile("./deployments/base-sepolia.json");
+        string memory path = "./deployments/fixture-broadcast-dry.json";
+        vm.writeFile(path, _fixture());
+        WriteSepoliaManifest writer = new WriteSepoliaManifest();
+        vm.expectRevert(WriteSepoliaManifest.BroadcastReceiptsMissing.selector);
+        writer.runWith(true, path, address(0), "");
+        assertEq(vm.readFile("./deployments/base-sepolia.json"), before);
+        vm.removeFile(path);
+    }
+
+    function test_failedReceiptCannotReplaceTheLiveManifest() public {
+        string memory before = vm.readFile("./deployments/base-sepolia.json");
+        string memory path = "./deployments/fixture-broadcast-fail.json";
+        vm.writeFile(path, _withReceipts(_fixture(), true));
+        WriteSepoliaManifest writer = new WriteSepoliaManifest();
+        vm.expectRevert(abi.encodeWithSelector(WriteSepoliaManifest.BroadcastReceiptFailed.selector, uint256(10)));
+        writer.runWith(true, path, address(0), "");
+        assertEq(vm.readFile("./deployments/base-sepolia.json"), before);
+        vm.removeFile(path);
+    }
+
+    function test_codeLessAddressesCannotReplaceTheLiveManifest() public {
+        string memory before = vm.readFile("./deployments/base-sepolia.json");
+        string memory path = "./deployments/fixture-broadcast-nocode.json";
+        vm.writeFile(path, _withReceipts(_fixture(), false));
+        vm.chainId(TestnetConstants.CHAIN_ID);
+        WriteSepoliaManifest writer = new WriteSepoliaManifest();
+        vm.expectRevert(abi.encodeWithSelector(WriteSepoliaManifest.NoCode.selector, "vault", address(0x21)));
+        writer.runWith(true, path, address(0), "");
+        assertEq(vm.readFile("./deployments/base-sepolia.json"), before);
+        vm.removeFile(path);
+    }
+
+    function test_successfulReceiptsAndCodeCanReplaceTheLiveManifest() public {
+        string memory before = vm.readFile("./deployments/base-sepolia.json");
+        string memory path = "./deployments/fixture-broadcast-ok.json";
+        string memory dest = "./deployments/fixture-broadcast-ok-out.json";
+        vm.writeFile(path, _withReceipts(_fixture(), false));
+        vm.chainId(TestnetConstants.CHAIN_ID);
+        _etchManifestCode();
+        string memory writtenTo = new WriteSepoliaManifest().runWith(true, path, address(0), dest);
+        string memory written = vm.readFile(writtenTo);
+        assertEq(vm.readFile("./deployments/base-sepolia.json"), before);
+        assertEq(writtenTo, dest);
+        assertEq(written.readAddress(".vault"), address(0x21));
+        assertEq(written.readAddress(".strategy"), address(0x61));
+        assertTrue(written.readBool(".broadcast"));
+        vm.removeFile(path);
+        vm.removeFile(dest);
+    }
+
+    function _withReceipts(string memory fixture, bool failLast) internal view returns (string memory) {
+        uint256 n;
+        for (uint256 i = 0; i < 64; i++) {
+            if (!vm.keyExistsJson(fixture, string.concat(".transactions[", vm.toString(i), "]"))) break;
+            n++;
+        }
+        string memory receipts = "[";
+        for (uint256 i = 0; i < n; i++) {
+            if (i != 0) receipts = string.concat(receipts, ",");
+            bool failed = failLast && i + 1 == n;
+            receipts = string.concat(receipts, failed ? '{"status":"0x0"}' : '{"status":"0x1"}');
+        }
+        receipts = string.concat(receipts, "]");
+        bytes memory raw = bytes(fixture);
+        bytes memory head = new bytes(raw.length - 1);
+        for (uint256 i = 0; i < head.length; i++) head[i] = raw[i];
+        return string.concat(string(head), ',"receipts":', receipts, "}");
+    }
+
+    function _etchManifestCode() internal {
+        bytes memory code = hex"00";
+        address[10] memory created = [
+            address(0x11),
+            address(0x12),
+            address(0x21),
+            address(0x31),
+            address(0x41),
+            address(0x51),
+            address(0x61),
+            address(0x71),
+            address(0x81),
+            address(0x91)
+        ];
+        for (uint256 i = 0; i < created.length; i++) vm.etch(created[i], code);
+        vm.etch(TestnetConstants.USDC, code);
+        vm.etch(TestnetConstants.AAVE_POOL, code);
+        vm.etch(TestnetConstants.AUSDC, code);
+        vm.etch(TestnetConstants.USDC_USD_FEED, code);
+    }
+
     function _fixture() internal pure returns (string memory) {
         return string.concat(
             '{"chain":84532,"transactions":[',
@@ -286,5 +432,30 @@ contract SepoliaManifestTest is Test {
             args,
             ',"transaction":{"from":"0x00000000000000000000000000000000000000d1"}}'
         );
+    }
+}
+
+/// @notice Restoring the live file only accepts the known v1 snapshot. No RPC.
+contract RestoreSepoliaV1Test is Test {
+    function test_restoreRequiresTheV1VaultAndABroadcastSnapshot() public {
+        string memory live = "./deployments/base-sepolia.json";
+        string memory before = vm.readFile(live);
+        string memory snapshot = "./deployments/restore-snapshot-test.json";
+        RestoreSepoliaV1 restore = new RestoreSepoliaV1();
+
+        vm.writeFile(snapshot, '{"vault":"0x0000000000000000000000000000000000000001","broadcast":true}');
+        vm.expectRevert(abi.encodeWithSelector(RestoreSepoliaV1.SnapshotVaultMismatch.selector, address(1)));
+        restore.runWith(true, snapshot);
+        assertEq(vm.readFile(live), before);
+
+        vm.writeFile(snapshot, '{"vault":"0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2","broadcast":false}');
+        vm.expectRevert(RestoreSepoliaV1.SnapshotNotBroadcast.selector);
+        restore.runWith(true, snapshot);
+        assertEq(vm.readFile(live), before);
+
+        vm.writeFile(snapshot, before);
+        restore.runWith(true, snapshot);
+        assertEq(vm.readFile(live), before);
+        vm.removeFile(snapshot);
     }
 }
