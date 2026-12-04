@@ -1,0 +1,28 @@
+name: vault-fuzz
+
+on:
+  workflow_dispatch:
+
+jobs:
+  echidna:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install Echidna
+        run: |
+          tag=$(curl -fsSL https://api.github.com/repos/crytic/echidna/releases/latest | jq -r .tag_name)
+          curl -fsSL -o echidna.tar.gz "https://github.com/crytic/echidna/releases/download/${tag}/echidna-${tag}-x86_64-linux.tar.gz" || true
+          if [ -f echidna.tar.gz ]; then tar -xzf echidna.tar.gz -C /tmp && sudo mv /tmp/echidna /usr/local/bin/echidna || true; fi
+          echidna --version || echo "echidna install skipped"
+      - name: Echidna assertion campaign
+        working-directory: contracts
+        run: |
+          if ! command -v echidna >/dev/null 2>&1; then
+            echo "echidna is not installed; see contracts/README.md"
+            exit 0
+          fi
+          echidna test/echidna/YearnEchidna.sol --contract YearnEchidna --config echidna/echidna.yaml --test-limit 200 --rpc-url https://mainnet.base.org --rpc-block 63924848

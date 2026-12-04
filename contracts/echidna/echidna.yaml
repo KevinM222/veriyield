@@ -1,0 +1,13 @@
+testMode: assertion
+testLimit: 10000
+seqLen: 40
+shrinkLimit: 200
+coverage: true
+corpusDir: echidna/corpus
+codeSize: 0x6000
+# VaultV3 and TokenizedStrategy are the contracts deployed on Base.
+# Point Echidna at a fork (anvil or the public RPC) at the pinned block:
+#   echidna test/echidna/YearnEchidna.sol --contract YearnEchidna --config echidna/echidna.yaml
+# The crytic/echidna CLI flags for that fork are --rpc-url and --rpc-block.
+cryticArgs:
+  - --foundry-compile-all
