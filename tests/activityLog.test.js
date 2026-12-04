@@ -190,6 +190,53 @@ test('simulated actions and guardrail saves are explicit entries for that addres
   assert.equal(state.entries.every((entry) => entry.address === KEY_A), true);
 });
 
+test('reloading a stored log does not add another Wallet connected', () => {
+  const stored = [{
+    id: '1',
+    timestamp: 1,
+    event: 'Wallet connected',
+    chainId: 8453,
+    chain: 'Base',
+    address: KEY_A,
+    detail: '',
+  }];
+  const restored = reduceActivity(emptyActivityState(), {
+    type: 'sync',
+    address: ADDRESS_A,
+    chainId: 8453,
+    stored,
+  }, 20_000);
+  assert.equal(restored.entries.filter((entry) => entry.event === 'Wallet connected').length, 1);
+
+  const moved = reduceActivity(emptyActivityState(), {
+    type: 'sync',
+    address: ADDRESS_A,
+    chainId: 1,
+    stored,
+  }, 25_000);
+  assert.equal(moved.entries[0].event, 'Network switched');
+  assert.equal(moved.entries[0].chain, 'Ethereum');
+  assert.equal(moved.entries.filter((entry) => entry.event === 'Wallet connected').length, 1);
+});
+
+test('a vault log can name Base Sepolia while the wallet chain stays put', () => {
+  let state = reduceActivity(emptyActivityState(), {
+    type: 'sync',
+    address: ADDRESS_A,
+    chainId: 1,
+    stored: [],
+  }, 1_000);
+  state = reduceActivity(state, {
+    type: 'log',
+    event: 'Deposit',
+    detail: 'Deposit of 1 USDC.',
+    chainId: 84532,
+  }, 8_000);
+  assert.equal(state.chainId, 1);
+  assert.equal(state.entries[0].chain, 'Base Sepolia');
+  assert.equal(state.entries[0].chainId, 84532);
+});
+
 test('identical events inside four seconds are not duplicated, and the log is capped', () => {
   const once = appendActivity(KEY_A, [], { event: 'Wallet connected', chainId: 1 }, 1_000);
   const twice = appendActivity(KEY_A, once, { event: 'Wallet connected', chainId: 1 }, 2_000);
@@ -248,6 +295,8 @@ test('activity-log import follows the data-feed imports and does not collide wit
     "import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings, portfolioNativeSymbol } from './_lib/portfolioBalances';",
     "import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings } from './_lib/statusCopy';",
     "import { VaultAccounting } from './_components/VaultAccounting';",
+    "import { subscribeVaultReads } from './_lib/vaultReads';",
+    "import { guardrailSessionCopy, readGuardrails, writeGuardrails } from './_lib/guardrailSession';",
   ]);
 
   const activitySource = [
@@ -262,7 +311,10 @@ test('activity-log import follows the data-feed imports and does not collide wit
   assert.match(page, /<ChainlinkEthUsdLine /);
 
   const hook = readFileSync(new URL('../app/dashboard/_lib/useActivityLog.js', import.meta.url), 'utf8');
-  assert.match(hook, /confirmedActivityTxUrl/);
+  assert.match(hook, /confirmedActivityLink/);
+  assert.match(page, /subscribeVaultReads/);
+  assert.match(page, /Illustrative sample \(30d\) — not account performance/);
+  assert.match(page, /data=\{mockPerformance\}/);
   assert.match(hook, /clearAddressActivity/);
   assert.match(hook, /Clear log/);
   assert.match(hook, /rel="noopener noreferrer"/);

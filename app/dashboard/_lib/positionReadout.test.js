@@ -172,6 +172,26 @@ describe("BaseScan Sepolia transaction links", () => {
       chainId: 84532,
     });
     expect(confirmed).toBe(`https://sepolia.basescan.org/tx/${HASH}`);
+    expect(confirmedActivityTxUrl({
+      event: "Deposit",
+      detail: `Deposit of 1 USDC. Transaction ${HASH}.`,
+      chainId: 1,
+    })).toBe(`https://etherscan.io/tx/${HASH}`);
+    expect(confirmedActivityTxUrl({
+      event: "Deposit",
+      detail: `Deposit of 1 USDC. Transaction ${HASH}.`,
+      chainId: 8453,
+    })).toBe(`https://basescan.org/tx/${HASH}`);
+    expect(confirmedActivityTxUrl({
+      event: "Deposit pending",
+      detail: `Waiting for confirmation. Transaction ${HASH}.`,
+      chainId: 84532,
+    })).toBeNull();
+    expect(confirmedActivityTxUrl({
+      event: "Deposit",
+      detail: `Deposit of 1 USDC. Transaction ${HASH}.`,
+      chainId: 4663,
+    })).toBeNull();
 
     expect(confirmedActivityTxUrl({
       event: "USDC approval",

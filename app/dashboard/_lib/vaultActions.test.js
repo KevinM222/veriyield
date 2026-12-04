@@ -15,6 +15,7 @@ import {
   CHAIN_ACCOUNT_MISMATCH_MESSAGE,
   FORBIDDEN_MAX_LOSS_BPS,
   NETWORK_CHANGED_MESSAGE,
+  REPLACED_TX_MESSAGE,
   REDEEM_DEFAULT_MAX_LOSS_BPS,
   USDC_DECIMALS,
   WITHDRAW_DEFAULT_MAX_LOSS_BPS,
@@ -29,6 +30,7 @@ import {
   realActivityCopy,
   redeemMaxShares,
   runVaultFlow,
+  vaultLifecycleEntry,
   selectMaxLoss,
   testnetVaultGate,
   txFailureMessage,
@@ -575,13 +577,60 @@ describe("vault transaction flow", () => {
     expect(result.refreshEvents).toContain("finally");
   });
 
+  it("does not confirm a deposit when the receipt belongs to a replacement", async () => {
+    const replacement = `0x${"cd".repeat(32)}`;
+    const activity = [];
+    const replaced = await runVaultFlow(flowInput({
+      needsApprove: false,
+      onActivity: (event, detail, chainId) => activity.push({ event, detail, chainId }),
+      waitForReceipt: async () => ({ status: "success", transactionHash: replacement }),
+    }));
+    expect(replaced.ok).toBe(false);
+    expect(replaced.error).toBe(REPLACED_TX_MESSAGE);
+    expect(replaced.message).toBeUndefined();
+    expect(activity).toEqual([{
+      event: "Transaction replaced",
+      detail: `Replaced before confirmation. Original transaction ${HASH} was not confirmed.`,
+      chainId: 84532,
+    }]);
+    expect(vaultLifecycleEntry({ kind: "deposit", error: replaced.error, hash: HASH })).toBeNull();
+
+    const matched = await runVaultFlow(flowInput({
+      needsApprove: false,
+      waitForReceipt: async () => ({ status: "success", transactionHash: HASH }),
+    }));
+    expect(matched.ok).toBe(true);
+    expect(matched.message).toBe("Deposit confirmed.");
+
+    expect(vaultLifecycleEntry({ phase: "deposit-pending", hash: HASH })).toMatchObject({
+      event: "Deposit pending",
+      chainId: 84532,
+    });
+    expect(vaultLifecycleEntry({
+      kind: "deposit",
+      error: "Cancelled in your wallet. Nothing was sent.",
+    })).toEqual({
+      event: "Deposit rejected",
+      detail: "Rejected in the wallet before it was sent.",
+      chainId: 84532,
+    });
+    expect(vaultLifecycleEntry({
+      kind: "withdraw",
+      error: "Transaction failed.",
+      hash: HASH,
+    })).toMatchObject({
+      event: "Withdrawal failed",
+      detail: `Not confirmed. Transaction ${HASH}.`,
+    });
+  });
+
   it("reports a successful receipt after a chain switch and logs the activity", async () => {
     let chain = 84532;
     const activity = [];
     const result = await runVaultFlow(flowInput({
       needsApprove: false,
       chainId: () => chain,
-      onActivity: (event, detail) => activity.push({ event, detail }),
+      onActivity: (event, detail, chainId) => activity.push({ event, detail, chainId }),
       waitForReceipt: async () => {
         chain = 1;
         return { status: "success" };
@@ -593,6 +642,7 @@ describe("vault transaction flow", () => {
     expect(activity).toHaveLength(1);
     expect(activity[0].event).toBe("Deposit");
     expect(activity[0].detail).toContain(HASH);
+    expect(activity[0].chainId).toBe(84532);
   });
 
   it("uses the network-changed message only when no receipt exists", async () => {
