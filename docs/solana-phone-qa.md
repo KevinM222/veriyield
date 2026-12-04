@@ -46,10 +46,12 @@ Manual checks for a real phone. The page is read-only. Nothing should open a sig
 
 ## Compare
 
-1. Add two products, then a third. Confirm the cards stack on a narrow phone and sit side by side when the screen is wider.
-2. Each card shows APY, TVL, token, Lend or Earn, and whether the data is fresh.
-3. The note says the rate is variable and delayed. It must not say safe or guaranteed.
-4. A fourth product cannot be added until one is removed.
+1. Use All, Lend, and Earn, then the token filter. Sort by APY, TVL, and name. Lend and earn stay in one list.
+2. Add two products, then a third. Confirm the cards stack on a narrow phone and sit side by side when the screen is wider.
+3. Each card shows type, token, APY, TVL, and the detail lines. A missing figure says Not provided.
+4. The note says the rate is variable and delayed. It must not say safe or guaranteed.
+5. A fourth product cannot be added until one is removed.
+6. Reload the page. The same products stay selected. Disconnect the wallet and confirm the comparison does not change.
 
 ## Goal
 
