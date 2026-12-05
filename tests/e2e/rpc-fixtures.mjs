@@ -36,6 +36,22 @@ const readAbi = [
   { type: 'function', name: 'convertToAssets', stateMutability: 'view', inputs: [{ type: 'uint256' }], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'pricePerShare', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'totalAssets', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'totalIdle', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'totalDebt', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  {
+    type: 'function',
+    name: 'strategies',
+    stateMutability: 'view',
+    inputs: [{ type: 'address' }],
+    outputs: [
+      { name: 'activation', type: 'uint256' },
+      { name: 'last_report', type: 'uint256' },
+      { name: 'current_debt', type: 'uint256' },
+      { name: 'max_debt', type: 'uint256' },
+    ],
+  },
+  { type: 'function', name: 'lastReport', stateMutability: 'view', inputs: [{ type: 'address' }], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'allocators', stateMutability: 'view', inputs: [{ type: 'address' }], outputs: [{ type: 'bool' }] },
   { type: 'function', name: 'cap', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'pausedUntil', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'launchUnpaused', stateMutability: 'view', inputs: [], outputs: [{ type: 'bool' }] },
@@ -170,6 +186,18 @@ function answerDecoded(decoded, target, scenario) {
   }
   if (name === 'pricePerShare') return encode(readAbi, name, scenario.pricePerShare);
   if (name === 'totalAssets') return encode(readAbi, name, scenario.totalAssets);
+  if (name === 'totalIdle') return encode(readAbi, name, scenario.totalIdle ?? 0n);
+  if (name === 'totalDebt') return encode(readAbi, name, scenario.totalDebt ?? 0n);
+  if (name === 'strategies') {
+    return encode(readAbi, name, [
+      scenario.strategyActivation ?? 0n,
+      scenario.strategyLastReport ?? 0n,
+      scenario.strategyDebt ?? 0n,
+      scenario.strategyMaxDebt ?? 0n,
+    ]);
+  }
+  if (name === 'lastReport') return encode(readAbi, name, scenario.reporterLastReport ?? 0n);
+  if (name === 'allocators') return encode(readAbi, name, Boolean(scenario.allocatorRegistered));
   if (name === 'cap') return encode(readAbi, name, scenario.cap);
   if (name === 'pausedUntil') return encode(readAbi, name, scenario.pausedUntil);
   if (name === 'launchUnpaused') return encode(readAbi, name, true);

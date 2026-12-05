@@ -26,6 +26,7 @@ import { VaultAccounting } from './_components/VaultAccounting';
 import { subscribeVaultReads } from './_lib/vaultReads';
 import { guardrailSessionCopy, readGuardrails, writeGuardrails } from './_lib/guardrailSession';
 import { aaveRateDetail, networkActionMode, simulatedActionCopy, simulatedModalTitle } from './_lib/liveSurfaces';
+import { useAgentStatus } from './_hooks/useAgentStatus';
 
 const mockPerformance = [
   { day: 'Day 1', value: 10000 },
@@ -203,6 +204,7 @@ export default function Dashboard() {
   const portfolioSupported = chainTokens.length > 0;
   const chainlink = useChainlinkPrices(activeChainId);
   const aaveApy = useAaveUsdcSupplyApy(activeChainId);
+  const agentStatus = useAgentStatus(activeChainId);
 
   const actionsBlocked = isConnected && !networkSupported;
   const actionMode = networkActionMode(activeChainId, networkSupported);
@@ -564,9 +566,21 @@ export default function Dashboard() {
         <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Activity size={20} /> SI Agent</h2>
           <ChainlinkStatusLines />
+          {agentStatus.mode === "live" ? (
+            <>
+              <p className="text-2xl font-semibold text-cyan-300 mt-3">{agentStatus.headline}</p>
+              {agentStatus.lines.map((line) => (
+                <p key={line} className="text-sm text-gray-300 mt-2">{line}</p>
+              ))}
+            </>
+          ) : agentStatus.mode === "loading" || agentStatus.mode === "unavailable" ? (
+            <p className="text-sm text-gray-300 mt-3">{agentStatus.headline}</p>
+          ) : null}
           <ChainlinkEthUsdLine key={isConnected ? String(activeChainId) : 'disconnected'} chainId={activeChainId} connected={isConnected} usdcPeg={peg} />
           <p className="text-xs text-emerald-400 mt-3">&quot;CRE Verified&quot; is preview only — CRE is not connected</p>
-          <p className="text-xs text-gray-400 mt-1">(preview, not yet live)</p>
+          {agentStatus.mode === "live" ? null : (
+            <p className="text-xs text-gray-400 mt-1">(preview, not yet live)</p>
+          )}
         </div>
 
         <div className="min-w-0 bg-slate-700 p-6 rounded-2xl border-2 border-slate-200 shadow-xl hover:border-white transition-all duration-300">

@@ -440,6 +440,15 @@ test('the one network dropdown lists every chain and switching updates the page'
     await expectText(session.page, 'USDC/USD $1.00');
     await expectText(session.page, 'Aave V3 USDC supply rate (live)');
     await expectText(session.page, '"CRE Verified" is preview only');
+    await expectText(session.page, '"Chainlink Secured" is preview only');
+    await expectText(session.page, 'Strategy is not active');
+    await expectText(session.page, 'No report has been recorded yet. Stale.');
+    await expectText(session.page, 'Idle 0 USDC · In the strategy 0 USDC.');
+    await expectText(session.page, 'No automated keeper is deployed yet, so nothing is running on a schedule.');
+    await expectText(session.page, 'The published allocator address is not registered.');
+    const sepoliaCard = await pageText(session.page);
+    if (sepoliaCard.includes('Not running yet')) throw new Error('Base Sepolia still uses the preview agent headline');
+    if (/\bActive\b/.test(sepoliaCard)) throw new Error('Base Sepolia labeled the agent Active');
     await expectText(session.page, 'Withdraw or redeem');
     await expectText(session.page, 'Base Sepolia testnet: use the Testnet vault panel');
     const onSepolia = await session.page.evaluate(() => window.__veriyieldMock.chainId);
