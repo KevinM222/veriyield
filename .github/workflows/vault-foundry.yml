@@ -30,3 +30,11 @@ jobs:
           BASE_RPC_URL: https://mainnet.base.org
           BASE_SEPOLIA_RPC_URL: https://sepolia.base.org
         run: bash script/dry-run-go-ahead.sh
+      # No-fork anvil. RPC env is cleared so this does not fork Base. Chain id must be 31337.
+      - name: Local migrator rehearsal
+        working-directory: contracts
+        env:
+          BASE_RPC_URL: ""
+          BASE_SEPOLIA_RPC_URL: ""
+          ETH_RPC_URL: ""
+        run: bash script/rehearse-migrator-local.sh
