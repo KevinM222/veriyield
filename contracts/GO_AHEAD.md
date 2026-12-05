@@ -1,6 +1,6 @@
 # Go-ahead commands (NOT YET RUN)
 
-Nothing in this file has been broadcast. Do not start a section until Kevin says to. Run every command from `contracts/`. Do not set `VERIYIELD_ALLOW_MAINNET`. Every script reverts on chain 8453. No private key is written into the repo. A broadcasting script reads `VERIYIELD_TESTNET_PRIVATE_KEY`, or `PRIVATE_KEY` only when that name is unset, and never logs it.
+Nothing in this file has been broadcast. Do not start a section until Kevin says to. Run every command from `contracts/`. Do not set `VERIYIELD_ALLOW_MAINNET`. Every script reverts on chain 8453. No private key is written into the repo. A broadcasting script reads `VERIYIELD_TESTNET_PRIVATE_KEY` only, and never logs it. `PRIVATE_KEY` is not read.
 
 v2 is a new system. It does not move shares or Aave funds off the vault at `0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2`. Holders redeem those shares on v1. The dashboard follows v1 until `deployments/base-sepolia.json` is replaced. `TestnetVault` has no holder index. Before a switch, the read-only remainder script prints `totalAssets`, `totalSupply`, `idle`, `debt`, the burn balance, and `otherShares` (supply minus the burn address).
 
@@ -43,7 +43,7 @@ Switch and rollback also use:
 
 ## Enable keeper on v1 (NOT YET RUN)
 
-Dry-run. No flag and no `--broadcast`. Forks Sepolia, warps the 60-second delay, and does not write the manifest.
+Dry-run. No flag and no `--broadcast`. Forks Sepolia, warps the 60-second delay, and does not write the manifest. A second `schedule` with `VERIYIELD_KEEPER` unset reverts if that grant is still pending, or if the guard already has a keeper bound to this vault. Set `VERIYIELD_KEEPER` to the address the first run printed instead of deploying another keeper.
 
 ```bash
 forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper -vv
@@ -98,7 +98,7 @@ forge script script/DeployTestnet.s.sol --tc DeployTestnet \
   --rpc-url https://sepolia.base.org --broadcast
 ```
 
-Build the candidate and read the diff. `manifest diff` prints every key. `live manifest not replaced` means the live file was not written.
+Build the candidate and read the diff. `manifest diff` prints every key. `live manifest not replaced` means the live file was not written. Replacing the live file also requires a successful receipt for every transaction in the artifact, and code on Base Sepolia at every contract address that file would name. A dry-run artifact cannot point the dashboard at an address with no code.
 
 ```bash
 export VERIYIELD_BROADCAST_ARTIFACT=broadcast/DeployTestnet.s.sol/84532/run-latest.json
@@ -129,7 +129,7 @@ export VERIYIELD_WRITE_MANIFEST=true
 forge script script/WriteSepoliaManifest.s.sol --tc WriteSepoliaManifest -vv
 ```
 
-Grant the v2 keeper against the file that is now live. Unset `VERIYIELD_KEEPER` so this deploys a new keeper.
+Grant the v2 keeper against the file that is now live. Unset `VERIYIELD_KEEPER` so this deploys a new keeper. If a grant for that vault is already pending, or a keeper is already an allocator, the script reverts until `VERIYIELD_KEEPER` is set to that address.
 
 ```bash
 unset VERIYIELD_KEEPER
@@ -153,7 +153,7 @@ forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper \
 
 Two parts. Restoring the manifest does not move funds and does not clear the keeper. Clearing the keeper does not restore the manifest.
 
-Point the manifest back at the v1 copy. The script prints the diff of the current live file against `deployments/base-sepolia.v1.json` and does not write unless both flags are set.
+Point the manifest back at the v1 copy. The script prints the diff of the current live file against `deployments/base-sepolia.v1.json` and does not write unless both flags are set. The snapshot vault must be `0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2` and `"broadcast"` must be true. Any other snapshot reverts and leaves the live file in place.
 
 ```bash
 forge script script/RestoreSepoliaV1.s.sol --tc RestoreSepoliaV1 -vv

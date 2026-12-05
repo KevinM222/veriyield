@@ -22,3 +22,11 @@ jobs:
           BASE_RPC_URL: https://mainnet.base.org
           BASE_SEPOLIA_RPC_URL: https://sepolia.base.org
         run: forge test -vv
+      # Same RPC as the fork tests above. No --broadcast. A dead RPC fails this step
+      # the same way `forge test` fails; there is no separate skip.
+      - name: Dry-run go-ahead scripts (no broadcast)
+        working-directory: contracts
+        env:
+          BASE_RPC_URL: https://mainnet.base.org
+          BASE_SEPOLIA_RPC_URL: https://sepolia.base.org
+        run: bash script/dry-run-go-ahead.sh
