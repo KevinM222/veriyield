@@ -1,7 +1,18 @@
 [
   {
     "type": "constructor",
-    "inputs": [],
+    "inputs": [
+      {
+        "name": "v1_",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "v2_",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
     "stateMutability": "nonpayable"
   },
   {
@@ -10,18 +21,21 @@
   },
   {
     "type": "function",
+    "name": "asset",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "migrate",
     "inputs": [
-      {
-        "name": "v1Vault",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "v2Vault",
-        "type": "address",
-        "internalType": "address"
-      },
       {
         "name": "shares",
         "type": "uint256",
@@ -57,16 +71,6 @@
     "name": "quote",
     "inputs": [
       {
-        "name": "v1Vault",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "v2Vault",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
         "name": "holder",
         "type": "address",
         "internalType": "address"
@@ -92,6 +96,32 @@
         "name": "room",
         "type": "uint256",
         "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "v1",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "v2",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
       }
     ],
     "stateMutability": "view"
