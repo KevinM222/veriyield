@@ -28,10 +28,11 @@ import {DeployTestnet} from "./DeployTestnet.s.sol";
 /// even when `VERIYIELD_ALLOW_MAINNET` is set. `PRIVATE_KEY` is not read.
 ///
 /// v1 has no EIP-2612 permit. The broadcast approves the migrator, then calls
-/// `migrate`. `VERIYIELD_MIGRATE_SHARES` defaults to the full balance. v2 shares
-/// are minted to the signer. `VERIYIELD_MIGRATOR`, when set, must be this
-/// contract's runtime code. `maxLoss` is at most 100 bps and `minSharesOut`
-/// must be greater than 0.
+/// `migrate`. The migrator is constructed with v1, v2, and their asset pinned.
+/// `migrate` does not take vault addresses. `VERIYIELD_MIGRATE_SHARES` defaults
+/// to the full balance. v2 shares are minted to the signer. `VERIYIELD_MIGRATOR`,
+/// when set, must be this contract's runtime code with those same immutables.
+/// `maxLoss` is at most 100 bps and `minSharesOut` must be greater than 0.
 contract MigrateV1ToV2 is Script {
     using stdJson for string;
 
@@ -84,7 +85,7 @@ contract MigrateV1ToV2 is Script {
         if (givenV1 != address(0)) matchOrRevert(givenV1, v1);
 
         address v2 = _v2ForDryRun(v1);
-        TestnetMigrator migrator = new TestnetMigrator();
+        TestnetMigrator migrator = new TestnetMigrator(v1, v2);
         address holder = makeAddr("migrate-holder");
         _mint(holder, SAMPLE);
         vm.startPrank(holder);
@@ -92,8 +93,8 @@ contract MigrateV1ToV2 is Script {
         TestnetVault(v1).deposit(SAMPLE, holder);
         uint256 shares = TestnetVault(v1).balanceOf(holder);
         IERC20(v1).approve(address(migrator), shares);
-        (uint256 preview,, uint256 room) = migrator.quote(v1, v2, holder, shares);
-        (uint256 assets, uint256 out) = migrator.migrate(v1, v2, type(uint256).max, 10, preview * 99 / 100);
+        (uint256 preview,, uint256 room) = migrator.quote(holder, shares);
+        (uint256 assets, uint256 out) = migrator.migrate(type(uint256).max, 10, preview * 99 / 100);
         vm.stopPrank();
 
         console2.log("dry-run");
@@ -147,13 +148,14 @@ contract MigrateV1ToV2 is Script {
         uint256 amount = shares == type(uint256).max ? balance : shares;
         uint256 minOut = _minOut(v1, v2, amount);
         if (amount > 0 && minOut == 0) revert MinShares();
-        if (existing != address(0)) assertMigratorCode(existing);
+        if (existing != address(0)) assertMigratorCode(existing, v1, v2);
 
         vm.startBroadcast(key);
-        TestnetMigrator migrator = existing == address(0) ? new TestnetMigrator() : TestnetMigrator(payable(existing));
+        TestnetMigrator migrator =
+            existing == address(0) ? new TestnetMigrator(v1, v2) : TestnetMigrator(payable(existing));
         if (amount > 0) {
             IERC20(v1).approve(address(migrator), amount);
-            migrator.migrate(v1, v2, shares, maxLoss, minOut);
+            migrator.migrate(shares, maxLoss, minOut);
         }
         vm.stopBroadcast();
 
@@ -164,10 +166,24 @@ contract MigrateV1ToV2 is Script {
         if (amount == 0) console2.log("holder has no v1 shares; migrator deployed only");
     }
 
-    /// @notice Revert unless `existing` is this compilation of {TestnetMigrator}.
-    /// Checked before the v1 approval, so a reused address cannot be an arbitrary contract.
-    function assertMigratorCode(address existing) public view {
-        if (existing.codehash != keccak256(type(TestnetMigrator).runtimeCode)) revert UnexpectedMigrator(existing);
+    /// @notice Revert unless `existing` is this compilation of {TestnetMigrator}
+    /// pinned to `v1Vault` and `v2Vault`.
+    ///
+    /// Solidity writes immutables into the runtime code, so `type(TestnetMigrator).runtimeCode`
+    /// (immutables zeroed) does not hash to a deployed migrator. The expected hash is a
+    /// deployment with the same v1 and v2. The v1, v2, and asset immutables are read
+    /// back as well. `v1Vault` on a broadcast is the live manifest vault
+    /// `0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2`.
+    ///
+    /// Checked before the v1 approval. The probe is created by this script, outside
+    /// `startBroadcast`, so it is not a transaction.
+    function assertMigratorCode(address existing, address v1Vault, address v2Vault) public {
+        TestnetMigrator probe = new TestnetMigrator(v1Vault, v2Vault);
+        if (existing.codehash != address(probe).codehash) revert UnexpectedMigrator(existing);
+        TestnetMigrator pinned = TestnetMigrator(payable(existing));
+        if (pinned.v1() != v1Vault || pinned.v2() != v2Vault || pinned.asset() != probe.asset()) {
+            revert UnexpectedMigrator(existing);
+        }
     }
 
     function _minOut(address v1, address v2, uint256 amount) internal view returns (uint256 minOut) {

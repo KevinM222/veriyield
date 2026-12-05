@@ -367,7 +367,9 @@ contract EnableTestnetKeeper is Script {
     }
 
     function _returns(address who, string memory sig, address expected) internal view returns (bool) {
-        (bool ok, bytes memory data) = who.staticcall(abi.encodeWithSignature(sig));
+        // The scan window can be any contract. A `vault()` that burns gas must not
+        // take down the dry-run. A real keeper getter is a few hundred gas.
+        (bool ok, bytes memory data) = who.staticcall{gas: 100_000}(abi.encodeWithSignature(sig));
         return ok && data.length >= 32 && abi.decode(data, (address)) == expected;
     }
 

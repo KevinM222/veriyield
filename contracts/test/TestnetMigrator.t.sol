@@ -28,7 +28,7 @@ contract TestnetMigratorTest is Test {
         usdc = new MockAsset();
         v1 = new MockVault(address(usdc));
         v2 = new MockVault(address(usdc));
-        migrator = new TestnetMigrator();
+        migrator = new TestnetMigrator(address(v1), address(v2));
         user = makeAddr("holder");
     }
 
@@ -38,7 +38,7 @@ contract TestnetMigratorTest is Test {
 
         vm.startPrank(user);
         v1.approve(address(migrator), type(uint256).max);
-        (uint256 assets, uint256 out) = migrator.migrate(address(v1), address(v2), 400e6, 1, 400e6);
+        (uint256 assets, uint256 out) = migrator.migrate(400e6, 1, 400e6);
         vm.stopPrank();
 
         assertEq(assets, 400e6);
@@ -48,7 +48,7 @@ contract TestnetMigratorTest is Test {
         _assertEmpty();
 
         vm.prank(user);
-        (assets, out) = migrator.migrate(address(v1), address(v2), type(uint256).max, 1, 600e6);
+        (assets, out) = migrator.migrate(type(uint256).max, 1, 600e6);
         assertEq(assets, 600e6);
         assertEq(out, 600e6);
         assertEq(v1.balanceOf(user), 0);
@@ -59,7 +59,7 @@ contract TestnetMigratorTest is Test {
     function test_maxSharesOnAnEmptyBalanceReverts() public {
         vm.prank(user);
         vm.expectRevert(TestnetMigrator.ZeroShares.selector);
-        migrator.migrate(address(v1), address(v2), type(uint256).max, 0, 1);
+        migrator.migrate(type(uint256).max, 0, 1);
         assertEq(v1.redeemCalls(), 0);
     }
 
@@ -70,7 +70,7 @@ contract TestnetMigratorTest is Test {
 
         vm.startPrank(user);
         v1.approve(address(migrator), type(uint256).max);
-        (uint256 assets, uint256 out) = migrator.migrate(address(v1), address(v2), type(uint256).max, 1, 1);
+        (uint256 assets, uint256 out) = migrator.migrate(type(uint256).max, 1, 1);
         vm.stopPrank();
 
         assertEq(assets, 1_000e6 - 1, "actual assets, not the preview");
@@ -87,7 +87,7 @@ contract TestnetMigratorTest is Test {
         vm.startPrank(user);
         v1.approve(address(migrator), type(uint256).max);
         vm.expectRevert(bytes("TooMuchLoss"));
-        migrator.migrate(address(v1), address(v2), type(uint256).max, 0, 1);
+        migrator.migrate(type(uint256).max, 0, 1);
         vm.stopPrank();
         assertEq(v1.balanceOf(user), 1_000e6);
         _assertEmpty();
@@ -102,7 +102,7 @@ contract TestnetMigratorTest is Test {
         vm.startPrank(user);
         v1.approve(address(migrator), type(uint256).max);
         vm.expectRevert(abi.encodeWithSelector(TestnetMigrator.DepositUnavailable.selector, 100e6, 50e6));
-        migrator.migrate(address(v1), address(v2), type(uint256).max, 10, 1);
+        migrator.migrate(type(uint256).max, 10, 1);
         vm.stopPrank();
 
         assertEq(v1.redeemCalls(), 0);
@@ -118,7 +118,7 @@ contract TestnetMigratorTest is Test {
         vm.startPrank(user);
         v1.approve(address(migrator), type(uint256).max);
         vm.expectRevert(abi.encodeWithSelector(TestnetMigrator.Slippage.selector, 50e6, 100e6));
-        migrator.migrate(address(v1), address(v2), 100e6, 10, 100e6);
+        migrator.migrate(100e6, 10, 100e6);
         vm.stopPrank();
         assertEq(v1.balanceOf(user), 100e6);
         assertEq(v2.balanceOf(user), 0);
@@ -127,15 +127,87 @@ contract TestnetMigratorTest is Test {
 
     function test_revertsOnADifferentAssetOrSameVault() public {
         MockVault other = new MockVault(address(new MockAsset()));
-        vm.startPrank(user);
         vm.expectRevert(abi.encodeWithSelector(TestnetMigrator.AssetMismatch.selector, address(usdc), other.asset()));
-        migrator.migrate(address(v1), address(other), 1, 0, 1);
+        new TestnetMigrator(address(v1), address(other));
+        vm.expectRevert(abi.encodeWithSelector(TestnetMigrator.AssetMismatch.selector, other.asset(), address(usdc)));
+        new TestnetMigrator(address(other), address(v2));
         vm.expectRevert(TestnetMigrator.BadVault.selector);
-        migrator.migrate(address(v1), address(v1), 1, 0, 1);
+        new TestnetMigrator(address(v1), address(v1));
         vm.expectRevert(abi.encodeWithSelector(TestnetMigrator.MaxLoss.selector, 101));
-        migrator.migrate(address(v1), address(v2), 1, 101, 1);
-        vm.stopPrank();
+        vm.prank(user);
+        migrator.migrate(1, 101, 1);
         assertEq(v1.redeemCalls(), 0);
+    }
+
+    function test_constructorRejectsZeroAddressesAndZeroAsset() public {
+        vm.expectRevert(TestnetMigrator.BadVault.selector);
+        new TestnetMigrator(address(0), address(v2));
+        vm.expectRevert(TestnetMigrator.BadVault.selector);
+        new TestnetMigrator(address(v1), address(0));
+        vm.expectRevert(TestnetMigrator.BadVault.selector);
+        new TestnetMigrator(address(0), address(0));
+
+        MockVault zeroAsset = new MockVault(address(0));
+        MockVault alsoZero = new MockVault(address(0));
+        vm.expectRevert(abi.encodeWithSelector(TestnetMigrator.AssetMismatch.selector, address(0), address(0)));
+        new TestnetMigrator(address(zeroAsset), address(alsoZero));
+
+        vm.expectRevert(abi.encodeWithSelector(TestnetMigrator.AssetMismatch.selector, address(0), address(usdc)));
+        new TestnetMigrator(address(zeroAsset), address(v2));
+    }
+
+    function test_constructorPinsVaultsAndAsset() public view {
+        assertEq(migrator.v1(), address(v1));
+        assertEq(migrator.v2(), address(v2));
+        assertEq(migrator.asset(), address(usdc));
+        assertTrue(migrator.v1() != migrator.v2());
+    }
+
+    /// @dev A caller-supplied fake pair used to redeem nothing and deposit the
+    /// migrator's USDC into the attacker's vault. 50 donated USDC stays put.
+    function test_donatedUsdcCannotBeDrainedByFakeVaults() public {
+        uint256 donated = 50e6;
+        usdc.mint(address(migrator), donated);
+        address attacker = makeAddr("attacker");
+        DrainVault fakeV1 = new DrainVault(address(usdc), attacker, donated);
+        DrainVault fakeV2 = new DrainVault(address(usdc), attacker, donated);
+        assertEq(migrator.v1(), address(v1));
+        assertEq(migrator.v2(), address(v2));
+
+        vm.prank(attacker);
+        (bool ok,) = address(migrator)
+            .call(
+                abi.encodeWithSignature(
+                    "migrate(address,address,uint256,uint256,uint256)",
+                    address(fakeV1),
+                    address(fakeV2),
+                    donated,
+                    uint256(1),
+                    uint256(1)
+                )
+            );
+        assertTrue(!ok, "caller-supplied vaults");
+        assertEq(usdc.balanceOf(address(migrator)), donated);
+        assertEq(usdc.balanceOf(attacker), 0);
+
+        vm.prank(attacker);
+        vm.expectRevert(TestnetMigrator.ZeroShares.selector);
+        migrator.migrate(type(uint256).max, 1, 1);
+        assertEq(usdc.balanceOf(address(migrator)), donated);
+        assertEq(usdc.balanceOf(attacker), 0);
+
+        _fund(user, 10e6);
+        _deposit(user, 10e6);
+        vm.startPrank(user);
+        v1.approve(address(migrator), type(uint256).max);
+        (uint256 assets, uint256 out) = migrator.migrate(type(uint256).max, 1, 1);
+        vm.stopPrank();
+        assertEq(assets, 10e6);
+        assertEq(out, 10e6);
+        assertEq(v2.balanceOf(user), 10e6);
+        assertEq(usdc.balanceOf(address(migrator)), donated);
+        assertEq(usdc.balanceOf(attacker), 0);
+        assertEq(usdc.allowance(address(migrator), address(v2)), 0);
     }
 
     function test_minSharesOutZeroRevertsBeforeRedeem() public {
@@ -144,7 +216,7 @@ contract TestnetMigratorTest is Test {
         vm.startPrank(user);
         v1.approve(address(migrator), type(uint256).max);
         vm.expectRevert(TestnetMigrator.MinShares.selector);
-        migrator.migrate(address(v1), address(v2), 10e6, 10, 0);
+        migrator.migrate(10e6, 10, 0);
         vm.stopPrank();
         assertEq(v1.redeemCalls(), 0);
         assertEq(v1.balanceOf(user), 10e6);
@@ -172,11 +244,11 @@ contract TestnetMigratorTest is Test {
     function test_reentrancyReverts() public {
         _fund(user, 10e6);
         _deposit(user, 10e6);
-        v1.setAttack(address(migrator), address(v2));
+        v1.setAttack(address(migrator));
         vm.startPrank(user);
         v1.approve(address(migrator), type(uint256).max);
         vm.expectRevert(ReentrancyGuard.ReentrancyGuardReentrantCall.selector);
-        migrator.migrate(address(v1), address(v2), 10e6, 1, 1);
+        migrator.migrate(10e6, 1, 1);
         vm.stopPrank();
         assertEq(v1.balanceOf(user), 10e6);
         _assertEmpty();
@@ -188,12 +260,12 @@ contract TestnetMigratorTest is Test {
             uint256 chainId = chains[i];
             vm.chainId(chainId);
             vm.expectRevert(abi.encodeWithSelector(TestnetMigrator.WrongChain.selector, chainId));
-            new TestnetMigrator();
+            new TestnetMigrator(address(v1), address(v2));
             vm.expectRevert(abi.encodeWithSelector(TestnetMigrator.WrongChain.selector, chainId));
-            migrator.quote(address(v1), address(v2), user, 1);
+            migrator.quote(user, 1);
             vm.expectRevert(abi.encodeWithSelector(TestnetMigrator.WrongChain.selector, chainId));
             vm.prank(user);
-            migrator.migrate(address(v1), address(v2), 1, 0, 1);
+            migrator.migrate(1, 0, 1);
         }
 
         vm.chainId(31337);
@@ -208,9 +280,19 @@ contract TestnetMigratorTest is Test {
         vm.expectRevert(abi.encodeWithSelector(MigrateV1ToV2.ManifestMismatch.selector, address(1), address(2)));
         script.matchOrRevert(address(1), address(2));
         script.matchOrRevert(address(1), address(1));
-        script.assertMigratorCode(address(migrator));
+        script.assertMigratorCode(address(migrator), address(v1), address(v2));
         vm.expectRevert(abi.encodeWithSelector(MigrateV1ToV2.UnexpectedMigrator.selector, address(v1)));
-        script.assertMigratorCode(address(v1));
+        script.assertMigratorCode(address(v1), address(v1), address(v2));
+
+        MockVault other = new MockVault(address(usdc));
+        TestnetMigrator wrong = new TestnetMigrator(address(v1), address(other));
+        assertEq(wrong.v1(), address(v1));
+        assertEq(wrong.v2(), address(other));
+        assertEq(wrong.asset(), address(usdc));
+        assertTrue(address(wrong).codehash != address(migrator).codehash);
+        vm.expectRevert(abi.encodeWithSelector(MigrateV1ToV2.UnexpectedMigrator.selector, address(wrong)));
+        script.assertMigratorCode(address(wrong), address(v1), address(v2));
+        script.assertMigratorCode(address(wrong), address(v1), address(other));
     }
 
     /// forge-config: default.fuzz.runs = 64
@@ -224,7 +306,7 @@ contract TestnetMigratorTest is Test {
 
         vm.startPrank(user);
         v1.approve(address(migrator), type(uint256).max);
-        (uint256 assets, uint256 out) = migrator.migrate(address(v1), address(v2), moved, 10, minOut);
+        (uint256 assets, uint256 out) = migrator.migrate(moved, 10, minOut);
         vm.stopPrank();
 
         assertEq(assets, moved);
@@ -240,8 +322,8 @@ contract TestnetMigratorTest is Test {
         _deposit(user, 20e6);
         vm.startPrank(user);
         v1.approve(address(migrator), type(uint256).max);
-        migrator.migrate(address(v1), address(v2), 10e6, 100, 1);
-        migrator.migrate(address(v1), address(v2), type(uint256).max, 100, 1);
+        migrator.migrate(10e6, 100, 1);
+        migrator.migrate(type(uint256).max, 100, 1);
         vm.stopPrank();
         assertEq(v1.balanceOf(user), 0);
         assertEq(v2.balanceOf(user), 20e6);
@@ -296,7 +378,7 @@ contract TestnetMigratorForkTest is Test {
                 makeAddr("migrator-proposer2")
             );
         v2 = TestnetVault(system.vault);
-        migrator = new TestnetMigrator();
+        migrator = new TestnetMigrator(address(v1), address(v2));
         user = makeAddr("v1-holder");
         assertEq(v1.asset(), v2.asset());
         assertEq(vm.readFile("./deployments/base-sepolia.json"), liveBefore);
@@ -332,14 +414,14 @@ contract TestnetMigratorForkTest is Test {
 
         vm.startPrank(user);
         IERC20(address(v1)).approve(address(migrator), type(uint256).max);
-        (uint256 assets, uint256 out) = migrator.migrate(address(v1), address(v2), 800e6, 10, 800e6);
+        (uint256 assets, uint256 out) = migrator.migrate(800e6, 10, 800e6);
         assertEq(assets, 800e6, "partial assets");
         assertEq(out, 800e6, "partial v2 shares");
         assertEq(v1.balanceOf(user), 1_200e6);
         assertEq(v1.totalAssets(), startAssets + 1_200e6);
         assertEq(v1.totalSupply(), startSupply + 1_200e6);
 
-        (assets, out) = migrator.migrate(address(v1), address(v2), type(uint256).max, 10, 1_200e6);
+        (assets, out) = migrator.migrate(type(uint256).max, 10, 1_200e6);
         vm.stopPrank();
 
         assertEq(assets, 1_200e6, "full assets");
@@ -361,7 +443,7 @@ contract TestnetMigratorForkTest is Test {
         vm.startPrank(user);
         IERC20(address(v1)).approve(address(migrator), shares);
         vm.expectRevert(abi.encodeWithSelector(TestnetMigrator.Slippage.selector, shares, type(uint256).max));
-        migrator.migrate(address(v1), address(v2), shares, 10, type(uint256).max);
+        migrator.migrate(shares, 10, type(uint256).max);
         vm.stopPrank();
         assertEq(v1.balanceOf(user), shares);
         assertEq(v1.totalAssets(), assetsBefore);
@@ -406,7 +488,7 @@ contract TestnetMigratorForkTest is Test {
 
         vm.startPrank(user);
         IERC20(address(v1)).approve(address(migrator), shares);
-        (uint256 assets, uint256 out) = migrator.migrate(address(v1), address(v2), type(uint256).max, 10, 1);
+        (uint256 assets, uint256 out) = migrator.migrate(type(uint256).max, 10, 1);
         vm.stopPrank();
 
         assertEq(v1.balanceOf(user), 0);
@@ -428,8 +510,7 @@ contract TestnetMigratorForkTest is Test {
         uint256 shares = v1.balanceOf(user);
         vm.startPrank(user);
         IERC20(address(v1)).approve(address(migrator), shares);
-        (uint256 assets, uint256 out) =
-            migrator.migrate(address(v1), address(v2), type(uint256).max, 10, amount * 99 / 100);
+        (uint256 assets, uint256 out) = migrator.migrate(type(uint256).max, 10, amount * 99 / 100);
         vm.stopPrank();
         assertEq(v1.balanceOf(user), 0);
         assertApproxEqAbs(assets, amount, 2);
@@ -478,7 +559,7 @@ contract TestnetMigratorForkTest is Test {
         uint256 expected = v1.convertToAssets(shares);
         vm.prank(user);
         vm.expectRevert(abi.encodeWithSelector(TestnetMigrator.DepositUnavailable.selector, expected, 0));
-        migrator.migrate(address(v1), address(v2), shares, 10, 1);
+        migrator.migrate(shares, 10, 1);
     }
 
     function _pushToFloor(AllocatorGuard guard, address allocator, address strategy) internal {
@@ -565,7 +646,6 @@ contract MockVault {
     uint256 public short;
     uint256 public redeemCalls;
     address public attackMigrator;
-    address public attackV2;
 
     constructor(address asset_) {
         asset = asset_;
@@ -583,9 +663,8 @@ contract MockVault {
         short = short_;
     }
 
-    function setAttack(address migrator, address otherVault) external {
+    function setAttack(address migrator) external {
         attackMigrator = migrator;
-        attackV2 = otherVault;
     }
 
     function mint(address to, uint256 amount) external {
@@ -601,7 +680,7 @@ contract MockVault {
         if (attackMigrator != address(0)) {
             address migrator = attackMigrator;
             attackMigrator = address(0);
-            TestnetMigrator(payable(migrator)).migrate(address(this), attackV2, amount, 1, 1);
+            TestnetMigrator(payable(migrator)).migrate(amount, 1, 1);
         }
         uint256 allowed = allowance[from][msg.sender];
         if (allowed != type(uint256).max) allowance[from][msg.sender] = allowed - amount;
@@ -641,5 +720,56 @@ contract MockVault {
             assets -= short;
         }
         require(MockAsset(asset).transfer(receiver, assets), "pay");
+    }
+}
+
+/// @dev Reports `loot` assets from `redeem` without paying them, then `deposit`
+/// pulls that amount from the caller. This is the donation-drain pair.
+contract DrainVault {
+    address public asset;
+    address public thief;
+    uint256 public loot;
+
+    constructor(address asset_, address thief_, uint256 loot_) {
+        asset = asset_;
+        thief = thief_;
+        loot = loot_;
+    }
+
+    function balanceOf(address) external view returns (uint256) {
+        return loot;
+    }
+
+    function allowance(address, address) external pure returns (uint256) {
+        return type(uint256).max;
+    }
+
+    function approve(address, uint256) external pure returns (bool) {
+        return true;
+    }
+
+    function transfer(address, uint256) external pure returns (bool) {
+        return true;
+    }
+
+    function transferFrom(address, address, uint256) external pure returns (bool) {
+        return true;
+    }
+
+    function convertToAssets(uint256) external view returns (uint256) {
+        return loot;
+    }
+
+    function maxDeposit(address) external pure returns (uint256) {
+        return type(uint256).max;
+    }
+
+    function redeem(uint256, address, address, uint256) external view returns (uint256) {
+        return loot;
+    }
+
+    function deposit(uint256 amount, address) external returns (uint256) {
+        require(MockAsset(asset).transferFrom(msg.sender, thief, amount), "drain");
+        return amount;
     }
 }
