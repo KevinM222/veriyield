@@ -117,6 +117,40 @@ forge script script/VerifyKeeperAndV2.s.sol --tc VerifyKeeperAndV2 -vv
 
 A keeper for v2 is granted only after the manifest points at v2, in the next section. A keeper granted on v1 does not move the v2 vault.
 
+## Migrate v1 shares into v2 (NOT YET RUN)
+
+The holder signs this. v1 (`0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2`) is ERC20, not EIP-2612, so there is no permit. The script approves the migrator for the signer's shares, then redeems them and deposits the USDC that came back into v2 for that same signer. `type(uint256).max` shares means the full balance. The migrator has no owner and no sweep. It reverts before the redeem when v2 `maxDeposit` is short (cap, pause, or a stale feed). It accepts only chain 84532. A 1-wei gift of USDC or shares already on the migrator does not block the next call. The call reverts if it would leave the migrator holding more than it held at the start.
+
+Dry-run. No flag and no `--broadcast`. Forks Sepolia, deploys a simulated v2, migrates a fresh 1,000 USDC position, and does not write the live manifest. A private key is not read.
+
+```bash
+forge script script/MigrateV1ToV2.s.sol --tc MigrateV1ToV2 -vv
+```
+
+Broadcast only after the candidate manifest exists and both addresses are the ones in the files. `VERIYIELD_V1_VAULT` must be the vault in `deployments/base-sepolia.json`. `VERIYIELD_V2_VAULT` must be the vault in `VERIYIELD_V2_MANIFEST` (default `deployments/base-sepolia.next.json`). Any other address reverts. `--broadcast` without `VERIYIELD_MIGRATE=true` reverts. The key is `VERIYIELD_TESTNET_PRIVATE_KEY` and is never logged. `PRIVATE_KEY` is not read.
+
+Unset `VERIYIELD_MIGRATOR` to deploy a new migrator. Set it only to a migrator deployed from this contract: the script checks `address.codehash` against this build's runtime code and reverts before the approval if it does not match. Unset `VERIYIELD_MIGRATE_SHARES` to move the full balance. Unset `VERIYIELD_MIN_SHARES_OUT` to require 99% of the quoted v2 shares, which must be at least 1. `VERIYIELD_MAX_LOSS_BPS` defaults to 10 and cannot be above 100. That covers an Aave 1-wei shortfall on a normal balance.
+
+```bash
+export VERIYIELD_MIGRATE=true
+export VERIYIELD_V1_VAULT=0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2
+export VERIYIELD_V2_VAULT=0x...
+export VERIYIELD_V2_MANIFEST=deployments/base-sepolia.next.json
+unset VERIYIELD_MIGRATOR
+unset VERIYIELD_MIGRATE_SHARES
+unset VERIYIELD_MIN_SHARES_OUT
+forge script script/MigrateV1ToV2.s.sol --tc MigrateV1ToV2 \
+  --rpc-url https://sepolia.base.org --broadcast
+```
+
+A second holder uses the logged migrator address and their own key:
+
+```bash
+export VERIYIELD_MIGRATOR=0x...
+forge script script/MigrateV1ToV2.s.sol --tc MigrateV1ToV2 \
+  --rpc-url https://sepolia.base.org --broadcast
+```
+
 ## Switch manifest (NOT YET RUN)
 
 Run the v1 remainder script first and keep the numbers. Save the live file, then replace it. The writer prints the full old-to-new diff before the write. Set the flag only after that diff is the change you want. This is the step that points the dashboard at v2.

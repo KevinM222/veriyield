@@ -19,9 +19,13 @@ export VERIYIELD_PROPOSER2="${VERIYIELD_PROPOSER2:-0x15d34AAf54267DB7D7c367839AA
 export VERIYIELD_ENABLE_KEEPER=false
 export VERIYIELD_WRITE_MANIFEST=false
 export VERIYIELD_ROLLBACK=false
+export VERIYIELD_MIGRATE=false
 unset VERIYIELD_KEEPER || true
 unset VERIYIELD_MANIFEST || true
 unset VERIYIELD_V2_MANIFEST || true
+unset VERIYIELD_V1_VAULT || true
+unset VERIYIELD_V2_VAULT || true
+unset VERIYIELD_MIGRATOR || true
 unset VERIYIELD_BROADCAST_ARTIFACT || true
 unset VERIYIELD_KEEPER_PHASE || true
 
@@ -40,6 +44,7 @@ run_script ReportV1Remainder script/ReportV1Remainder.s.sol --tc ReportV1Remaind
 run_script VerifyKeeperAndV2 script/VerifyKeeperAndV2.s.sol --tc VerifyKeeperAndV2
 run_script EnableTestnetKeeper script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper
 run_script DeployTestnet script/DeployTestnet.s.sol --tc DeployTestnet
+run_script MigrateV1ToV2 script/MigrateV1ToV2.s.sol --tc MigrateV1ToV2
 
 # Candidate file only. A keeper address is the input when there is no artifact.
 VERIYIELD_KEEPER=0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc \
