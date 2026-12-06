@@ -80,6 +80,12 @@ jobs:
             exit 4
           fi
           exit 0
+      - name: Public RPC health probe (manual runs only, informational)
+        if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        run: |
+          node ../scripts/probe-rpcs.mjs > "$RUNNER_TEMP/rpc-probe.txt" || true
+          { echo '## Public RPC health'; echo '```'; cat "$RUNNER_TEMP/rpc-probe.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@v4

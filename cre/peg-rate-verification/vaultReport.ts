@@ -157,7 +157,22 @@ export function checkBacking(b: BackingInputs): BackingResult {
 export type VaultInputs = {
   /** Sepolia USDC/USD feed. */
   /** `error` is set when the feed read itself failed; the feed checks then fail with that detail. */
-  feed: { answer: unknown; decimals: unknown; updatedAt: unknown; maxAgeSeconds: number; error?: string };
+  feed: {
+    answer: unknown;
+    decimals: unknown;
+    updatedAt: unknown;
+    /** Age at which the vault's deposit hook stops accepting the round (heartbeat + margin; 90,000 s for the Sepolia vault). */
+    maxAgeSeconds: number;
+    /**
+     * Early warning (all three optional; without `heartbeatSeconds` the check is the old pass/fail against `maxAgeSeconds`):
+     * a round older than heartbeat + `lateGraceSeconds` is a warning (the feed is late, deposits still open), and a round
+     * within `criticalHeadroomSeconds` of `maxAgeSeconds` (or past it) is critical (deposits are about to stop or have stopped).
+     */
+    heartbeatSeconds?: number;
+    lateGraceSeconds?: number;
+    criticalHeadroomSeconds?: number;
+    error?: string;
+  };
   nowSeconds: unknown;
   pegMin: number;
   pegMax: number;
@@ -193,6 +208,34 @@ export type VaultReport = Rollup & {
 
 const fmt = (n: number | null | undefined, digits: number) => (n == null ? "n/a" : n.toFixed(digits));
 
+const human = (sec: number) => {
+  const s = Math.max(0, Math.round(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h > 0 ? `${h}h${String(m).padStart(2, "0")}m` : `${m}m${String(s % 60).padStart(2, "0")}s`;
+};
+
+/** Graded feed-age check: pass, early warning once the heartbeat is overdue, critical near/after the vault's cutoff. */
+export function feedFreshnessCheck(feed: VaultInputs["feed"], freshness: ReturnType<typeof checkFreshness>): CheckEntry {
+  const name = "sepolia-usdc-feed-freshness";
+  if (feed.error) return { name, status: freshness.status, severity: "warning", detail: `Sepolia USDC/USD read failed: ${feed.error}` };
+  const age = freshness.ageSeconds;
+  const base = `Sepolia USDC/USD feed updated ${age ?? "n/a"}s ago (max ${feed.maxAgeSeconds}s)`;
+  if (feed.heartbeatSeconds === undefined || age == null) return { name, status: freshness.status, severity: "warning", detail: base };
+  const grace = feed.lateGraceSeconds ?? 0;
+  const headroom = feed.criticalHeadroomSeconds ?? 0;
+  const cutoff = feed.maxAgeSeconds;
+  const left = cutoff - age;
+  const detail = `${base}; heartbeat ${feed.heartbeatSeconds}s, vault stops accepting deposits at ${cutoff}s (${left >= 0 ? `${left}s = ${human(left)} left` : `passed ${-left}s ago`})`;
+  if (age >= cutoff - headroom) {
+    return { name, status: "fail", severity: "critical", detail: `${detail}. The vault's deposit hook ${left >= 0 ? "will stop" : "has stopped"} accepting deposits unless the feed updates` };
+  }
+  if (age > feed.heartbeatSeconds + grace) {
+    return { name, status: "fail", severity: "warning", detail: `${detail}. The feed is ${age - feed.heartbeatSeconds}s past its heartbeat (late by more than the ${grace}s grace)` };
+  }
+  return { name, status: "pass", severity: "warning", detail };
+}
+
 export function buildVaultReport(input: VaultInputs): VaultReport {
   const price = scaleAnswer(input.feed.answer, input.feed.decimals);
   const peg = checkPeg(price, { min: input.pegMin, max: input.pegMax });
@@ -221,12 +264,7 @@ export function buildVaultReport(input: VaultInputs): VaultReport {
       severity: "critical",
       detail: feedErr ?? `Sepolia USDC/USD feed price ${fmt(price, 6)} (must be > 0)`,
     },
-    {
-      name: "sepolia-usdc-feed-freshness",
-      status: freshness.status,
-      severity: "warning",
-      detail: feedErr ?? `Sepolia USDC/USD feed updated ${freshness.ageSeconds ?? "n/a"}s ago (max ${input.feed.maxAgeSeconds}s)`,
-    },
+    feedFreshnessCheck(input.feed, freshness),
     {
       name: "sepolia-usdc-peg",
       status: peg.status,
