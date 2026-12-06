@@ -145,6 +145,7 @@ export function parseActivityTransaction({
   const base = {
     time,
     signature: shortenAddress(signature),
+    txSignature: signature,
     direction: null,
     amount: null,
     symbol: null,

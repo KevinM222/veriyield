@@ -118,6 +118,7 @@ test('hosted runtime without VERCEL_ENV does not mint a session', async () => {
   assert.equal(session.status, 200);
   const setCookie = session.headers.get('set-cookie') || '';
   assert.match(setCookie, /SameSite=Lax/);
+  assert.match(setCookie, /Path=\/api;/);
   const token = setCookie.split(';')[0].split('=').slice(1).join('=');
   const post = await POST({
     ...request({
