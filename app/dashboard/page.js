@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { useAccount, useBalance, useChainId, useReadContracts } from 'wagmi';
 import { ChainlinkEthUsdLine } from './_lib/useChainlinkEthUsd';
+import { ChainlinkStatusLines } from './_lib/useChainlinkStatus';
 import { parseUnits } from 'viem';
 import { useChainlinkPrices, usdcPegStatus, formatUsd, usdNotional } from './_hooks/useChainlinkPrices';
 import { hasAnyPriceFeed } from './_lib/chainlinkFeeds';
@@ -22,6 +23,8 @@ import { BASE_SEPOLIA_CHAIN_ID } from './_lib/vaultDeployments';
 import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings, portfolioNativeSymbol } from './_lib/portfolioBalances';
 import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings } from './_lib/statusCopy';
 import { VaultAccounting } from './_components/VaultAccounting';
+import { subscribeVaultReads } from './_lib/vaultReads';
+import { guardrailSessionCopy, readGuardrails, writeGuardrails } from './_lib/guardrailSession';
 
 const mockPerformance = [
   { day: 'Day 1', value: 10000 },
@@ -217,6 +220,7 @@ export default function Dashboard() {
     isError: nativeIsError,
     isPlaceholderData: nativeIsPlaceholder,
     queryKey: nativeQueryKey,
+    refetch: refetchNative,
   } = useBalance({
     address,
     ...(portfolioSupported ? { chainId: activeChainId } : {}),
@@ -225,6 +229,13 @@ export default function Dashboard() {
   const [maxExposure, setMaxExposure] = useState('30');
   const [draftRisk, setDraftRisk] = useState('Balanced');
   const [draftExposure, setDraftExposure] = useState('30');
+  useEffect(() => {
+    const saved = readGuardrails(window.sessionStorage);
+    setRisk(saved.risk);
+    setMaxExposure(saved.maxExposure);
+    setDraftRisk(saved.risk);
+    setDraftExposure(saved.maxExposure);
+  }, []);
   const [showDeposit, setShowDeposit] = useState(false);
   const [showWithdraw, setShowWithdraw] = useState(false);
   const [showGuardrails, setShowGuardrails] = useState(false);
@@ -258,6 +269,7 @@ export default function Dashboard() {
     isError: erc20IsError,
     isPlaceholderData: erc20IsPlaceholder,
     queryKey: erc20QueryKey,
+    refetch: refetchErc20,
   } = useReadContracts({
     contracts,
     query: { enabled: Boolean(isConnected && address && portfolioSupported) },
@@ -265,6 +277,11 @@ export default function Dashboard() {
 
   const nativeReadChainId = queryChainId(nativeQueryKey);
   const erc20ReadChainId = queryChainId(erc20QueryKey);
+
+  useEffect(() => subscribeVaultReads(() => {
+    void refetchNative();
+    void refetchErc20();
+  }), [refetchErc20, refetchNative]);
 
   useEffect(() => {
     if (!isConnected || !address || !portfolioSupported || activeChainId == null) {
@@ -435,12 +452,12 @@ export default function Dashboard() {
 
   return (
     <main className="dashboard-shell min-h-screen min-w-0 overflow-x-clip bg-gradient-to-br from-slate-950 via-gray-900 to-black text-white p-4 sm:p-6 max-w-7xl mx-auto">
-      <header className="sticky top-0 z-30 -mx-4 mb-8 flex flex-col gap-4 bg-slate-950/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:items-center sm:justify-between sm:bg-transparent sm:px-0 sm:py-0">
+      <header className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-4xl sm:text-5xl font-extrabold bg-gradient-to-r from-cyan via-blue-200 to-purple-200 bg-clip-text text-transparent break-words">VeriYield</h1>
-          <p className="text-sm text-cyan-300/70 mt-1 break-words">
-            Verified SI Agents for Multi-Chain Yield
-            <Link href="/solana" className="ml-3 inline-flex min-h-11 items-center whitespace-nowrap text-cyan hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan">Solana Dashboard</Link>
+          <p className="mt-1 flex flex-col gap-1 text-sm text-cyan-300/70 sm:block">
+            <span className="break-words">Verified SI Agents for Multi-Chain Yield</span>
+            <Link href="/solana" className="inline-flex min-h-11 items-center text-cyan hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan sm:ml-3">Solana Dashboard</Link>
           </p>
         </div>
         <div className="max-w-full min-w-0">
@@ -550,8 +567,7 @@ export default function Dashboard() {
 
         <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Activity size={20} /> SI Agent</h2>
-          <p className="text-2xl font-semibold text-cyan-300">Not running yet — &quot;Active&quot; is preview only</p>
-          <p className="text-sm text-gray-300 mt-2">Not monitoring • &quot;Chainlink Secured&quot; is preview only</p>
+          <ChainlinkStatusLines />
           <ChainlinkEthUsdLine key={isConnected ? String(activeChainId) : 'disconnected'} chainId={activeChainId} connected={isConnected} usdcPeg={peg} />
           <p className="text-xs text-emerald-400 mt-3">&quot;CRE Verified&quot; is preview only — CRE is not connected</p>
           <p className="text-xs text-gray-400 mt-1">(preview, not yet live)</p>
@@ -605,11 +621,16 @@ export default function Dashboard() {
                     setFeedback('Enter a max exposure from 0 to 100.');
                     return;
                   }
-                  setRisk(draftRisk);
-                  setMaxExposure(trimmed);
+                  const saved = writeGuardrails(window.sessionStorage, { risk: draftRisk, maxExposure: trimmed });
+                  if (!saved.ok) {
+                    setFeedback('Guardrails could not be saved in this browser session.');
+                    return;
+                  }
+                  setRisk(saved.risk);
+                  setMaxExposure(saved.maxExposure);
                   setShowGuardrails(false);
-                  setFeedback(`Guardrails saved locally (simulated): ${draftRisk}, max exposure ${trimmed}%.`);
-                  activity.log('Guardrails saved', `${draftRisk}, max exposure ${trimmed}%. Saved on this device only.`);
+                  setFeedback(`Guardrails saved for this browser session (simulated): ${saved.risk}, max exposure ${saved.maxExposure}%.`);
+                  activity.log('Guardrails saved', guardrailSessionCopy(saved.risk, saved.maxExposure));
                 }}
                 className="w-full bg-cyan text-black py-2 rounded-lg font-semibold"
               >

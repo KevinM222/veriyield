@@ -6,6 +6,7 @@ import { useSelectedWalletAccount } from '@solana/react';
 import { formatUpdatedAt } from '../_lib/format';
 import { isStale, viewProducts } from '../_lib/kaminoPlan';
 import { compareNote, toggleCompare } from '../_lib/goalPlan';
+import { WITHDRAWAL_NOTE, detailLines } from '../_lib/kaminoDetails';
 import {
   acknowledgeWatch,
   emptyWatch,
@@ -17,18 +18,8 @@ import {
   saveWatch,
   toggleWatch,
 } from '../_lib/watchlist';
+import { loadKamino } from '../_lib/kaminoClient';
 import { SolanaDepositPlan } from './SolanaDepositPlan';
-
-async function loadKamino(address) {
-  const query = address ? `?wallet=${encodeURIComponent(address)}` : '';
-  const response = await fetch(`/api/kamino${query}`, {
-    credentials: 'same-origin',
-    signal: AbortSignal.timeout(15_000),
-  });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || !body?.ok) throw new Error('unavailable');
-  return body;
-}
 
 function Skeleton() {
   return (
@@ -50,6 +41,7 @@ export function SolanaKamino() {
   const [sort, setSort] = useState('apy');
   const [selectedId, setSelectedId] = useState('');
   const [compareIds, setCompareIds] = useState([]);
+  const [detailId, setDetailId] = useState('');
   const [watch, setWatch] = useState(emptyWatch);
   const [visit, setVisit] = useState(null);
   const [now, setNow] = useState(0);
@@ -227,8 +219,11 @@ export function SolanaKamino() {
                 const comparedOn = compareIds.includes(key);
                 const watchedOn = watch.ids.includes(product.id);
                 const changeText = watchedOn ? formatRateChange(changeById.get(product.id), now) : '';
+                const detailsOpen = detailId === key;
+                const detailPanelId = `kamino-details-${product.kind}-${product.id}`;
                 return (
-                  <div key={key} className="flex items-stretch gap-2 border-b border-gray-700/50">
+                  <div key={key} className="border-b border-gray-700/50">
+                  <div className="flex items-stretch gap-2">
                     <button
                       type="button"
                       aria-pressed={pressed}
@@ -265,6 +260,29 @@ export function SolanaKamino() {
                     >
                       {comparedOn ? 'Added' : 'Compare'}
                     </button>
+                  </div>
+                  <button
+                    type="button"
+                    aria-expanded={detailsOpen}
+                    aria-controls={detailPanelId}
+                    onClick={() => setDetailId(detailsOpen ? '' : key)}
+                    className="min-h-11 w-full text-left text-sm font-semibold text-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
+                  >
+                    {detailsOpen ? 'Hide details' : 'Details'}
+                  </button>
+                  {detailsOpen ? (
+                    <div id={detailPanelId} className="mb-3 min-w-0">
+                      <dl className="grid grid-cols-1 gap-2 min-[431px]:grid-cols-2">
+                        {detailLines(product.details).map((line) => (
+                          <div key={line.key} className="min-w-0">
+                            <dt className="text-xs text-gray-300">{line.label}</dt>
+                            <dd className="text-sm text-gray-200">{line.value || '—'}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <p className="mt-3 text-sm text-gray-200">{WITHDRAWAL_NOTE}</p>
+                    </div>
+                  ) : null}
                   </div>
                 );
               })}

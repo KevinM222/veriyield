@@ -22,8 +22,8 @@ import {VerifyLiveSepolia} from "./VerifyLiveSepolia.s.sol";
 ///
 /// A broadcast also requires `VERIYIELD_ENABLE_KEEPER=true`. Chain 8453 reverts
 /// even when `VERIYIELD_ALLOW_MAINNET` is set. The private key is read only
-/// while broadcasting, from `VERIYIELD_TESTNET_PRIVATE_KEY` or `PRIVATE_KEY`,
-/// and is never logged.
+/// while broadcasting, from `VERIYIELD_TESTNET_PRIVATE_KEY`, and is never logged.
+/// `PRIVATE_KEY` is not read.
 ///
 /// A broadcast cannot warp. `VERIYIELD_KEEPER_PHASE=schedule` (the broadcast
 /// default) deploys and schedules. After the timelock delay, set
@@ -36,6 +36,10 @@ import {VerifyLiveSepolia} from "./VerifyLiveSepolia.s.sol";
 ///
 /// `VERIYIELD_KEEPER_PHASE=revoke` schedules `setAllocator(keeper, false)`.
 /// A broadcast of that phase also requires `VERIYIELD_ROLLBACK=true`.
+///
+/// Schedule with `VERIYIELD_KEEPER` unset deploys a keeper. It reverts instead
+/// when a grant from this script is already pending, or the guard already has
+/// a keeper bound to this vault. Set `VERIYIELD_KEEPER` to that address.
 contract EnableTestnetKeeper is Script {
     using stdJson for string;
 
@@ -51,9 +55,32 @@ contract EnableTestnetKeeper is Script {
     error KeeperRequired();
     error UnexpectedDelay(uint256 delay);
     error RollbackRefused();
+    error KeeperGrantPending(address keeper);
+    error KeeperAlreadyAllocator(address keeper);
+    error TestnetKeyRequired();
+
+    /// @dev Creates scanned on the proposer's account. The live proposer nonce is small.
+    uint64 internal constant DEPLOY_SCAN = 128;
 
     function run() external returns (address keeper) {
-        bool broadcasting = _broadcasting();
+        (bool broadcasting, VerifyLiveSepolia.Manifest memory live, address proposer) = _open();
+        string memory phase = vm.envOr("VERIYIELD_KEEPER_PHASE", broadcasting ? string("schedule") : string("all"));
+        return _runPhase(broadcasting, proposer, live, phase, vm.envOr("VERIYIELD_KEEPER", address(0)));
+    }
+
+    /// @notice {run} for a chosen phase and keeper. Zero deploys. Does not read
+    /// `VERIYIELD_KEEPER` or `VERIYIELD_KEEPER_PHASE`, so a parallel test cannot
+    /// change them.
+    function runWith(string memory phase, address keeperIn) external returns (address keeper) {
+        (bool broadcasting, VerifyLiveSepolia.Manifest memory live, address proposer) = _open();
+        return _runPhase(broadcasting, proposer, live, phase, keeperIn);
+    }
+
+    function _open()
+        internal
+        returns (bool broadcasting, VerifyLiveSepolia.Manifest memory live, address proposer)
+    {
+        broadcasting = _broadcasting();
         uint256 chainId = vm.getChainId();
         if (chainId == BaseConstants.CHAIN_ID) revert MainnetBlocked();
         if (!broadcasting && chainId != TestnetConstants.CHAIN_ID) {
@@ -63,36 +90,51 @@ contract EnableTestnetKeeper is Script {
         if (chainId == BaseConstants.CHAIN_ID) revert MainnetBlocked();
         if (broadcasting && chainId != TestnetConstants.CHAIN_ID) revert WrongChain(chainId);
         if (broadcasting && !broadcastAllowed()) revert BroadcastRefused();
+        live = targets();
+        proposer = GuardianModule(live.guardianModule).OWNER_SAFE();
+    }
 
-        VerifyLiveSepolia.Manifest memory live = this.targets();
-        address proposer = GuardianModule(live.guardianModule).OWNER_SAFE();
-        string memory phase = vm.envOr("VERIYIELD_KEEPER_PHASE", broadcasting ? string("schedule") : string("all"));
+    /// @dev Split from {run} so the phase branches do not share one stack frame.
+    function _runPhase(
+        bool broadcasting,
+        address proposer,
+        VerifyLiveSepolia.Manifest memory live,
+        string memory phase,
+        address keeperIn
+    ) internal returns (address keeper) {
         bytes32 which = keccak256(bytes(phase));
         bool revoke = which == keccak256("revoke") || which == keccak256("revoke-execute");
         if (revoke && broadcasting && !rollbackAllowed()) revert RollbackRefused();
 
         if (which == keccak256("execute") || which == keccak256("revoke-execute")) {
-            keeper = _requiredKeeper();
-            this.executeStep(broadcasting, proposer, live, keeper, revoke ? revokeCalldata(keeper) : allocatorCalldata(keeper), revoke ? REVOKE_SALT : SALT, !revoke);
+            keeper = _keeperOrEnv(keeperIn);
+            bytes memory data = revoke ? revokeCalldata(keeper) : allocatorCalldata(keeper);
+            bytes32 salt = revoke ? REVOKE_SALT : SALT;
+            executeStep(broadcasting, proposer, live, keeper, data, salt, !revoke);
             return keeper;
         }
         if (which == keccak256("revoke")) {
-            keeper = _requiredKeeper();
-            this.scheduleStep(broadcasting, proposer, live, keeper, revokeCalldata(keeper), REVOKE_SALT);
-            if (!broadcasting) this.warpAndExecute(proposer, live, keeper, revokeCalldata(keeper), REVOKE_SALT, false);
+            keeper = _keeperOrEnv(keeperIn);
+            bytes memory data = revokeCalldata(keeper);
+            scheduleStep(broadcasting, proposer, live, keeper, data, REVOKE_SALT);
+            if (!broadcasting) warpAndExecute(proposer, live, keeper, data, REVOKE_SALT, false);
             return keeper;
         }
         if (which != keccak256("schedule") && which != keccak256("all")) revert BadPhase(phase);
         if (which == keccak256("all") && broadcasting) revert SplitBroadcast();
 
-        keeper = vm.envOr("VERIYIELD_KEEPER", address(0));
-        if (keeper == address(0)) keeper = this.deployKeeper(broadcasting, live);
-        this.scheduleStep(broadcasting, proposer, live, keeper, allocatorCalldata(keeper), SALT);
+        keeper = keeperIn;
+        if (keeper == address(0)) {
+            _refuseDuplicateKeeper(proposer, live);
+            keeper = deployKeeper(broadcasting, live);
+        }
+        bytes memory grant = allocatorCalldata(keeper);
+        scheduleStep(broadcasting, proposer, live, keeper, grant, SALT);
         console2.log("keeper", keeper);
         console2.log("delay", TimelockController(payable(live.timelock72)).getMinDelay());
 
         if (which == keccak256("all")) {
-            this.warpAndExecute(proposer, live, keeper, allocatorCalldata(keeper), SALT, true);
+            warpAndExecute(proposer, live, keeper, grant, SALT, true);
         }
     }
 
@@ -118,7 +160,7 @@ contract EnableTestnetKeeper is Script {
         return TimelockController(payable(timelock)).hashOperation(guard, 0, allocatorCalldata(keeper), bytes32(0), SALT);
     }
 
-    function deployKeeper(bool broadcasting, VerifyLiveSepolia.Manifest memory live) external returns (address keeper) {
+    function deployKeeper(bool broadcasting, VerifyLiveSepolia.Manifest memory live) public returns (address keeper) {
         if (broadcasting) vm.startBroadcast(_broadcastKey());
         keeper = address(new TestnetKeeper(live.vault, live.strategy, live.reporter, live.allocatorGuard));
         if (broadcasting) vm.stopBroadcast();
@@ -130,7 +172,14 @@ contract EnableTestnetKeeper is Script {
         if (keeper == address(0)) revert KeeperRequired();
     }
 
-    function targets() external returns (VerifyLiveSepolia.Manifest memory live) {
+    /// @dev `runWith` passes the keeper in. `run` passes the env value, which is
+    /// zero when unset, and execute/revoke then read the env again.
+    function _keeperOrEnv(address keeperIn) internal view returns (address keeper) {
+        if (keeperIn != address(0)) return keeperIn;
+        return _requiredKeeper();
+    }
+
+    function targets() public returns (VerifyLiveSepolia.Manifest memory live) {
         string memory path = vm.envOr("VERIYIELD_MANIFEST", SepoliaManifest.livePath());
         if (keccak256(bytes(path)) == keccak256(bytes(SepoliaManifest.livePath()))) {
             return new VerifyLiveSepolia().manifest();
@@ -142,6 +191,7 @@ contract EnableTestnetKeeper is Script {
         live.allocatorGuard = json.readAddress(".allocatorGuard");
         live.guardianModule = json.readAddress(".guardianModule");
         live.timelock72 = json.readAddress(".timelock72");
+        live.allocator = json.readAddressOr(".allocator", address(0));
     }
 
     function warpAndExecute(
@@ -151,11 +201,11 @@ contract EnableTestnetKeeper is Script {
         bytes memory data,
         bytes32 salt,
         bool wantAllocator
-    ) external {
+    ) public {
         uint256 delay = TimelockController(payable(live.timelock72)).getMinDelay();
         uint256 nowTs = vm.getBlockTimestamp();
         vm.warp(nowTs + delay);
-        this.executeStep(false, proposer, live, keeper, data, salt, wantAllocator);
+        executeStep(false, proposer, live, keeper, data, salt, wantAllocator);
     }
 
     function scheduleStep(
@@ -165,7 +215,7 @@ contract EnableTestnetKeeper is Script {
         address keeper,
         bytes memory data,
         bytes32 salt
-    ) external {
+    ) public {
         TimelockController tl = TimelockController(payable(live.timelock72));
         bytes32 id = tl.hashOperation(live.allocatorGuard, 0, data, bytes32(0), salt);
         if (tl.isOperation(id)) {
@@ -192,7 +242,7 @@ contract EnableTestnetKeeper is Script {
         bytes memory data,
         bytes32 salt,
         bool wantAllocator
-    ) external {
+    ) public {
         AllocatorGuard guard = AllocatorGuard(live.allocatorGuard);
         if (guard.allocators(keeper) == wantAllocator) {
             console2.log(wantAllocator ? "already allocator" : "already not allocator");
@@ -215,12 +265,134 @@ contract EnableTestnetKeeper is Script {
         return vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) || vm.isContext(VmSafe.ForgeContext.ScriptResume);
     }
 
-    /// @dev Named key wins when both are set. Absent name falls through to PRIVATE_KEY.
-    /// Called only from a broadcast path.
+    /// @notice Reverts unless `VERIYIELD_TESTNET_PRIVATE_KEY` is set. Does not
+    /// return or log the key. `PRIVATE_KEY` is ignored.
+    function requireBroadcastKey() external view {
+        _broadcastKey();
+    }
+
+    /// @dev Only `VERIYIELD_TESTNET_PRIVATE_KEY`. A generic `PRIVATE_KEY` is not a fallback.
     function _broadcastKey() internal view returns (uint256 key) {
+        if (!vm.envExists("VERIYIELD_TESTNET_PRIVATE_KEY")) revert TestnetKeyRequired();
         try vm.envUint("VERIYIELD_TESTNET_PRIVATE_KEY") returns (uint256 named) {
+            if (named == 0) revert TestnetKeyRequired();
             return named;
-        } catch {}
-        return vm.envUint("PRIVATE_KEY");
+        } catch {
+            revert TestnetKeyRequired();
+        }
+    }
+
+    /// @dev A second schedule with no `VERIYIELD_KEEPER` must not deploy another keeper.
+    function _refuseDuplicateKeeper(address proposer, VerifyLiveSepolia.Manifest memory live) internal {
+        _refuseRecorded(live);
+        _refuseDeployedBy(proposer, live);
+        address fromKey = _keyDeployer();
+        if (fromKey != address(0) && fromKey != proposer) _refuseDeployedBy(fromKey, live);
+    }
+
+    function _refuseRecorded(VerifyLiveSepolia.Manifest memory live) internal {
+        VmSafe.Log[] memory logs;
+        try vm.getRecordedLogs() returns (VmSafe.Log[] memory found) {
+            logs = found;
+        } catch {
+            return;
+        }
+        bytes32 scheduled = keccak256("CallScheduled(bytes32,uint256,address,uint256,bytes,bytes32,uint256)");
+        bytes32 granted = keccak256("AllocatorSet(address,bool)");
+        for (uint256 i = 0; i < logs.length; i++) {
+            VmSafe.Log memory entry = logs[i];
+            if (entry.topics.length == 0) continue;
+            if (entry.emitter == live.timelock72 && entry.topics[0] == scheduled) {
+                _refuseScheduledLog(live, entry);
+            } else if (entry.emitter == live.allocatorGuard && entry.topics[0] == granted) {
+                _refuseGrantedLog(live, entry);
+            }
+        }
+    }
+
+    function _refuseScheduledLog(VerifyLiveSepolia.Manifest memory live, VmSafe.Log memory entry) internal {
+        if (entry.topics.length < 2) return;
+        (address target,, bytes memory payload, bytes32 predecessor,) =
+            abi.decode(entry.data, (address, uint256, bytes, bytes32, uint256));
+        if (target != live.allocatorGuard) return;
+        (bool grant, address who) = _asGrant(payload);
+        if (!grant || who == address(0) || who == live.allocator) return;
+        bytes32 id = TimelockController(payable(live.timelock72)).hashOperation(target, 0, payload, predecessor, SALT);
+        if (entry.topics[1] != id) return;
+        if (!TimelockController(payable(live.timelock72)).isOperationPending(id)) return;
+        _revertPending(who);
+    }
+
+    function _refuseGrantedLog(VerifyLiveSepolia.Manifest memory live, VmSafe.Log memory entry) internal {
+        if (entry.topics.length < 2 || entry.data.length < 32) return;
+        if (!abi.decode(entry.data, (bool))) return;
+        address who = address(uint160(uint256(entry.topics[1])));
+        if (!_boundKeeper(who, live)) return;
+        if (!AllocatorGuard(live.allocatorGuard).allocators(who)) return;
+        _revertAllocator(who);
+    }
+
+    function _refuseDeployedBy(address deployer, VerifyLiveSepolia.Manifest memory live) internal {
+        uint64 nonce = vm.getNonce(deployer);
+        uint64 start = nonce > DEPLOY_SCAN ? nonce - DEPLOY_SCAN : 0;
+        for (uint64 i = start; i < nonce; i++) {
+            address created = vm.computeCreateAddress(deployer, i);
+            if (!_boundKeeper(created, live)) continue;
+            if (AllocatorGuard(live.allocatorGuard).allocators(created)) _revertAllocator(created);
+            if (_grantPending(live, created)) _revertPending(created);
+        }
+    }
+
+    function _keyDeployer() internal view returns (address) {
+        if (!vm.envExists("VERIYIELD_TESTNET_PRIVATE_KEY")) return address(0);
+        try vm.envUint("VERIYIELD_TESTNET_PRIVATE_KEY") returns (uint256 named) {
+            if (named == 0) return address(0);
+            return vm.addr(named);
+        } catch {
+            return address(0);
+        }
+    }
+
+    function _grantPending(VerifyLiveSepolia.Manifest memory live, address keeper) internal view returns (bool) {
+        return TimelockController(payable(live.timelock72)).isOperationPending(
+            operationId(live.timelock72, live.allocatorGuard, keeper)
+        );
+    }
+
+    function _boundKeeper(address who, VerifyLiveSepolia.Manifest memory live) internal view returns (bool) {
+        if (who == address(0) || who == live.allocator || who.code.length == 0) return false;
+        if (!_returns(who, "vault()", live.vault)) return false;
+        if (!_returns(who, "strategy()", live.strategy)) return false;
+        return _returns(who, "guard()", live.allocatorGuard);
+    }
+
+    function _returns(address who, string memory sig, address expected) internal view returns (bool) {
+        // The scan window can be any contract. A `vault()` that burns gas must not
+        // take down the dry-run. A real keeper getter is a few hundred gas.
+        (bool ok, bytes memory data) = who.staticcall{gas: 100_000}(abi.encodeWithSignature(sig));
+        return ok && data.length >= 32 && abi.decode(data, (address)) == expected;
+    }
+
+    function _asGrant(bytes memory payload) internal pure returns (bool grant, address who) {
+        if (payload.length < 68) return (false, address(0));
+        bytes4 want = AllocatorGuard.setAllocator.selector;
+        if (payload[0] != want[0] || payload[1] != want[1] || payload[2] != want[2] || payload[3] != want[3]) {
+            return (false, address(0));
+        }
+        bytes memory args = new bytes(payload.length - 4);
+        for (uint256 i = 0; i < args.length; i++) args[i] = payload[i + 4];
+        (who, grant) = abi.decode(args, (address, bool));
+    }
+
+    function _revertPending(address keeper) internal {
+        console2.log("refusing: keeper grant already pending; set VERIYIELD_KEEPER to this address and use phase execute");
+        console2.log(keeper);
+        revert KeeperGrantPending(keeper);
+    }
+
+    function _revertAllocator(address keeper) internal {
+        console2.log("refusing: guard already has a keeper allocator; set VERIYIELD_KEEPER instead of deploying another");
+        console2.log(keeper);
+        revert KeeperAlreadyAllocator(keeper);
     }
 }

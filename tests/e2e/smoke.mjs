@@ -62,6 +62,20 @@ function fundFaucet(scenario) {
   }
 }
 
+function statusFixture() {
+  return {
+    ok: true,
+    schema: 'veriyield.chainlink-status/v1',
+    severity: 'warning',
+    summary: 'FAIL: 31/32 checks passed',
+    passed: 31,
+    total: 32,
+    failedChecks: [{ profile: 'sepolia', name: 'reporter-freshness', severity: 'warning' }],
+    checkedAt: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+    runner: { type: 'off-chain-runner', creDonRun: false },
+  };
+}
+
 async function openSession() {
   const scenario = createScenario();
   scenario.account = ADDRESS.toLowerCase();
@@ -74,6 +88,16 @@ async function openSession() {
   await page.setRequestInterception(true);
   page.on('request', (request) => {
     const url = request.url();
+    // The status route runs checks over live public RPCs on the server, so the browser test serves a fixed answer.
+    if (request.method() === 'GET' && url.startsWith(BASE_URL) && new URL(url).pathname === '/api/chainlink-status') {
+      const failing = scenario.statusMode === 'error';
+      request.respond({
+        status: failing ? 503 : 200,
+        contentType: 'application/json',
+        body: JSON.stringify(failing ? { ok: false, error: 'unavailable' } : statusFixture()),
+      }).catch(() => {});
+      return;
+    }
     if (request.method() === 'OPTIONS' && !url.startsWith(BASE_URL)) {
       request.respond({
         status: 204,
@@ -313,6 +337,12 @@ test('dashboard checklist starts disconnected and does not request a wallet', { 
     if (settled.includes('Connecting… check your wallet')) {
       throw new Error('checklist said Connecting while no wallet attempt was in flight');
     }
+    await expectText(session.page, 'Chainlink checks: 31/32 pass');
+    await expectText(session.page, 'warning: reporter-freshness');
+    await expectText(session.page, 'checked 2 min ago');
+    await expectText(session.page, 'off-chain runner, not a CRE DON run');
+    await assertAbsent(session.page, 'Not running yet');
+    await assertAbsent(session.page, 'Not monitoring');
     await expectText(session.page, '"Chainlink Secured" is preview only');
     await expectText(session.page, '"CRE Verified" is preview only');
     await expectText(session.page, 'Illustrative sample (30d)');
@@ -323,6 +353,21 @@ test('dashboard checklist starts disconnected and does not request a wallet', { 
     if (early.includes('EVM Chains')) throw new Error('dashboard introduced EVM Chains wording');
     const calls = await session.page.evaluate(() => (window.__veriyieldMock?.calls || []).map((call) => call.method));
     if (calls.includes('eth_requestAccounts')) throw new Error('dashboard requested accounts before Connect');
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('SI Agent panel says the checks are unavailable when the status route fails', { timeout: 60000 }, async () => {
+  const session = await openSession();
+  session.scenario.statusMode = 'error';
+  try {
+    await goto(session.page, '/dashboard');
+    await expectText(session.page, 'Chainlink checks unavailable');
+    await expectText(session.page, 'nothing is being reported right now');
+    await expectText(session.page, '"CRE Verified" is preview only');
+    await assertAbsent(session.page, 'checks: 31/32');
     await assertNeverSigned(session);
   } finally {
     await session.close();
@@ -461,7 +506,7 @@ test('Base Sepolia position is pending, then a nonzero position enables deposit,
     session.scenario.allowance = 0n;
     session.scenario.shares = 1_500_000n;
     session.scenario.shareValue = 1_500_000n;
-    session.scenario.maxDeposit = 100_000_000n;
+    session.scenario.maxDeposit = 997_490_000_000n;
     session.scenario.maxWithdraw = 10_000_000n;
     session.scenario.maxRedeem = 1_500_000n;
     session.scenario.totalAssets = 50_000_000n;
@@ -505,6 +550,7 @@ test('Base Sepolia position is pending, then a nonzero position enables deposit,
     }
     await expectText(session.page, '1.5000 vyUSDC-test');
     await expectText(session.page, '2.0000 USDC');
+    await expectText(session.page, 'Deposit limit: 997,490 USDC');
     const settled = await pageText(session.page);
     if (settled.includes('WPOL') || /\bPOL\b/.test(settled)) {
       throw new Error('Base Sepolia portfolio listed a Polygon token');
@@ -513,7 +559,7 @@ test('Base Sepolia position is pending, then a nonzero position enables deposit,
     const deposit = await vaultButtons(session.page, 'Deposit');
     const withdraw = await vaultButtons(session.page, 'Withdraw');
     const redeem = await vaultButtons(session.page, 'Redeem');
-    if (!deposit || deposit[0].text !== 'Approve USDC' || deposit[0].disabled) {
+    if (!deposit || deposit[0].text !== 'Approve, then deposit' || deposit[0].disabled) {
       throw new Error(`deposit button was ${JSON.stringify(deposit)}`);
     }
     if (!withdraw || withdraw[0].text !== 'Withdraw' || withdraw[0].disabled) {
@@ -600,7 +646,7 @@ test('a full withdraw reads back as a true zero, not a pending or failed positio
     const withdraw = await vaultButtons(session.page, 'Withdraw');
     if (!withdraw || !withdraw[0].disabled) throw new Error(`withdraw stayed enabled at a zero limit: ${JSON.stringify(withdraw)}`);
     await typeAmount(session.page, 'USDC amount', '1');
-    await expectText(session.page, 'Approve USDC');
+    await expectText(session.page, 'Approve, then deposit');
     const deposit = await vaultButtons(session.page, 'Deposit');
     if (!deposit || deposit[0].disabled) throw new Error(`deposit stayed disabled after USDC returned: ${JSON.stringify(deposit)}`);
     await assertNeverSigned(session);
@@ -691,17 +737,17 @@ test('a rejected vault prompt is shown once and clears on the next action', { ti
     await typeAmount(session.page, 'USDC amount', '1');
     await session.page.waitForFunction(() => {
       const heading = [...document.querySelectorAll('h3')].find((item) => item.textContent.trim() === 'Deposit');
-      const button = heading && [...heading.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Approve USDC');
+      const button = heading && [...heading.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Approve, then deposit');
       return Boolean(button && !button.disabled);
     }, { timeout: 15000 });
     const clicked = await session.page.evaluate(() => {
       const heading = [...document.querySelectorAll('h3')].find((item) => item.textContent.trim() === 'Deposit');
-      const button = [...heading.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Approve USDC');
+      const button = [...heading.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Approve, then deposit');
       if (!button || button.disabled) return false;
       button.click();
       return true;
     });
-    if (!clicked) throw new Error('Approve USDC was not clickable');
+    if (!clicked) throw new Error('Approve, then deposit was not clickable');
     await expectText(session.page, rejected);
     const once = await pageText(session.page);
     const copies = once.split(rejected).length - 1;
@@ -920,6 +966,79 @@ test('vault buttons explain disconnected, wrong network, and a zero USDC balance
     if (!redeem || redeem.some((button) => !button.disabled)) {
       throw new Error(`zero-share redeem was ${JSON.stringify(redeem)}`);
     }
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('the dashboard header scrolls away on a phone', { timeout: 60000 }, async () => {
+  const session = await openSession();
+  try {
+    await session.page.setViewport({ width: 390, height: 844 });
+    await goto(session.page, '/dashboard');
+    await expectText(session.page, 'Connect a wallet');
+    await expectText(session.page, 'Solana Dashboard');
+    const connectButtons = await session.page.$$('[data-testid="rk-connect-button"]');
+    if (connectButtons.length !== 1) throw new Error(`expected one connect button, saw ${connectButtons.length}`);
+    await session.page.evaluate(() => window.scrollTo(0, 700));
+    const top = await session.page.$eval('header', (node) => node.getBoundingClientRect().top);
+    if (top >= 0) throw new Error(`header stayed on screen at ${top}px`);
+    const overflow = await session.page.evaluate(() => {
+      const view = document.documentElement.clientWidth;
+      return [...document.querySelectorAll('main *')].filter((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && (rect.right > view + 1 || rect.left < -1);
+      }).slice(0, 5).map((node) => `${node.tagName} ${(node.textContent || '').trim().slice(0, 48)}`);
+    });
+    if (overflow.length) throw new Error(`phone layout overflowed: ${overflow.join(' | ')}`);
+    await expectText(session.page, 'Illustrative sample (30d) — not account performance');
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('guardrail Save keeps the profile for this browser session', { timeout: 60000 }, async () => {
+  const session = await openSession();
+  try {
+    await goto(session.page, '/dashboard');
+    await expectText(session.page, 'Adjust Guardrails');
+    await session.page.waitForFunction(() => {
+      const button = [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Adjust Guardrails');
+      if (!button) return false;
+      if (!document.querySelector('select')) button.click();
+      return Boolean(document.querySelector('select'));
+    }, { timeout: 10000 });
+    await session.page.select('select', 'Conservative');
+    await session.page.evaluate(() => {
+      const label = [...document.querySelectorAll('label')].find((node) => node.textContent.includes('Max Exposure'));
+      const input = label.parentElement.querySelector('input');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(input, '12');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await session.page.waitForFunction(() => {
+      const label = [...document.querySelectorAll('label')].find((node) => node.textContent.includes('Max Exposure'));
+      return label?.parentElement?.querySelector('input')?.value === '12';
+    });
+    await session.page.evaluate(() => {
+      const button = [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Save');
+      button.click();
+    });
+    await expectText(session.page, 'Guardrails saved for this browser session (simulated): Conservative, max exposure 12%.');
+    const stored = await session.page.evaluate(() => window.sessionStorage.getItem('veriyield.guardrails.v1'));
+    if (stored !== '{"risk":"Conservative","maxExposure":"12"}') {
+      throw new Error(`guardrails were not stored: ${stored}`);
+    }
+    await session.page.reload({ waitUntil: 'networkidle0' });
+    await expectText(session.page, 'Conservative');
+    const profile = await session.page.evaluate(() => {
+      const heading = [...document.querySelectorAll('h2')].find((node) => node.textContent.includes('Risk Profile'));
+      return heading?.parentElement?.innerText || '';
+    });
+    if (!profile.includes('Conservative')) throw new Error(`profile was not restored: ${profile}`);
+    if (/\bBalanced\b/.test(profile)) throw new Error(`profile still showed Balanced: ${profile}`);
     await assertNeverSigned(session);
   } finally {
     await session.close();

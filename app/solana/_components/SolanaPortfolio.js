@@ -17,6 +17,7 @@ import {
   shouldRefreshOnFocus,
 } from '../_lib/tokenMeta';
 import { portfolioStatusLine, showFundingHints } from '../_lib/portfolioStatus';
+import { loadKamino } from '../_lib/kaminoClient';
 import { SOL_DECIMALS, SOLANA_TOKENS } from '../_lib/tokens';
 import { CopyAddressButton } from './CopyAddressButton';
 import { useSolanaRpc, useSolanaSessionReady, useSolanaSessionUnavailable } from './SolanaProvider';
@@ -198,15 +199,7 @@ export function SolanaPortfolio() {
     staleTime: 20_000,
     retry: 1,
     refetchOnWindowFocus: false,
-    queryFn: async () => {
-      const response = await fetch(`/api/kamino?wallet=${encodeURIComponent(address)}`, {
-        credentials: 'same-origin',
-        signal: AbortSignal.timeout(15_000),
-      });
-      const body = await response.json().catch(() => null);
-      if (!response.ok || !body?.ok) throw new Error('unavailable');
-      return body;
-    },
+    queryFn: () => loadKamino(address),
   });
   const valuation = address && snapshot ? buildPortfolioValue({
     solRaw: snapshot.sol?.ok ? asTokenRaw(snapshot.sol.raw) : null,

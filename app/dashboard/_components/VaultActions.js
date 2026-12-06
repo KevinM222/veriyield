@@ -15,6 +15,7 @@ import {
   parseTokenAmount,
   redeemMaxShares,
   runVaultFlow,
+  vaultLifecycleEntry,
   withdrawSubmitLabel,
   testnetVaultGate,
   vaultUserAbi,
@@ -25,6 +26,7 @@ import { bigintReadLabel } from "../_lib/statusCopy";
 import {
   classifyContractRead,
   classifyShareValueRead,
+  depositLimitText,
   formatPositionStats,
 } from "../_lib/positionReadout";
 import { VaultPanelView } from "./VaultPanelView";
@@ -204,6 +206,8 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       onPhase: (next) => {
         if (flowTokenRef.current !== flowToken) return;
         setPhase(next);
+        const pending = vaultLifecycleEntry({ phase: next, hash: submittedHash });
+        if (pending) onActivity?.(pending.event, pending.detail, pending.chainId);
       },
       writeContract: async (request) => {
         const hash = await writeContractAsync({
@@ -222,6 +226,12 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       onActivity,
     });
     if (flowTokenRef.current !== flowToken) return;
+    const lifecycle = vaultLifecycleEntry({
+      kind,
+      error: result.ok ? "" : result.error,
+      hash: submittedHash,
+    });
+    if (lifecycle) onActivity?.(lifecycle.event, lifecycle.detail, lifecycle.chainId);
     if (result.ok) {
       showNotice(reduceVaultNotice(null, { type: "flow-ok", message: result.message, hash: submittedHash }));
       if (kind === "deposit") setDepositText("");
@@ -343,7 +353,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
         usdc: position.usdc.text,
         shares: position.shares.text,
         shareValue: position.shareValue.text,
-        maxDeposit: labeledRead(3, { unit: "USDC", zeroMeansUnavailable: true }),
+        maxDeposit: depositLimitText(data?.[3], { pending: readsPending, failed: readsFailed }),
         maxWithdraw: labeledRead(4, { unit: "USDC", zeroMeansUnavailable: true }),
         maxRedeem: labeledRead(5, { unit: "shares", zeroMeansUnavailable: true }),
         pending: (readsPending && !readsFailed) || position.loading,

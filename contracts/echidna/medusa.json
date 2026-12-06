@@ -1,0 +1,29 @@
+{
+  "fuzzing": {
+    "workers": 4,
+    "workerResetLimit": 50,
+    "timeout": 180,
+    "testLimit": 10000,
+    "callSequenceLength": 40,
+    "corpusDirectory": "echidna/medusa-corpus",
+    "coverageEnabled": true,
+    "targetContracts": ["YearnEchidna"],
+    "assertionMode": true,
+    "chainConfig": {
+      "codeSizeCheckDisabled": true,
+      "forkConfig": {
+        "rpcUrl": "https://mainnet.base.org",
+        "blockNumber": 63924848
+      }
+    }
+  },
+  "compilation": {
+    "platform": "crytic-compile",
+    "platformConfig": {
+      "target": ".",
+      "solcVersion": "",
+      "exportDirectory": "",
+      "args": ["--foundry-compile-all"]
+    }
+  }
+}
