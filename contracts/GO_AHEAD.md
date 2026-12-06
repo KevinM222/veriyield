@@ -217,4 +217,12 @@ forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper \
 
 That calls `setAllocator(keeper, false)` through timelock 72. It does not touch USDC.
 
+## VaultLens (NOT YET RUN)
+
+Read-only. Deploys `PpsCheckpoint` and `VaultLens`. Does not write the manifest and does not read a private key. Chain 8453 reverts. `--broadcast` alone does not send: `VERIYIELD_DEPLOY_LENS` must be true, and the only key read is `VERIYIELD_TESTNET_PRIVATE_KEY`, which is never logged. Do not broadcast this until Kevin says to.
+
+```bash
+forge script script/DeployVaultLens.s.sol --tc DeployVaultLens -vv
+```
+
 Do not point any of these commands at chain 8453.

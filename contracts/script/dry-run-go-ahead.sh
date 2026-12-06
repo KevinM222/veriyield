@@ -28,9 +28,11 @@ unset VERIYIELD_V2_VAULT || true
 unset VERIYIELD_MIGRATOR || true
 unset VERIYIELD_BROADCAST_ARTIFACT || true
 unset VERIYIELD_KEEPER_PHASE || true
+export VERIYIELD_DEPLOY_LENS=false
 
 live="deployments/base-sepolia.json"
 before="$(cksum "$live")"
+count=0
 
 run_script() {
   local name="$1"
@@ -38,11 +40,33 @@ run_script() {
   echo "===== ${name} ====="
   forge script "$@" -vv
   echo "===== ${name} ok ====="
+  count=$((count + 1))
 }
 
 run_script ReportV1Remainder script/ReportV1Remainder.s.sol --tc ReportV1Remainder
 run_script VerifyKeeperAndV2 script/VerifyKeeperAndV2.s.sol --tc VerifyKeeperAndV2
-run_script EnableTestnetKeeper script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper
+
+# A live pending keeper grant makes a fresh deploy revert on purpose.
+# The dry-run then uses that keeper and warps the delay. Nothing is broadcast.
+echo "===== EnableTestnetKeeper ====="
+keeper_log="$(mktemp)"
+set +e
+forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper -vv >"$keeper_log" 2>&1
+keeper_status=$?
+set -e
+cat "$keeper_log"
+if [[ "$keeper_status" -ne 0 ]]; then
+  pending="$(sed -n 's/.*KeeperGrantPending(\(0x[0-9a-fA-F]\{40\}\)).*/\1/p' "$keeper_log" | head -1)"
+  if [[ -z "$pending" ]]; then
+    rm -f "$keeper_log"
+    exit 1
+  fi
+  echo "===== EnableTestnetKeeper adopt pending keeper ====="
+  VERIYIELD_KEEPER="$pending" forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper -vv
+fi
+rm -f "$keeper_log"
+echo "===== EnableTestnetKeeper ok ====="
+count=$((count + 1))
 run_script DeployTestnet script/DeployTestnet.s.sol --tc DeployTestnet
 run_script MigrateV1ToV2 script/MigrateV1ToV2.s.sol --tc MigrateV1ToV2
 
@@ -54,9 +78,17 @@ VERIYIELD_KEEPER=0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc \
 cp "$live" deployments/base-sepolia.v1.json
 run_script RestoreSepoliaV1 script/RestoreSepoliaV1.s.sol --tc RestoreSepoliaV1
 
+# Read-only lens. No --broadcast. Does not write the live manifest.
+run_script DeployVaultLens script/DeployVaultLens.s.sol --tc DeployVaultLens
+
 after="$(cksum "$live")"
 if [[ "$before" != "$after" ]]; then
   echo "live manifest changed during dry-run" >&2
   exit 1
 fi
+if [[ "$count" != "8" ]]; then
+  echo "expected 8 dry-runs, completed ${count}" >&2
+  exit 1
+fi
+echo "${count}/8"
 echo "live manifest unchanged"

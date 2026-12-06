@@ -1,0 +1,906 @@
+[
+  {
+    "type": "constructor",
+    "inputs": [
+      {
+        "name": "checkpoints_",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "APY_CHECKPOINT",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "APY_NONE",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "LAUNCH_CAP",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "REASON_CAP",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "REASON_DEPEG",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "REASON_OK",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "REASON_ORACLE",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "REASON_PAUSED",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "REASON_SEQUENCER",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "REASON_SHUTDOWN",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "REASON_STALE",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "REASON_UNAVAILABLE",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "apy",
+    "inputs": [
+      {
+        "name": "vault",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "a",
+        "type": "tuple",
+        "internalType": "struct VaultLens.ApyView",
+        "components": [
+          {
+            "name": "apyWad",
+            "type": "int256",
+            "internalType": "int256"
+          },
+          {
+            "name": "sufficient",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "method",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "points",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "ppsThen",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "ppsNow",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "startedAt",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "endedAt",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "elapsed",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "ppsDecimals",
+            "type": "uint8",
+            "internalType": "uint8"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "checkpoints",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract PpsCheckpoint"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "quoteApy",
+    "inputs": [
+      {
+        "name": "ppsThen",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "ppsNow",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "elapsed",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "apyWad",
+        "type": "int256",
+        "internalType": "int256"
+      },
+      {
+        "name": "sufficient",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "pure"
+  },
+  {
+    "type": "function",
+    "name": "snapshot",
+    "inputs": [
+      {
+        "name": "vault",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "s",
+        "type": "tuple",
+        "internalType": "struct VaultLens.Snapshot",
+        "components": [
+          {
+            "name": "vault",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "vaultOk",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "asset",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "totalAssets",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "totalSupply",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "pricePerShare",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "decimals",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "depositLimit",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "depositLimitKnown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "depositLimitRemaining",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "maxDeposit",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "maxDepositKnown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "launchCap",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "launchRemaining",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "idle",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "deployed",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "balancesKnown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "balancesMatch",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "vaultMinimumIdle",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "vaultMinimumKnown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "guardIdleFloor",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "bindingIdleFloor",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "idleFloorKnown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "aboveIdleFloor",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "strategies",
+            "type": "tuple[]",
+            "internalType": "struct VaultLens.StrategyRow[]",
+            "components": [
+              {
+                "name": "strategy",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "ok",
+                "type": "bool",
+                "internalType": "bool"
+              },
+              {
+                "name": "activation",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "lastReport",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "currentDebt",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "maxDebt",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "lastMove",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "cooldownRemaining",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          },
+          {
+            "name": "strategiesKnown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "lastReport",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "lastReportKnown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "reporter",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "reporterOk",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "unlockKnown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "profitUnlockingRate",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "fullProfitUnlockDate",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "profitMaxUnlockTime",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "shutdown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "shutdownKnown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "hook",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "hookOk",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "launchUnpaused",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "pausedUntil",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "sequencerOk",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "feed",
+            "type": "tuple",
+            "internalType": "struct VaultLens.Feed",
+            "components": [
+              {
+                "name": "feed",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "ok",
+                "type": "bool",
+                "internalType": "bool"
+              },
+              {
+                "name": "answer",
+                "type": "int256",
+                "internalType": "int256"
+              },
+              {
+                "name": "decimals",
+                "type": "uint8",
+                "internalType": "uint8"
+              },
+              {
+                "name": "roundId",
+                "type": "uint80",
+                "internalType": "uint80"
+              },
+              {
+                "name": "answeredInRound",
+                "type": "uint80",
+                "internalType": "uint80"
+              },
+              {
+                "name": "updatedAt",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "age",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "staleLimit",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "isStale",
+                "type": "bool",
+                "internalType": "bool"
+              }
+            ]
+          },
+          {
+            "name": "depositAvailable",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "depositReason",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "guard",
+            "type": "tuple",
+            "internalType": "struct VaultLens.Guard",
+            "components": [
+              {
+                "name": "guard",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "ok",
+                "type": "bool",
+                "internalType": "bool"
+              },
+              {
+                "name": "limitsKnown",
+                "type": "bool",
+                "internalType": "bool"
+              },
+              {
+                "name": "epochStart",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "epochStartEffective",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "movedThisEpoch",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "effectiveMoved",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "epochBudget",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "epochRemaining",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "epochMoveBps",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "cooldown",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "minIdleBps",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "primaryLastMove",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "cooldownRemaining",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "userView",
+    "inputs": [
+      {
+        "name": "vault",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "user",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "u",
+        "type": "tuple",
+        "internalType": "struct VaultLens.UserView",
+        "components": [
+          {
+            "name": "shares",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "assets",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "maxWithdraw",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "maxRedeem",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "sharesKnown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "assetsKnown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "positionOk",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "migrator",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "migrationRequested",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "migrationMatches",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "migrationPossible",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "migrateShares",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "migrateAssets",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "migrateRoom",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "v2",
+            "type": "address",
+            "internalType": "address"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "userView",
+    "inputs": [
+      {
+        "name": "vault",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "user",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "migrator",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "u",
+        "type": "tuple",
+        "internalType": "struct VaultLens.UserView",
+        "components": [
+          {
+            "name": "shares",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "assets",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "maxWithdraw",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "maxRedeem",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "sharesKnown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "assetsKnown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "positionOk",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "migrator",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "migrationRequested",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "migrationMatches",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "migrationPossible",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "migrateShares",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "migrateAssets",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "migrateRoom",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "v2",
+            "type": "address",
+            "internalType": "address"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  }
+]
