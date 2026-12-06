@@ -1,6 +1,6 @@
 # CRE go-live: the exact path to a real DON run (Base Sepolia, read-only)
 
-Status on 5 Dec 2026: **nothing runs on a CRE DON.** `cre whoami` shows `Deploy Access: Not enabled` for the VeriYield organization (`kmandracchia@bnl.gov`, CLI v1.42.0).
+Status on 5 Dec 2026: **nothing runs on a CRE DON.** The deploy-ready path is in this repo (`npm run cre:ready`, `npm run cre:deploy`). `cre whoami` shows `Deploy Access: Not enabled` for the VeriYield organization (`kmandracchia@bnl.gov`, CLI v1.42.0).
 What does run today is an **off-chain runner**: `GET /api/chainlink-status` on the VeriYield server runs the same check code as the CRE workflow over public RPCs
 (see "What is live now"). It is not a CRE DON run, and the dashboard says so.
 
@@ -45,36 +45,66 @@ Chainlink follows up by email. Check with `cre whoami`: it must show `Deploy Acc
 - It already runs under `cre workflow simulate` (predeploy gate `sims: sepolia-settings`), and it is the profile that carries real alerts today (#80).
 - Private registry quota is 3 workflows per organization: Sepolia first, mainnet monitor second, Solana third.
 
-Run order once access is enabled (every command is from the CLI help; run from `cre/`):
+### The one command (after Kevin says yes)
+
+The go-live PR makes `sepolia-settings` the deploy candidate: workflow name **`veriyield-sepolia-vault-monitor`** (the `-sim` name is gone), private registry (`deployment-registry: "private"`), no secrets file, alerting off. The other two targets keep "Do not deploy".
+
+Run from `cre/peg-rate-verification` with the CLI on the PATH (`/home/box/.cre/cre` on the box) and `cre login` done:
 
 ```bash
-cre whoami                                   # Deploy Access: Enabled
-cre registry list                            # Private (Chainlink-hosted), Type: off-chain
-(cd peg-rate-verification && npm run predeploy)   # all gates, includes simulate; no --broadcast anywhere
-cre workflow simulate ./peg-rate-verification --target sepolia-settings   # one last local run, no --broadcast
-
-# the go-live PR (separate, after approval) edits workflow.yaml for sepolia-settings only:
-#   workflow-name: "veriyield-sepolia-vault-monitor"    (the "-sim" name is for simulation)
-#   remove the "Not used in simulation. Do not deploy" comment; keep deployment-registry: "private"
-#   and updates the predeploy `workflow-yaml-do-not-deploy` gate to allow exactly that one target.
-
-cre workflow deploy ./peg-rate-verification --target sepolia-settings
+npm run cre:ready        # read-only readiness check; exits 2 while Deploy Access is not enabled
+VERIYIELD_CRE_DEPLOY_OK=sepolia-settings npm run cre:deploy
 ```
 
-The private-registry doc says deploy compiles, uploads the artifacts to the CRE Storage Service and registers the workflow with the login session: no transaction prompt, and the workflow is `Active` immediately. The cron is `0 */15 * * * *` (every 15 minutes, six-field); CRE's fastest allowed cron interval is 30 seconds.
+`npm run cre:ready` checks, in order: the CLI is signed in; **Deploy Access** (parsed from `cre whoami`); the explicit opt-in; static predeploy gates (secrets scan, no deploy commands in CI or package scripts, `workflow.yaml` deploy-candidate rules, alerting off); `config.sepolia.json` equals `contracts/deployments/base-sepolia.json` (14 addresses) and the launch numbers in `contracts/src/libraries/BaseConstants.sol` (10 numbers, e.g. heartbeat 86400 s + margin 3600 s); the read budget (3 EVM reads per run, CRE's limit is 15); tsc, vitest, bun handler tests and the official-source address check (skipped by `-- --quick`); and a real `cre workflow simulate` of `sepolia-settings` (production limits on, never `--broadcast`).
+A known on-chain warning such as `reporter-freshness` (issue #80) is reported as vault health but does not block a deploy; add `-- --require-healthy` to block on it.
+Exit codes: `0` ready, `1` something is wrong, `2` the only blockers are Deploy Access and the opt-in.
 
-Verify, still read-only:
+`npm run cre:deploy` refuses (exit 3) unless `VERIYIELD_CRE_DEPLOY_OK` equals exactly `sepolia-settings` (no lists, no other target), then re-runs the full `cre:ready` and refuses if it fails, then runs exactly:
+
+```bash
+cre workflow deploy peg-rate-verification --target sepolia-settings
+```
+
+(from `cre/`; the CLI asks its own confirmation if a workflow of that name already exists). `npm run cre:deploy -- --dry-run` prints that command and stops. Nothing in CI or in any bot runs `cre:deploy`; the repo's package-script scan and `no-deploy-commands` gate would fail on a literal `cre workflow deploy` in a script or workflow file.
+
+The private-registry doc says deploy compiles, uploads the artifacts to the CRE Storage Service and registers the workflow with the login session: no transaction prompt, no gas, and the workflow is **`Active` immediately** (the first cron run happens on the next 15-minute mark). The cron is `0 */15 * * * *` (every 15 minutes, six-field); CRE's fastest allowed cron interval is 30 seconds.
+
+### Observe it (read-only; every flag below is in `cre ... --help` v1.42.0 and the CLI reference at docs.chain.link/cre/reference/cli)
+
+Run from `cre/`, signed in as a user in the VeriYield org (or with `CRE_API_KEY` set):
 
 ```bash
 cre workflow list --registry private
-cre workflow get ./peg-rate-verification --target sepolia-settings --output json
-cre execution list veriyield-sepolia-vault-monitor --limit 5 --json
+cre workflow get peg-rate-verification --target sepolia-settings --output json
+cre execution list veriyield-sepolia-vault-monitor --limit 5
+cre execution status <execution-uuid>
 cre execution logs <execution-uuid>
+cre execution events <execution-uuid>
 ```
 
-Stop it any time: `cre workflow pause ./peg-rate-verification --target sepolia-settings`. `cre workflow delete` removes all versions.
+- `workflow list` shows the workflow, its status and its 64-hex workflow ID (also accepted by `execution list`). `workflow get` prints deployment health and the most recent execution for the workflow configured for the target.
+- `execution list` takes `--status TRIGGERED|IN_PROGRESS|SUCCESS|FAILURE`, `--start`/`--end` (ISO 8601), `--limit` (max 100) and `--output json`. A top-level `SUCCESS` can read `SUCCESS (completed with errors)` if a capability call failed.
+- `execution logs` prints the workflow's own `[USER LOG]` lines: the one-line verdict (`... checks passed (failed: ...)`) and each `[FAIL]` check, i.e. the same text the simulator prints.
+- The same data is in the CRE platform UI: app.chain.link/cre/workflows (Activity chart, Execution tab with status and **Credits Used**, Events and Logs tabs). Check Credits Used after the first few runs: a 15-minute cron is 96 runs a day.
+- **No documented HTTP API for the website.** The documented ways to read executions are the CLI (login session or `CRE_API_KEY`) and the platform UI, so the app cannot show DON executions by itself. See the decision below.
+
+### Pause, resume, update, delete
+
+```bash
+cre workflow pause peg-rate-verification --target sepolia-settings     # stops triggers; keeps the registration
+cre workflow activate peg-rate-verification --target sepolia-settings  # resumes it
+cre workflow delete peg-rate-verification --target sepolia-settings    # permanent; the CLI makes you type the name
+```
+
+`pause`, `activate` and `delete` use the registry of the target automatically (private here), need no wallet and cost no gas. Pause is the "stop it now" button: the dashboard shows the status as `PAUSED`. To update, deploy again with the same workflow name (the CLI asks before replacing; `--yes` skips that prompt and is deliberately not used by `cre:deploy`).
 
 What does **not** happen in this step: no `--broadcast`, no onchain write, no secrets, no linked key, no mainnet registry transaction.
+
+## Step 2b: what the go-live PR already proves (no deploy needed)
+
+- `cre workflow simulate peg-rate-verification --target sepolia-settings --non-interactive --trigger-index 0` runs the compiled workflow in Chainlink's local simulator against live Base Sepolia with production limits on: 3 `CallContract` reads (three Multicall3 batches, 15 allowed), 26/26 checks, alert delivery `disabled`, no HTTP. The one failing check is `reporter-freshness` (issue #80), a real on-chain finding.
+- `vitest` covers `cre:ready` and `cre:deploy` against a fake `cre` binary that only logs its arguments, so the exit codes, the opt-in refusal and the exact deploy command are tested without the real CLI, a login or a deploy.
 
 ## Step 3: what changes in the panel
 
@@ -88,9 +118,9 @@ What does **not** happen in this step: no `--broadcast`, no onchain write, no se
 (a) the workflow's existing alert relay (`alerting.relayUrl`, an HTTP POST from the DON) posts reports to a VeriYield route; that turns on outbound HTTP and needs a shared secret and storage, so it is its own reviewed change;
 (b) a manual badge updated by a person after `cre execution list`; (c) keep the panel on the off-chain runner and use the DON only as a second opinion in the Actions monitor. Recommended: (c) first, then (a).
 
-## Other things the go-live PR must not forget
+## Other things to remember
 
-- `deployment-registry` is per target; leave the other two targets `private` and undeployed until their turn.
+- `deployment-registry` is per target; the other two targets stay `private` and undeployed until their turn (the `workflow-yaml-do-not-deploy` predeploy gate requires their "Do not deploy" note and allows exactly one deploy candidate, `sepolia-settings`).
 - Mainnet and Solana targets stay "Do not deploy" until Sepolia has run for a few days with healthy executions.
 - Sepolia vault checks include `reporter-freshness`, which is a real warning today (see below). A DON run would report the same warning.
 

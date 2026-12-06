@@ -8,6 +8,8 @@
     "verify:sources": "node ../scripts/verify-sources.mjs",
     "monitor:report": "node ../scripts/monitor-report.mjs",
     "predeploy": "node ../scripts/predeploy-check.mjs",
+    "cre:ready": "node ../scripts/cre-ready.mjs",
+    "cre:deploy": "node ../scripts/cre-deploy.mjs",
     "solana:live": "bun ../scripts/solana-live-check.ts",
     "monitor:live": "bun ../scripts/monitor-live.ts"
   },

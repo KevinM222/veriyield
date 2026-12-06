@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { extractReport } from "./summary.mjs";
 
 export function creBinary() {
+  if (process.env.VERIYIELD_CRE_BIN) return process.env.VERIYIELD_CRE_BIN; // tests point this at a fake CLI
   const home = join(homedir(), ".cre", "cre");
   return existsSync(home) ? home : "cre";
 }
