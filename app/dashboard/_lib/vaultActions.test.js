@@ -310,7 +310,7 @@ describe("Base Sepolia network copy", () => {
     expect(source).toContain("portfolioTokensForChain");
     expect(source).toContain("const portfolioSupported = chainTokens.length > 0");
     expect(source).toContain("unsupportedNetworkCopy");
-    expect(source).toContain("disabled={actionsBlocked}");
+    expect(source).toContain("disabled={actionsBlocked && actionMode !== 'vault-panel'}");
     expect(source).toContain("const actionsBlocked = isConnected && !networkSupported");
     expect(source).not.toMatch(/84532\s*:/);
     expect(source).not.toContain("EVM Chains");

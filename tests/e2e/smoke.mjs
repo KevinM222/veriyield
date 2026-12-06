@@ -416,18 +416,18 @@ test('the one network dropdown lists every chain and switching updates the page'
     }
     await assertAbsent(session.page, 'EVM Chains');
     await chooseChain(session.page, 8453);
-    await expectText(session.page, 'Target ~8.4% APY');
-    await expectText(session.page, 'preview, not yet live. Not a guaranteed return. Not a vault earnings figure.');
+    await expectText(session.page, 'Aave V3 USDC supply rate (live)');
+    await expectText(session.page, 'variable · sourced from Aave, not Chainlink, not vault earnings');
     await expectText(session.page, 'the official mainnet vault is not deployed');
     await expectText(session.page, 'The Base Sepolia testnet vault below is live.');
     const onBase = await session.page.evaluate(() => window.__veriyieldMock.chainId);
     if (onBase !== '0x2105') throw new Error(`Base switch left chain ${onBase}`);
 
     await chooseChain(session.page, 137);
-    await expectText(session.page, 'Target ~8.4% APY');
+    await expectText(session.page, 'Aave V3 USDC supply rate (live)');
     const deposit = await session.page.waitForSelector('button.px-8');
     await deposit.click();
-    await expectText(session.page, 'Deposit to SI Agent (simulated — vault not deployed)');
+    await expectText(session.page, 'Deposit on this network (no vault is deployed here)');
     const assets = await session.page.$$eval('select option', (nodes) => nodes.map((node) => node.textContent.trim()));
     if (!assets.some((label) => label.startsWith('POL'))) throw new Error(`POL missing from ${assets.join(', ')}`);
     if (!assets.some((label) => label.startsWith('WPOL'))) throw new Error(`WPOL missing from ${assets.join(', ')}`);
@@ -573,11 +573,19 @@ test('Base Sepolia position is pending, then a nonzero position enables deposit,
     const simulated = await session.page.$$eval('button.px-8, button.border', (nodes) => nodes
       .filter((node) => node.textContent.trim() === 'Deposit' || node.textContent.trim() === 'Withdraw')
       .map((node) => ({ text: node.textContent.trim(), disabled: node.disabled })));
-    if (!simulated.some((button) => button.text === 'Deposit' && button.disabled)) {
-      throw new Error(`simulated deposit was ${JSON.stringify(simulated)}`);
+    if (!simulated.some((button) => button.text === 'Deposit' && !button.disabled)) {
+      throw new Error(`panel deposit shortcut was ${JSON.stringify(simulated)}`);
     }
-    if (!simulated.some((button) => button.text === 'Withdraw' && button.disabled)) {
-      throw new Error(`simulated withdraw was ${JSON.stringify(simulated)}`);
+    if (!simulated.some((button) => button.text === 'Withdraw' && !button.disabled)) {
+      throw new Error(`panel withdraw shortcut was ${JSON.stringify(simulated)}`);
+    }
+    await session.page.evaluate(() => {
+      const button = [...document.querySelectorAll('button')].find((node) => node.className.includes('px-8') && node.textContent.trim() === 'Deposit');
+      button?.click();
+    });
+    const afterShortcut = await pageText(session.page);
+    if (afterShortcut.includes('no vault is deployed here')) {
+      throw new Error('Base Sepolia opened the no-vault deposit form');
     }
     await assertNeverSigned(session);
   } finally {
@@ -805,7 +813,8 @@ async function simulatedAssets(page) {
     return true;
   });
   if (!opened) return null;
-  await page.waitForSelector('select option', { timeout: 10000 });
+  const menu = await page.waitForSelector('select option', { timeout: 1500 }).catch(() => null);
+  if (!menu) return null;
   const assets = await page.$$eval('select option', (nodes) => nodes.map((node) => node.textContent.trim()));
   await page.evaluate(() => {
     const cancel = [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Cancel');
@@ -854,12 +863,12 @@ test('portfolio shows the native balance and only deposit tokens the wallet hold
 test('switching chains updates tokens, the vault panel, and the checklist', { timeout: 120000 }, async () => {
   const session = await openSession();
   const markers = [
-    { id: 8453, headline: '1.0000 ETH', asset: 'cbBTC', text: 'Target ~8.4% APY' },
-    { id: 1, headline: '1.0000 ETH', asset: 'LINK', text: 'Target ~8.4% APY' },
-    { id: 42161, headline: '1.0000 ETH', asset: 'ARB', text: 'Target ~8.4% APY' },
-    { id: 10, headline: '1.0000 ETH', asset: 'OP', text: 'Target ~8.4% APY' },
-    { id: 137, headline: '1.0000 POL', asset: 'WPOL', text: 'Target ~8.4% APY' },
-    { id: 43114, headline: '1.0000 AVAX', asset: 'WAVAX', text: 'Target ~8.4% APY' },
+    { id: 8453, headline: '1.0000 ETH', asset: 'cbBTC', text: 'Aave V3 USDC supply rate (live)' },
+    { id: 1, headline: '1.0000 ETH', asset: 'LINK', text: 'Aave V3 USDC supply rate (live)' },
+    { id: 42161, headline: '1.0000 ETH', asset: 'ARB', text: 'Aave V3 USDC supply rate (live)' },
+    { id: 10, headline: '1.0000 ETH', asset: 'OP', text: 'Aave V3 USDC supply rate (live)' },
+    { id: 137, headline: '1.0000 POL', asset: 'WPOL', text: 'Aave V3 USDC supply rate (live)' },
+    { id: 43114, headline: '1.0000 AVAX', asset: 'WAVAX', text: 'Aave V3 USDC supply rate (live)' },
     { id: 4663, headline: '1.0000 ETH', asset: 'USDG', text: 'Yield is not yet available on Robinhood Chain' },
     { id: 84532, headline: '1.0000 ETH', asset: 'vyUSDC-test', text: 'This wallet is on Base Sepolia.' },
   ];

@@ -25,6 +25,7 @@ import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings }
 import { VaultAccounting } from './_components/VaultAccounting';
 import { subscribeVaultReads } from './_lib/vaultReads';
 import { guardrailSessionCopy, readGuardrails, writeGuardrails } from './_lib/guardrailSession';
+import { aaveRateDetail, networkActionMode, simulatedActionCopy, simulatedModalTitle } from './_lib/liveSurfaces';
 
 const mockPerformance = [
   { day: 'Day 1', value: 10000 },
@@ -155,10 +156,6 @@ function validateAction({ kind, connected, supported, amount, loading, balance }
   return '';
 }
 
-function simulatedMessage(kind, amount, asset) {
-  const label = kind === 'deposit' ? 'deposit' : 'withdrawal';
-  return `Simulated ${label} of ${normalizeAmount(amount)} ${asset}. No transaction was sent because the vault is not deployed yet.`;
-}
 
 
 function priceStatusCopy(status) {
@@ -208,6 +205,7 @@ export default function Dashboard() {
   const aaveApy = useAaveUsdcSupplyApy(activeChainId);
 
   const actionsBlocked = isConnected && !networkSupported;
+  const actionMode = networkActionMode(activeChainId, networkSupported);
   const activity = useActivityLog({
     address,
     chainId: isConnected ? activeChainId : null,
@@ -553,12 +551,10 @@ export default function Dashboard() {
           </p>
           {activeChainId === ROBINHOOD_CHAIN_ID ? (
             <p className="text-xs text-gray-400 mt-2">Yield is not yet available on Robinhood Chain. USDG is Global Dollar. Tokenized stock assets are not supported or offered.</p>
-          ) : isConnected && activeChainId !== BASE_SEPOLIA_CHAIN_ID ? (
-            <p className="text-emerald-400 text-sm mt-2 font-medium">Target ~8.4% APY <span className="text-gray-400 font-normal">(preview, not yet live. Not a guaranteed return. Not a vault earnings figure.)</span></p>
           ) : null}
           <p className={`text-xs mt-2 ${aaveApy.status === 'live' ? 'text-gray-300' : 'text-gray-400'}`}>
             {aaveApy.text}
-            {aaveApy.status === 'live' ? ' · sourced from Aave, not Chainlink, not vault earnings' : null}
+            {aaveRateDetail(aaveApy.status)}
           </p>
           {portfolioStatusText ? (
             <p role="status" aria-live="polite" className="text-xs text-gray-400 mt-3">{portfolioStatusText}</p>
@@ -642,20 +638,29 @@ export default function Dashboard() {
       </div>
 
       <VaultOraclePanel chainId={activeChainId} chainlink={chainlink} peg={peg} />
+      <div id="testnet-vault">
       <VaultActions
         chainId={activeChainId}
         address={address}
         isConnected={isConnected}
         onActivity={activity.log}
       />
+      </div>
       <VaultAccounting chainId={activeChainId} />
 
       <div className="mb-8">
         <div className="flex flex-col sm:flex-row gap-4">
           <button
             type="button"
-            disabled={actionsBlocked}
+            disabled={actionsBlocked && actionMode !== 'vault-panel'}
             onClick={() => {
+              if (actionMode === 'vault-panel') {
+                setShowDeposit(false);
+                setShowWithdraw(false);
+                document.getElementById('testnet-vault')?.scrollIntoView({ block: 'start' });
+                setFeedback('Use the Testnet vault panel for a Base Sepolia deposit or withdraw.');
+                return;
+              }
               setShowDeposit(!showDeposit);
               setShowWithdraw(false);
               setFeedback(showDeposit ? 'Deposit closed' : 'Deposit opened');
@@ -666,8 +671,15 @@ export default function Dashboard() {
           </button>
           <button
             type="button"
-            disabled={actionsBlocked}
+            disabled={actionsBlocked && actionMode !== 'vault-panel'}
             onClick={() => {
+              if (actionMode === 'vault-panel') {
+                setShowDeposit(false);
+                setShowWithdraw(false);
+                document.getElementById('testnet-vault')?.scrollIntoView({ block: 'start' });
+                setFeedback('Use the Testnet vault panel for a Base Sepolia deposit or withdraw.');
+                return;
+              }
               setShowWithdraw(!showWithdraw);
               setShowDeposit(false);
               setFeedback(showWithdraw ? 'Withdraw closed' : 'Withdraw opened');
@@ -682,9 +694,9 @@ export default function Dashboard() {
           <p className="mt-4 text-sm text-gray-300">{unsupportedNetworkCopy(activeChainId, "This network isn't supported. Switch to a supported network to deposit or withdraw.")}</p>
         )}
 
-        {showDeposit && !actionsBlocked && (
+        {showDeposit && actionMode === 'simulated' && (
           <div className="mt-5 p-6 bg-gray-900/90 rounded-2xl border border-cyan-500/40 shadow-2xl">
-            <h3 className="text-xl mb-4 font-semibold text-cyan-300">Deposit to SI Agent (simulated — vault not deployed)</h3>
+            <h3 className="text-xl mb-4 font-semibold text-cyan-300">{simulatedModalTitle('deposit')}</h3>
             <label className="block mb-2 text-sm text-gray-300">Asset</label>
             <select value={selectedAsset} onChange={(e) => setDepositAsset(e.target.value)} className="w-full min-h-11 p-3 text-base bg-gray-800 rounded-lg mb-4 text-white border border-cyan-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan">
               {availableAssets.map((asset) => {
@@ -710,7 +722,7 @@ export default function Dashboard() {
                 disabled={Boolean(depositError)}
                 onClick={() => {
                   if (depositError || !selectedAsset) return;
-                  const message = simulatedMessage('deposit', depositAmount, selectedAsset);
+                  const message = simulatedActionCopy('deposit', depositAmount, selectedAsset);
                   activity.log('Simulated deposit', message);
                   setShowDeposit(false);
                   setFeedback(message);
@@ -725,9 +737,9 @@ export default function Dashboard() {
           </div>
         )}
 
-        {showWithdraw && !actionsBlocked && (
+        {showWithdraw && actionMode === 'simulated' && (
           <div className="mt-5 p-6 bg-gray-900/90 rounded-2xl border border-gray-600 shadow-2xl">
-            <h3 className="text-xl mb-4 font-semibold">Withdraw from SI Agent (simulated — vault not deployed)</h3>
+            <h3 className="text-xl mb-4 font-semibold">{simulatedModalTitle('withdraw')}</h3>
             {selectedAsset && (
               <p className="text-sm text-cyan-400 mb-3">Available: {availableText} {selectedAsset}</p>
             )}
@@ -742,7 +754,7 @@ export default function Dashboard() {
                 disabled={Boolean(withdrawError)}
                 onClick={() => {
                   if (withdrawError || !selectedAsset) return;
-                  const message = simulatedMessage('withdraw', withdrawAmount, selectedAsset);
+                  const message = simulatedActionCopy('withdraw', withdrawAmount, selectedAsset);
                   activity.log('Simulated withdrawal', message);
                   setShowWithdraw(false);
                   setFeedback(message);
