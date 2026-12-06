@@ -136,6 +136,8 @@ report JSON / markdown, and exits 0 ok, 1 warning, 2 critical (3 harness error).
 ~30 minutes with minimal permissions, uploads the report, and opens/updates/closes one deduped issue per profile. A bun parity test
 proves the harness and the CRE handler produce identical reports. See [docs/cre-live-monitor.md](../docs/cre-live-monitor.md).
 
+See [docs/cre-go-live.md](../docs/cre-go-live.md) for the exact path from here to a real CRE DON run (request access, deploy the Base Sepolia read-only workflow first, what changes in the dashboard).
+
 ## Pre-deploy check: `npm run predeploy`
 
 One command that says whether the monitor is in a state worth asking Kevin about. See [docs/cre-predeploy.md](../docs/cre-predeploy.md). `npm run predeploy -- --offline` runs only the static gates (CI does this). It never deploys.

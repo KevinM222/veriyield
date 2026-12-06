@@ -1,0 +1,183 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeChain } from '../../../../cre/peg-rate-verification/fakeChain';
+import { FIXTURE_NOW } from '../../../../cre/peg-rate-verification/fixtures.sepolia';
+import rpcs from '../../../../cre/peg-rate-verification/live.rpcs.json';
+import { RUNNER, SCHEMA, collectStatus } from './status';
+
+const NOW = FIXTURE_NOW;
+
+describe('collectStatus (mocked chain, shared CRE check code)', () => {
+  it('runs the Base mainnet and Base Sepolia profiles and reports a clean pass', async () => {
+    const fake = fakeChain({ now: NOW });
+    const body = await collectStatus({ transport: fake.transport, nowSeconds: NOW });
+    expect(body.ok).toBe(true);
+    expect(body.schema).toBe(SCHEMA);
+    expect(body.severity).toBe('ok');
+    expect(body.summary).toBe('PASS: 32/32 checks passed');
+    expect(body.profiles.base).toMatchObject({ network: 'base', chainId: 8453, readBlock: 'finalized', passed: 6, total: 6, severity: 'ok' });
+    expect(body.profiles.sepolia).toMatchObject({ network: 'base-sepolia', chainId: 84532, passed: 26, total: 26, severity: 'ok' });
+    expect(body.failedChecks).toEqual([]);
+    expect(body.checkedAt).toBe(new Date(NOW * 1000).toISOString());
+    expect(body.checkedAtUnix).toBe(NOW);
+    expect(body.cacheTtlSeconds).toBe(120);
+    expect(() => JSON.stringify(body)).not.toThrow();
+  });
+
+  it('says plainly that this is an off-chain runner and not a CRE DON run', async () => {
+    const body = await collectStatus({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW });
+    expect(body.runner).toEqual(RUNNER);
+    expect(body.runner.creDonRun).toBe(false);
+    expect(body.runner.type).toBe('off-chain-runner');
+    expect(body.runner.notice).toContain('not a Chainlink CRE DON run');
+  });
+
+  it('reads only Base mainnet and Base Sepolia, never the other chains or Solana', async () => {
+    const fake = fakeChain({ now: NOW });
+    await collectStatus({ transport: fake.transport, nowSeconds: NOW });
+    const chains = new Set(fake.seen.map((s) => s.chain));
+    expect([...chains].sort()).toEqual(['ethereum-mainnet-base-1', 'ethereum-testnet-sepolia-base-1']);
+  });
+
+  it('includes the Base check names the CRE workflow uses (USDC/USD peg, ETH/USD, sequencer)', async () => {
+    const body = await collectStatus({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW });
+    const names = body.profiles.base.checks.map((c) => c.name);
+    expect(names).toEqual(expect.arrayContaining(['base:usdc-usd:price', 'base:usdc-usd:freshness', 'base:eth-usd:price', 'base:eth-usd:freshness', 'base:sequencer']));
+    expect(body.profiles.sepolia.checks.map((c) => c.name)).toEqual(expect.arrayContaining(['sepolia-usdc-peg', 'vault-asset', 'reporter-freshness']));
+  });
+
+  it('returns the round timestamps decoded from the same reads', async () => {
+    const body = await collectStatus({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW });
+    const usdc = body.profiles.base.rounds.find((r) => r.id === 'base:usdc-usd');
+    expect(usdc).toMatchObject({ pair: 'USDC/USD', price: 1, updatedAt: NOW - 30, ageSeconds: 30 });
+    expect(body.profiles.base.rounds.find((r) => r.id === 'base:eth-usd').price).toBe(3000);
+    const seq = body.profiles.base.rounds.find((r) => r.id === 'base:sequencer');
+    expect(seq.status).toBe('up');
+    expect(seq.startedAt).toBe(NOW - 100_000);
+    const sep = body.profiles.sepolia.rounds[0];
+    expect(sep).toMatchObject({ id: 'sepolia:usdc-usd', pair: 'USDC/USD', updatedAt: NOW - 600, ageSeconds: 600 });
+  });
+
+  it('turns a de-pegged USDC feed into a critical status with the failed check named', async () => {
+    const fake = fakeChain({ now: NOW, prices: { base: { 'USDC/USD': 0.9 } } });
+    const body = await collectStatus({ transport: fake.transport, nowSeconds: NOW });
+    expect(body.severity).toBe('critical');
+    expect(body.failedChecks).toContainEqual({ profile: 'base', name: 'base:usdc-usd:price', severity: 'critical' });
+    expect(body.passed).toBe(body.total - body.failedChecks.length);
+    expect(body.cacheTtlSeconds).toBe(30);
+  });
+
+  it('an RPC failure is a failed check, not a thrown error, and the other profile still reports', async () => {
+    const fake = fakeChain({ now: NOW, down: { 'ethereum-mainnet-base-1': 'connection refused' } });
+    const body = await collectStatus({ transport: fake.transport, nowSeconds: NOW });
+    expect(body.profiles.base.severity).toBe('critical');
+    expect(body.profiles.base.checks.some((c) => /connection refused/.test(c.detail))).toBe(true);
+    expect(body.profiles.base.rounds).toEqual([]);
+    expect(body.profiles.sepolia.severity).toBe('ok');
+  });
+
+  it('surfaces the real reporter-freshness warning when the strategy has not reported for over 48h', async () => {
+    const stale = fakeChain({ now: NOW + 3 * 86_400 });
+    const body = await collectStatus({ transport: stale.transport, nowSeconds: NOW + 3 * 86_400 });
+    const names = body.failedChecks.map((c) => c.name);
+    expect(names).toContain('reporter-freshness');
+  });
+});
+
+// ------------------------------------------------------------------------------------ route
+
+function mapUrlsToChains() {
+  const m = new Map();
+  for (const [chain, urls] of Object.entries(rpcs)) {
+    if (chain.startsWith('_')) continue;
+    for (const u of urls) m.set(u, chain);
+  }
+  return m;
+}
+
+describe('GET /api/chainlink-status', () => {
+  let GET;
+  let calls;
+  beforeEach(async () => {
+    vi.resetModules();
+    delete globalThis.__veriyieldChainlinkStatus;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(NOW * 1000));
+    const fake = fakeChain({ now: NOW });
+    const byUrl = mapUrlsToChains();
+    calls = [];
+    // Public-RPC mock: answers the harness's own JSON-RPC eth_call over fetch with the fake chain.
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+      const body = JSON.parse(init.body);
+      calls.push({ url: String(url), method: body.method, block: body.params?.[1] });
+      const chain = byUrl.get(String(url));
+      if (!chain) return new Response('no such rpc', { status: 404 });
+      const result = fake.evm(chain, body.params[0].to, body.params[0].data, body.params[1]);
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }));
+    ({ GET } = await import('../route.js'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const req = (qs = '') => new Request(`http://localhost/api/chainlink-status${qs}`);
+
+  it('answers 200 JSON through the real public-RPC transport with a public cache header and no secrets', async () => {
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('application/json');
+    expect(res.headers.get('cache-control')).toBe('public, max-age=0, s-maxage=120, stale-while-revalidate=240');
+    const body = await res.json();
+    expect(body).toMatchObject({ ok: true, severity: 'ok', passed: 32, total: 32, runner: { creDonRun: false } });
+    // only keyless public endpoints from live.rpcs.json were called, as plain POST eth_call reads
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((c) => c.method === 'eth_call')).toBe(true);
+    expect(new Set(calls.map((c) => c.block))).toEqual(new Set(['finalized', 'latest']));
+    expect(JSON.stringify(body)).not.toMatch(/api[-_]?key|secret|private/i);
+  });
+
+  it('serves the second request from the in-memory cache without touching an RPC', async () => {
+    await GET(req());
+    const first = calls.length;
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    expect(calls.length).toBe(first);
+    expect(Number(/s-maxage=(\d+)/.exec(res.headers.get('cache-control'))[1])).toBeLessThanOrEqual(120);
+  });
+
+  it('refreshes after the cache expires', async () => {
+    await GET(req());
+    const first = calls.length;
+    vi.setSystemTime(new Date((NOW + 121) * 1000));
+    await GET(req());
+    expect(calls.length).toBeGreaterThan(first);
+  });
+
+  it('shares one run between concurrent requests', async () => {
+    const [a, b, c] = await Promise.all([GET(req()), GET(req()), GET(req())]);
+    expect([a.status, b.status, c.status]).toEqual([200, 200, 200]);
+    const perRun = calls.length;
+    delete globalThis.__veriyieldChainlinkStatus;
+    calls.length = 0;
+    await GET(req());
+    expect(perRun).toBe(calls.length);
+  });
+
+  it('rejects query strings (400) without reading any chain', async () => {
+    const res = await GET(req('?profile=all'));
+    expect(res.status).toBe(400);
+    expect(calls.length).toBe(0);
+    expect((await res.json()).runner.creDonRun).toBe(false);
+  });
+
+  it('keeps answering when every public RPC is down: critical status, not a 500', async () => {
+    globalThis.fetch.mockImplementation(async () => new Response('down', { status: 503 }));
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.severity).toBe('critical');
+    expect(body.cacheTtlSeconds).toBe(30);
+    expect(res.headers.get('cache-control')).toContain('s-maxage=30');
+  });
+});

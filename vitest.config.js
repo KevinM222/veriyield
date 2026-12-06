@@ -15,6 +15,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: [
+      'app/api/**/_lib/**/*.test.js',
       'app/dashboard/_lib/**/*.test.js',
       'app/dashboard/_components/**/*.test.jsx',
     ],

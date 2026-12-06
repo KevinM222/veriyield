@@ -259,6 +259,7 @@ const DATA_FEED_IMPORTS = [
   "import { ConnectButton } from '@rainbow-me/rainbowkit';",
   "import { useAccount, useBalance, useChainId, useReadContracts } from 'wagmi';",
   "import { ChainlinkEthUsdLine } from './_lib/useChainlinkEthUsd';",
+  "import { ChainlinkStatusLines } from './_lib/useChainlinkStatus';",
   "import { parseUnits } from 'viem';",
   "import { useChainlinkPrices, usdcPegStatus, formatUsd, usdNotional } from './_hooks/useChainlinkPrices';",
   "import { hasAnyPriceFeed } from './_lib/chainlinkFeeds';",
@@ -271,6 +272,7 @@ const ACTIVITY_IMPORT = "import { ActivityLogList, useActivityLog } from './_lib
 const DATA_FEED_MODULES = [
   './_hooks/useChainlinkPrices',
   './_lib/useChainlinkEthUsd',
+  './_lib/useChainlinkStatus',
   './_lib/chainlinkFeeds',
   './_lib/chainlinkEthUsd',
   './_lib/aggregatorV3',

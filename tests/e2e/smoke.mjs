@@ -62,6 +62,20 @@ function fundFaucet(scenario) {
   }
 }
 
+function statusFixture() {
+  return {
+    ok: true,
+    schema: 'veriyield.chainlink-status/v1',
+    severity: 'warning',
+    summary: 'FAIL: 31/32 checks passed',
+    passed: 31,
+    total: 32,
+    failedChecks: [{ profile: 'sepolia', name: 'reporter-freshness', severity: 'warning' }],
+    checkedAt: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+    runner: { type: 'off-chain-runner', creDonRun: false },
+  };
+}
+
 async function openSession() {
   const scenario = createScenario();
   scenario.account = ADDRESS.toLowerCase();
@@ -74,6 +88,16 @@ async function openSession() {
   await page.setRequestInterception(true);
   page.on('request', (request) => {
     const url = request.url();
+    // The status route runs checks over live public RPCs on the server, so the browser test serves a fixed answer.
+    if (request.method() === 'GET' && url.startsWith(BASE_URL) && new URL(url).pathname === '/api/chainlink-status') {
+      const failing = scenario.statusMode === 'error';
+      request.respond({
+        status: failing ? 503 : 200,
+        contentType: 'application/json',
+        body: JSON.stringify(failing ? { ok: false, error: 'unavailable' } : statusFixture()),
+      }).catch(() => {});
+      return;
+    }
     if (request.method() === 'OPTIONS' && !url.startsWith(BASE_URL)) {
       request.respond({
         status: 204,
@@ -313,6 +337,12 @@ test('dashboard checklist starts disconnected and does not request a wallet', { 
     if (settled.includes('Connecting… check your wallet')) {
       throw new Error('checklist said Connecting while no wallet attempt was in flight');
     }
+    await expectText(session.page, 'Chainlink checks: 31/32 pass');
+    await expectText(session.page, 'warning: reporter-freshness');
+    await expectText(session.page, 'checked 2 min ago');
+    await expectText(session.page, 'off-chain runner, not a CRE DON run');
+    await assertAbsent(session.page, 'Not running yet');
+    await assertAbsent(session.page, 'Not monitoring');
     await expectText(session.page, '"Chainlink Secured" is preview only');
     await expectText(session.page, '"CRE Verified" is preview only');
     await expectText(session.page, 'Illustrative sample (30d)');
@@ -323,6 +353,21 @@ test('dashboard checklist starts disconnected and does not request a wallet', { 
     if (early.includes('EVM Chains')) throw new Error('dashboard introduced EVM Chains wording');
     const calls = await session.page.evaluate(() => (window.__veriyieldMock?.calls || []).map((call) => call.method));
     if (calls.includes('eth_requestAccounts')) throw new Error('dashboard requested accounts before Connect');
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('SI Agent panel says the checks are unavailable when the status route fails', { timeout: 60000 }, async () => {
+  const session = await openSession();
+  session.scenario.statusMode = 'error';
+  try {
+    await goto(session.page, '/dashboard');
+    await expectText(session.page, 'Chainlink checks unavailable');
+    await expectText(session.page, 'nothing is being reported right now');
+    await expectText(session.page, '"CRE Verified" is preview only');
+    await assertAbsent(session.page, 'checks: 31/32');
     await assertNeverSigned(session);
   } finally {
     await session.close();
