@@ -299,6 +299,7 @@ test('activity-log import follows the data-feed imports and does not collide wit
     "import { VaultAccounting } from './_components/VaultAccounting';",
     "import { subscribeVaultReads } from './_lib/vaultReads';",
     "import { guardrailSessionCopy, readGuardrails, writeGuardrails } from './_lib/guardrailSession';",
+    "import { aaveRateDetail, networkActionMode, simulatedActionCopy, simulatedModalTitle } from './_lib/liveSurfaces';",
   ]);
 
   const activitySource = [
