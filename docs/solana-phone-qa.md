@@ -28,6 +28,16 @@ Manual checks for a real phone. The page is read-only. Nothing should open a sig
 1. With no Kamino position, confirm “No Kamino position yet”.
 2. With a position, confirm the variable APY, a monthly amount, a yearly amount, and a combined rate. The card says the figure is estimated, variable, delayed, and not compounded.
 
+## Activity
+
+1. With no wallet, confirm the section asks you to connect and does not list transactions.
+2. Connect. Confirm up to 10 rows with a time, a short signature, In or Out when known, an amount, and a label such as SOL transfer, Token transfer, Kamino, Unknown, or Failed.
+3. An unverified token shows initials and Unverified token, not a remote image.
+4. If the list is empty, confirm “No recent activity”.
+5. If the load fails, confirm “Activity could not be loaded” and Retry. If older rows remain, confirm “Activity may be stale”.
+6. If the result is partial, confirm “Some transactions could not be read”.
+7. Open View on Solscan. It should leave the app, and the page must not ask for a signature.
+
 ## Kamino
 
 1. Confirm lend and earn rows, filters, and the stale note after two minutes.

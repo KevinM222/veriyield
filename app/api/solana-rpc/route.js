@@ -126,7 +126,7 @@ function sessionCookie(request) {
     'HttpOnly',
     // Lax is still withheld on cross-site POST. Strict cookies are dropped by some in-app webviews.
     'SameSite=Lax',
-    'Path=/api/solana-rpc',
+    'Path=/api',
     `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
   ];
   if (cookieIsSecure(request)) parts.push('Secure');
