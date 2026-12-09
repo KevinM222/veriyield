@@ -1,10 +1,22 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSelectedWalletAccount } from '@solana/react';
-import { activityRowView } from '../_lib/activityView';
+import {
+  activityRowView,
+  filterActivityRows,
+  formatRelativeTime,
+  refreshCooldown,
+} from '../_lib/activityView';
 import { useSolanaSessionReady, useSolanaSessionUnavailable } from './SolanaProvider';
+
+const FILTERS = [
+  ['all', 'All'],
+  ['sol', 'SOL'],
+  ['token', 'Token'],
+  ['failed', 'Failed'],
+];
 
 function Skeleton() {
   return (
@@ -21,9 +33,17 @@ export function SolanaActivity() {
   const sessionUnavailable = useSolanaSessionUnavailable();
   const [selectedAccount] = useSelectedWalletAccount();
   const [mounted, setMounted] = useState(false);
+  const [filter, setFilter] = useState('all');
+  const [copied, setCopied] = useState('');
+  const [now, setNow] = useState(0);
+  const lastActivityAt = useRef(0);
+  const seenBalanceAt = useRef(0);
+  const refetchActivity = useRef(() => {});
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     setMounted(true);
+    setNow(Date.now());
   }, []);
 
   const address = mounted ? selectedAccount?.address : undefined;
@@ -34,6 +54,8 @@ export function SolanaActivity() {
     retry: 1,
     refetchOnWindowFocus: false,
     queryFn: async () => {
+      lastActivityAt.current = Date.now();
+      setNow(Date.now());
       const response = await fetch(`/api/solana-activity?address=${encodeURIComponent(address)}`, {
         credentials: 'same-origin',
         signal: AbortSignal.timeout(12_000),
@@ -44,11 +66,56 @@ export function SolanaActivity() {
     },
   });
 
+  const cooldown = refreshCooldown(lastActivityAt.current, now);
+  refetchActivity.current = () => {
+    if (!refreshCooldown(lastActivityAt.current, Date.now()).ready) return;
+    query.refetch();
+  };
+  useEffect(() => {
+    if (cooldown.ready) return undefined;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldown.ready]);
+
+  useEffect(() => {
+    if (!address) return undefined;
+    return queryClient.getQueryCache().subscribe((event) => {
+      const key = event?.query?.queryKey;
+      if (!Array.isArray(key) || key[0] !== 'solana-balances' || key[1] !== address) return;
+      if (event.type !== 'updated' || event.query.state.status !== 'success') return;
+      const updatedAt = event.query.state.dataUpdatedAt;
+      if (!updatedAt || updatedAt === seenBalanceAt.current) return;
+      if (seenBalanceAt.current === 0) {
+        seenBalanceAt.current = updatedAt;
+        return;
+      }
+      seenBalanceAt.current = updatedAt;
+      refetchActivity.current();
+    });
+  }, [address, queryClient]);
+
   const rows = (query.data?.rows || []).slice(0, 10).map(activityRowView).filter(Boolean);
+  const visible = filterActivityRows(rows, filter);
   const loading = Boolean(address) && !sessionUnavailable && !query.data && (!sessionReady || query.isPending || query.isFetching);
   const failed = Boolean(address) && ((sessionUnavailable && !query.data) || (query.isError && !query.data));
   const stale = Boolean(query.data) && query.isError;
   const partial = Boolean(query.data?.partial);
+  const refreshLabel = query.isFetching
+    ? 'Refreshing…'
+    : cooldown.ready
+      ? 'Refresh'
+      : `Refresh in ${cooldown.secondsLeft}s`;
+
+  async function copySignature(signature) {
+    if (!signature || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(signature);
+      setCopied(signature);
+      window.setTimeout(() => setCopied((current) => (current === signature ? '' : current)), 1500);
+    } catch {
+      setCopied('');
+    }
+  }
 
   return (
     <section className="min-w-0 overflow-hidden bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan/20 shadow-xl" aria-labelledby="activity-heading">
@@ -58,15 +125,31 @@ export function SolanaActivity() {
           <button
             type="button"
             onClick={() => query.refetch()}
-            disabled={!sessionReady || query.isFetching}
+            disabled={!sessionReady || query.isFetching || !cooldown.ready}
+            aria-disabled={!sessionReady || query.isFetching || !cooldown.ready}
             className="min-h-11 shrink-0 rounded-lg border border-gray-600 bg-gray-800 px-4 text-sm font-semibold text-white hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
           >
-            {query.isFetching ? 'Refreshing…' : 'Retry'}
+            {refreshLabel}
           </button>
         ) : null}
       </div>
       <p className="text-sm text-gray-300">The newest transactions for this wallet. Nothing is signed or sent.</p>
       {!address ? <p className="mt-3 text-sm text-gray-200">Connect a wallet to see recent activity.</p> : null}
+      {address ? (
+        <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Filter activity">
+          {FILTERS.map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={filter === value}
+              onClick={() => setFilter(value)}
+              className={`min-h-11 rounded-lg px-4 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan ${filter === value ? 'bg-cyan text-navy' : 'border border-gray-600 bg-gray-800 text-white'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {loading ? <Skeleton /> : null}
       {loading ? <p className="sr-only">Loading activity.</p> : null}
       {failed ? (
@@ -79,30 +162,50 @@ export function SolanaActivity() {
       {address && !loading && !failed && rows.length === 0 ? (
         <p className="mt-3 text-sm text-gray-200">No recent activity.</p>
       ) : null}
-      {rows.length ? (
+      {address && !loading && !failed && rows.length > 0 && visible.length === 0 ? (
+        <p className="mt-3 text-sm text-gray-200">No activity matches this filter.</p>
+      ) : null}
+      {visible.length ? (
         <ul className="mt-4 min-w-0">
-          {rows.map((row) => (
-            <li key={row.key} className="min-w-0 border-b border-gray-700/50 py-3">
-              <div className="flex min-w-0 items-start gap-3">
-                <span className="mt-0.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gray-800 text-xs font-semibold text-white" aria-hidden="true">{row.initials}</span>
-                <div className="min-w-0 flex-1">
-                  <p className="break-words text-sm font-medium text-white">{row.label}</p>
-                  <p className="break-words text-sm text-gray-200">
-                    {row.direction === 'in' ? 'In' : row.direction === 'out' ? 'Out' : 'Direction unavailable'}
-                    {row.amount ? ` · ${row.amount}` : ''}
-                    {row.symbol ? ` ${row.symbol}` : ''}
-                  </p>
-                  {row.name ? <p className="break-words text-xs text-gray-300">{row.name}</p> : null}
-                  <p className="break-words text-xs text-gray-300">{row.time || 'Time unavailable'} · {row.signature}</p>
-                  {row.href ? (
-                    <a href={row.href} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex min-h-11 items-center text-sm font-semibold text-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan">
-                      View on Solscan
-                    </a>
-                  ) : null}
+          {visible.map((row) => {
+            const when = row.timeMs == null ? 'Time pending' : formatRelativeTime(row.timeMs, now);
+            return (
+              <li key={row.key} className="min-w-0 border-b border-gray-700/50 py-3">
+                <div className="flex min-w-0 items-start gap-3">
+                  <span className="mt-0.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gray-800 text-xs font-semibold text-white" aria-hidden="true">{row.initials}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="break-words text-sm font-medium text-white">{row.label}</p>
+                    <p className="break-words text-sm text-gray-200">
+                      {row.direction === 'in' ? 'In' : row.direction === 'out' ? 'Out' : 'Direction unavailable'}
+                      {row.amount ? ` · ${row.amount}` : ''}
+                      {row.symbol ? ` ${row.symbol}` : ''}
+                    </p>
+                    {row.name ? <p className="break-words text-xs text-gray-300">{row.name}</p> : null}
+                    <p className="break-words text-xs text-gray-300">
+                      <span title={row.absoluteTime || undefined}>{when}</span>
+                      {' · '}
+                      {row.signature}
+                    </p>
+                    <div className="mt-1 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        aria-label={copied === row.tx ? 'Copied signature' : `Copy signature ${row.signature}`}
+                        onClick={() => copySignature(row.tx)}
+                        className="min-h-11 rounded-lg border border-gray-600 bg-gray-800 px-3 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
+                      >
+                        {copied === row.tx ? 'Copied' : 'Copy'}
+                      </button>
+                      {row.href ? (
+                        <a href={row.href} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-sm font-semibold text-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan">
+                          View on Solscan
+                        </a>
+                      ) : null}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       ) : null}
     </section>

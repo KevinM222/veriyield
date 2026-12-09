@@ -37,6 +37,10 @@ Manual checks for a real phone. The page is read-only. Nothing should open a sig
 5. If the load fails, confirm “Activity could not be loaded” and Retry. If older rows remain, confirm “Activity may be stale”.
 6. If the result is partial, confirm “Some transactions could not be read”.
 7. Open View on Solscan. It should leave the app, and the page must not ask for a signature.
+8. Filter All, SOL, Token, and Failed. Kamino and Unknown stay on All only. A filter with no rows says “No activity matches this filter”.
+9. Copy a signature. The button says Copied, and the control has a name a screen reader can use.
+10. The time reads as a relative phrase, and a long press or hover shows the absolute time. A missing time says Time pending.
+11. Refresh is disabled with a countdown after a load. It becomes available again before a seventh request in the same minute.
 
 ## Kamino
 
