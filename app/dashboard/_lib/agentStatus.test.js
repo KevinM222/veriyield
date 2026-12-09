@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import baseSepoliaManifest from "../../../contracts/deployments/base-sepolia.json";
 import {
-  KEEPER_NOTE,
+  NO_KEEPER,
   UNAVAILABLE_AGENT_HEADLINE,
   REPORT_STALE_AFTER_SECONDS,
   agentStatusContracts,
   deriveAgentStatus,
   formatAgentStatus,
+  formatKeeperStatus,
 } from "./agentStatus";
 import { readTestnetVaultDeployment } from "./vaultDeployments";
 
@@ -72,16 +73,23 @@ describe("formatAgentStatus", () => {
     expect(joined).not.toMatch(/Not running yet|Not monitoring/);
   });
 
-  it("describes an active strategy, a fresh report, the idle split, and the missing keeper", () => {
-    const status = formatAgentStatus({ enabled: true, pending: false, failed: false, data: liveData(), now: NOW });
+  it("describes an active strategy, a fresh report, the idle split, and no registered keeper", () => {
+    const status = formatAgentStatus({
+      enabled: true,
+      pending: false,
+      failed: false,
+      data: liveData(),
+      now: NOW,
+      keeper: { status: "none" },
+    });
     expect(status.mode).toBe("live");
     expect(status.headline).toBe("Strategy is active");
     expect(status.lines[0]).toBe("Last reported 1 hour ago.");
     expect(status.lines[1]).toBe("Idle 1.5 USDC · In the strategy 4 USDC.");
     expect(status.lines[2]).toBe("The published allocator address is registered.");
-    expect(status.lines[3]).toBe(KEEPER_NOTE);
+    expect(status.lines[3]).toBe(NO_KEEPER);
     const text = [status.headline, ...status.lines].join(" ");
-    expect(text).not.toMatch(/Chainlink Secured|CRE Verified|Not monitoring/);
+    expect(text).not.toMatch(/Chainlink Secured|CRE Verified|Not monitoring|schedule/);
     expect(text).not.toMatch(/\bActive\b/);
   });
 
@@ -118,6 +126,36 @@ describe("formatAgentStatus", () => {
     const broken = liveData();
     broken[1] = { status: "failure", error: new Error("revert") };
     expect(formatAgentStatus({ enabled: true, data: broken, now: NOW }).mode).toBe("unavailable");
+  });
+});
+
+describe("formatKeeperStatus", () => {
+  const keeper = "0x1111111111111111111111111111111111111111";
+
+  it("names a registered keeper and its last guard move, or says it has not moved", () => {
+    expect(formatKeeperStatus({ status: "none" })).toBe(NO_KEEPER);
+    expect(formatKeeperStatus({ status: "loading" })).toBe("Reading keeper registration…");
+    expect(formatKeeperStatus({ status: "unavailable" })).toBe("Keeper registration could not be read.");
+    expect(formatKeeperStatus({
+      status: "registered",
+      address: keeper,
+      lastMove: 0n,
+      now: NOW,
+    })).toBe("Keeper 0x11…11 is registered as an allocator. It has not moved funds through the guard yet.");
+    expect(formatKeeperStatus({
+      status: "registered",
+      address: keeper,
+      lastMove: BigInt(NOW - 7200),
+      now: NOW,
+    })).toBe("Keeper 0x11…11 is registered as an allocator. Last guard move 2 hours ago.");
+    expect(formatKeeperStatus({
+      status: "registered",
+      address: keeper,
+      lastMove: BigInt(NOW + 10),
+      now: NOW,
+    })).toMatch(/ahead of this clock/);
+    const text = formatKeeperStatus({ status: "registered", address: keeper, lastMove: 0n, now: NOW });
+    expect(text).not.toMatch(/schedule/);
   });
 });
 

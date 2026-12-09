@@ -5,6 +5,8 @@
 import { readFileSync } from 'node:fs';
 import {
   decodeFunctionData,
+  encodeAbiParameters,
+  encodeEventTopics,
   encodeFunctionResult,
   multicall3Abi,
 } from 'viem';
@@ -52,6 +54,8 @@ const readAbi = [
   },
   { type: 'function', name: 'lastReport', stateMutability: 'view', inputs: [{ type: 'address' }], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'allocators', stateMutability: 'view', inputs: [{ type: 'address' }], outputs: [{ type: 'bool' }] },
+  { type: 'function', name: 'lastMove', stateMutability: 'view', inputs: [{ type: 'address' }], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'vault', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
   { type: 'function', name: 'cap', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'pausedUntil', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'launchUnpaused', stateMutability: 'view', inputs: [], outputs: [{ type: 'bool' }] },
@@ -152,6 +156,8 @@ export function createScenario() {
     holdReads: false,
     forbidden: [],
     unknown: [],
+    keeperAddress: '',
+    keeperLastMove: 0n,
   };
 }
 
@@ -197,7 +203,21 @@ function answerDecoded(decoded, target, scenario) {
     ]);
   }
   if (name === 'lastReport') return encode(readAbi, name, scenario.reporterLastReport ?? 0n);
-  if (name === 'allocators') return encode(readAbi, name, Boolean(scenario.allocatorRegistered));
+  if (name === 'allocators') {
+    const who = String(decoded.args?.[0] || '').toLowerCase();
+    if (scenario.keeperAddress && who === scenario.keeperAddress.toLowerCase()) {
+      return encode(readAbi, name, true);
+    }
+    return encode(readAbi, name, Boolean(scenario.allocatorRegistered));
+  }
+  if (name === 'lastMove') {
+    const who = String(decoded.args?.[0] || '').toLowerCase();
+    if (scenario.keeperAddress && who === scenario.keeperAddress.toLowerCase()) {
+      return encode(readAbi, name, scenario.keeperLastMove ?? 0n);
+    }
+    return encode(readAbi, name, 0n);
+  }
+  if (name === 'vault') return encode(readAbi, name, scenario.vaultAddress);
   if (name === 'cap') return encode(readAbi, name, scenario.cap);
   if (name === 'pausedUntil') return encode(readAbi, name, scenario.pausedUntil);
   if (name === 'launchUnpaused') return encode(readAbi, name, true);
@@ -300,7 +320,7 @@ export function answerEthCall(params, scenario) {
 
 function chainIdForUrl(url) {
   const value = String(url || '').toLowerCase();
-  if (value.includes('sepolia.base.org')) return 84532;
+  if (value.includes('sepolia.base.org') || value.includes('base-sepolia')) return 84532;
   if (value.includes('base.org')) return 8453;
   if (value.includes('arbitrum')) return 42161;
   if (value.includes('optimism')) return 10;
@@ -317,6 +337,33 @@ function isSigning(method) {
     || method === 'personal_sign'
     || method === 'eth_sign'
     || String(method).startsWith('eth_signTypedData');
+}
+
+function keeperGrantLogs(scenario) {
+  if (!scenario.keeperAddress) return [];
+  const topics = encodeEventTopics({
+    abi: [{
+      type: 'event',
+      name: 'AllocatorSet',
+      inputs: [
+        { name: 'who', type: 'address', indexed: true },
+        { name: 'ok', type: 'bool', indexed: false },
+      ],
+    }],
+    eventName: 'AllocatorSet',
+    args: { who: scenario.keeperAddress },
+  });
+  const data = encodeAbiParameters([{ type: 'bool' }], [true]);
+  return [{
+    address: manifest.allocatorGuard,
+    topics,
+    data,
+    blockNumber: '0x10',
+    blockHash: `0x${'11'.repeat(32)}`,
+    transactionHash: `0x${'ab'.repeat(32)}`,
+    logIndex: '0x0',
+    removed: false,
+  }];
 }
 
 function blockResult() {
@@ -357,7 +404,7 @@ export function rpcResult(request, scenario, url) {
   if (method === 'eth_estimateGas') return { jsonrpc: '2.0', id, result: '0x5208' };
   if (method === 'eth_getTransactionCount') return { jsonrpc: '2.0', id, result: '0x1' };
   if (method === 'eth_getCode') return { jsonrpc: '2.0', id, result: '0x01' };
-  if (method === 'eth_getLogs') return { jsonrpc: '2.0', id, result: [] };
+  if (method === 'eth_getLogs') return { jsonrpc: '2.0', id, result: keeperGrantLogs(scenario) };
   if (method === 'eth_getBlockByNumber' || method === 'eth_getBlockByHash') {
     return { jsonrpc: '2.0', id, result: blockResult() };
   }

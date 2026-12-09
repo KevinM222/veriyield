@@ -1,3 +1,4 @@
+import { shortAddress } from "./firstRun";
 import { formatTokenAmount } from "./vaultActions";
 import { BASE_SEPOLIA_CHAIN_ID } from "./vaultDeployments";
 
@@ -5,7 +6,9 @@ import { BASE_SEPOLIA_CHAIN_ID } from "./vaultDeployments";
 export const REPORT_STALE_AFTER_SECONDS = 12 * 60 * 60;
 
 export const UNAVAILABLE_AGENT_HEADLINE = "Base Sepolia vault status could not be read.";
-export const KEEPER_NOTE = "No automated keeper is deployed yet, so nothing is running on a schedule.";
+export const NO_KEEPER = "No automated keeper is registered.";
+export const KEEPER_READING = "Reading keeper registration…";
+export const KEEPER_UNREADABLE = "Keeper registration could not be read.";
 
 const vaultAgentAbi = [
   {
@@ -138,10 +141,29 @@ function amountLabel(value) {
 }
 
 /**
+ * Keeper line from a discovered contract, not a hardcoded address.
+ * lastMove is the guard's lastMove(keeper). Zero means that slot has never
+ * been written. This does not say the keeper runs on a schedule.
+ */
+export function formatKeeperStatus({ status, address, lastMove, now } = {}) {
+  if (status === "loading") return KEEPER_READING;
+  if (status === "unavailable") return KEEPER_UNREADABLE;
+  if (status !== "registered") return NO_KEEPER;
+  const short = shortAddress(address);
+  if (!short) return NO_KEEPER;
+  const named = `Keeper ${short} is registered as an allocator.`;
+  if (typeof lastMove !== "bigint") return named;
+  if (lastMove === 0n) return `${named} It has not moved funds through the guard yet.`;
+  const nowBig = BigInt(now ?? 0);
+  if (nowBig < lastMove) return `${named} Last guard move time is ahead of this clock.`;
+  return `${named} Last guard move ${formatAge(nowBig - lastMove)} ago.`;
+}
+
+/**
  * Derived Base Sepolia status. Other chains and failed reads stay on the
  * existing preview copy. Nothing here is a write.
  */
-export function formatAgentStatus({ enabled, pending, failed, data, now } = {}) {
+export function formatAgentStatus({ enabled, pending, failed, data, now, keeper } = {}) {
   if (!enabled) return { mode: "preview", headline: "", lines: [] };
   if (failed) return { mode: "unavailable", headline: UNAVAILABLE_AGENT_HEADLINE, lines: [] };
   if (pending || !Array.isArray(data)) return { mode: "loading", headline: "Reading Base Sepolia vault status…", lines: [] };
@@ -183,7 +205,7 @@ export function formatAgentStatus({ enabled, pending, failed, data, now } = {}) 
   lines.push(allocator
     ? "The published allocator address is registered."
     : "The published allocator address is not registered.");
-  lines.push(KEEPER_NOTE);
+  lines.push(formatKeeperStatus({ ...keeper, now }));
 
   return {
     mode: "live",
@@ -199,9 +221,10 @@ export function deriveAgentStatus({
   isPlaceholderData = false,
   data,
   now,
+  keeper,
 } = {}) {
   const enabled = agentReadsReady(gate) && Number(chainId) === BASE_SEPOLIA_CHAIN_ID;
   const pending = enabled && (Boolean(isPlaceholderData) || !Array.isArray(data));
   const failed = enabled && Boolean(isError) && !Array.isArray(data) && !isPlaceholderData;
-  return formatAgentStatus({ enabled, pending, failed, data, now });
+  return formatAgentStatus({ enabled, pending, failed, data, now, keeper });
 }

@@ -444,7 +444,9 @@ test('the one network dropdown lists every chain and switching updates the page'
     await expectText(session.page, 'Strategy is not active');
     await expectText(session.page, 'No report has been recorded yet. Stale.');
     await expectText(session.page, 'Idle 0 USDC · In the strategy 0 USDC.');
-    await expectText(session.page, 'No automated keeper is deployed yet, so nothing is running on a schedule.');
+    await expectText(session.page, 'No automated keeper is registered.');
+    const keeperText = await pageText(session.page);
+    if (keeperText.includes('running on a schedule')) throw new Error('the keeper line still claims a schedule');
     await expectText(session.page, 'The published allocator address is not registered.');
     const sepoliaCard = await pageText(session.page);
     if (sepoliaCard.includes('Not running yet')) throw new Error('Base Sepolia still uses the preview agent headline');
@@ -1057,6 +1059,42 @@ test('guardrail Save keeps the profile for this browser session', { timeout: 600
     });
     if (!profile.includes('Conservative')) throw new Error(`profile was not restored: ${profile}`);
     if (/\bBalanced\b/.test(profile)) throw new Error(`profile still showed Balanced: ${profile}`);
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('a keeper found in AllocatorSet logs is named without claiming a schedule', { timeout: 60000 }, async () => {
+  const session = await openSession();
+  try {
+    session.scenario.keeperAddress = '0x1111111111111111111111111111111111111111';
+    session.scenario.keeperLastMove = 0n;
+    await goto(session.page, '/dashboard');
+    await connect(session.page, { chainId: '0x14a34' });
+    await expectText(session.page, 'Keeper 0x11…11 is registered as an allocator. It has not moved funds through the guard yet.');
+    await expectText(session.page, 'The published allocator address is not registered.');
+    const text = await pageText(session.page);
+    if (text.includes('No automated keeper is registered')) throw new Error('a granted keeper was reported missing');
+    if (text.includes('schedule')) throw new Error('the keeper line claimed a schedule');
+    if (/\bActive\b/.test(text)) throw new Error('the keeper line labeled the agent Active');
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('a keeper lastMove is shown as an age', { timeout: 60000 }, async () => {
+  const session = await openSession();
+  try {
+    session.scenario.keeperAddress = '0x1111111111111111111111111111111111111111';
+    session.scenario.keeperLastMove = BigInt(Math.floor(Date.now() / 1000) - 7200);
+    await goto(session.page, '/dashboard');
+    await connect(session.page, { chainId: '0x14a34' });
+    await expectText(session.page, 'Keeper 0x11…11 is registered as an allocator. Last guard move 2 hours ago.');
+    const text = await pageText(session.page);
+    if (text.includes('has not moved funds')) throw new Error('a recorded lastMove was described as no move');
+    if (text.includes('schedule')) throw new Error('the keeper line claimed a schedule');
     await assertNeverSigned(session);
   } finally {
     await session.close();
