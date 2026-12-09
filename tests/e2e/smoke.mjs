@@ -1096,10 +1096,10 @@ test('a keeper found in AllocatorSet logs is named without claiming a schedule',
   const session = await openSession();
   try {
     session.scenario.keeperAddress = '0x1111111111111111111111111111111111111111';
-    session.scenario.keeperLastMove = 0n;
+    session.scenario.strategyLastMove = 0n;
     await goto(session.page, '/dashboard');
     await connect(session.page, { chainId: '0x14a34' });
-    await expectText(session.page, 'Keeper 0x11…11 is registered as an allocator. It has not moved funds through the guard yet.');
+    await expectText(session.page, 'Keeper 0x11…11 is registered as an allocator. No guarded strategy move yet.');
     await expectText(session.page, 'The published allocator address is not registered.');
     const text = await pageText(session.page);
     if (text.includes('No automated keeper is registered')) throw new Error('a granted keeper was reported missing');
@@ -1146,12 +1146,13 @@ test('a keeper lastMove is shown as an age', { timeout: 60000 }, async () => {
   const session = await openSession();
   try {
     session.scenario.keeperAddress = '0x1111111111111111111111111111111111111111';
-    session.scenario.keeperLastMove = BigInt(Math.floor(Date.now() / 1000) - 7200);
+    session.scenario.strategyLastMove = BigInt(Math.floor(Date.now() / 1000) - 7200);
     await goto(session.page, '/dashboard');
     await connect(session.page, { chainId: '0x14a34' });
-    await expectText(session.page, 'Keeper 0x11…11 is registered as an allocator. Last guard move 2 hours ago.');
+    await expectText(session.page, 'Keeper 0x11…11 is registered as an allocator. Last guarded strategy move 2 hours ago.');
     const text = await pageText(session.page);
-    if (text.includes('has not moved funds')) throw new Error('a recorded lastMove was described as no move');
+    if (text.includes('No guarded strategy move yet')) throw new Error('a recorded strategy lastMove was described as no move');
+    if (text.includes('has not moved funds')) throw new Error('the card still attributes the move to the keeper');
     if (text.includes('schedule')) throw new Error('the keeper line claimed a schedule');
     await assertNeverSigned(session);
   } finally {

@@ -4,10 +4,20 @@ import { discoverKeeper } from "./readKeeper";
 const GUARD = "0xc0ce57d45b5028fa982ddd9683069f5830b711e5";
 const VAULT = "0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2";
 const KEEPER = "0x1111111111111111111111111111111111111111";
+const STRATEGY = "0x901a7b8633e3d5b90781bb80e4ed6f5ecef7ebfd";
 const EOA = "0x269ff19bf193af132ce31f906c94febb25383a4c";
 const OTHER = "0x2222222222222222222222222222222222222222";
 
-function clientFor({ logs = [], code = {}, vaultOf = {}, allowed = {}, lastMove = {}, head = 100n, failLogs = false } = {}) {
+function clientFor({
+  logs = [],
+  code = {},
+  vaultOf = {},
+  allowed = {},
+  lastMove = {},
+  head = 100n,
+  failLogs = false,
+  onLastMove,
+} = {}) {
   return {
     async getBlockNumber() {
       return head;
@@ -23,13 +33,16 @@ function clientFor({ logs = [], code = {}, vaultOf = {}, allowed = {}, lastMove 
       const who = (args?.[0] || address).toLowerCase();
       if (functionName === "vault") return vaultOf[address.toLowerCase()];
       if (functionName === "allocators") return Boolean(allowed[who]);
-      if (functionName === "lastMove") return lastMove[who] ?? 0n;
+      if (functionName === "lastMove") {
+        if (onLastMove) onLastMove(args?.[0]);
+        return lastMove[who] ?? 0n;
+      }
       throw new Error(`unexpected ${functionName}`);
     },
   };
 }
 
-const gate = { allocatorGuard: GUARD, vault: VAULT };
+const gate = { allocatorGuard: GUARD, vault: VAULT, strategy: STRATEGY };
 
 describe("discoverKeeper", () => {
   it("returns none when the log window has no keeper grant", async () => {
@@ -59,7 +72,7 @@ describe("discoverKeeper", () => {
       code: { [KEEPER.toLowerCase()]: "0x6000" },
       vaultOf: { [KEEPER.toLowerCase()]: VAULT },
       allowed: { [KEEPER.toLowerCase()]: true, [EOA.toLowerCase()]: true },
-      lastMove: { [KEEPER.toLowerCase()]: 0n },
+      lastMove: { [KEEPER.toLowerCase()]: 99n, [STRATEGY.toLowerCase()]: 0n },
     }), gate);
     expect(idle).toEqual({ status: "registered", address: KEEPER, lastMove: 0n });
 
@@ -68,9 +81,24 @@ describe("discoverKeeper", () => {
       code: { [KEEPER.toLowerCase()]: "0x6000" },
       vaultOf: { [KEEPER.toLowerCase()]: VAULT },
       allowed: { [KEEPER.toLowerCase()]: true },
-      lastMove: { [KEEPER.toLowerCase()]: 1_700_000_000n },
+      lastMove: { [KEEPER.toLowerCase()]: 1n, [STRATEGY.toLowerCase()]: 1_700_000_000n },
     }), gate);
     expect(moved.lastMove).toBe(1_700_000_000n);
+  });
+
+  it("reads lastMove for the strategy and fails if the keeper address is passed", async () => {
+    const calls = [];
+    const found = await discoverKeeper(clientFor({
+      logs: [{ blockNumber: 40n, args: { who: KEEPER, ok: true } }],
+      code: { [KEEPER.toLowerCase()]: "0x6000" },
+      vaultOf: { [KEEPER.toLowerCase()]: VAULT },
+      allowed: { [KEEPER.toLowerCase()]: true },
+      lastMove: { [KEEPER.toLowerCase()]: 1n, [STRATEGY.toLowerCase()]: 1_796_261_116n },
+      onLastMove: (address) => calls.push(address),
+    }), gate);
+    expect(found.lastMove).toBe(1_796_261_116n);
+    expect(calls.map((address) => String(address).toLowerCase())).toEqual([STRATEGY.toLowerCase()]);
+    expect(calls.map((address) => String(address).toLowerCase())).not.toContain(KEEPER.toLowerCase());
   });
 
   it("ignores a grant that was revoked and a keeper whose role read is false", async () => {
