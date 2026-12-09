@@ -4,7 +4,10 @@ pragma solidity 0.8.28;
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {BaseStrategy} from "@tokenized-strategy/BaseStrategy.sol";
 
-/// @notice 6-decimal USDC stand-in. Public mint is test-only.
+/// @notice 6-decimal USDC stand-in. `mint` is public on purpose and only for tests.
+/// Production and testnet deploy scripts must not construct this token. The local
+/// migrator rehearsal is the only script that does, and it reverts unless the
+/// chain id is 31337.
 contract MockUSDC is ERC20 {
     constructor() ERC20("Mock USDC", "USDC") {}
 
