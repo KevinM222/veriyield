@@ -1,4 +1,3 @@
-import { formatUnits } from "viem";
 import { EMPTY_DEPOSIT_TOKENS, SOME_BALANCES_UNAVAILABLE } from "./statusCopy";
 
 /** Deposit-list symbol wins over a balance payload that still says MATIC. */
@@ -8,14 +7,24 @@ export function portfolioNativeSymbol(listedSymbol, reportedSymbol) {
   return "ETH";
 }
 
+const BALANCE_DECIMALS = 4;
+
+/** Four decimal places, floored, so the shown amount stays within the balance. */
 export function formatBalance(raw, decimals) {
   try {
-    const numeric = Number(formatUnits(raw, decimals));
-    if (!Number.isFinite(numeric)) return null;
-    if (numeric === 0) return "0";
-    const fixed = numeric.toFixed(4);
-    if (fixed === "0.0000") return "<0.0001";
-    return fixed;
+    if (typeof raw !== "bigint" || raw < 0n) return null;
+    const places = Number(decimals);
+    if (!Number.isInteger(places) || places < 0 || places > 36) return null;
+    if (raw === 0n) return "0";
+    const scale = 10n ** BigInt(places);
+    const whole = raw / scale;
+    const fraction = raw % scale;
+    const shownScale = 10n ** BigInt(BALANCE_DECIMALS);
+    const shownFraction = places >= BALANCE_DECIMALS
+      ? fraction / (10n ** BigInt(places - BALANCE_DECIMALS))
+      : fraction * (shownScale / scale);
+    if (whole === 0n && shownFraction === 0n) return "<0.0001";
+    return `${whole.toString()}.${shownFraction.toString().padStart(BALANCE_DECIMALS, "0")}`;
   } catch {
     return null;
   }
