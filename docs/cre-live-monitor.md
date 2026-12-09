@@ -54,9 +54,9 @@ Endpoints live in `cre/peg-rate-verification/live.rpcs.json`: public, keyless, t
 | --- | --- |
 | Ethereum | ethereum-rpc.publicnode.com, eth.drpc.org, 1rpc.io/eth |
 | Base | mainnet.base.org, base-rpc.publicnode.com, 1rpc.io/base |
-| Arbitrum | arb1.arbitrum.io/rpc, arbitrum-one-rpc.publicnode.com |
+| Arbitrum | arb1.arbitrum.io/rpc, arbitrum.gateway.tenderly.co, 1rpc.io/arb (Tenderly and 1RPC are in Arbitrum's provider list, docs.arbitrum.io; publicnode was removed: it answers `finalized` eth_calls with HTTP 403 "archive requests require a personal token", 4 Dec 2026) |
 | OP Mainnet | mainnet.optimism.io, optimism-rpc.publicnode.com |
-| Polygon | polygon-bor-rpc.publicnode.com (only one worked; no fallback) |
+| Polygon | polygon-bor-rpc.publicnode.com, polygon.drpc.org, 1rpc.io/matic, tenderly.rpc.polygon.community, rpc-mainnet.matic.quiknode.pro (all five are in Polygon's own RPC docs, docs.polygon.technology/pos/reference/rpc-endpoints) |
 | Avalanche | api.avax.network/ext/bc/C/rpc, avalanche-c-chain-rpc.publicnode.com |
 | Base Sepolia | sepolia.base.org, base-sepolia-rpc.publicnode.com |
 | Solana | solana-rpc.publicnode.com, api.mainnet-beta.solana.com |
@@ -64,9 +64,33 @@ Endpoints live in `cre/peg-rate-verification/live.rpcs.json`: public, keyless, t
 A run makes 12 requests (6 mainnet multicalls, 3 Sepolia v1, 1 Sepolia v2, 1 Solana, 1 Ethereum cross-check), twice an hour. A 429 or 5xx is
 retried once on the same endpoint (0.5 s backoff), then the next endpoint is tried; the one that worked is preferred for the
 rest of the run. If every endpoint fails, the affected checks fail (critical for feeds/peg) and the error names each host and reason.
-Probed and rejected: llamarpc, cloudflare-eth, ankr (need keys or block), polygon-rpc.com (disabled), base.drpc.org (rate limited).
+Re-check the list any time with `npm run probe:rpcs` (read-only: `eth_chainId`, one `eth_call` at `finalized`, Solana `getHealth`; exit 0/1/2; flags an endpoint whose finalized round is more than 300 s away from the primary's as "not comparable"). The workflow runs it on manual dispatches and puts the table in the job summary. Probed and rejected: llamarpc, cloudflare-eth, ankr (need keys or block), polygon-rpc.com (disabled), base.drpc.org (rate limited).
 Public endpoints change without notice: edit the JSON, never put a key in it. `finalized` can lag differently per endpoint
 (about 20 min on Ethereum), which the existing runbook already treats as expected noise for cross-chain spreads.
+
+## Aligned re-check for cross-chain spreads
+
+Chains finalize on different clocks (Polygon and Avalanche within seconds, Ethereum and the L2s 15 to 30 minutes), so in a fast market the six
+finalized prices can disagree by more than the 200 bps ETH/USD limit while every feed is correct (3 Dec 2026: 217 bps; ETH moved about 2% in a
+few hours). When a `cross:*:spread` check fails, the harness reads the six chains once more at `latest` (all within a second) and re-evaluates
+only that check on those aligned prices:
+
+| Aligned reads | Result |
+| --- | --- |
+| agree (spread within the limit) | the check is reported as a **pass** with both numbers in its detail ("... finalization lag, not a feed mismatch"); the run is listed under `rechecks` as `explained` |
+| still disagree | the check is left exactly as the CRE workflow would report it; `rechecks` records `confirmed` with the aligned numbers |
+| too few chains answer | check unchanged; `rechecks` records `unavailable` |
+
+It costs 6 extra requests, only when a spread check already failed. Per-feed checks are never re-evaluated. `--aligned-recheck off` disables it. The CRE
+workflow (`main.ts`) does not do this, so the parity tests cover every case in which the aligned read equals the finalized read. `rechecks` and
+`transientDetails` (what a profile looked like on its first read when the confirmation re-read recovered it) are new optional envelope fields; the per-profile
+report JSON is unchanged.
+
+## Sepolia feed early warning
+
+`sepolia-usdc-feed-freshness` is graded, not binary: warning once the round is older than the heartbeat + `feedLateGraceSeconds` (300), critical once it is within
+`feedCriticalHeadroomSeconds` (900) of the vault hook's cutoff (`feedHeartbeatSeconds + stalenessMarginSeconds` = 90,000 s, equal to `BaseConstants.STALENESS`; a test compares them).
+Past the cutoff deposits stop (withdrawals do not). See the runbook row.
 
 ## The scheduled workflow: `.github/workflows/cre-live-monitor.yml`
 

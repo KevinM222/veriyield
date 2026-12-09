@@ -232,6 +232,8 @@ export function buildMonitorReport(
   cfg: MonitorConfig,
   readingsByChain: ChainReadings[],
   nowSeconds: number,
+  /** Replaces a computed cross-chain check by name. Used only by the live harness's aligned re-check; the CRE workflow never sets it. */
+  crossOverrides?: Record<string, CheckEntry>,
 ): MonitorReport {
   const checks: CheckEntry[] = [];
   const chains: ChainSummary[] = [];
@@ -252,7 +254,8 @@ export function buildMonitorReport(
   // Cross-chain checks run after every chain so they can compare the healthy readings.
   const passed = new Set(checks.filter((c) => c.status === "pass").map((c) => c.name));
   for (const cc of cfg.crossChecks ?? []) {
-    checks.push(crossChainSpreadCheck(cc, pricePointsFor(cfg, readingsByChain, cc.pair, passed)));
+    const computed = crossChainSpreadCheck(cc, pricePointsFor(cfg, readingsByChain, cc.pair, passed));
+    checks.push(crossOverrides?.[computed.name] ?? computed);
   }
 
   const top = rollup(checks);

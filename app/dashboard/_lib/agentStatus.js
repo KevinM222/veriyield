@@ -142,8 +142,10 @@ function amountLabel(value) {
 
 /**
  * Keeper line from a discovered contract, not a hardcoded address.
- * lastMove is the guard's lastMove(keeper). Zero means that slot has never
- * been written. This does not say the keeper runs on a schedule.
+ * lastMove is the guard's lastMove(strategy). That slot is the last guarded
+ * move of the strategy by any allowed allocator, not a move by this keeper.
+ * Zero means that slot has never been written. This does not say the keeper
+ * runs on a schedule.
  */
 export function formatKeeperStatus({ status, address, lastMove, now } = {}) {
   if (status === "loading") return KEEPER_READING;
@@ -153,10 +155,10 @@ export function formatKeeperStatus({ status, address, lastMove, now } = {}) {
   if (!short) return NO_KEEPER;
   const named = `Keeper ${short} is registered as an allocator.`;
   if (typeof lastMove !== "bigint") return named;
-  if (lastMove === 0n) return `${named} It has not moved funds through the guard yet.`;
+  if (lastMove === 0n) return `${named} No guarded strategy move yet.`;
   const nowBig = BigInt(now ?? 0);
-  if (nowBig < lastMove) return `${named} Last guard move time is ahead of this clock.`;
-  return `${named} Last guard move ${formatAge(nowBig - lastMove)} ago.`;
+  if (nowBig < lastMove) return `${named} Last guarded strategy move time is ahead of this clock.`;
+  return `${named} Last guarded strategy move ${formatAge(nowBig - lastMove)} ago.`;
 }
 
 /**

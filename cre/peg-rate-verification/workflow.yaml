@@ -10,8 +10,10 @@ simulation-settings:
 
 sepolia-settings:
   user-workflow:
-    workflow-name: "veriyield-sepolia-vault-sim"
-    # Not used in simulation. Do not deploy this workflow.
+    workflow-name: "veriyield-sepolia-vault-monitor"
+    # Deploy candidate: read-only cron on Base Sepolia (no writes, no secrets, alerting off, no HTTP).
+    # Never deploy without Kevin's explicit approval; see docs/cre-go-live.md. Only `npm run cre:deploy`
+    # (which needs VERIYIELD_CRE_DEPLOY_OK=sepolia-settings and a passing `npm run cre:ready`) is meant to deploy it.
     deployment-registry: "private"
   workflow-artifacts:
     workflow-path: "./main.ts"

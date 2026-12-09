@@ -28,6 +28,8 @@ export type FakeOptions = {
   now: number;
   /** chain id -> pair -> price overrides for the mainnet profile. */
   prices?: Record<string, Record<string, number>>;
+  /** Same shape: prices returned when the read block is `latest` (default: same as `prices`). */
+  latestPrices?: Record<string, Record<string, number>>;
   /** Chain names (CRE names) whose reads throw this message. */
   down?: Record<string, string>;
   /** Replace the Solana feed account bytes (default: real capture, retimed to now - 55). */
@@ -77,7 +79,7 @@ export function fakeChain(o: FakeOptions) {
     // --- Mainnet monitor chain
     if (!chain) throw new Error(`fake chain has no data for ${chainName}`);
     const byAddr = new Map<string, number>();
-    for (const f of chain.feeds) byAddr.set(f.address.toLowerCase(), o.prices?.[chain.id]?.[f.pair] ?? DEFAULT[f.pair] ?? 1);
+    for (const f of chain.feeds) byAddr.set(f.address.toLowerCase(), (block === "latest" ? o.latestPrices?.[chain.id]?.[f.pair] : undefined) ?? o.prices?.[chain.id]?.[f.pair] ?? DEFAULT[f.pair] ?? 1);
     const known = new Set([...chain.feeds.map((f) => f.address.toLowerCase()), chain.sequencerUptimeFeed?.toLowerCase(), chain.aave?.dataProvider.toLowerCase()]);
     const results = calls.map((c): CallResult => {
       const target = c.target.toLowerCase();

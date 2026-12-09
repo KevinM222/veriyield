@@ -117,6 +117,11 @@ describe("confirmation re-read (filters RPC blips)", () => {
     expect(env.severity).toBe("ok");
     expect(env.transient).toEqual(["solana"]);
     expect(env.summary).toContain("recovered on re-read: solana");
+    // the first read's failure is kept so blips can be studied
+    expect(env.transientDetails).toHaveLength(1);
+    expect(env.transientDetails![0]).toMatchObject({ profile: "solana", severity: "critical" });
+    expect(env.transientDetails![0]!.failedChecks).toContain("solana:sol-usd:account");
+    expect(toMarkdown(env)).toContain("## Recovered on re-read");
   });
 
   it("a persistent failure stays critical after the re-read; a healthy profile is never re-read", async () => {
@@ -128,6 +133,94 @@ describe("confirmation re-read (filters RPC blips)", () => {
     const ok = vi.fn(async () => {});
     await runLive({ solana: cfgs.solana }, fakeChain({ now: NOW }).transport, { now: clock, confirmDelayMs: 1000, sleep: ok });
     expect(ok).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("aligned cross-chain re-check (finalization lag is not a feed mismatch)", () => {
+  const monitorOnly = { monitor: cfgs.monitor };
+  const blocks = (f: ReturnType<typeof fakeChain>) => f.seen.map((s) => s.block);
+
+  it("healthy runs never read at latest and carry no recheck fields", async () => {
+    const f = fakeChain({ now: NOW });
+    const env = await runLive(monitorOnly, f.transport, { now: clock });
+    expect(new Set(blocks(f))).toEqual(new Set(["finalized"]));
+    expect(env.rechecks).toBeUndefined();
+    expect(env.transientDetails).toBeUndefined();
+  });
+
+  it("a wide finalized spread that the aligned latest reads do not show is reported as a pass with both numbers", async () => {
+    // Ethereum's finalized block is old: it still shows 2900 while every chain at latest shows 3000.
+    const f = fakeChain({ now: NOW, prices: { ethereum: { "ETH/USD": 2900 } }, latestPrices: { ethereum: { "ETH/USD": 3000 } } });
+    const env = await runLive(monitorOnly, f.transport, { now: clock });
+    expect(env.severity).toBe("ok");
+    expect(env.exitCode).toBe(0);
+    const check = env.profiles.monitor!.checks.find((c) => c.name === "cross:eth-usd:spread")!;
+    expect(check.status).toBe("pass");
+    expect(check.detail).toContain("finalization lag, not a feed mismatch");
+    expect(check.detail).toMatch(/spread 0\.00 bps/); // aligned
+    expect(check.detail).toMatch(/spread 333\.33 bps/); // finalized
+    expect(env.rechecks).toHaveLength(1);
+    expect(env.rechecks![0]).toMatchObject({ profile: "monitor", check: "cross:eth-usd:spread", outcome: "explained" });
+    expect(env.summary).toContain("1 cross-chain spread explained by finalization lag");
+    expect(toMarkdown(env)).toContain("## Aligned cross-chain re-checks");
+    // exactly one extra multicall per chain, and only at latest
+    expect(blocks(f).filter((b) => b === "latest")).toHaveLength(6);
+    // the per-feed checks are untouched: still 39 checks, all pass
+    expect(env.profiles.monitor!.checks).toHaveLength(39);
+    expect(env.profiles.monitor!.failedChecks).toEqual([]);
+  });
+
+  it("a spread that is still there on aligned reads is kept as a failure and the report is identical to a run without the re-check", async () => {
+    const opts = { prices: { ethereum: { "ETH/USD": 2900 } } }; // latest == finalized
+    const on = await runLive(monitorOnly, fakeChain({ now: NOW, ...opts }).transport, { now: clock });
+    const off = await runLive(monitorOnly, fakeChain({ now: NOW, ...opts }).transport, { now: clock, alignedRecheck: false });
+    expect(on.severity).toBe("warning");
+    expect(on.exitCode).toBe(1);
+    expect(on.profiles.monitor).toEqual(off.profiles.monitor);
+    expect(on.rechecks).toHaveLength(1);
+    expect(on.rechecks![0]!.outcome).toBe("confirmed");
+    expect(off.rechecks).toBeUndefined();
+  });
+
+  it("--aligned-recheck off never reads at latest", async () => {
+    const f = fakeChain({ now: NOW, prices: { ethereum: { "ETH/USD": 2900 } }, latestPrices: { ethereum: { "ETH/USD": 3000 } } });
+    const env = await runLive(monitorOnly, f.transport, { now: clock, alignedRecheck: false });
+    expect(env.severity).toBe("warning");
+    expect(blocks(f)).not.toContain("latest");
+  });
+
+  it("if too few chains answer at latest the check stays failed and the note says unavailable", async () => {
+    const good = fakeChain({ now: NOW, prices: { ethereum: { "ETH/USD": 2900 } } });
+    const transport = {
+      ...good.transport,
+      async evmCall(chain: string, to: string, data: `0x${string}`, block: "finalized" | "latest") {
+        if (block === "latest") throw new Error("rpc down");
+        return good.transport.evmCall(chain, to, data, block);
+      },
+    };
+    const env = await runLive(monitorOnly, transport, { now: clock });
+    expect(env.severity).toBe("warning");
+    expect(env.rechecks![0]!.outcome).toBe("unavailable");
+  });
+
+  it("a USDC/USD spread is re-checked the same way and a real critical depeg on one chain stays critical", async () => {
+    const f = fakeChain({ now: NOW, prices: { arbitrum: { "USDC/USD": 0.9 } } });
+    const env = await runLive(monitorOnly, f.transport, { now: clock });
+    expect(env.severity).toBe("critical");
+    expect(env.profiles.monitor!.failedChecks).toContain("arbitrum:usdc-usd:price");
+  });
+
+  it("an explained spread is healthy on the first read, so no confirmation re-read is needed", async () => {
+    const good = fakeChain({ now: NOW });
+    const bad = fakeChain({ now: NOW, prices: { ethereum: { "ETH/USD": 2900 } }, latestPrices: { ethereum: { "ETH/USD": 3000 } } });
+    let n = 0;
+    const transport = { ...good.transport, evmCall: (c: string, to: string, d: `0x${string}`, b: "finalized" | "latest") => (n++ < 12 ? bad.transport.evmCall(c, to, d, b) : good.transport.evmCall(c, to, d, b)) };
+    const env = await runLive(monitorOnly, transport, { now: clock, confirmDelayMs: 1, sleep: async () => {} });
+    // first read (6 finalized + 6 latest) was explained, so it is ok and no re-read happens
+    expect(env.severity).toBe("ok");
+    expect(env.transient).toEqual([]);
+    expect(env.rechecks).toHaveLength(1);
   });
 });
 
@@ -400,6 +493,9 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["--issues", "yes"])).toThrow("--issues must be");
     expect(() => parseArgs(["--rpc", "x=ftp://a"])).toThrow("http(s)");
     expect(() => parseArgs(["--confirm-delay", "9999"])).toThrow("0-600");
+    expect(parseArgs([]).alignedRecheck).toBe(true);
+    expect(parseArgs(["--aligned-recheck", "off"]).alignedRecheck).toBe(false);
+    expect(() => parseArgs(["--aligned-recheck", "maybe"])).toThrow("on or off");
     expect(() => parseArgs(["--out"])).toThrow("needs a value");
   });
 });

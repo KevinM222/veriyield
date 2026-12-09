@@ -50,13 +50,68 @@ export function forbiddenCommandScan(files) {
   return hits.length ? { ok: false, detail: `deploy/broadcast command found at ${hits.join(", ")}` } : { ok: true, detail: `${Object.keys(files).length} files: no deploy, broadcast, secrets or access commands` };
 }
 
-/** workflow.yaml: every target must carry the do-not-deploy note and use the private registry placeholder. */
+/**
+ * Targets that may ever be deployed. Everything else in workflow.yaml must stay "Do not deploy".
+ * Adding a name here is a reviewed change; it does not by itself allow a deploy (see deployOptInGate).
+ */
+export const DEPLOYABLE_TARGETS = ["sepolia-settings"];
+/** The environment variable that must name the target before a deploy is allowed. */
+export const DEPLOY_OPT_IN_ENV = "VERIYIELD_CRE_DEPLOY_OK";
+
+const targetBlocks = (yamlText) =>
+  yamlText
+    .split(/^(?=[a-z][\w-]*-settings:)/m)
+    .map((b) => ({ name: /^([a-z][\w-]*-settings):/.exec(b)?.[1], text: b }))
+    .filter((b) => b.name);
+
+/**
+ * workflow.yaml (static, no opt-in needed, runs in CI):
+ *  - every target except DEPLOYABLE_TARGETS carries "Do not deploy";
+ *  - a deployable target must NOT carry it, must be marked "Deploy candidate", use the private registry,
+ *    no secrets file, a non-"-sim" workflow name and its own config, so it is unambiguous what a deploy ships.
+ * Whether a deploy may actually happen is decided separately by deployOptInGate.
+ */
 export function workflowYamlGate(yamlText) {
-  const targets = [...yamlText.matchAll(/^([a-z][\w-]*-settings):/gm)].map((m) => m[1]);
-  const notes = (yamlText.match(/Do not deploy/gi) ?? []).length;
-  if (targets.length < 2) return { ok: false, detail: `expected at least two targets, found ${targets.length}` };
-  if (notes < targets.length) return { ok: false, detail: `${targets.length} targets but ${notes} "Do not deploy" notes` };
-  return { ok: true, detail: `${targets.length} targets (${targets.join(", ")}), each marked "Do not deploy"` };
+  const blocks = targetBlocks(yamlText);
+  const names = blocks.map((b) => b.name);
+  if (blocks.length < 2) return { ok: false, detail: `expected at least two targets, found ${blocks.length}` };
+  const problems = [];
+  const candidates = [];
+  for (const b of blocks) {
+    const noted = /Do not deploy/i.test(b.text);
+    if (!DEPLOYABLE_TARGETS.includes(b.name)) {
+      if (!noted) problems.push(`${b.name} is missing its "Do not deploy" note`);
+      continue;
+    }
+    candidates.push(b.name);
+    if (noted) problems.push(`${b.name} is a deploy candidate but still says "Do not deploy"`);
+    if (!/Deploy candidate/.test(b.text)) problems.push(`${b.name} is missing its "Deploy candidate" marker comment`);
+    const wf = /workflow-name:\s*"([^"]+)"/.exec(b.text)?.[1] ?? "";
+    if (!wf || /-sim$/.test(wf)) problems.push(`${b.name} workflow-name "${wf}" is empty or still a simulation name`);
+    if (!/deployment-registry:\s*"private"/.test(b.text)) problems.push(`${b.name} must use deployment-registry "private" (no wallet, no gas)`);
+    if (!/secrets-path:\s*""/.test(b.text)) problems.push(`${b.name} must have secrets-path ""`);
+    if (!/config-path:\s*"\.\/config\.sepolia\.json"/.test(b.text)) problems.push(`${b.name} must use ./config.sepolia.json`);
+  }
+  const unknown = DEPLOYABLE_TARGETS.filter((t) => !names.includes(t));
+  if (unknown.length) problems.push(`deployable target missing: ${unknown.join(", ")}`);
+  if (problems.length) return { ok: false, detail: problems.slice(0, 4).join("; ") };
+  const noted = blocks.length - candidates.length;
+  return { ok: true, detail: `${blocks.length} targets (${names.join(", ")}): ${noted} marked "Do not deploy", ${candidates.join(", ")} is the read-only deploy candidate (private registry)` };
+}
+
+/**
+ * Explicit opt-in. A deploy is blocked unless VERIYIELD_CRE_DEPLOY_OK names exactly the target.
+ * It only ever allows a target in DEPLOYABLE_TARGETS, and a comma list is not accepted.
+ * @param {Record<string,string|undefined>} env
+ */
+export function deployOptInGate(env, target = "sepolia-settings") {
+  const v = (env[DEPLOY_OPT_IN_ENV] ?? "").trim();
+  if (!DEPLOYABLE_TARGETS.includes(target)) return { ok: false, detail: `${target} is not a deployable target (allowed: ${DEPLOYABLE_TARGETS.join(", ")})` };
+  if (v === target) return { ok: true, detail: `${DEPLOY_OPT_IN_ENV}=${target}` };
+  return {
+    ok: false,
+    detail: v ? `${DEPLOY_OPT_IN_ENV}="${v}" does not equal "${target}"` : `deploy blocked: set ${DEPLOY_OPT_IN_ENV}=${target} only after Kevin's explicit approval`,
+  };
 }
 
 /** Alerting must be off and carry no URL in every committed config. */

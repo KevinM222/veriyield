@@ -117,11 +117,13 @@ async function keeperIfRegistered(client, gate, who) {
     args: [who],
   });
   if (allowed !== true) return null;
+  // AllocatorGuard stores lastMove by strategy, not by the allocator that moved it.
+  if (!gate.strategy) return null;
   const lastMove = await client.readContract({
     address: gate.allocatorGuard,
     abi: guardAbi,
     functionName: "lastMove",
-    args: [who],
+    args: [gate.strategy],
   });
   if (typeof lastMove !== "bigint") return null;
   return { status: "registered", address: who, lastMove };

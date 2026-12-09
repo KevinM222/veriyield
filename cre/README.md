@@ -134,7 +134,7 @@ The "since last run" comparison is done by this helper, not by the workflow: CRE
 Runs the same checks for all three profiles against public RPCs (no CRE login, keys or secrets; not a CRE run), prints the same
 report JSON / markdown, and exits 0 ok, 1 warning, 2 critical (3 harness error). `.github/workflows/cre-live-monitor.yml` runs it every
 ~30 minutes with minimal permissions, uploads the report, and opens/updates/closes one deduped issue per profile. A bun parity test
-proves the harness and the CRE handler produce identical reports. See [docs/cre-live-monitor.md](../docs/cre-live-monitor.md).
+proves the harness and the CRE handler produce identical reports. When a cross-chain spread fails it re-checks it on aligned `latest` reads (finalization lag is not a feed mismatch); `npm run probe:rpcs` re-verifies the RPC list. See [docs/cre-live-monitor.md](../docs/cre-live-monitor.md).
 
 See [docs/cre-go-live.md](../docs/cre-go-live.md) for the exact path from here to a real CRE DON run (request access, deploy the Base Sepolia read-only workflow first, what changes in the dashboard).
 
@@ -171,6 +171,7 @@ npx tsc --noEmit -p .
 npm test        # vitest: pure unit tests (report, monitor, cross-checks, vault, backing, alerting, config)
 npm run test:handler     # bun: runs the real handler on the CRE SDK test runtime (EvmMock + SolanaMock + HttpActionsMock)
 npm run monitor:live     # bun: all profiles against public RPCs (no CRE); --help for flags
+npm run probe:rpcs       # node: read-only health check of the public RPC fallback list (live.rpcs.json)
 npm run solana:live      # bun: live read-only Solana run of the same pure code (CRE cannot simulate Solana without a funded key)
 npm run verify:sources   # optional, needs network: re-checks every address against its source
 ```
