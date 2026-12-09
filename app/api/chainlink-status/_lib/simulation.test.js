@@ -181,3 +181,54 @@ describe('GET /api/chainlink-status (additive creSimulation key)', () => {
     }
   });
 });
+
+describe('creSimulation.records (Base Sepolia v2 vault, additive)', () => {
+  const v2Log = readFileSync(new URL('sepolia-v2-settings.txt', logs), 'utf8');
+  const v2Record = async () => {
+    const { v2TargetEntry, SIM_V2_TARGETS } = await import('../../../../cre/scripts/lib/simRecord.mjs');
+    return record({ records: { 'sepolia-v2-settings': v2TargetEntry(SIM_V2_TARGETS[0], v2Log) } });
+  };
+
+  it('exposes the v2 record under creSimulation.records and leaves every v1 field as before', async () => {
+    const plain = await getCreSimulation({ fetchImpl: async () => ok(record()), ...clock(AT + 60_000) });
+    resetCreSimulationCache();
+    const withV2 = await getCreSimulation({ fetchImpl: async () => ok(await v2Record()), ...clock(AT + 60_000) });
+    expect(plain.records).toEqual({});
+    const { records, ...rest } = withV2;
+    const { records: _plainRecords, ...plainRest } = plain;
+    expect(rest).toEqual(plainRest);
+    expect(records['sepolia-v2-settings']).toMatchObject({
+      target: 'sepolia-v2-settings',
+      label: 'Base Sepolia v2 vault',
+      ran: true,
+      severity: 'ok',
+      passed: 31,
+      total: 31,
+      reads: 1,
+      failedChecks: [],
+      informational: [
+        { name: 'v2-timelock-min-delay', status: 'fail' },
+        { name: 'v2-temp-signers', status: 'fail' },
+      ],
+    });
+    expect(withV2.mode).toBe('cre-workflow-simulate');
+    expect(withV2.creDonRun).toBe(false);
+    expect(withV2.broadcast).toBe(false);
+  });
+
+  it('drops a tampered or malformed v2 record without losing the v1 simulation', async () => {
+    const sim = await getCreSimulation({ fetchImpl: async () => ok(record({ records: { 'sepolia-v2-settings': { target: 'x', ran: true } }, secret: 'y' })), ...clock(AT) });
+    expect(sim.records).toEqual({});
+    expect(sim.passed).toBe(64);
+    expect(JSON.stringify(sim)).not.toContain('secret');
+  });
+
+  it('keeps the labels when the v2 record says it could not run', async () => {
+    const sim = await getCreSimulation({
+      fetchImpl: async () => ok(record({ records: { 'sepolia-v2-settings': { target: 'sepolia-v2-settings', label: 'Base Sepolia v2 vault', ran: false, severity: 'critical', passed: 0, total: 0, error: 'Authentication required' } } })),
+      ...clock(AT),
+    });
+    expect(sim.records['sepolia-v2-settings']).toMatchObject({ ran: false, error: 'Authentication required' });
+    expect(sim.targetsRan).toBe(2);
+  });
+});
