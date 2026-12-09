@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { zeroAddress } from "viem";
 import { useReadContracts } from "wagmi";
+import { subscribeVaultReads } from "../_lib/vaultReads";
 import baseSepoliaManifest from "../../../contracts/deployments/base-sepolia.json";
 import { selectVaultLimits } from "../_lib/vaultLimits";
 import { BASE_SEPOLIA_CHAIN_ID, isConfiguredAddress, readTestnetVaultDeployment } from "../_lib/vaultDeployments";
@@ -98,10 +99,15 @@ export function useVaultLimits(chainId) {
     ];
   }, [enabled, gate.hook, gate.vault, guard]);
 
-  const { data, isError, isPlaceholderData } = useReadContracts({
+  const { data, isError, isPlaceholderData, refetch } = useReadContracts({
     contracts,
     query: { enabled, refetchInterval: 30_000 },
   });
+
+  useEffect(() => subscribeVaultReads(() => {
+    if (!enabled) return;
+    void refetch();
+  }), [enabled, refetch]);
   const pending = enabled && (Boolean(isPlaceholderData) || !Array.isArray(data));
   const failed = enabled && Boolean(isError) && !Array.isArray(data) && !isPlaceholderData;
   return selectVaultLimits({
