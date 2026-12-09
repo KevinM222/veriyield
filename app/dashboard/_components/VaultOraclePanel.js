@@ -1,13 +1,17 @@
 "use client";
 
 import { oracleHealth, oracleStatusLines } from "../_lib/oracleHealth";
-import { TESTNET_VAULT_LIVE, formatUsdcCap, vaultStatusCopy } from "../_lib/positionReadout";
+import { TESTNET_VAULT_LIVE, vaultStatusCopy } from "../_lib/positionReadout";
 import { useVaultHookState } from "../_hooks/useVaultHookState";
+import { useVaultPosition } from "../_hooks/useVaultPosition";
+import { getPriceFeed } from "../_lib/chainlinkFeeds";
+import { BASE_SEPOLIA_CHAIN_ID } from "../_lib/vaultDeployments";
+import { formatFeedStaleness, formatHookCapLine, presentPositionLines, staleAfterSeconds } from "../_lib/vaultLiveFacts";
 
 function Line({ children, muted, live }) {
   return (
     <p
-      className={`text-xs ${muted ? "text-gray-400" : "text-gray-300"}`}
+      className={`text-xs break-words ${muted ? "text-gray-400" : "text-gray-300"}`}
       role={live ? "status" : undefined}
       aria-live={live ? "polite" : undefined}
     >
@@ -16,14 +20,23 @@ function Line({ children, muted, live }) {
   );
 }
 
-export function VaultOraclePanel({ chainId, chainlink, peg }) {
+export function VaultOraclePanel({ chainId, chainlink, peg, address, connected }) {
   const { deployment, hook, enabled } = useVaultHookState(chainId);
   const health = oracleHealth(chainId, chainlink, peg);
   const statusLines = oracleStatusLines(health);
   const statusCopy = vaultStatusCopy(chainId, deployment.status);
+  const onSepolia = Number(chainId) === BASE_SEPOLIA_CHAIN_ID;
+  const positionLines = presentPositionLines(useVaultPosition(chainId, address, connected));
+  const heartbeat = getPriceFeed(chainId, "USDC/USD")?.heartbeat;
+  const feedLine = formatFeedStaleness({
+    quote: chainlink?.usdcUsd,
+    nowSeconds: Math.floor(Date.now() / 1000),
+    staleAfterSeconds: staleAfterSeconds(heartbeat),
+    depositHook: onSepolia,
+  });
 
   return (
-    <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
+    <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
       <h2 className="text-sm mb-2 text-cyan-400">Vault</h2>
       <div className="space-y-1">
         <Line>
@@ -31,11 +44,17 @@ export function VaultOraclePanel({ chainId, chainlink, peg }) {
           {statusCopy.suffix}
         </Line>
         {statusCopy.pointer ? <Line>{statusCopy.pointer}</Line> : null}
+        {onSepolia && enabled ? positionLines.map((line) => (
+          <Line key={line} live>{line}</Line>
+        )) : null}
         {enabled && hook?.status === "live" ? (
           <Line live>
-            Hook cap {formatUsdcCap(hook.cap)}
-            {hook.launchUnpaused === false ? " · deposits not unpaused" : null}
-            {hook.pausedUntil != null && hook.pausedUntil > 0n ? " · pause window set" : null}
+            {formatHookCapLine({
+              cap: hook.cap,
+              remaining: hook.availableDepositLimit,
+              launchUnpaused: hook.launchUnpaused,
+              pausedUntil: hook.pausedUntil,
+            })}
           </Line>
         ) : enabled && hook?.status === "loading" ? (
           <Line muted live>Loading hook state…</Line>
@@ -48,6 +67,7 @@ export function VaultOraclePanel({ chainId, chainlink, peg }) {
             {line.id === "peg" && health.peg.live && health.peg.inBand === false ? " · oracle would block a depeg" : null}
           </Line>
         ))}
+        {feedLine ? <Line muted={feedLine.status !== "fresh"} live>{feedLine.text}</Line> : null}
         {!enabled ? (
           <Line muted>{TESTNET_VAULT_LIVE}</Line>
         ) : null}
