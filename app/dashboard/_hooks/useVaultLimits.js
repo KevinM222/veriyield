@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { zeroAddress } from "viem";
 import { useReadContracts } from "wagmi";
 import baseSepoliaManifest from "../../../contracts/deployments/base-sepolia.json";
-import { formatVaultLimits } from "../_lib/vaultLimits";
+import { selectVaultLimits } from "../_lib/vaultLimits";
 import { BASE_SEPOLIA_CHAIN_ID, isConfiguredAddress, readTestnetVaultDeployment } from "../_lib/vaultDeployments";
 
 const vaultAbi = [
@@ -104,7 +104,8 @@ export function useVaultLimits(chainId) {
   });
   const pending = enabled && (Boolean(isPlaceholderData) || !Array.isArray(data));
   const failed = enabled && Boolean(isError) && !Array.isArray(data) && !isPlaceholderData;
-  return formatVaultLimits({
+  return selectVaultLimits({
+    enabled,
     pending,
     failed,
     cap: asBigint(data?.[0]),
