@@ -1130,7 +1130,7 @@ test('Base Sepolia shows the wallet position, deposit room, feed age, and no rea
     if (!/USDC\/USD feed updated (less than a minute|1 minute) ago\. Fresh\./.test(fresh)) {
       throw new Error('a fresh USDC/USD round did not show its age');
     }
-    await expectText(session.page, 'Realized vault APY unavailable. No price-per-share history is published for this vault.');
+    await expectText(session.page, 'Realized vault APY unavailable until a VaultLens address is published. The realized return over the readable window is shown with the portfolio.');
     await expectText(session.page, '"CRE Verified" is preview only');
     await expectText(session.page, '"Chainlink Secured" is preview only');
     const text = await pageText(session.page);
