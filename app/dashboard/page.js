@@ -20,7 +20,7 @@ import { unsupportedNetworkCopy } from './_lib/vaultActions';
 import { portfolioTokensForChain } from './_lib/baseSepoliaPortfolio';
 import { withBaseSepoliaAaveTokens } from './_lib/baseSepoliaAaveTokens';
 import { BASE_SEPOLIA_CHAIN_ID } from './_lib/vaultDeployments';
-import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings, portfolioNativeSymbol, portfolioSnapshotReady, readQueryAccount } from './_lib/portfolioBalances';
+import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings, portfolioNativeSymbol } from './_lib/portfolioBalances';
 import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings } from './_lib/statusCopy';
 import { VaultAccounting } from './_components/VaultAccounting';
 import { subscribeVaultReads } from './_lib/vaultReads';
@@ -30,6 +30,7 @@ import { selectorChainList } from './_lib/selectorChains';
 import { useVaultHistory } from './_hooks/useVaultHistory';
 import { useVaultLimits } from './_hooks/useVaultLimits';
 import { useAgentStatus } from './_hooks/useAgentStatus';
+import { portfolioSnapshotReady, readQueryAccount } from './_lib/portfolioBalances';
 
 const mockPerformance = [
   { day: 'Day 1', value: 10000 },
