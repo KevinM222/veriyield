@@ -15,6 +15,10 @@ Manual checks for a real phone. The page is read-only. Nothing should open a sig
 2. Confirm an unverified airdrop shows initials, a short mint, and Unverified token. Extra rows stay capped.
 3. Turn on airplane mode. Confirm the offline line. Turn the network back on and confirm balances refresh.
 4. Leave the tab for over a minute, return, and confirm the stale line, then Refresh balances.
+5. Sort by USD value. Tokens without a USD price sit at the bottom. Amount and Name reorder the same rows.
+6. Filter All, Verified, and Unverified. Hide small balances hides amounts under $1 and unpriced dust. An empty filter says “No tokens match”.
+7. Open Details on a token. Confirm the full mint, Copy, decimals, Verified or Unverified, the token program when this page already knows it, and a share of the verified USD total when the token is priced. An unverified token stays Not priced. No token image appears.
+8. At a narrow width the token list does not scroll sideways.
 
 ## Allocation
 
