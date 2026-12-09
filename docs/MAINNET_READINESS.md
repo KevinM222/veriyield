@@ -1,0 +1,62 @@
+# Mainnet readiness
+
+Base mainnet is chain id **8453**. Base Sepolia is **84532**. Nothing in this checklist broadcasts, signs, or reads a private key. Kevin decides when a gate is closed. The script below only reports what a deployment currently does.
+
+`BaseConstants.DEPOSIT_CAP` is `50_000e6` (50,000 USDC). That is the launch cap. `TestnetConstants.DEPOSIT_CAP` is `1_000_000e6` (1,000,000 USDC). Both live Base Sepolia hooks read `cap() = 1000000000000`. That cap is accepted on testnet. It is not the mainnet cap.
+
+Testnet timelocks are 60 seconds. Mainnet timelock 48 is at least 48 hours (`172800` seconds). Mainnet timelock 72 is at least 72 hours (`259200` seconds). A longer delay meets the gate. A shorter one does not.
+
+On v2 Base Sepolia the temporary owner is VeriYield Security `0x4b7a2251F58d5f0472c144e6b4DdF6365000AbD2`. The second proposer is VeriYield Chainlink `0x76360B6e54132e35F009BA5C9467221093b33f75`. `GuardianModule.OWNER_SAFE` is immutable and is that Security address. The temporary keys sit on one shared box, so one operator can propose and execute as both signers inside the 60 second delay. Those keys are not a mainnet Safe.
+
+Values below were read from `https://sepolia.base.org` on 2026-12-09. Run the script again before treating a row as current.
+
+## Gates
+
+| Gate | Expected on mainnet | Current Base Sepolia | Verify | Who decides |
+| --- | --- | --- | --- | --- |
+| Deposit cap | `50000000000` (50,000 USDC). A higher cap fails. | v1 hook `0x0F7e0f9725E1c7F30dEF1b30a55A39385dCE1B33` and v2 hook `0x8E9EE4FB5Df8896CAb08fef0052BAbDC9F3c18b7` both return `1000000000000` (1,000,000 USDC). Accepted on testnet. | `cast call 0x8E9EE4FB5Df8896CAb08fef0052BAbDC9F3c18b7 "cap()(uint256)" --rpc-url https://sepolia.base.org` | Kevin |
+| Timelock 48 delay | `getMinDelay() >= 172800` | v2 `0xf0039755b96FC96351C2C8e6637d0De0958fFeCa` returns `60`. v1 `0x2E4EF8b0c529e67D14ff08D324c2b3abE5fe643f` also returns `60`. Accepted on testnet. | `cast call 0xf0039755b96FC96351C2C8e6637d0De0958fFeCa "getMinDelay()(uint256)" --rpc-url https://sepolia.base.org` | Kevin |
+| Timelock 72 delay | `getMinDelay() >= 259200` | v2 `0xCb417C1Fd988f13b82202dcA146A2f3c03a768c2` returns `60`. v1 `0xebfa105406cf8856a2a7147Cf4e1F13350261c8e` also returns `60`. Accepted on testnet. | `cast call 0xCb417C1Fd988f13b82202dcA146A2f3c03a768c2 "getMinDelay()(uint256)" --rpc-url https://sepolia.base.org` | Kevin |
+| Owner is a contract | `OWNER_SAFE` code size is greater than 0 (a Safe or another contract, not an EOA). | v2 module `0x919Fc3584D159f512279447f723e8a8Fa2d8c3FD` returns `0x4b7a2251F58d5f0472c144e6b4DdF6365000AbD2`. That address has code size 0. | `cast call 0x919Fc3584D159f512279447f723e8a8Fa2d8c3FD "OWNER_SAFE()(address)" --rpc-url https://sepolia.base.org` then `cast codesize 0x4b7a2251F58d5f0472c144e6b4DdF6365000AbD2 --rpc-url https://sepolia.base.org` | Kevin |
+| Multisig | The owner contract's `getThreshold()` is at least 2. `enableTwoKeyShutdown` requires that when the module enforces the Safe threshold. | The owner is the temporary Security EOA, so `getThreshold()` has no code to answer. Not a mainnet Safe. | `cast call 0x4b7a2251F58d5f0472c144e6b4DdF6365000AbD2 "getThreshold()(uint256)" --rpc-url https://sepolia.base.org` | Kevin |
+| `DEFAULT_ADMIN_ROLE` only the timelock | The only holder is the timelock itself. `hasRole` for `address(0)` is false. | On both v2 timelocks the role was granted to the timelock and the deployer in the creation block, then revoked from the deployer `0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5`. The timelock still has the role. Code first appears at block `68038503`. | Replay `RoleGranted` and `RoleRevoked` for role `0x00` from that block, then `cast call <timelock> "hasRole(bytes32,address)(bool)" 0x0000000000000000000000000000000000000000000000000000000000000000 <timelock> --rpc-url https://sepolia.base.org`. `https://sepolia.base.org` allows 200 blocks per `eth_getLogs`, so pass `--query-size 200`. | Kevin |
+| Deployer holds no timelock role | Deployer `hasRole` is false for admin, proposer, executor, and canceller on both timelocks. | On both v2 timelocks the deployer holds none of the four. On both v1 timelocks the same deployer still holds proposer, executor, and canceller, and does not hold admin. | `cast call <timelock> "hasRole(bytes32,address)(bool)" $(cast keccak "PROPOSER_ROLE") 0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5 --rpc-url https://sepolia.base.org` and the same for `EXECUTOR_ROLE`, `CANCELLER_ROLE`, and admin `0x00`. | Kevin |
+| Rotate the temporary and shared-box keys | Security `0x4b7a2251F58d5f0472c144e6b4DdF6365000AbD2` and Chainlink `0x76360B6e54132e35F009BA5C9467221093b33f75` hold no proposer, executor, or canceller role. The owner is not that shared box. | Both addresses are EOAs and both hold proposer, executor, and canceller on both v2 timelocks. The keys are the temporary shared-box set. | `cast call 0xf0039755b96FC96351C2C8e6637d0De0958fFeCa "hasRole(bytes32,address)(bool)" $(cast keccak "PROPOSER_ROLE") 0x4b7a2251F58d5f0472c144e6b4DdF6365000AbD2 --rpc-url https://sepolia.base.org` and the same for executor, canceller, the Chainlink address, and timelock 72. | Kevin |
+| Audit | An external audit of the launch contracts is finished and accepted. | No audit report is in this repo, and nothing on chain records one. | No cast. The report is off chain. | Kevin, after the auditor delivers the report |
+| Live manifest is v2 | `contracts/deployments/base-sepolia.json` names the v2 vault, and that vault has code. | The live file's `vault` is v1 `0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2` (code size 8646). v2 vault `0xf12bbAFe6C26C402aF2C056080bf2bD682E040D0` has code size 8838 and is not the live manifest. | `cast codesize 0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2 --rpc-url https://sepolia.base.org` and `cast codesize 0xf12bbAFe6C26C402aF2C056080bf2bD682E040D0 --rpc-url https://sepolia.base.org` | Kevin |
+| v2 keeper | A keeper contract is an allocator on the v2 guard, and that keeper's vault is the v2 vault. | v1 keeper `0x50fbcf3d2BF63C923b8f710A82AA919714B06513` is an allocator on the v1 guard `0xc0ce57d45B5028fA982ddd9683069F5830b711E5` and is not an allocator on the v2 guard. No v2 keeper is recorded. | `cast call 0xad43fbe4e03a87db6f4e741eb7a89b0b8ece2aae "allocators(address)(bool)" 0x50fbcf3d2BF63C923b8f710A82AA919714B06513 --rpc-url https://sepolia.base.org` | Kevin |
+| Zero fees | Strategy `performanceFee()` is 0, and the vault accountant is the zero address. | v2 strategy `0xF601913951B09889067BaDC2ebD582ec9366db46` is the testnet lender. It has no `performanceFee` function (the call reverts) and moves USDC 1:1. That is zero fees on this strategy. Mainnet still has to read 0 on the Yearn strategy. | `cast call 0xF601913951B09889067BaDC2ebD582ec9366db46 "performanceFee()(uint16)" --rpc-url https://sepolia.base.org` | Kevin |
+
+`OWNER_SAFE` cannot be pointed at a later Safe. A mainnet deployment has to be constructed with the Safe. Rotating timelock roles does not change the immutable.
+
+## Script
+
+`contracts/script/check-mainnet-readiness.sh` is bash and cast. It does not send a transaction and it does not read a key. It takes the RPC and the addresses from the environment or from `VERIYIELD_MANIFEST`.
+
+The manifest is JSON with `hook`, `timelock48`, `timelock72`, `guardianModule`, and `deployer`. An environment variable of the same address overrides the file. If the file has `chainId`, it must match the RPC. The live v1 file has no `deployer` key, so that address has to be passed in the environment when that file is the manifest.
+
+Checked gates, in order:
+
+- Hook `cap()` against `50000000000`. Above that is `FAIL` on 8453 and `INFO` on 84532.
+- Each timelock `getMinDelay()` against 48 hours and 72 hours. Shorter is `FAIL` on 8453 and `INFO` on 84532.
+- `OWNER_SAFE` code size greater than 0.
+- `DEFAULT_ADMIN_ROLE` held only by that timelock. Holders come from `RoleGranted` and `RoleRevoked` logs starting at the first block that has code. `hasRole` on the timelock must be true, and `hasRole` on the zero address must be false.
+- The deployer holds none of admin, proposer, executor, or canceller on either timelock.
+
+`INFO` does not change the exit code. Any `FAIL` exits non-zero, including on testnet. A chain id other than 84532 or 8453 exits non-zero before the other gates. The cap and the delays are the testnet `INFO` lines. The temporary EOA owner is a `FAIL` until the owner is a contract.
+
+v2 Base Sepolia, from `contracts/`:
+
+```bash
+VERIYIELD_RPC_URL=https://sepolia.base.org \
+VERIYIELD_HOOK=0x8E9EE4FB5Df8896CAb08fef0052BAbDC9F3c18b7 \
+VERIYIELD_TIMELOCK48=0xf0039755b96FC96351C2C8e6637d0De0958fFeCa \
+VERIYIELD_TIMELOCK72=0xCb417C1Fd988f13b82202dcA146A2f3c03a768c2 \
+VERIYIELD_GUARDIAN_MODULE=0x919Fc3584D159f512279447f723e8a8Fa2d8c3FD \
+VERIYIELD_DEPLOYER=0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5 \
+./script/check-mainnet-readiness.sh
+```
+
+Mainnet uses the same variables with `VERIYIELD_RPC_URL` pointed at chain 8453 and with that deployment's addresses. Do not set a private key.
+
+The classification rules are `MainnetReadiness` in `contracts/src/launch/MainnetReadiness.sol`. `contracts/test/MainnetReadiness.t.sol` checks those rules and checks that `BaseConstants.DEPOSIT_CAP` is `50_000e6` and `TestnetConstants.DEPOSIT_CAP` is `1_000_000e6`.
