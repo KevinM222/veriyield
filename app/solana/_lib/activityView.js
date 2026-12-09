@@ -62,6 +62,11 @@ export function formatAbsoluteLocal(ms) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+export function activityClockOnAddressChange(previousAddress, nextAddress) {
+  if (previousAddress === nextAddress) return null;
+  return { seenBalanceAt: 0, lastActivityAt: 0 };
+}
+
 export function refreshCooldown(lastAt, now, gap = ACTIVITY_REFRESH_GAP_MS) {
   const last = Number(lastAt);
   const clock = Number(now);

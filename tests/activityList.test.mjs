@@ -7,6 +7,7 @@ import {
   filterActivityRows,
   formatAbsoluteLocal,
   formatActivityTime,
+  activityClockOnAddressChange,
   formatRelativeTime,
   refreshCooldown,
 } from '../app/solana/_lib/activityView.js';
@@ -34,6 +35,18 @@ test('activity rows format a short signature, time, and label', () => {
   assert.equal(activityRowView({ label: 'deposit', direction: 'sideways' }).label, 'Unknown');
   assert.equal(activityRowView({ label: 'Token transfer', unverified: true, symbol: 'Abcd', name: 'Ignore' }).name, 'Unverified token');
   assert.equal(activityRowView(null), null);
+});
+
+test('an address change resets the activity clock', () => {
+  assert.equal(activityClockOnAddressChange('WalletA', 'WalletA'), null);
+  assert.deepEqual(activityClockOnAddressChange('WalletA', 'WalletB'), {
+    seenBalanceAt: 0,
+    lastActivityAt: 0,
+  });
+  assert.deepEqual(activityClockOnAddressChange(undefined, 'WalletA'), {
+    seenBalanceAt: 0,
+    lastActivityAt: 0,
+  });
 });
 
 test('the explorer link uses only the Solscan host and a checked signature', () => {
