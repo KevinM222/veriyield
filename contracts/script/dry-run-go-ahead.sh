@@ -46,8 +46,9 @@ run_script() {
 run_script ReportV1Remainder script/ReportV1Remainder.s.sol --tc ReportV1Remainder
 run_script VerifyKeeperAndV2 script/VerifyKeeperAndV2.s.sol --tc VerifyKeeperAndV2
 
-# A live pending keeper grant makes a fresh deploy revert on purpose.
-# The dry-run then uses that keeper and warps the delay. Nothing is broadcast.
+# A fresh deploy reverts on purpose when a grant is already pending, or when
+# the guard already has a keeper allocator. The dry-run adopts that keeper.
+# Nothing is broadcast.
 echo "===== EnableTestnetKeeper ====="
 keeper_log="$(mktemp)"
 set +e
@@ -56,12 +57,12 @@ keeper_status=$?
 set -e
 cat "$keeper_log"
 if [[ "$keeper_status" -ne 0 ]]; then
-  pending="$(sed -n 's/.*KeeperGrantPending(\(0x[0-9a-fA-F]\{40\}\)).*/\1/p' "$keeper_log" | head -1)"
+  pending="$(sed -n -E 's/.*(KeeperGrantPending|KeeperAlreadyAllocator)\((0x[0-9a-fA-F]{40})\).*/\2/p' "$keeper_log" | head -1)"
   if [[ -z "$pending" ]]; then
     rm -f "$keeper_log"
     exit 1
   fi
-  echo "===== EnableTestnetKeeper adopt pending keeper ====="
+  echo "===== EnableTestnetKeeper adopt keeper $pending ====="
   VERIYIELD_KEEPER="$pending" forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper -vv
 fi
 rm -f "$keeper_log"
