@@ -442,7 +442,12 @@ test('the one network dropdown lists every chain and switching updates the page'
     await expectText(session.page, 'USDC/USD $1.00');
     await expectText(session.page, 'Aave V3 USDC supply rate (live)');
     await expectText(session.page, 'Realized vault return: not enough price-per-share history.');
-    await expectText(session.page, 'Deposit cap 1,000,000,000 USDC · remaining room 1,000,000 USDC');
+    await expectText(session.page, 'Deposit cap 1,000,000,000 USDC');
+    const riskCard = await session.page.evaluate(() => {
+      const heading = [...document.querySelectorAll('h2')].find((node) => node.textContent.includes('Risk Profile'));
+      return heading?.parentElement?.innerText || '';
+    });
+    if (riskCard.includes('remaining room')) throw new Error('the risk card repeated the vault card remaining room');
     await expectText(session.page, 'Idle floor 0 USDC (20% of assets) · vault minimum idle 0 USDC');
     await expectText(session.page, 'Epoch move cap 25% · cooldown 1 hour');
     await expectText(session.page, 'Illustrative sample (30d)');
