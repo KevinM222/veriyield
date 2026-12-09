@@ -24,7 +24,7 @@ import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings
 import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings } from './_lib/statusCopy';
 import { VaultAccounting } from './_components/VaultAccounting';
 import { subscribeVaultReads } from './_lib/vaultReads';
-import { guardrailSessionCopy, readGuardrails, writeGuardrails } from './_lib/guardrailSession';
+import { guardrailCardExposure, guardrailSessionCopy, readGuardrails, writeGuardrails } from './_lib/guardrailSession';
 import { aaveRateDetail, networkActionMode, simulatedActionCopy, simulatedModalTitle } from './_lib/liveSurfaces';
 import { selectorChainList } from './_lib/selectorChains';
 import { useVaultHistory } from './_hooks/useVaultHistory';
@@ -590,6 +590,7 @@ export default function Dashboard() {
         <div className="min-w-0 bg-slate-700 p-6 rounded-2xl border-2 border-slate-200 shadow-xl hover:border-white transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Shield size={20} /> Risk Profile</h2>
           <p className="text-2xl font-semibold">{risk}</p>
+          <p className="text-sm text-gray-300 mt-1">{guardrailCardExposure(maxExposure)}</p>
           {vaultLimits.lines?.length ? (
             <div className="mt-3 space-y-1">
               {vaultLimits.lines.map((line) => (
