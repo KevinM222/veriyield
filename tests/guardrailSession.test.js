@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   DEFAULT_GUARDRAILS,
   GUARDRAIL_STORAGE_KEY,
+  guardrailCardExposure,
+  guardrailExposureLabel,
   guardrailSessionCopy,
   readGuardrails,
   writeGuardrails,
@@ -23,6 +25,10 @@ test('a saved risk profile survives a later read in the same session', () => {
   assert.equal(saved.ok, true);
   assert.deepEqual(readGuardrails(box), { risk: 'Conservative', maxExposure: '12' });
   assert.match(guardrailSessionCopy(saved.risk, saved.maxExposure), /browser session on this device/);
+  assert.equal(guardrailExposureLabel(saved.maxExposure), 'max exposure 12%');
+  assert.match(guardrailSessionCopy(saved.risk, saved.maxExposure), /max exposure 12%/);
+  assert.equal(guardrailCardExposure(saved.maxExposure), 'Max exposure 12% (simulated)');
+  assert.equal(guardrailCardExposure(DEFAULT_GUARDRAILS.maxExposure), 'Max exposure 30% (simulated)');
   assert.equal(box.getItem(GUARDRAIL_STORAGE_KEY).includes('Conservative'), true);
 });
 
