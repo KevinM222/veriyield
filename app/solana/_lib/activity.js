@@ -60,7 +60,7 @@ function mintTotals(rows, wallet) {
   return totals;
 }
 
-function walletMintMove(transaction, wallet) {
+function walletMintMove(transaction, wallet, direction) {
   const pre = mintTotals(transaction?.meta?.preTokenBalances, wallet);
   const post = mintTotals(transaction?.meta?.postTokenBalances, wallet);
   let best = null;
@@ -69,12 +69,20 @@ function walletMintMove(transaction, wallet) {
     const after = post.get(mint);
     const delta = (after?.amount ?? 0n) - (before?.amount ?? 0n);
     if (delta === 0n) continue;
+    if (direction === 'out' && delta > 0n) continue;
+    if (direction === 'in' && delta < 0n) continue;
     const abs = delta < 0n ? -delta : delta;
     if (!best || abs > best.abs || (abs === best.abs && mint < best.mint)) {
       best = { mint, delta, abs, decimals: after?.decimals ?? before?.decimals ?? null };
     }
   }
   return best;
+}
+
+function tokenRowNeedsBalance(row) {
+  if (!row || row.label !== 'Token transfer') return false;
+  if (!row.direction || !row.symbol) return true;
+  return typeof row.amount === 'string' && row.amount.endsWith(' unscaled');
 }
 
 function directionFor(info, wallet) {
@@ -185,6 +193,7 @@ export function parseActivityTransaction({
     memo: null,
   };
   if (listErr || transaction?.meta?.err) return { ...base, label: 'Failed' };
+  if (transaction == null) return null;
 
   let memo = null;
   let chosen = null;
@@ -196,14 +205,14 @@ export function parseActivityTransaction({
     if (!chosen) chosen = classified;
     else if (chosen.label === 'Kamino' && classified.label !== 'Kamino') chosen = classified;
   }
-  if (chosen?.label === 'Token transfer' && !chosen.direction) {
-    const move = walletMintMove(transaction, wallet);
+  if (tokenRowNeedsBalance(chosen)) {
+    const move = walletMintMove(transaction, wallet, chosen.direction);
     if (move) {
       const known = lookupMint(move.mint, tokens);
       const decimals = Number.isInteger(move.decimals) ? move.decimals : known?.decimals;
       chosen = {
         ...chosen,
-        direction: move.delta > 0n ? 'in' : 'out',
+        direction: chosen.direction || (move.delta > 0n ? 'in' : 'out'),
         amount: amountText(move.abs, decimals),
         symbol: known?.symbol || shortenAddress(move.mint),
         name: known?.name || 'Unverified token',

@@ -125,6 +125,57 @@ test('parser fixtures cover transfers, kamino, failures, memos, and missing deci
   assert.equal(tokenAccount.amount, '1.5000');
   assert.equal(tokenAccount.unverified, false);
 
+  const sentFromAccount = parseActivityTransaction({
+    wallet: WALLET,
+    signature: SIG_A,
+    transaction: {
+      meta: {
+        err: null,
+        preTokenBalances: [{
+          accountIndex: 1,
+          mint: MINT,
+          owner: WALLET,
+          uiTokenAmount: { amount: '5000000', decimals: 6 },
+        }],
+        postTokenBalances: [{
+          accountIndex: 1,
+          mint: MINT,
+          owner: WALLET,
+          uiTokenAmount: { amount: '2500000', decimals: 6 },
+        }],
+      },
+      transaction: {
+        message: {
+          instructions: [{
+            program: 'spl-token',
+            programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+            parsed: {
+              type: 'transfer',
+              info: {
+                source: 'SrcAcctFake11111111111111111111111111111111',
+                destination: 'TokAcctFake11111111111111111111111111111111',
+                authority: WALLET,
+                amount: '2500000',
+              },
+            },
+          }],
+        },
+      },
+    },
+    tokens: TOKENS,
+  });
+  assert.equal(sentFromAccount.label, 'Token transfer');
+  assert.equal(sentFromAccount.direction, 'out');
+  assert.equal(sentFromAccount.amount, '2.5000');
+  assert.equal(sentFromAccount.symbol, 'TEST');
+  assert.equal(sentFromAccount.name, 'Test token');
+  assert.equal(sentFromAccount.unverified, false);
+  assert.equal(parseActivityTransaction({
+    wallet: WALLET,
+    signature: SIG_A,
+    transaction: null,
+  }), null);
+
   const named = parseActivityTransaction({
     wallet: WALLET,
     signature: SIG_A,
