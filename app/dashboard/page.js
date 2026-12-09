@@ -21,7 +21,7 @@ import { portfolioTokensForChain } from './_lib/baseSepoliaPortfolio';
 import { withBaseSepoliaAaveTokens } from './_lib/baseSepoliaAaveTokens';
 import { BASE_SEPOLIA_CHAIN_ID } from './_lib/vaultDeployments';
 import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings, portfolioNativeSymbol } from './_lib/portfolioBalances';
-import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings } from './_lib/statusCopy';
+import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings, showNativeNotional } from './_lib/statusCopy';
 import { VaultAccounting } from './_components/VaultAccounting';
 import { subscribeVaultReads } from './_lib/vaultReads';
 import { guardrailSessionCopy, readGuardrails, writeGuardrails } from './_lib/guardrailSession';
@@ -501,7 +501,12 @@ export default function Dashboard() {
               ) : displayBalance}
             </p>
           )}
-          {portfolioSupported && nativeQuote.status === 'live' && isConnected && (
+          {showNativeNotional({
+            connected: isConnected,
+            supported: portfolioSupported,
+            quoteLive: nativeQuote.status === 'live',
+            nativeIsZero,
+          }) && (
             <p className="text-sm text-gray-300 mt-1">
               {nativeQuote.display}{' '}
               <LiveFeedLabel />

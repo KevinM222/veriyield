@@ -70,6 +70,15 @@ export function portfolioVisibleHoldings({ nativeLine = '', headline = '', held 
   return { showNative, tokens };
 }
 
+/**
+ * The line under the headline is the native balance's USD value.
+ * Hide it when that balance is zero, so $0.00 is not shown under a USDC
+ * amount or a portfolio total.
+ */
+export function showNativeNotional({ connected = false, supported = false, quoteLive = false, nativeIsZero = false } = {}) {
+  return Boolean(connected && supported && quoteLive && !nativeIsZero);
+}
+
 export function availableAmountText({ connected, loading, entry }) {
   if (!connected) return '—';
   if (loading) return LOADING_MARK;
