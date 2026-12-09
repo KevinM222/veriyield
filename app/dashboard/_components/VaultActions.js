@@ -21,7 +21,7 @@ import {
   vaultUserAbi,
   vaultWrite,
 } from "../_lib/vaultActions";
-import { deriveVaultPanelState, reduceVaultNotice } from "../_lib/vaultPanelState";
+import { deriveVaultPanelState, reduceVaultNotice, vaultNoticeKey, vaultNoticeVisible } from "../_lib/vaultPanelState";
 import { bigintReadLabel } from "../_lib/statusCopy";
 import {
   classifyContractRead,
@@ -72,6 +72,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   const [message, setMessage] = useState("");
   const [tone, setTone] = useState("");
   const [outcome, setOutcome] = useState(null);
+  const [noticeKey, setNoticeKey] = useState("");
   const chainIdRef = useRef(chainId);
   chainIdRef.current = chainId;
   const flowTokenRef = useRef(0);
@@ -169,6 +170,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   const withdrawParsed = parseTokenAmount(withdrawText);
 
   function showNotice(next) {
+    setNoticeKey(vaultNoticeKey({ address, chainId, connected: isConnected }));
     setMessage(next.message);
     setTone(next.tone);
     setOutcome(next.outcome);
@@ -317,6 +319,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     else readStatus = "ready";
   }
 
+  const noticeOn = vaultNoticeVisible(noticeKey, { address, chainId, connected: isConnected });
   const panel = deriveVaultPanelState({
     gateEnabled: gate.enabled,
     gateLabel: gate.label,
@@ -330,8 +333,8 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     maxDeposit,
     maxWithdraw,
     maxRedeem,
-    phase,
-    outcome,
+    phase: noticeOn ? phase : "",
+    outcome: noticeOn ? outcome : null,
     depositText,
     withdrawText,
     redeemText,
@@ -358,7 +361,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
         maxRedeem: labeledRead(5, { unit: "shares", zeroMeansUnavailable: true }),
         pending: (readsPending && !readsFailed) || position.loading,
       } : null}
-      feedback={message ? { tone, text: message } : null}
+      feedback={noticeOn && message ? { tone, text: message } : null}
       depositText={depositText}
       withdrawText={withdrawText}
       redeemText={redeemText}

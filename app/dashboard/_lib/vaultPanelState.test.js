@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { dryRunVaultManifest, injectedVaultManifest } from "../../../tests/fixtures/baseSepoliaManifests";
 import { readTestnetVaultDeployment } from "./vaultDeployments";
 import { NETWORK_CHANGED_MESSAGE, testnetVaultGate } from "./vaultActions";
-import { PHASE_LABEL, VAULT_COPY, deriveVaultPanelState, reduceVaultNotice, sepoliaTxUrl } from "./vaultPanelState";
+import { PHASE_LABEL, VAULT_COPY, deriveVaultPanelState, reduceVaultNotice, sepoliaTxUrl, vaultNoticeKey, vaultNoticeVisible } from "./vaultPanelState";
 
 const ADDRESS = "0x1111111111111111111111111111111111111111";
 const HASH = `0x${"ab".repeat(32)}`;
@@ -238,6 +238,19 @@ describe("deriveVaultPanelState", () => {
     expect(confirmed.explorerUrl).toBe(`https://sepolia.basescan.org/tx/${HASH}`);
     expect(confirmed.txHash).toBe(HASH);
     expect(confirmed.buttons.deposit.enabled).toBe(true);
+    const otherAccount = panel({
+      connected: false,
+      outcome: { ok: true, message: "Deposit confirmed.", hash: HASH },
+    });
+    expect(otherAccount.explorerUrl).toBeNull();
+    expect(otherAccount.txHash).toBe("");
+    expect(otherAccount.id).toBe("disconnected");
+    const account = { address: ADDRESS, chainId: 84532, connected: true };
+    const key = vaultNoticeKey(account);
+    expect(vaultNoticeVisible(key, account)).toBe(true);
+    expect(vaultNoticeVisible(key, { ...account, address: "0x2222222222222222222222222222222222222222" })).toBe(false);
+    expect(vaultNoticeVisible(key, { ...account, chainId: 1 })).toBe(false);
+    expect(vaultNoticeVisible(key, { ...account, connected: false })).toBe(false);
 
     const failed = panel({
       outcome: { ok: false, message: "The vault rejected this amount because of rounding (BadAmount). Withdraw a little less, raise max loss up to 100 bps, or redeem all shares. 10000 bps is not allowed.", hash: "0x123" },
