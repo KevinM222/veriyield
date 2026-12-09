@@ -132,7 +132,7 @@ describe("formatAgentStatus", () => {
 describe("formatKeeperStatus", () => {
   const keeper = "0x1111111111111111111111111111111111111111";
 
-  it("names a registered keeper and its last guard move, or says it has not moved", () => {
+  it("names a registered keeper and the strategy's last guarded move", () => {
     expect(formatKeeperStatus({ status: "none" })).toBe(NO_KEEPER);
     expect(formatKeeperStatus({ status: "loading" })).toBe("Reading keeper registration…");
     expect(formatKeeperStatus({ status: "unavailable" })).toBe("Keeper registration could not be read.");
@@ -141,21 +141,21 @@ describe("formatKeeperStatus", () => {
       address: keeper,
       lastMove: 0n,
       now: NOW,
-    })).toBe("Keeper 0x11…11 is registered as an allocator. It has not moved funds through the guard yet.");
+    })).toBe("Keeper 0x11…11 is registered as an allocator. No guarded strategy move yet.");
     expect(formatKeeperStatus({
       status: "registered",
       address: keeper,
       lastMove: BigInt(NOW - 7200),
       now: NOW,
-    })).toBe("Keeper 0x11…11 is registered as an allocator. Last guard move 2 hours ago.");
+    })).toBe("Keeper 0x11…11 is registered as an allocator. Last guarded strategy move 2 hours ago.");
     expect(formatKeeperStatus({
       status: "registered",
       address: keeper,
       lastMove: BigInt(NOW + 10),
       now: NOW,
-    })).toMatch(/ahead of this clock/);
+    })).toMatch(/Last guarded strategy move time is ahead of this clock/);
     const text = formatKeeperStatus({ status: "registered", address: keeper, lastMove: 0n, now: NOW });
-    expect(text).not.toMatch(/schedule/);
+    expect(text).not.toMatch(/schedule|has not moved funds/);
   });
 });
 

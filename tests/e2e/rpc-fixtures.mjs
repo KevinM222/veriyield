@@ -167,7 +167,7 @@ export function createScenario() {
     cooldown: 3_600n,
     minimumIdle: 0n,
     keeperAddress: '',
-    keeperLastMove: 0n,
+    strategyLastMove: 0n,
   };
 }
 
@@ -226,8 +226,8 @@ function answerDecoded(decoded, target, scenario) {
   }
   if (name === 'lastMove') {
     const who = String(decoded.args?.[0] || '').toLowerCase();
-    if (scenario.keeperAddress && who === scenario.keeperAddress.toLowerCase()) {
-      return encode(readAbi, name, scenario.keeperLastMove ?? 0n);
+    if (who === manifest.strategy.toLowerCase()) {
+      return encode(readAbi, name, scenario.strategyLastMove ?? 0n);
     }
     return encode(readAbi, name, 0n);
   }
