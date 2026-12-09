@@ -61,7 +61,7 @@ jobs:
         with:
           node-version: 22
       - name: Build a record from saved simulator output
-        run: node cre/scripts/cre-sim-record.mjs --from-logs cre/peg-rate-verification/fixtures/sim-logs --out "$RUNNER_TEMP/sim.json"
+        run: node cre/scripts/cre-sim-record.mjs --from-logs cre/peg-rate-verification/fixtures/sim-logs --with-v2 --out "$RUNNER_TEMP/sim.json"
       - name: Publisher dry run (validates labels, pushes nothing)
         run: node cre/scripts/cre-sim-publish.mjs --in "$RUNNER_TEMP/sim.json" --dry-run
 
@@ -125,14 +125,14 @@ jobs:
           CRE_API_KEY: ${{ secrets.CRE_API_KEY }}
         run: |
           set +e
-          node ../scripts/cre-sim-record.mjs --cre-bin "$RUNNER_TEMP/bin/cre" --out "$RUNNER_TEMP/sim/sim.json"
+          node ../scripts/cre-sim-record.mjs --cre-bin "$RUNNER_TEMP/bin/cre" --with-v2 --out "$RUNNER_TEMP/sim/sim.json"
           code=$?
           if [ "$code" -eq 0 ]; then
             echo "ran=true" >> "$GITHUB_OUTPUT"
             {
               echo "### CRE simulation (local simulator, not a CRE DON run)"
               echo
-              jq -r '"\(.passed)/\(.total) checks across \(.targetsRan)/\(.targetsTotal) targets, severity \(.severity), CLI \(.cli.version)", "", (.targets[] | "- \(.target): " + (if .ran then "\(.passed)/\(.total) passed" + (if (.failedChecks|length) > 0 then " (failed: " + (.failedChecks|join(", ")) + ")" else "" end) else "COULD NOT RUN: \(.error)" end))' "$RUNNER_TEMP/sim/sim.json"
+              jq -r '"\(.passed)/\(.total) checks across \(.targetsRan)/\(.targetsTotal) targets, severity \(.severity), CLI \(.cli.version)", "", (.targets[] | "- \(.target): " + (if .ran then "\(.passed)/\(.total) passed" + (if (.failedChecks|length) > 0 then " (failed: " + (.failedChecks|join(", ")) + ")" else "" end) else "COULD NOT RUN: \(.error)" end)), ((.records // {}) | to_entries[] | "- \(.key) (extra record): " + (if .value.ran then "\(.value.passed)/\(.value.total) passed" + (if (.value.informational|length) > 0 then " (+\(.value.informational|length) informational)" else "" end) else "COULD NOT RUN: \(.value.error)" end))' "$RUNNER_TEMP/sim/sim.json"
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "::error title=CRE simulation failed::No target produced a simulation result (exit $code). Common causes: the CRE_API_KEY is invalid or lacks access (the CRE docs say API-key auth needs deploy access on the account), or the CRE API was unavailable. Nothing was published."

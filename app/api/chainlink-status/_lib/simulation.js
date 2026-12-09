@@ -38,6 +38,8 @@ export function simulationView(record, nowMs = Date.now()) {
     targetsRan: record.targetsRan,
     targetsTotal: record.targetsTotal,
     targets: record.targets,
+    // Additive: extra per-target simulation records (e.g. the Base Sepolia v2 vault) keyed by target name. `{}` when none is published.
+    records: record.records ?? {},
   };
 }
 

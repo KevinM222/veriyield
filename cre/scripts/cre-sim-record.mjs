@@ -5,6 +5,8 @@
  *   npm run sim:record -- --out <file>             (from cre/peg-rate-verification)
  *   node cre/scripts/cre-sim-record.mjs --out sim.json [--targets sepolia-settings,simulation-settings]
  *        [--cre-bin <path>]  [--attempts 3]  [--from-logs <dir>]   (<dir>/<target>.txt: parse saved output, no CLI)
+ *        [--with-v2]   also simulate sepolia-v2-settings and put its record under the new top-level key
+ *                      "records" ({ "sepolia-v2-settings": {...} }). The two v1 targets and their totals are unchanged.
  *
  * What it runs, per target:  cre workflow simulate peg-rate-verification --target <t> --non-interactive
  *                                 --trigger-index 0 --engine-logs
@@ -17,18 +19,24 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SIM_TARGETS, WORKFLOW, buildSimulationRecord, parseCliVersion, simulateError, sourceFromEnv, targetEntry } from "./lib/simRecord.mjs";
+import { SIM_TARGETS, SIM_V2_TARGETS, WORKFLOW, v2TargetEntry, buildSimulationRecord, parseCliVersion, simulateError, sourceFromEnv, targetEntry } from "./lib/simRecord.mjs";
 import { extractReport } from "./lib/summary.mjs";
 
 const creDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2);
 const opt = (n) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] : undefined);
-const known = new Set(["--out", "--targets", "--cre-bin", "--attempts", "--from-logs"]);
-for (let i = 0; i < argv.length; i += 2) {
+const known = new Set(["--out", "--targets", "--cre-bin", "--attempts", "--from-logs", "--with-v2"]);
+const withV2 = argv.includes("--with-v2");
+for (let i = 0; i < argv.length; ) {
+  if (argv[i] === "--with-v2") {
+    i += 1;
+    continue;
+  }
   if (!known.has(argv[i]) || argv[i + 1] === undefined) {
     console.error(`usage: cre-sim-record.mjs --out <file> [--targets a,b] [--cre-bin <path>] [--attempts n] [--from-logs <dir>]\nunknown or incomplete option: ${argv[i]}`);
     process.exit(2);
   }
+  i += 2;
 }
 const out = opt("--out");
 if (!out) {
@@ -53,12 +61,11 @@ if (!fromLogs) {
   cliVersion = parseCliVersion(readFileSync(join(resolve(fromLogs), "version.txt"), "utf8"));
 }
 
-const entries = [];
-for (const t of targets) {
+/** Run (or read the saved log of) one target. */
+function runTarget(t, entryFor) {
   if (fromLogs) {
     const p = join(resolve(fromLogs), `${t.target}.txt`);
-    entries.push(existsSync(p) ? targetEntry(t, readFileSync(p, "utf8")) : targetEntry(t, "", { error: `no saved log at ${p}` }));
-    continue;
+    return existsSync(p) ? entryFor(t, readFileSync(p, "utf8")) : entryFor(t, "", { error: `no saved log at ${p}` });
   }
   // Read-only by construction: the argument list has no --broadcast and the subcommand is always `workflow simulate`.
   const args = ["workflow", "simulate", WORKFLOW, "--target", t.target, "--non-interactive", "--trigger-index", "0", "--engine-logs"];
@@ -69,20 +76,23 @@ for (const t of targets) {
     const r = spawnSync(bin, args, { cwd: creDir, encoding: "utf8", timeout: 240_000, maxBuffer: 64 * 1024 * 1024 });
     log = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
     if (r.error) {
-      entry = targetEntry(t, log, { error: r.error.code === "ENOENT" ? "the `cre` CLI was not found" : String(r.error.message) });
+      entry = entryFor(t, log, { error: r.error.code === "ENOENT" ? "the `cre` CLI was not found" : String(r.error.message) });
       break;
     }
     if (extractReport(log)) {
-      entry = targetEntry(t, log);
+      entry = entryFor(t, log);
       break;
     }
-    entry = targetEntry(t, log, { error: simulateError(log, r.status) });
+    entry = entryFor(t, log, { error: simulateError(log, r.status) });
     // Auth problems are not transient; only a CRE API 5xx is worth retrying.
     if (!/HTTP 5\d\d/.test(log)) break;
   }
-  entries.push(entry);
+  return entry;
 }
 
+const entries = targets.map((t) => runTarget(t, targetEntry));
+const records = {};
+if (withV2) for (const t of SIM_V2_TARGETS) records[t.target] = runTarget(t, v2TargetEntry);
 for (const e of entries) {
   console.error(e.ran ? `${e.target}: ${e.summary} (${e.reads ?? "?"} reads)` : `${e.target}: COULD NOT RUN: ${e.error}`);
 }
@@ -90,7 +100,7 @@ if (!entries.some((e) => e.ran)) {
   console.error("no target produced a simulation result; nothing written.");
   process.exit(1);
 }
-const record = buildSimulationRecord({ entries, cliVersion, source: sourceFromEnv(process.env) });
+const record = buildSimulationRecord({ entries, cliVersion, source: sourceFromEnv(process.env), records });
 mkdirSync(dirname(resolve(out)), { recursive: true });
 writeFileSync(out, `${JSON.stringify(record, null, 2)}\n`);
 console.error(`wrote ${out}: ${record.passed}/${record.total} checks across ${record.targetsRan}/${record.targetsTotal} targets`);
