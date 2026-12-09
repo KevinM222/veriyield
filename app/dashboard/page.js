@@ -607,7 +607,7 @@ export default function Dashboard() {
                 onChange={(e) => setDraftExposure(e.target.value)}
                 className="w-full min-h-11 p-2 text-base bg-gray-700 rounded mb-2 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
               />
-              <p className="text-xs text-gray-400 mb-3">Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche, Robinhood Chain</p>
+              <p className="text-xs text-gray-400 mb-3">Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche, Robinhood Chain, Base Sepolia</p>
               <button
                 type="button"
                 onClick={() => {
@@ -772,7 +772,7 @@ export default function Dashboard() {
 
       <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
         <h2 className="text-lg mb-2 text-cyan-400">Illustrative sample (30d) — not account performance</h2>
-        <p className="text-xs text-gray-400 mb-4">Hypothetical sample data. Not past or future results, not account performance, and not a guaranteed return. This sample index is not a return and is not the ~8.4% APY target.</p>
+        <p className="text-xs text-gray-400 mb-4">Hypothetical sample data. Not past or future results, not account performance, and not a guaranteed return. This sample index is not a return.</p>
         <div className="w-full min-w-0 overflow-hidden">
         <ResponsiveContainer width="100%" height={220}>
           <LineChart data={mockPerformance}>

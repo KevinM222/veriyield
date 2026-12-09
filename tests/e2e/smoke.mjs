@@ -1019,6 +1019,9 @@ test('guardrail Save keeps the profile for this browser session', { timeout: 600
       if (!document.querySelector('select')) button.click();
       return Boolean(document.querySelector('select'));
     }, { timeout: 10000 });
+    await expectText(session.page, 'Robinhood Chain, Base Sepolia');
+    const networks = await pageText(session.page);
+    if (networks.includes('EVM Chains')) throw new Error('guardrails introduced EVM Chains wording');
     await session.page.select('select', 'Conservative');
     await session.page.evaluate(() => {
       const label = [...document.querySelectorAll('label')].find((node) => node.textContent.includes('Max Exposure'));
