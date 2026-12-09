@@ -21,7 +21,7 @@ import {
   vaultUserAbi,
   vaultWrite,
 } from "../_lib/vaultActions";
-import { deriveVaultPanelState, reduceVaultNotice, vaultNoticeKey, vaultNoticeVisible } from "../_lib/vaultPanelState";
+import { deriveVaultPanelState, reduceVaultNotice } from "../_lib/vaultPanelState";
 import { bigintReadLabel } from "../_lib/statusCopy";
 import {
   classifyContractRead,
@@ -32,6 +32,7 @@ import {
 import { VaultPanelView } from "./VaultPanelView";
 import { useDepositLimitReason } from "../_hooks/useDepositLimitReason";
 import { bindRefetchOnWindowFocus, notifyVaultReads } from "../_lib/vaultReads";
+import { vaultNoticeKey, vaultNoticeVisible } from "../_lib/vaultPanelState";
 
 function pickBigint(data, index) {
   const entry = data?.[index];
