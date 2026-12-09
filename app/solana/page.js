@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { SolanaActionPanel } from './_components/SolanaActionPanel';
+import { SolanaActivity } from './_components/SolanaActivity';
 import { SolanaAllocation } from './_components/SolanaAllocation';
 import { SolanaConnectButton } from './_components/SolanaConnectButton';
 import { SolanaKamino } from './_components/SolanaKamino';
@@ -33,6 +34,9 @@ export default function SolanaPage() {
         </div>
         <div className="mb-8">
           <SolanaAllocation />
+        </div>
+        <div className="mb-8">
+          <SolanaActivity />
         </div>
         <div className="mb-8">
           <SolanaKamino />

@@ -24,6 +24,14 @@ import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 /// `VERIYIELD_BROADCAST_ARTIFACT` is the `run-latest.json` from DeployTestnet.
 /// Without it, the current live manifest is copied and `VERIYIELD_KEEPER` is
 /// added. One of those two inputs is required.
+///
+/// Real actors are recorded from the artifact and from `VERIYIELD_PROPOSER2`,
+/// `VERIYIELD_KEEPER`, `VERIYIELD_MIGRATOR`, `VERIYIELD_V1_VAULT`, and
+/// `VERIYIELD_V1_KEEPER`. An Anvil placeholder such as
+/// `0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc` is not written. When proposer2
+/// and the migrator are both real, the candidate is `broadcast: true` and a
+/// zero keeper is left unset. A simulation with neither is still
+/// `broadcast: false`.
 contract WriteSepoliaManifest is Script {
     using stdJson for string;
 
@@ -43,7 +51,11 @@ contract WriteSepoliaManifest is Script {
             vm.envOr("VERIYIELD_WRITE_MANIFEST", false),
             vm.envOr("VERIYIELD_BROADCAST_ARTIFACT", string("")),
             vm.envOr("VERIYIELD_KEEPER", address(0)),
-            ""
+            "",
+            vm.envOr("VERIYIELD_PROPOSER2", address(0)),
+            vm.envOr("VERIYIELD_MIGRATOR", address(0)),
+            vm.envOr("VERIYIELD_V1_VAULT", address(0)),
+            vm.envOr("VERIYIELD_V1_KEEPER", address(0))
         );
     }
 
@@ -54,13 +66,34 @@ contract WriteSepoliaManifest is Script {
         external
         returns (string memory dest)
     {
-        return _run(overwrite, artifactPath, keeper, destOverride);
+        return _run(overwrite, artifactPath, keeper, destOverride, address(0), address(0), address(0), address(0));
     }
 
-    function _run(bool overwrite, string memory artifactPath, address keeper, string memory destOverride)
-        internal
-        returns (string memory dest)
-    {
+    /// @notice {run} with the real actors passed in. Does not read the actor env vars,
+    /// so a test cannot pick up another test's `VERIYIELD_PROPOSER2`.
+    function runWithActors(
+        bool overwrite,
+        string memory artifactPath,
+        address keeper,
+        address proposer2,
+        address migrator,
+        address v1Vault,
+        address v1Keeper,
+        string memory destOverride
+    ) external returns (string memory dest) {
+        return _run(overwrite, artifactPath, keeper, destOverride, proposer2, migrator, v1Vault, v1Keeper);
+    }
+
+    function _run(
+        bool overwrite,
+        string memory artifactPath,
+        address keeper,
+        string memory destOverride,
+        address proposer2,
+        address migrator,
+        address v1Vault,
+        address v1Keeper
+    ) internal returns (string memory dest) {
         if (vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) || vm.isContext(VmSafe.ForgeContext.ScriptResume)) {
             revert BroadcastDisabled();
         }
@@ -75,19 +108,35 @@ contract WriteSepoliaManifest is Script {
             );
 
         SepoliaManifest.System memory system;
+        bool keeperSupplied = keeper != address(0);
+        address keeperRecorded = _dropPlaceholder(keeper);
         if (bytes(artifactPath).length != 0) {
             system = fromArtifact(artifactPath);
-            if (keeper != address(0)) system.keeper = keeper;
+            if (keeperRecorded != address(0)) system.keeper = keeperRecorded;
             if (overwrite) _requireReceipts(vm.readFile(artifactPath));
-        } else if (keeper != address(0)) {
+        } else if (keeperSupplied) {
             system = fromLive();
-            system.keeper = keeper;
+            system.keeper = keeperRecorded;
         } else {
             revert NothingToWrite();
         }
+        _applyActors(system, proposer2, migrator, v1Vault, v1Keeper);
+        _writeSystem(overwrite, destOverride, dest, system);
+    }
+
+    /// @dev Split from {_run} so the render does not share that frame's stack.
+    function _writeSystem(
+        bool overwrite,
+        string memory destOverride,
+        string memory dest,
+        SepoliaManifest.System memory system
+    ) internal {
+        system.keeper = _dropPlaceholder(system.keeper);
+        system.proposer2 = _dropPlaceholder(system.proposer2);
+        system.migrator = _dropPlaceholder(system.migrator);
         if (overwrite) _requireLiveCode(system);
 
-        string memory rendered = new SepoliaManifestJson().render(TestnetConstants.CHAIN_ID, overwrite, system);
+        string memory rendered = _render(overwrite, system);
         string memory liveJson = vm.readFile(SepoliaManifest.livePath());
         console2.log("manifest diff");
         console2.log(diff(liveJson, rendered));
@@ -97,6 +146,16 @@ contract WriteSepoliaManifest is Script {
         console2.log("keeper", system.keeper);
         if (overwrite && bytes(destOverride).length == 0) console2.log("replaced live manifest");
         else console2.log("live manifest not replaced");
+    }
+
+    function _render(bool overwrite, SepoliaManifest.System memory system) internal returns (string memory) {
+        if (!overwrite && _isReal(system.proposer2) && _isReal(system.migrator)) {
+            string memory note = system.keeper == address(0)
+                ? "candidate Base Sepolia v2 broadcast; v2 keeper is not set. Not the live dashboard file."
+                : "candidate Base Sepolia v2 broadcast. Not the live dashboard file.";
+            return new SepoliaManifestJson().renderNoted(TestnetConstants.CHAIN_ID, true, note, system);
+        }
+        return new SepoliaManifestJson().render(TestnetConstants.CHAIN_ID, overwrite, system);
     }
 
     /// @notice Write a candidate manifest for one artifact. Never replaces the live file.
@@ -163,6 +222,9 @@ contract WriteSepoliaManifest is Script {
         system.keeper = json.readAddressOr(".keeper", address(0));
         system.deployer = json.readAddressOr(".deployer", address(0));
         system.owner = json.readAddressOr(".owner", address(0));
+        system.migrator = json.readAddressOr(".migrator", address(0));
+        system.v1Vault = json.readAddressOr(".v1Vault", address(0));
+        system.v1Keeper = json.readAddressOr(".v1Keeper", address(0));
     }
 
     /// @dev Successful broadcast receipts, one per transaction. A dry-run file
@@ -230,7 +292,48 @@ contract WriteSepoliaManifest is Script {
         else if (id == keccak256("TestnetSequencerBypass")) system.sequencerBypass = created;
         else if (id == keccak256("Reporter")) system.reporter = created;
         else if (id == keccak256("VeriYieldRoleManager")) system.roleManager = created;
-        else if (id == keccak256("TestnetKeeper")) system.keeper = created;
+        else if (id == keccak256("TestnetKeeper")) system.keeper = _dropPlaceholder(created);
+        else if (id == keccak256("TestnetMigrator")) system.migrator = created;
+    }
+
+    /// @dev Foundry's default accounts. A dry-run exports these. They are not deployment records.
+    function _isPlaceholder(address who) internal pure returns (bool) {
+        return who == 0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc
+            || who == 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
+            || who == 0x70997970C51812dc3A010C7d01b50e0d17dc79C8
+            || who == 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC
+            || who == 0x90F79bf6EB2c4f870365E785982E1f101E93b906
+            || who == 0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65
+            || who == 0x976EA74026E726554dB657fA54763abd0C3a0aa9
+            || who == 0x14dC79964da2C08b23698B3D3cc7Ca32193d9955
+            || who == 0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f
+            || who == 0xa0Ee7A142d267C1f36714E4a8F75612F20a79720;
+    }
+
+    function _dropPlaceholder(address who) internal pure returns (address) {
+        return _isPlaceholder(who) ? address(0) : who;
+    }
+
+    function _isReal(address who) internal pure returns (bool) {
+        return who != address(0) && !_isPlaceholder(who);
+    }
+
+    /// @dev Explicit actors. A placeholder does not replace a real value already on `system`.
+    function _applyActors(
+        SepoliaManifest.System memory system,
+        address proposer2,
+        address migrator,
+        address v1Vault,
+        address v1Keeper
+    ) internal pure {
+        proposer2 = _dropPlaceholder(proposer2);
+        migrator = _dropPlaceholder(migrator);
+        v1Vault = _dropPlaceholder(v1Vault);
+        v1Keeper = _dropPlaceholder(v1Keeper);
+        if (proposer2 != address(0)) system.proposer2 = proposer2;
+        if (migrator != address(0)) system.migrator = migrator;
+        if (v1Vault != address(0)) system.v1Vault = v1Vault;
+        if (v1Keeper != address(0)) system.v1Keeper = v1Keeper;
     }
 
     function _takeTimelock(SepoliaManifest.System memory system, string memory json, string memory base, address created)
