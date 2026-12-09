@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useReadContracts } from "wagmi";
 import { BASE_SEPOLIA_CHAIN_ID } from "../_lib/vaultDeployments";
 import { testnetVaultGate } from "../_lib/vaultActions";
+import { subscribeVaultReads } from "../_lib/vaultReads";
 import {
   derivePositionLines,
   positionAssetsContract,
@@ -31,7 +32,7 @@ export function useVaultPosition(chainId, address, connected) {
     () => (canRead ? positionContracts({ vault: gate.vault, account: address, chainId: BASE_SEPOLIA_CHAIN_ID }) : []),
     [address, canRead, gate.vault],
   );
-  const { data, isError, isPlaceholderData } = useReadContracts({
+  const { data, isError, isPlaceholderData, refetch } = useReadContracts({
     contracts,
     query: { enabled: canRead, refetchInterval: 20_000 },
   });
@@ -52,6 +53,13 @@ export function useVaultPosition(chainId, address, connected) {
   const assetsPending = shares != null && (Boolean(assetsQuery.isPlaceholderData) || !Array.isArray(assetsQuery.data));
   const assetsFailed = shares != null && Boolean(assetsQuery.isError) && !Array.isArray(assetsQuery.data) && !assetsQuery.isPlaceholderData;
   const assets = !assetsPending && !assetsFailed ? successBigint(assetsQuery.data?.[0]) : null;
+  const refetchAssets = assetsQuery.refetch;
+
+  useEffect(() => subscribeVaultReads(() => {
+    if (!canRead) return;
+    void refetch();
+    void refetchAssets();
+  }), [canRead, refetch, refetchAssets]);
 
   return derivePositionLines({
     connected: Boolean(connected && Number(chainId) === BASE_SEPOLIA_CHAIN_ID),
