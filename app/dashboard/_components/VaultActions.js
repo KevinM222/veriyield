@@ -22,8 +22,8 @@ import {
   vaultWrite,
 } from "../_lib/vaultActions";
 import { deriveVaultPanelState, reduceVaultNotice } from "../_lib/vaultPanelState";
-import { bigintReadLabel } from "../_lib/statusCopy";
 import {
+  actionLimitText,
   classifyContractRead,
   classifyShareValueRead,
   depositLimitText,
@@ -117,14 +117,6 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   const refetchShares = shareValueQuery.refetch;
   const readsPending = Boolean(isPlaceholderData) || !Array.isArray(data);
   const readsFailed = Boolean(isError) && !Array.isArray(data) && !isPlaceholderData;
-  function labeledRead(index, options = {}) {
-    return bigintReadLabel(readsPending ? undefined : data[index], {
-      queryError: readsFailed,
-      hasData: !readsPending,
-      format: formatTokenAmount,
-      ...options,
-    });
-  }
   const sharesRead = classifyContractRead(readsPending ? undefined : data?.[2], {
     pending: readsPending,
     failed: readsFailed,
@@ -354,8 +346,8 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
         shares: position.shares.text,
         shareValue: position.shareValue.text,
         maxDeposit: depositLimitText(data?.[3], { pending: readsPending, failed: readsFailed }),
-        maxWithdraw: labeledRead(4, { unit: "USDC", zeroMeansUnavailable: true }),
-        maxRedeem: labeledRead(5, { unit: "shares", zeroMeansUnavailable: true }),
+        maxWithdraw: actionLimitText(data?.[4], "USDC", { pending: readsPending, failed: readsFailed }),
+        maxRedeem: actionLimitText(data?.[5], "shares", { pending: readsPending, failed: readsFailed }),
         pending: (readsPending && !readsFailed) || position.loading,
       } : null}
       feedback={message ? { tone, text: message } : null}

@@ -657,6 +657,9 @@ test('a full withdraw reads back as a true zero, not a pending or failed positio
     await expectText(session.page, 'Vault shares: 0');
     await expectText(session.page, 'Share value: 0 USDC');
     await expectText(session.page, 'Wallet USDC: 5 USDC');
+    await expectText(session.page, 'Max withdraw: 0 USDC');
+    await expectText(session.page, 'Withdraw limit: 0 USDC');
+    await expectText(session.page, 'Redeem limit: 0 shares');
     await expectText(session.page, 'No vault shares yet.');
     const text = await pageText(session.page);
     if (text.includes('Vault shares: …') || text.includes('Vault shares: Unavailable')) {
@@ -664,6 +667,9 @@ test('a full withdraw reads back as a true zero, not a pending or failed positio
     }
     if (text.includes('Share value: …') || text.includes('Share value: Unavailable')) {
       throw new Error('a confirmed zero share value was still pending or failed');
+    }
+    if (text.includes('Withdraw limit: Unavailable') || text.includes('Redeem limit: Unavailable')) {
+      throw new Error('a confirmed zero withdraw or redeem limit was shown as unavailable');
     }
     const redeem = await vaultButtons(session.page, 'Redeem');
     if (!redeem || redeem.some((button) => !button.disabled)) {
