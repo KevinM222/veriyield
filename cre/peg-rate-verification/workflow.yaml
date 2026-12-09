@@ -29,3 +29,13 @@ solana-settings:
     workflow-path: "./main.ts"
     config-path: "./config.solana.json"
     secrets-path: ""
+
+sepolia-v2-settings:
+  user-workflow:
+    workflow-name: "veriyield-sepolia-v2-vault-sim"
+    # Not used in simulation. Do not deploy this workflow.
+    deployment-registry: "private"
+  workflow-artifacts:
+    workflow-path: "./main.ts"
+    config-path: "./config.sepolia-v2.json"
+    secrets-path: ""

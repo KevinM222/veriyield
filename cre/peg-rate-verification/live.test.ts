@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { configSchema, type Config } from "./config";
 import simulationJson from "./config.simulation.json";
 import sepoliaJson from "./config.sepolia.json";
+import sepoliaV2Json from "./config.sepolia-v2.json";
 import solanaJson from "./config.solana.json";
 import { fakeChain } from "./fakeChain";
 import { FIXTURE_NOW } from "./fixtures.sepolia";
@@ -13,23 +14,25 @@ import rpcs from "./live.rpcs.json";
 
 const readFileSync = nodeRead as unknown as (p: string, enc: string) => string;
 const parse = (j: unknown) => configSchema.parse(JSON.parse(JSON.stringify(j))) as Config;
-const cfgs = { monitor: parse(simulationJson), sepolia: parse(sepoliaJson), solana: parse(solanaJson) };
+const cfgs = { monitor: parse(simulationJson), sepolia: parse(sepoliaJson), sepoliaV2: parse(sepoliaV2Json), solana: parse(solanaJson) };
 const NOW = FIXTURE_NOW;
 const clock = () => NOW;
 
 describe("runLive on the fake chain", () => {
-  it("passes every profile: 39 + 26 + 5 checks, exit 0, reads at the right block tags", async () => {
+  it("passes every profile: 39 + 26 + 31 (+2 informational) + 5 checks, exit 0, reads at the right block tags", async () => {
     const f = fakeChain({ now: NOW });
     const env = await runLive(cfgs, f.transport, { now: clock });
-    expect(env.summary).toBe("PASS: 70/70 checks passed across monitor, sepolia, solana");
+    expect(env.summary).toBe("PASS: 101/101 checks passed across monitor, sepolia, sepoliaV2, solana");
     expect(env.exitCode).toBe(0);
     expect(env.severity).toBe("ok");
     expect(env.profiles.monitor!.checks).toHaveLength(39);
     expect(env.profiles.sepolia!.checks).toHaveLength(26);
     expect(env.profiles.solana!.checks).toHaveLength(5);
-    // mainnet: six chains read at finalized; sepolia: three multicalls at the configured "latest"
+    expect(env.profiles.sepoliaV2!.checks).toHaveLength(33);
+    expect(env.profiles.sepoliaV2!.summary).toContain("(+2 informational: v2-timelock-min-delay, v2-temp-signers)");
+    // mainnet: six chains read at finalized; sepolia: three multicalls for v1 plus ONE for v2, at the configured "latest"
     const sepoliaReads = f.seen.filter((s) => s.chain === "ethereum-testnet-sepolia-base-1");
-    expect(sepoliaReads).toHaveLength(3);
+    expect(sepoliaReads).toHaveLength(4);
     expect(sepoliaReads.every((s) => s.block === "latest")).toBe(true);
     expect(f.seen.filter((s) => s.chain === "ethereum-mainnet-base-1").every((s) => s.block === "finalized")).toBe(true);
     for (const p of PROFILES) expect(env.profiles[p]!.alertDelivery).toEqual({ status: "disabled", detail: "alerting is disabled in config" });
@@ -41,8 +44,9 @@ describe("runLive on the fake chain", () => {
     expect(md).toContain("# VeriYield live monitor");
     expect(md).toContain("Mainnet monitor (six chains): ok");
     expect(md).toContain("Base Sepolia vault (testnet): ok");
+    expect(md).toContain("Base Sepolia v2 vault (testnet): ok");
     expect(md).toContain("Solana SOL / USD feed: ok");
-    expect(md).toContain("PASS: 70/70");
+    expect(md).toContain("PASS: 101/101");
   });
 
   it("a subset of profiles runs only those", async () => {
@@ -501,7 +505,7 @@ describe("runCli", () => {
     const { d, out } = deps();
     expect(await runCli([], {}, d, base)).toBe(0);
     const text = out.join("");
-    expect(text).toContain("PASS: 70/70 checks passed across monitor, sepolia, solana");
+    expect(text).toContain("PASS: 101/101 checks passed across monitor, sepolia, sepoliaV2, solana");
     expect(text).toContain("[sepolia] PASS: 26/26");
   });
 
@@ -510,11 +514,11 @@ describe("runCli", () => {
     expect(await runCli(["--json", "--out", "/o"], { GITHUB_STEP_SUMMARY: "/sum.md" }, d, base)).toBe(0);
     const env = JSON.parse(out.join(""));
     expect(env.schema).toBe("veriyield.monitor.live/v1");
-    expect(Object.keys(env.profiles)).toEqual(["monitor", "sepolia", "solana"]);
+    expect(Object.keys(env.profiles)).toEqual(["monitor", "sepolia", "sepoliaV2", "solana"]);
     expect(JSON.parse(files["/o/report.json"]!).exitCode).toBe(0);
     expect(files["/o/report.md"]).toContain("# VeriYield live monitor");
     expect(JSON.parse(files["/o/issues.json"]!).mode).toBe("off");
-    expect(files["/sum.md"]).toContain("PASS: 70/70");
+    expect(files["/sum.md"]).toContain("PASS: 101/101");
   });
 
   it("failure injection: a wrong feed address in a local config exits 2 and, in dry-run, shows the issue payload without any HTTP call", async () => {
@@ -590,5 +594,70 @@ describe("runCli", () => {
     const { d, out } = deps();
     expect(await runCli(["--help"], {}, d, base)).toBe(0);
     expect(out.join("")).toContain("monitor:live");
+  });
+});
+
+// ----------------------------------------------------------------------------- v2 profile (sepoliaV2)
+
+describe("sepoliaV2 profile in the live harness and CLI", () => {
+  it("healthy: exit 0 even though two informational testnet findings are failing; they stay visible", async () => {
+    const f = fakeChain({ now: NOW });
+    const env = await runLive({ sepoliaV2: cfgs.sepoliaV2 }, f.transport, { now: clock });
+    expect(env.exitCode).toBe(0);
+    expect(env.severity).toBe("ok");
+    expect(env.summary).toBe("PASS: 31/31 checks passed across sepoliaV2");
+    const p = env.profiles.sepoliaV2!;
+    expect(p.checks.filter((c) => c.status === "fail").map((c) => c.name)).toEqual(["v2-timelock-min-delay", "v2-temp-signers"]);
+    expect(p.failedChecks).toEqual([]);
+    expect(toMarkdown(env)).toContain("[informational] TL48 minDelay is 60s on-chain");
+    // exactly one read for the whole v2 profile, at the configured block tag
+    expect(f.seen).toHaveLength(1);
+    expect(f.seen[0]).toMatchObject({ chain: "ethereum-testnet-sepolia-base-1", block: "latest" });
+  });
+
+  it("a stale feed (hook cutoff passed) is critical, exit 2, and names the check", async () => {
+    const { withV2, liveV2State } = await import("./fixtures.v2");
+    const f = fakeChain({ now: NOW, v2: withV2({ feed: { ageSeconds: 90_001 } }, liveV2State(NOW)) });
+    const env = await runLive({ sepoliaV2: cfgs.sepoliaV2 }, f.transport, { now: clock });
+    expect(env.exitCode).toBe(2);
+    expect(env.profiles.sepoliaV2!.failedChecks).toContain("v2-hook-price-ok");
+  });
+
+  it("an unreachable chain is a critical report, not a crash", async () => {
+    const f = fakeChain({ now: NOW, down: { "ethereum-testnet-sepolia-base-1": "all 3 RPC endpoint(s) failed for ethereum-testnet-sepolia-base-1" } });
+    const env = await runLive({ sepoliaV2: cfgs.sepoliaV2 }, f.transport, { now: clock });
+    expect(env.exitCode).toBe(2);
+    expect(env.profiles.sepoliaV2!.checks.some((c) => c.detail.includes("multicall failed: all 3 RPC endpoint(s) failed"))).toBe(true);
+  });
+
+  it("informational-only failures never open an issue (real v2 report); a real failure does, under its own key", async () => {
+    const real = await runLive({ sepoliaV2: cfgs.sepoliaV2 }, fakeChain({ now: NOW }).transport, { now: clock });
+    expect(real.profiles.sepoliaV2!.checks.some((c) => c.status === "fail")).toBe(true); // informational findings present
+    const healthy = planIssues(real, []);
+    expect(healthy.find((a) => a.profile === "sepoliaV2")).toMatchObject({ type: "noop", reason: "healthy, no open issue" });
+    const bad = planIssues(envelope({ sepoliaV2: { severity: "critical", failed: ["v2-hook-price-ok"] } }), []);
+    expect(bad.find((a) => a.profile === "sepoliaV2")!.type).toBe("create");
+    expect(alertKey("sepoliaV2")).toBe("cre-monitor:sepoliaV2");
+    expect(markerFor("sepoliaV2")).toContain("cre-monitor:sepoliaV2");
+  });
+
+  it("CLI: --profile sepoliaV2 runs only v2 and prints its summary; --config-sepoliaV2 failure injection exits 2 with a dry-run issue", async () => {
+    const a = deps();
+    expect(await runCli(["--profile", "sepoliaV2"], {}, a.d, base)).toBe(0);
+    expect(a.out.join("")).toContain("[sepoliaV2] PASS: 31/31 checks passed (+2 informational: v2-timelock-min-delay, v2-temp-signers)");
+    const bad = JSON.parse(JSON.stringify(sepoliaV2Json));
+    bad.sepoliaV2.hook.sequencerFeed = bad.sepoliaV2.hook.priceFeed; // wrong sequencer: the hook points elsewhere
+    const b = deps({ readText: (p) => (p === "/tmp/bad-v2.json" ? JSON.stringify(bad) : readFileSync(p, "utf8")) });
+    const code = await runCli(["--profile", "sepoliaV2", "--config-sepoliaV2", "/tmp/bad-v2.json", "--issues", "dry-run"], { GITHUB_REPOSITORY: "KevinM222/veriyield" }, b.d, base);
+    expect(code).toBe(2);
+    const text = b.out.join("");
+    expect(text).toContain("[FAIL] v2-hook-feed-wiring");
+    expect(text).toContain("ISSUES (dry-run: nothing was sent). sepoliaV2=create");
+  });
+
+  it("parseArgs accepts the profile name and its config flag", () => {
+    expect(parseArgs(["--profile", "sepolia,sepoliaV2"]).profiles).toEqual(["sepolia", "sepoliaV2"]);
+    expect(parseArgs(["--config-sepoliaV2", "/x.json"]).configs.sepoliaV2).toBe("/x.json");
+    expect(() => parseArgs(["--profile", "v2"])).toThrow("unknown profile");
   });
 });

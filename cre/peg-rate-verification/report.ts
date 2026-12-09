@@ -153,6 +153,11 @@ export type CheckEntry = {
   /** Impact if this check fails. */
   severity: Severity;
   detail: string;
+  /**
+   * Reported but never counted: a failing informational check does not change the verdict, severity, alert or
+   * issue state (v2.ts uses it for testnet-only settings such as short timelock delays and temporary keys).
+   */
+  informational?: boolean;
 };
 
 export type Rollup = {

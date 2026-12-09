@@ -4,10 +4,12 @@
 // consensus, nothing deployed. It signs nothing, sends nothing, and needs no key or environment secret.
 import { httpTransport, runProfile } from '../../../../cre/peg-rate-verification/live';
 import { chainCalls, decodeChain } from '../../../../cre/peg-rate-verification/monitor';
+import { encodeAggregate3 } from '../../../../cre/peg-rate-verification/multicall';
 import { decodeAggregate3 } from '../../../../cre/peg-rate-verification/multicall';
 import { decodeSepolia, sepoliaCalls } from '../../../../cre/peg-rate-verification/sepolia';
 import simulation from '../../../../cre/peg-rate-verification/config.simulation.json';
 import sepoliaConfig from '../../../../cre/peg-rate-verification/config.sepolia.json';
+import sepoliaV2Config from '../../../../cre/peg-rate-verification/config.sepolia-v2.json';
 
 export const SCHEMA = 'veriyield.chainlink-status/v1';
 export const TTL_SECONDS = 120;
@@ -39,6 +41,11 @@ function sepoliaOnly() {
   return { cronSchedule: simulation.cronSchedule, alerting: simulation.alerting, sepolia: sepoliaConfig.sepolia };
 }
 
+// The v2 vault profile (VC-4): the same v2 checks the CRE `sepolia-v2-settings` target runs, in one multicall.
+function sepoliaV2Only() {
+  return { cronSchedule: simulation.cronSchedule, alerting: simulation.alerting, sepoliaV2: sepoliaV2Config.sepoliaV2 };
+}
+
 // Remember the raw multicall answers so round timestamps can be decoded with the shared decoders,
 // without a second RPC read.
 function recording(inner) {
@@ -48,6 +55,8 @@ function recording(inner) {
     async evmCall(chainName, to, data, block) {
       const out = await inner.evmCall(chainName, to, data, block);
       if (!seen.has(chainName)) seen.set(chainName, { block, out });
+      // Base Sepolia carries two profiles (v1 vault, v2 vault) on one chain, so also key by the exact request.
+      seen.set(`${chainName}|${data}`, { block, out });
       return out;
     },
   };
@@ -88,7 +97,7 @@ function baseRounds(seen, nowSeconds) {
 
 function sepoliaRounds(seen, nowSeconds) {
   const cfg = sepoliaOnly().sepolia;
-  const got = seen.get(cfg.chainName);
+  const got = seen.get(`${cfg.chainName}|${encodeAggregate3(sepoliaCalls(cfg))}`);
   if (!got) return [];
   try {
     const d = decodeSepolia(decodeAggregate3(got.out, sepoliaCalls(cfg).length));
@@ -100,8 +109,30 @@ function sepoliaRounds(seen, nowSeconds) {
   }
 }
 
-function view(label, network, chainId, readBlock, report, rounds) {
-  const passed = report.checks.filter((c) => c.status === 'pass').length;
+// The v2 feed round as the OracleDepositHook sees it (from the report's facts, no second read).
+function sepoliaV2Rounds(report) {
+  const f = report.facts && report.facts.feed;
+  if (!f || f.updatedAt == null) return [];
+  const updatedAt = num(f.updatedAt);
+  return [
+    {
+      id: 'sepolia-v2:usdc-usd',
+      pair: 'USDC/USD (v2 hook feed)',
+      price: f.price ?? null,
+      updatedAt,
+      ageSeconds: f.ageSeconds ?? null,
+      hookAccepts: f.hookAccepts ?? null,
+      reason: f.reason ?? null,
+      secondsToHookCutoff: f.secondsToCutoff ?? null,
+    },
+  ];
+}
+
+// Checks flagged `informational` (testnet-only findings such as the 60 s timelock delay) are listed under
+// `informational` but are not counted in passed/total, severity or failedChecks. Profiles without any behave as before.
+function view(label, network, chainId, readBlock, report, rounds, extra = {}) {
+  const counted = report.checks.filter((c) => !c.informational);
+  const passed = counted.filter((c) => c.status === 'pass').length;
   return {
     label,
     network,
@@ -110,33 +141,44 @@ function view(label, network, chainId, readBlock, report, rounds) {
     severity: report.severity,
     summary: report.summary,
     passed,
-    total: report.checks.length,
+    total: counted.length,
     failedChecks: report.failedChecks,
-    checks: report.checks.map((c) => ({ name: c.name, status: c.status, severity: c.severity, detail: c.detail })),
+    checks: report.checks.map((c) => ({ name: c.name, status: c.status, severity: c.severity, detail: c.detail, ...(c.informational ? { informational: true } : {}) })),
+    informational: report.checks.filter((c) => c.informational).map((c) => ({ name: c.name, status: c.status, detail: c.detail })),
     rounds,
+    ...extra,
   };
 }
 
 /**
- * Run both profiles once. `transport` and `nowSeconds` are injectable for tests; the route passes the real
+ * Run the profiles once (Base mainnet, Base Sepolia v1 vault, Base Sepolia v2 vault). `transport` and `nowSeconds` are injectable for tests; the route passes the real
  * public-RPC transport. Never throws for a chain problem: a failed read becomes a failed check.
  */
 export async function collectStatus({ transport, nowSeconds = Math.floor(Date.now() / 1000) } = {}) {
   const inner = transport ?? httpTransport({ timeoutMs: 6000, attemptsPerUrl: 1 });
   const { transport: rec, seen } = recording(inner);
   const opts = { now: () => nowSeconds };
-  const [base, sepolia] = await Promise.all([
+  const [base, sepolia, sepoliaV2] = await Promise.all([
     runProfile('monitor', baseConfig(), rec, opts),
     runProfile('sepolia', sepoliaOnly(), rec, opts),
+    runProfile('sepoliaV2', sepoliaV2Only(), rec, opts),
   ]);
+  const v2 = sepoliaV2Config.sepoliaV2;
   const profiles = {
     base: view('Base mainnet', 'base', 8453, 'finalized', base.report, baseRounds(seen, nowSeconds)),
     sepolia: view('Base Sepolia vault', 'base-sepolia', 84532, sepoliaConfig.sepolia.readBlock ?? 'finalized', sepolia.report, sepoliaRounds(seen, nowSeconds)),
+    sepoliaV2: view('Base Sepolia v2 vault', 'base-sepolia', 84532, v2.readBlock ?? 'finalized', sepoliaV2.report, sepoliaV2Rounds(sepoliaV2.report), {
+      // v2 facts straight from the report (feed, sequencer, hook verdict, timelocks, reporter, vault) and the contracts watched.
+      facts: sepoliaV2.report.facts ?? null,
+      vault: sepoliaV2.report.vault ?? null,
+      contracts: { vault: v2.vault.vault, hook: v2.vault.hook, timelock48: v2.governance.timelock48, timelock72: v2.governance.timelock72, usdcUsdFeed: v2.usdcUsdFeed },
+    }),
   };
   const severity = Object.values(profiles).reduce((worst, p) => (RANK[p.severity] > RANK[worst] ? p.severity : worst), 'ok');
   const passed = Object.values(profiles).reduce((n, p) => n + p.passed, 0);
   const total = Object.values(profiles).reduce((n, p) => n + p.total, 0);
-  const failedChecks = Object.entries(profiles).flatMap(([id, p]) => p.checks.filter((c) => c.status !== 'pass').map((c) => ({ profile: id, name: c.name, severity: c.severity })));
+  const failedChecks = Object.entries(profiles).flatMap(([id, p]) => p.checks.filter((c) => c.status !== 'pass' && !c.informational).map((c) => ({ profile: id, name: c.name, severity: c.severity })));
+  const informational = Object.entries(profiles).flatMap(([id, p]) => p.informational.map((c) => ({ profile: id, ...c })));
   return {
     ok: true,
     schema: SCHEMA,
@@ -146,6 +188,7 @@ export async function collectStatus({ transport, nowSeconds = Math.floor(Date.no
     passed,
     total,
     failedChecks,
+    informational,
     checkedAt: new Date(nowSeconds * 1000).toISOString(),
     checkedAtUnix: nowSeconds,
     cacheTtlSeconds: severity === 'critical' ? ERROR_TTL_SECONDS : TTL_SECONDS,

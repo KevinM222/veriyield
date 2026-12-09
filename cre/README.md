@@ -186,6 +186,7 @@ cre whoami
 cd cre
 cre workflow simulate peg-rate-verification --target simulation-settings --non-interactive --trigger-index 0
 cre workflow simulate peg-rate-verification --target sepolia-settings   --non-interactive --trigger-index 0
+cre workflow simulate peg-rate-verification --target sepolia-v2-settings --non-interactive --trigger-index 0   # v2 vault, 1 read
 ```
 
 No private key is needed; never pass `--broadcast`. To try a failure locally, copy a config to `/tmp`, break an address or band, and add `--config /tmp/your-copy.json`. Do not commit it.
@@ -196,7 +197,7 @@ Install the CLI with `curl -sSL https://app.chain.link/cre/install.sh | bash` (d
 
 ## Layout
 
-- `project.yaml`: `simulation-settings` (six mainnet RPCs), `sepolia-settings` (Base Sepolia RPC) and `solana-settings` (Solana mainnet + Ethereum RPCs)
+- `project.yaml`: `simulation-settings` (six mainnet RPCs), `sepolia-settings` (Base Sepolia RPC), `sepolia-v2-settings` (same RPC, v2 vault: `config.sepolia-v2.json`, `v2.ts`) and `solana-settings` (Solana mainnet + Ethereum RPCs)
 - `scripts/verify-sources.mjs`: re-verifies config addresses against Chainlink and Aave sources
 - `peg-rate-verification/main.ts`: CRE cron workflow (reads + logging)
 - `peg-rate-verification/config.ts`: zod config schema for both profiles

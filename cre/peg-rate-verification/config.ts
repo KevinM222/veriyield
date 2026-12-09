@@ -184,6 +184,57 @@ export const sepoliaSchema = z.object({
   vault: vaultSchema,
 });
 
+/**
+ * Base Sepolia v2 vault profile (config.sepolia-v2.json, target sepolia-v2-settings). The v2 contracts expose the
+ * same ABI as v1 (TestnetVault, OracleDepositHook, GuardianModule, ...), so this is a full `sepoliaSchema` block
+ * (vault, governance, flow, backing, feed) plus the v2-only expectations below. Read-only.
+ */
+const roleName = z.enum(["ADMIN", "PROPOSER", "EXECUTOR", "CANCELLER"]);
+export const sepoliaV2Schema = sepoliaSchema
+  .extend({
+    /** Where the v2 addresses were published (drift-tested against contracts/deployments/base-sepolia.v2.json). */
+    manifest: z.string(),
+    hook: z.object({
+      /** Hook's `priceFeed()` / `sequencerFeed()` must equal these (feed = usdcUsdFeed). */
+      priceFeed: address,
+      sequencerFeed: address,
+      /** DEPEG_MIN / DEPEG_MAX of BaseConstants.sol (8 decimals); a drift test compares them. */
+      depegMin: z.number().int().positive(),
+      depegMax: z.number().int().positive(),
+      /** SEQUENCER_GRACE of BaseConstants.sol. */
+      sequencerGraceSeconds: z.number().int().min(0),
+      /** Warn once the feed is this many seconds past its heartbeat (the hook rejects at heartbeat + margin). */
+      feedLateGraceSeconds: z.number().int().min(0),
+      /** `TESTNET_PROFILE()` must read this. */
+      expectTestnetProfile: z.boolean(),
+    }),
+    timelocks: z.object({
+      /** The delay the names "48h" / "72h" imply. A lower on-chain minDelay is reported as a warning. */
+      expectedMinDelay48Seconds: z.number().int().positive(),
+      expectedMinDelay72Seconds: z.number().int().positive(),
+    }),
+    /** Role holders. `self` means the timelock itself (OpenZeppelin: the timelock administers itself). */
+    holders: z.object({
+      owner: address,
+      deployer: address,
+      /** Temporary testnet signers (see the revoke runbook). Holding roles is reported as informational. */
+      tempSigners: z.array(address),
+      timelockRoles: z.array(
+        z.object({
+          holder: z.union([z.literal("self"), address]),
+          label: z.string(),
+          expected: z.array(roleName),
+          /** Temporary key: a mismatch is a warning, not critical. */
+          temporary: z.boolean().optional(),
+        }),
+      ),
+      /** Expected `vault.roles(address)` bit masks (VaultRoles.sol). Any other listed holder must be 0. */
+      vaultRoles: z.array(z.object({ holder: address, label: z.string(), mask: z.number().int().min(0) })),
+    }),
+  })
+  .refine((c) => c.hook.priceFeed.toLowerCase() === c.usdcUsdFeed.toLowerCase(), { message: "hook.priceFeed must equal usdcUsdFeed" })
+  .refine((c) => c.hook.depegMin < c.hook.depegMax, { message: "hook.depegMin must be below depegMax" });
+
 const base58 = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/, "must be a base58 Solana address");
 
 /** One Chainlink Data Feed on Solana. The price lives in the feed's Store "Transmissions" account. */
@@ -248,7 +299,7 @@ export const solanaSchema = z
   })
   .refine((s) => s.feeds.every((f) => f.minPrice < f.maxPrice), { message: "minPrice must be below maxPrice" });
 
-/** Workflow config: common cron schedule plus exactly one of the three profiles. */
+/** Workflow config: common cron schedule plus exactly one of the four profiles. */
 export const configSchema = z
   .object({
     // Six-field CRE cron (seconds first). CRE's fastest allowed interval is 30s.
@@ -256,10 +307,11 @@ export const configSchema = z
     alerting: alertingSchema.optional(),
     monitor: monitorSchema.optional(),
     sepolia: sepoliaSchema.optional(),
+    sepoliaV2: sepoliaV2Schema.optional(),
     solana: solanaSchema.optional(),
   })
-  .refine((c) => (c.monitor ? 1 : 0) + (c.sepolia ? 1 : 0) + (c.solana ? 1 : 0) === 1, {
-    message: 'config must contain exactly one of "monitor", "sepolia" or "solana"',
+  .refine((c) => (c.monitor ? 1 : 0) + (c.sepolia ? 1 : 0) + (c.sepoliaV2 ? 1 : 0) + (c.solana ? 1 : 0) === 1, {
+    message: 'config must contain exactly one of "monitor", "sepolia", "sepoliaV2" or "solana"',
   });
 
 export type CrossCheckConfig = z.infer<typeof crossCheckSchema>;
@@ -271,6 +323,7 @@ export type FeedConfig = z.infer<typeof feedSchema>;
 export type ChainConfig = z.infer<typeof chainSchema>;
 export type MonitorConfig = z.infer<typeof monitorSchema>;
 export type SepoliaConfig = z.infer<typeof sepoliaSchema>;
+export type SepoliaV2Config = z.infer<typeof sepoliaV2Schema>;
 export type SolanaFeedConfig = z.infer<typeof solanaFeedSchema>;
 export type SolanaConfig = z.infer<typeof solanaSchema>;
 export type Config = z.infer<typeof configSchema>;

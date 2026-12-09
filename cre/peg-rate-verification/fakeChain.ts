@@ -11,6 +11,7 @@ import { configSchema } from "./config";
 import simulationJson from "./config.simulation.json";
 import solanaJson from "./config.solana.json";
 import { aggregate3Reply, flowResults, govResults, liveResults } from "./fixtures.sepolia";
+import { isV2Call, liveV2State, v2Reply, type V2State } from "./fixtures.v2";
 import { EVM_REAL, REAL_DATA, realAccount } from "./fixtures.solana";
 import { aaveDataProviderAbi, aggregatorV3Abi, multicall3Abi, type CallResult } from "./multicall";
 import { RAY } from "./report";
@@ -38,6 +39,8 @@ export type FakeOptions = {
   solanaError?: string;
   /** Sepolia sub-results overrides (see fixtures.sepolia). */
   sepolia?: ReturnType<typeof liveResults>;
+  /** v2 vault state (fixtures.v2); default is the live v2 state retimed to `now`. */
+  v2?: V2State;
 };
 
 export type Seen = { chain: string; to: string; block: Block; subcalls: number };
@@ -66,6 +69,8 @@ export function fakeChain(o: FakeOptions) {
       );
       return aggregate3Reply(results);
     }
+    // --- Sepolia v2 vault: ONE multicall, answered by the ABI-driven fake (fixtures.v2)
+    if (chainName === "ethereum-testnet-sepolia-base-1" && isV2Call(calls)) return v2Reply(calls, o.v2 ?? liveV2State(o.now));
     // --- Sepolia vault: three multicalls told apart by size (14 vault/feed, 31 governance, 13 flow)
     if (chainName === "ethereum-testnet-sepolia-base-1") {
       const n = calls.length;

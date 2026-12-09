@@ -49,6 +49,24 @@ Read-only monitor of Chainlink's SOL / USD feed on Solana mainnet. Details: [cha
 | `solana:sol-usd:freshness` | warning | Last transmission older than 180 s heartbeat + 120 s margin | Public Solana RPC lag, or Chainlink's feed stopped updating. Re-run; if it persists past two runs, check the feed on data.chain.link. |
 | `cross:sol-usd:solana-vs-ethereum-mainnet` | warning > 300 bps, critical > 1000 bps | The Solana and Ethereum SOL / USD feeds disagree | The Ethereum feed updates every 86,400 s or on a 0.5% deviation, so gaps of ~100 bps are normal. A larger, persistent gap means one feed is wrong or stale: check both on data.chain.link. |
 
+## Base Sepolia v2 vault (`sepolia-v2-settings`)
+
+Testnet only, one Multicall3 read. The v1 vault checks above are reused with a `v2-` prefix (asset, totals and share price, wiring, backing, governance, flow). The extra checks read the v2 contracts' real ABI. `informational` rows show in the report but never raise an alert, open an issue or change the exit code.
+
+| Check | Severity | What it means | What to do |
+| --- | --- | --- | --- |
+| `v2-hook-feed-wiring` | critical | The deposit hook's price or sequencer feed is not the one this monitor reads, or `TESTNET_PROFILE` is not what the config expects | The hook was redeployed or the config drifted. Re-read `OracleDepositHook` on the v2 vault, update `contracts/deployments/base-sepolia.v2.json` and `config.sepolia-v2.json` together (a test fails if they differ). |
+| `v2-hook-price-ok` | critical | The hook would reject the USDC/USD feed: non-positive, `updatedAt` 0 or in the future, older than 90000 s (86400 heartbeat + 3600 margin, same arithmetic as `_priceOk`), `answeredInRound < roundId`, or outside 0.98 to 1.02 | Deposits into the v2 vault are blocked until the feed recovers. Check the feed on data.chain.link; nothing here can fix a stalled feed. The detail says how many seconds were left before the cutoff. |
+| `v2-hook-feed-late` | warning | The feed is more than 5 minutes past its 86400 s heartbeat | Early warning before the 90000 s cutoff: deposits stop in the time the detail names. |
+| `v2-hook-sequencer-ok` | critical | The (testnet bypass) sequencer feed is down or was restored less than 1 h ago | Hook rejects deposits during the grace period. On testnet the bypass contract answers "up", so a failure means it was swapped or broken. |
+| `v2-hook-deposit-verdict` | critical | `hook.available_deposit_limit()` disagrees with the replica of the hook's price, sequencer, pause and cap rules | Either the hook code differs from `OracleDepositHook.sol` (a redeploy) or the replica is out of date. Compare against the contract before trusting the other hook checks. |
+| `v2-role-manager-wiring` | critical | The role manager does not point at this vault, TL48, TL72, guardian module, allocator guard and reporter, or is not accepted and closed | Roles may be re-assignable. Treat as a governance incident: compare with the v2 manifest. |
+| `v2-vault-roles` | critical | A vault role mask differs from `VaultRoles.sol` (TL72 3207, TL48 256, guardian module 8384, allocator guard 64, reporter 32) or an EOA holds roles | Someone changed vault roles. Identify the transaction, then confirm it was a timelocked governance action. |
+| `v2-timelock-min-delay` | informational | A timelock's `getMinDelay()` is below the 48 h / 72 h its name implies | Expected on testnet (60 s for testing). Raise before anything like this goes near mainnet; then remove `informational: true` from this check in `v2.ts` so a regression pages. |
+| `v2-timelock-roles` | critical | A timelock role (admin, proposer, executor, canceller) is held by an unexpected address, or the guardian module cannot cancel | Governance drift. Compare against the config's `holders.timelockRoles`. |
+| `v2-temp-signers` | informational | Temporary testnet keys still hold timelock roles | Expected until Kevin's wallets replace them (REVOKE_TEMP_SIGNERS_RUNBOOK). |
+| `v2-reporter-freshness` | warning | The strategy holds debt but has not reported for over 48 h | Call `Reporter.reportStrategy`. With zero debt there is nothing to report, so the check passes and says so. |
+
 ## Base Sepolia vault (`sepolia-settings`)
 
 Testnet only: no real funds. These alerts are a rehearsal for the mainnet vault.

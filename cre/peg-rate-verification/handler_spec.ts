@@ -14,11 +14,13 @@ import { bytesToHex, decodeFunctionData, encodeFunctionResult, parseAbi, type He
 import { configSchema, type Config } from "./config";
 import simulationJson from "./config.simulation.json";
 import sepoliaJson from "./config.sepolia.json";
+import sepoliaV2Json from "./config.sepolia-v2.json";
 import solanaJson from "./config.solana.json";
 import { EVM_REAL, NOW as SOLANA_NOW, REAL_DATA, ROUND_TS } from "./fixtures.solana";
 import realSolana from "./fixtures/real-solana.json";
 import { fakeChain, type FakeOptions } from "./fakeChain";
 import { runProfile } from "./live";
+import { liveV2State, withV2 } from "./fixtures.v2";
 import { aggregate3Reply, FIXTURE_NOW, flowResults, govResults, liveResults } from "./fixtures.sepolia";
 import { onCronTrigger } from "./main";
 import { aaveDataProviderAbi, aggregatorV3Abi, multicall3Abi, type CallResult } from "./multicall";
@@ -409,12 +411,16 @@ function wireFake(o: FakeOptions) {
   return f;
 }
 
-const parityCases: [string, "monitor" | "sepolia" | "solana", unknown, Partial<FakeOptions>][] = [
+const parityCases: [string, "monitor" | "sepolia" | "sepoliaV2" | "solana", unknown, Partial<FakeOptions>][] = [
   ["mainnet healthy", "monitor", simulationJson, {}],
   ["mainnet USDC off-peg on Base (critical)", "monitor", simulationJson, { prices: { base: { "USDC/USD": 0.9 } } }],
   ["mainnet one chain down", "monitor", simulationJson, { down: { "polygon-mainnet": "rpc down" } }],
   ["sepolia healthy", "sepolia", sepoliaJson, {}],
   ["sepolia RPC down", "sepolia", sepoliaJson, { down: { "ethereum-testnet-sepolia-base-1": "sepolia rpc down" } }],
+  ["sepolia v2 healthy", "sepoliaV2", sepoliaV2Json, {}],
+  ["sepolia v2 stale feed past the hook cutoff (critical)", "sepoliaV2", sepoliaV2Json, { v2: withV2({ feed: { ageSeconds: 90_001 } }, liveV2State(FIXTURE_NOW)) }],
+  ["sepolia v2 timelock delays raised to 48h and 72h", "sepoliaV2", sepoliaV2Json, { v2: withV2({ timelocks: { tl48: { minDelay: 172_800n }, tl72: { minDelay: 259_200n } } }, liveV2State(FIXTURE_NOW)) }],
+  ["sepolia v2 RPC down", "sepoliaV2", sepoliaV2Json, { down: { "ethereum-testnet-sepolia-base-1": "sepolia rpc down" } }],
   ["solana healthy", "solana", solanaJson, {}],
   ["solana wrong owner (critical)", "solana", solanaJson, { solanaOwner: new Uint8Array(32) }],
   ["solana stale round", "solana", solanaJson, { solanaData: undefined }],
@@ -436,3 +442,39 @@ for (const [label, profile, cfgJson, over] of parityCases) {
     expect(sig(f.seen.slice(callsAfterCre))).toEqual(sig(f.seen.slice(0, callsAfterCre)));
   });
 }
+
+// ---------------- Sepolia v2 profile ----------------
+
+test("sepolia v2: live state passes 31/31 (+2 informational) with ONE read at the latest block, alerting off", () => {
+  const cfg = parse(sepoliaV2Json).sepoliaV2!;
+  const f = wireFake({ now: FIXTURE_NOW });
+  const sent = mockRelay(() => 200);
+  const { out, logs } = run(parse(sepoliaV2Json), FIXTURE_NOW);
+  expect(out.summary).toBe("PASS: 31/31 checks passed (+2 informational: v2-timelock-min-delay, v2-temp-signers)");
+  expect(out.severity).toBe("ok");
+  expect(out.checks).toHaveLength(33);
+  expect(out.facts.feed).toMatchObject({ hookAccepts: true, cutoffSeconds: 90_000 });
+  expect(out.facts.timelocks.tl48).toEqual({ minDelay: 60, floor: 60, expected: 172_800 });
+  // one EVM read for the whole profile (CRE allows 15 per run)
+  expect(f.seen).toHaveLength(1);
+  expect(f.seen[0]).toMatchObject({ chain: cfg.chainName, block: "latest", to: cfg.multicall3.toLowerCase() });
+  expect(out.alertDelivery).toEqual({ status: "disabled", detail: "alerting is disabled in config" });
+  expect(sent).toHaveLength(0);
+  expect(logs.some((l) => l.includes("PASS: 31/31"))).toBe(true);
+});
+
+test("sepolia v2: a stale feed POSTs one critical alert (alerting enabled); informational findings alone never do", () => {
+  wireFake({ now: FIXTURE_NOW, v2: withV2({ feed: { ageSeconds: 90_001 } }, liveV2State(FIXTURE_NOW)) });
+  const sent = mockRelay(() => 202);
+  const { out } = run(enabled(sepoliaV2Json), FIXTURE_NOW);
+  expect(out.severity).toBe("critical");
+  expect(out.failedChecks).toEqual(expect.arrayContaining(["v2-hook-price-ok"]));
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.body).toMatchObject({ schema: "veriyield.cre.alert/v1", profile: "sepoliaV2", severity: "critical" });
+
+  wireFake({ now: FIXTURE_NOW });
+  const none = mockRelay(() => 202);
+  const healthy = run(enabled(sepoliaV2Json, "warning"), FIXTURE_NOW);
+  expect(healthy.out.severity).toBe("ok");
+  expect(none).toHaveLength(0);
+});

@@ -1,0 +1,96 @@
+{
+  "_note": "Base Sepolia (84532) read-only monitor for the v2 vault (target sepolia-v2-settings). Addresses are copied from contracts/deployments/base-sepolia.v2.json (the Vault bot's v2 broadcast, re-verified on-chain 9 Dec 2026); config.test.ts and the predeploy static gate fail if they drift. The v2 contracts have the same ABI as v1 (TestnetVault, OracleDepositHook, GuardianModule, AllocatorGuard, Reporter, VeriYieldRoleManager, VeriYieldTimelock), so the vault, strategy, governance and flow checks are the v1 ones pointed at v2, plus the v2-only checks: the feed as the deposit hook sees it (same cutoff as BaseConstants.STALENESS = heartbeat + margin), timelock minDelay and role holders, vault role masks, and a debt-aware reporter check. The whole run is ONE Multicall3 read (1 of CRE's 15). readBlock is latest because Base Sepolia finalized blocks trail the head by ~23 min. The timelocks currently have a 60 s delay on-chain (testnet profile); the 48h/72h names are reported as a warning that is informational on testnet. holders.tempSigners are temporary testnet keys (see REVOKE_TEMP_SIGNERS_RUNBOOK) and are reported, not alarmed.",
+  "cronSchedule": "0 */15 * * * *",
+  "alerting": {
+    "enabled": false,
+    "relayUrl": "",
+    "minSeverity": "critical",
+    "dedupeWindowSeconds": 3600
+  },
+  "sepoliaV2": {
+    "manifest": "contracts/deployments/base-sepolia.v2.json",
+    "chainName": "ethereum-testnet-sepolia-base-1",
+    "multicall3": "0xcA11bde05977b3631167028862bE2a173976CA11",
+    "readBlock": "latest",
+    "flow": {
+      "cashShortfallToleranceUnits": 1,
+      "cashSurplusWarnUnits": 1000000,
+      "conversionToleranceUnits": 1,
+      "seedSharesMin": 10000000,
+      "maxSingleWithdrawalUnits": 5000000000,
+      "maxReadLagSeconds": 300
+    },
+    "backing": {
+      "shortfallToleranceBps": 1,
+      "maxUnreportedGainBps": 100
+    },
+    "governance": {
+      "guardian": "0xb1d573af3cd813530858e675a977dc9d29e51d89",
+      "guardianModule": "0x919fc3584d159f512279447f723e8a8fa2d8c3fd",
+      "allocator": "0x269ff19bf193af132ce31f906c94febb25383a4c",
+      "allocatorGuard": "0xad43fbe4e03a87db6f4e741eb7a89b0b8ece2aae",
+      "reporter": "0x0d0eed81ade020a29eb483d660d73162f5ba550f",
+      "roleManager": "0x8d81219a877117a613f2ce6af68ef843cf1de325",
+      "timelock48": "0xf0039755b96fc96351c2c8e6637d0de0958ffeca",
+      "timelock72": "0xcb417c1fd988f13b82202dca146a2f3c03a768c2",
+      "allocatorExpected": {
+        "capAbs": 40000000000,
+        "capBps": 8000,
+        "epochMoveBps": 2500,
+        "cooldown": 3600,
+        "minIdleBps": 2000
+      },
+      "capUtilizationWarnBps": 8000,
+      "maxReportAgeSeconds": 172800
+    },
+    "usdcUsdFeed": "0xd30e2101a97dcbaebcbc04f14c3f624e67a35165",
+    "pegMin": 0.98,
+    "pegMax": 1.02,
+    "feedHeartbeatSeconds": 86400,
+    "stalenessMarginSeconds": 3600,
+    "vault": {
+      "vault": "0xf12bbafe6c26c402af2c056080bf2bd682e040d0",
+      "expectedAsset": "0xba50cd2a20f6da35d788639e581bca8d0b5d4d5f",
+      "strategy": "0xf601913951b09889067badc2ebd582ec9366db46",
+      "hook": "0x8e9ee4fb5df8896cab08fef0052babdc9f3c18b7",
+      "aUsdc": "0x10f1a9d11cdf50041f3f8cb7191cbe2f31750acc",
+      "sharePriceMin": 0.99,
+      "sharePriceMax": 2
+    },
+    "hook": {
+      "priceFeed": "0xd30e2101a97dcbaebcbc04f14c3f624e67a35165",
+      "sequencerFeed": "0xb8fa33ab616c825ae7aec069dd2a8b9d0df6bd88",
+      "depegMin": 98000000,
+      "depegMax": 102000000,
+      "sequencerGraceSeconds": 3600,
+      "feedLateGraceSeconds": 300,
+      "expectTestnetProfile": true
+    },
+    "timelocks": {
+      "expectedMinDelay48Seconds": 172800,
+      "expectedMinDelay72Seconds": 259200
+    },
+    "holders": {
+      "owner": "0x4b7a2251f58d5f0472c144e6b4ddf6365000abd2",
+      "deployer": "0x578edca76bea1d0c7a3542b003fee8a462f813a5",
+      "tempSigners": ["0x76360b6e54132e35f009ba5c9467221093b33f75"],
+      "timelockRoles": [
+        { "holder": "self", "label": "the timelock itself (self-administered)", "expected": ["ADMIN"] },
+        { "holder": "0x919fc3584d159f512279447f723e8a8fa2d8c3fd", "label": "guardian module", "expected": ["CANCELLER"] },
+        { "holder": "0x578edca76bea1d0c7a3542b003fee8a462f813a5", "label": "deployer (must have renounced)", "expected": [] },
+        { "holder": "0x4b7a2251f58d5f0472c144e6b4ddf6365000abd2", "label": "owner (temporary testnet key)", "expected": ["PROPOSER", "EXECUTOR", "CANCELLER"], "temporary": true },
+        { "holder": "0x76360b6e54132e35f009ba5c9467221093b33f75", "label": "second proposer (temporary testnet key)", "expected": ["PROPOSER", "EXECUTOR", "CANCELLER"], "temporary": true }
+      ],
+      "vaultRoles": [
+        { "holder": "0xcb417c1fd988f13b82202dca146a2f3c03a768c2", "label": "TL72", "mask": 3207 },
+        { "holder": "0xf0039755b96fc96351c2c8e6637d0de0958ffeca", "label": "TL48", "mask": 256 },
+        { "holder": "0x919fc3584d159f512279447f723e8a8fa2d8c3fd", "label": "guardian module", "mask": 8384 },
+        { "holder": "0xad43fbe4e03a87db6f4e741eb7a89b0b8ece2aae", "label": "allocator guard", "mask": 64 },
+        { "holder": "0x0d0eed81ade020a29eb483d660d73162f5ba550f", "label": "reporter", "mask": 32 },
+        { "holder": "0x4b7a2251f58d5f0472c144e6b4ddf6365000abd2", "label": "owner EOA", "mask": 0 },
+        { "holder": "0x76360b6e54132e35f009ba5c9467221093b33f75", "label": "second proposer EOA", "mask": 0 },
+        { "holder": "0x578edca76bea1d0c7a3542b003fee8a462f813a5", "label": "deployer EOA", "mask": 0 }
+      ]
+    }
+  }
+}

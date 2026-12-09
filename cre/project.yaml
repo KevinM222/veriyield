@@ -33,3 +33,10 @@ solana-settings:
       url: https://solana-rpc.publicnode.com
     - chain-name: ethereum-mainnet
       url: https://ethereum-rpc.publicnode.com
+
+# Target "sepolia-v2-settings": Base Sepolia v2 vault monitor (config.sepolia-v2.json). One Multicall3 read
+# against the same public Base Sepolia RPC, no API key. Simulation only: do not deploy.
+sepolia-v2-settings:
+  rpcs:
+    - chain-name: ethereum-testnet-sepolia-base-1
+      url: https://sepolia.base.org
