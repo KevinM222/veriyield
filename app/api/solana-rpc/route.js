@@ -4,12 +4,12 @@
 
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '../../solana/_lib/tokens';
+import { proxySecret, rpcUrls } from '../solana-upstream';
 
 const ALLOWED_METHODS = new Set(['getBalance', 'getTokenAccountsByOwner']);
 const TOKEN_PROGRAM_IDS = new Set([TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]);
 const BASE58_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
-const PUBLIC_RPC = 'https://api.mainnet-beta.solana.com';
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_BATCH = 5;
@@ -27,27 +27,9 @@ export const dynamic = 'force-dynamic';
 function sharedState() {
   const root = globalThis;
   if (!root.__veriyieldSolanaRpc) {
-    root.__veriyieldSolanaRpc = { buckets: new Map(), secret: null };
+    root.__veriyieldSolanaRpc = { buckets: new Map() };
   }
   return root.__veriyieldSolanaRpc;
-}
-
-// A configured secret is used as-is. A short one is rejected, not replaced.
-// Production and preview require that secret. VERCEL=1 with no VERCEL_ENV fails
-// closed too. Local dev may use a random key that lives only in this process.
-function proxySecret() {
-  const raw = process.env.SOLANA_RPC_PROXY_SECRET;
-  const trimmed = typeof raw === 'string' ? raw.trim() : '';
-  if (trimmed.length >= 32) return trimmed;
-  if (trimmed.length > 0) return null;
-  const env = process.env.VERCEL_ENV;
-  // Vercel always sets VERCEL=1. If the environment name is missing, do not
-  // invent a process-local key on a hosted deployment.
-  if (process.env.VERCEL === '1' && !env) return null;
-  if (env === 'production' || env === 'preview' || (env && env !== 'development')) return null;
-  const state = sharedState();
-  if (!state.secret) state.secret = randomBytes(32).toString('hex');
-  return state.secret;
 }
 
 function unavailable() {
@@ -169,35 +151,6 @@ function rejected(status) {
     id: null,
     error: { code: -32600, message: 'RPC request rejected' },
   });
-}
-
-function serverRpcUrl(name) {
-  if (!name || name.startsWith('NEXT_PUBLIC_')) return null;
-  const raw = process.env[name];
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  let parsed;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  if (parsed.username || parsed.password) return null;
-  const localhost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
-  if (parsed.protocol === 'https:') return parsed.toString();
-  if (parsed.protocol === 'http:' && localhost) return parsed.toString();
-  return null;
-}
-
-function rpcUrls() {
-  const primary = serverRpcUrl('SOLANA_RPC_URL');
-  const fallback = serverRpcUrl('SOLANA_RPC_FALLBACK_URL');
-  const urls = [];
-  if (primary) urls.push(primary);
-  if (fallback && fallback !== primary) urls.push(fallback);
-  if (urls.length === 0) urls.push(PUBLIC_RPC);
-  return urls;
 }
 
 function hostsOf(urls) {

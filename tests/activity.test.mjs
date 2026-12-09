@@ -86,6 +86,45 @@ test('parser fixtures cover transfers, kamino, failures, memos, and missing deci
   assert.equal(plain.direction, 'in');
   assert.equal(plain.amount, '1.0000');
 
+  const tokenAccount = parseActivityTransaction({
+    wallet: WALLET,
+    signature: SIG_A,
+    transaction: {
+      meta: {
+        err: null,
+        preTokenBalances: [],
+        postTokenBalances: [{
+          accountIndex: 1,
+          mint: MINT,
+          owner: WALLET,
+          uiTokenAmount: { amount: '1500000', decimals: 6 },
+        }],
+      },
+      transaction: {
+        message: {
+          instructions: [{
+            program: 'spl-token',
+            programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+            parsed: {
+              type: 'transfer',
+              info: {
+                source: 'SrcAcctFake11111111111111111111111111111111',
+                destination: 'TokAcctFake11111111111111111111111111111111',
+                amount: '1500000',
+              },
+            },
+          }],
+        },
+      },
+    },
+    tokens: TOKENS,
+  });
+  assert.equal(tokenAccount.label, 'Token transfer');
+  assert.equal(tokenAccount.direction, 'in');
+  assert.equal(tokenAccount.symbol, 'TEST');
+  assert.equal(tokenAccount.amount, '1.5000');
+  assert.equal(tokenAccount.unverified, false);
+
   const named = parseActivityTransaction({
     wallet: WALLET,
     signature: SIG_A,
@@ -411,5 +450,43 @@ test('fallback is used once after an upstream 429, and session limits stay at 6'
   } finally {
     primary.server.close();
     fallback.server.close();
+  }
+});
+
+test('unset RPC env uses the shared public fallback and one session secret', async () => {
+  const previous = {
+    url: process.env.SOLANA_RPC_URL,
+    fallback: process.env.SOLANA_RPC_FALLBACK_URL,
+    secret: process.env.SOLANA_RPC_PROXY_SECRET,
+    vercel: process.env.VERCEL,
+    env: process.env.VERCEL_ENV,
+  };
+  delete process.env.SOLANA_RPC_URL;
+  delete process.env.SOLANA_RPC_FALLBACK_URL;
+  delete process.env.SOLANA_RPC_PROXY_SECRET;
+  delete process.env.VERCEL;
+  delete process.env.VERCEL_ENV;
+  try {
+    const { rpcUrls, proxySecret } = await import('../app/api/solana-upstream.js');
+    const urls = rpcUrls();
+    assert.equal(urls.length, 1);
+    assert.equal(new URL(urls[0]).hostname, 'api.mainnet-beta.solana.com');
+    const secret = proxySecret();
+    assert.equal(proxySecret(), secret);
+    assert.equal(secret.length >= 32, true);
+    process.env.VERCEL = '1';
+    delete process.env.VERCEL_ENV;
+    assert.equal(proxySecret(), null);
+  } finally {
+    if (previous.url === undefined) delete process.env.SOLANA_RPC_URL;
+    else process.env.SOLANA_RPC_URL = previous.url;
+    if (previous.fallback === undefined) delete process.env.SOLANA_RPC_FALLBACK_URL;
+    else process.env.SOLANA_RPC_FALLBACK_URL = previous.fallback;
+    if (previous.secret === undefined) delete process.env.SOLANA_RPC_PROXY_SECRET;
+    else process.env.SOLANA_RPC_PROXY_SECRET = previous.secret;
+    if (previous.vercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = previous.vercel;
+    if (previous.env === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = previous.env;
   }
 });

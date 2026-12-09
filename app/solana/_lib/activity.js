@@ -46,6 +46,37 @@ function amountText(raw, decimals) {
   return formatDisplayAmount(raw, decimals) || `${raw.toString()} unscaled`;
 }
 
+function mintTotals(rows, wallet) {
+  const totals = new Map();
+  if (!Array.isArray(rows)) return totals;
+  for (const row of rows) {
+    if (!row || row.owner !== wallet || typeof row.mint !== 'string' || !row.mint) continue;
+    const amount = asRaw(row.uiTokenAmount?.amount);
+    if (amount == null) continue;
+    const current = totals.get(row.mint) || { amount: 0n, decimals: null };
+    const decimals = Number.isInteger(row.uiTokenAmount?.decimals) ? row.uiTokenAmount.decimals : current.decimals;
+    totals.set(row.mint, { amount: current.amount + amount, decimals });
+  }
+  return totals;
+}
+
+function walletMintMove(transaction, wallet) {
+  const pre = mintTotals(transaction?.meta?.preTokenBalances, wallet);
+  const post = mintTotals(transaction?.meta?.postTokenBalances, wallet);
+  let best = null;
+  for (const mint of new Set([...pre.keys(), ...post.keys()])) {
+    const before = pre.get(mint);
+    const after = post.get(mint);
+    const delta = (after?.amount ?? 0n) - (before?.amount ?? 0n);
+    if (delta === 0n) continue;
+    const abs = delta < 0n ? -delta : delta;
+    if (!best || abs > best.abs || (abs === best.abs && mint < best.mint)) {
+      best = { mint, delta, abs, decimals: after?.decimals ?? before?.decimals ?? null };
+    }
+  }
+  return best;
+}
+
 function directionFor(info, wallet) {
   if (!info || typeof info !== 'object') return null;
   const outgoing = ['source', 'authority', 'multisigAuthority', 'sourceOwner'].some((key) => info[key] === wallet);
@@ -100,7 +131,7 @@ function classifyInstruction(instruction, wallet, tokens, kaminoPrograms) {
   }
 
   const tokenProgram = TOKEN_PROGRAMS.has(programId) || instruction?.program === 'spl-token' || instruction?.program === 'spl-token-2022';
-  if (tokenProgram && (type === 'transfer' || type === 'transferChecked') && direction) {
+  if (tokenProgram && (type === 'transfer' || type === 'transferChecked')) {
     const mint = typeof info?.mint === 'string' ? info.mint : '';
     const known = lookupMint(mint, tokens);
     const raw = asRaw(info?.tokenAmount?.amount ?? info?.amount);
@@ -164,6 +195,21 @@ export function parseActivityTransaction({
     if (!classified) continue;
     if (!chosen) chosen = classified;
     else if (chosen.label === 'Kamino' && classified.label !== 'Kamino') chosen = classified;
+  }
+  if (chosen?.label === 'Token transfer' && !chosen.direction) {
+    const move = walletMintMove(transaction, wallet);
+    if (move) {
+      const known = lookupMint(move.mint, tokens);
+      const decimals = Number.isInteger(move.decimals) ? move.decimals : known?.decimals;
+      chosen = {
+        ...chosen,
+        direction: move.delta > 0n ? 'in' : 'out',
+        amount: amountText(move.abs, decimals),
+        symbol: known?.symbol || shortenAddress(move.mint),
+        name: known?.name || 'Unverified token',
+        unverified: !known,
+      };
+    }
   }
   if (!chosen) {
     return { ...base, label: 'Unknown', memo };
