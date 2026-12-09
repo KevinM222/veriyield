@@ -1,3 +1,4 @@
+import { normalizeAmount } from "./statusCopy";
 import { BASE_SEPOLIA_CHAIN_ID } from "./vaultDeployments";
 
 export const ROBINHOOD_CHAIN_ID = 4663;
@@ -25,7 +26,7 @@ export function simulatedModalTitle(kind) {
 
 export function simulatedActionCopy(kind, amount, asset) {
   const label = kind === "deposit" ? "deposit" : "withdrawal";
-  const normalized = String(amount ?? "").trim().replace(/^\./, "0").replace(/\.$/, "");
+  const normalized = normalizeAmount(amount);
   return `Simulated ${label} of ${normalized} ${asset}. No transaction was sent. ${NO_VAULT_ON_NETWORK}`;
 }
 
