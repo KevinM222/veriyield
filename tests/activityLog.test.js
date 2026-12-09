@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
+  ACTIVITY_READING,
   MAX_ACTIVITY_ENTRIES,
+  activityListCopy,
   activityStorageKey,
   appendActivity,
   clearActivityStorage,
@@ -326,4 +328,30 @@ test('activity-log import follows the data-feed imports and does not collide wit
   assert.match(hook, /Clear log/);
   assert.match(hook, /rel="noopener noreferrer"/);
   assert.equal(hook.includes('https://sepolia.basescan.org/tx/'), false);
+});
+
+test('a chain that arrives after connect names the wallet line, and a restore does not say the log is empty', () => {
+  let state = emptyActivityState();
+  state = reduceActivity(state, {
+    type: 'sync',
+    address: ADDRESS_A,
+    chainId: null,
+    stored: [],
+  }, 1_000);
+  assert.equal(state.entries[0].event, 'Wallet connected');
+  assert.equal(state.entries[0].chain, 'Unknown network');
+  state = reduceActivity(state, {
+    type: 'sync',
+    address: ADDRESS_A,
+    chainId: 84532,
+    stored: state.entries,
+  }, 2_000);
+  assert.equal(state.entries.length, 1);
+  assert.equal(state.entries[0].event, 'Wallet connected');
+  assert.equal(state.entries[0].chain, 'Base Sepolia');
+  assert.equal(state.entries[0].chainId, 84532);
+  assert.equal(activityListCopy({ isConnected: true, entryCount: 0, status: 'reconnecting' }), ACTIVITY_READING);
+  assert.equal(activityListCopy({ isConnected: true, entryCount: 2, status: 'reconnecting' }), '');
+  assert.equal(activityListCopy({ isConnected: false, entryCount: 0, status: 'disconnected' }), 'Connect a wallet to see your activity.');
+  assert.equal(activityListCopy({ isConnected: true, entryCount: 0, status: 'connected' }), 'No activity yet for this wallet in this session.');
 });
