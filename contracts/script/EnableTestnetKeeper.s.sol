@@ -38,8 +38,15 @@ import {VerifyLiveSepolia} from "./VerifyLiveSepolia.s.sol";
 /// A broadcast of that phase also requires `VERIYIELD_ROLLBACK=true`.
 ///
 /// Schedule with `VERIYIELD_KEEPER` unset deploys a keeper. It reverts instead
-/// when a grant from this script is already pending, or the guard already has
-/// a keeper bound to this vault. Set `VERIYIELD_KEEPER` to that address.
+/// when a grant from this script is already pending. Set `VERIYIELD_KEEPER` to
+/// that address and use phase `execute`.
+///
+/// A dry-run that finds a keeper already enabled on the guard does not deploy
+/// another one. It checks, on the fork, that the keeper is bound to this
+/// manifest and that `allocators(keeper)` is true, logs `already-enabled`, and
+/// returns that keeper. A broadcast still reverts with {KeeperAlreadyAllocator}
+/// so a live enable is not skipped. Phase `confirm` repeats that check for one
+/// address and reverts with {NotAllocator} when it fails.
 contract EnableTestnetKeeper is Script {
     using stdJson for string;
 
@@ -57,7 +64,12 @@ contract EnableTestnetKeeper is Script {
     error RollbackRefused();
     error KeeperGrantPending(address keeper);
     error KeeperAlreadyAllocator(address keeper);
+    error NotAllocator(address keeper);
     error TestnetKeyRequired();
+
+    /// @dev Non-broadcast scan only. The first keeper already on the guard is kept.
+    bool internal tolerateAlready;
+    address internal alreadyKeeper;
 
     /// @dev Creates scanned on the proposer's account. The live proposer nonce is small.
     uint64 internal constant DEPLOY_SCAN = 128;
@@ -103,6 +115,13 @@ contract EnableTestnetKeeper is Script {
         address keeperIn
     ) internal returns (address keeper) {
         bytes32 which = keccak256(bytes(phase));
+        if (which == keccak256("confirm")) {
+            keeper = _keeperOrEnv(keeperIn);
+            _assertAlreadyEnabled(live, keeper);
+            console2.log("already-enabled");
+            console2.log(keeper);
+            return keeper;
+        }
         bool revoke = which == keccak256("revoke") || which == keccak256("revoke-execute");
         if (revoke && broadcasting && !rollbackAllowed()) revert RollbackRefused();
 
@@ -125,7 +144,16 @@ contract EnableTestnetKeeper is Script {
 
         keeper = keeperIn;
         if (keeper == address(0)) {
+            tolerateAlready = !broadcasting;
+            alreadyKeeper = address(0);
             _refuseDuplicateKeeper(proposer, live);
+            tolerateAlready = false;
+            if (alreadyKeeper != address(0)) {
+                _assertAlreadyEnabled(live, alreadyKeeper);
+                console2.log("already-enabled");
+                console2.log(alreadyKeeper);
+                return alreadyKeeper;
+            }
             keeper = deployKeeper(broadcasting, live);
         }
         bytes memory grant = allocatorCalldata(keeper);
@@ -391,8 +419,21 @@ contract EnableTestnetKeeper is Script {
     }
 
     function _revertAllocator(address keeper) internal {
+        if (tolerateAlready) {
+            if (alreadyKeeper == address(0)) alreadyKeeper = keeper;
+            return;
+        }
         console2.log("refusing: guard already has a keeper allocator; set VERIYIELD_KEEPER instead of deploying another");
         console2.log(keeper);
         revert KeeperAlreadyAllocator(keeper);
+    }
+
+    /// @dev Already-enabled check. The keeper must be this manifest's keeper and
+    /// an allocator on the guard of the fork the script is running on.
+    function _assertAlreadyEnabled(VerifyLiveSepolia.Manifest memory live, address keeper) internal view {
+        if (
+            keeper == address(0) || !_boundKeeper(keeper, live)
+                || !AllocatorGuard(live.allocatorGuard).allocators(keeper)
+        ) revert NotAllocator(keeper);
     }
 }
