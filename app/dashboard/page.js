@@ -26,6 +26,10 @@ import { VaultAccounting } from './_components/VaultAccounting';
 import { subscribeVaultReads } from './_lib/vaultReads';
 import { guardrailSessionCopy, readGuardrails, writeGuardrails } from './_lib/guardrailSession';
 import { aaveRateDetail, networkActionMode, simulatedActionCopy, simulatedModalTitle } from './_lib/liveSurfaces';
+import { selectorChainList } from './_lib/selectorChains';
+import { useVaultHistory } from './_hooks/useVaultHistory';
+import { useVaultLimits } from './_hooks/useVaultLimits';
+import { useAgentStatus } from './_hooks/useAgentStatus';
 
 const mockPerformance = [
   { day: 'Day 1', value: 10000 },
@@ -203,6 +207,9 @@ export default function Dashboard() {
   const portfolioSupported = chainTokens.length > 0;
   const chainlink = useChainlinkPrices(activeChainId);
   const aaveApy = useAaveUsdcSupplyApy(activeChainId);
+  const vaultHistory = useVaultHistory(activeChainId);
+  const vaultLimits = useVaultLimits(activeChainId);
+  const agentStatus = useAgentStatus(activeChainId);
 
   const actionsBlocked = isConnected && !networkSupported;
   const actionMode = networkActionMode(activeChainId, networkSupported);
@@ -478,7 +485,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* CRE Verified and the APY line stay preview copy. The ETH/USD line is a live Chainlink read. */}
+      {/* CRE Verified stays preview copy. The Aave line is a supply rate, not vault earnings. */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
         <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Wallet size={20} /> Portfolio</h2>
@@ -556,6 +563,9 @@ export default function Dashboard() {
             {aaveApy.text}
             {aaveRateDetail(aaveApy.status)}
           </p>
+          {vaultHistory.returnText ? (
+            <p className="text-xs text-gray-300 mt-1">{vaultHistory.returnText}</p>
+          ) : null}
           {portfolioStatusText ? (
             <p role="status" aria-live="polite" className="text-xs text-gray-400 mt-3">{portfolioStatusText}</p>
           ) : null}
@@ -564,6 +574,14 @@ export default function Dashboard() {
         <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Activity size={20} /> SI Agent</h2>
           <ChainlinkStatusLines />
+          {agentStatus.mode === "preview" ? null : (
+            <>
+              {agentStatus.headline ? <p className="text-sm text-gray-300 mt-3">{agentStatus.headline}</p> : null}
+              {agentStatus.lines.map((line) => (
+                <p key={line} className="text-sm text-gray-300 mt-2">{line}</p>
+              ))}
+            </>
+          )}
           <ChainlinkEthUsdLine key={isConnected ? String(activeChainId) : 'disconnected'} chainId={activeChainId} connected={isConnected} usdcPeg={peg} />
           <p className="text-xs text-emerald-400 mt-3">&quot;CRE Verified&quot; is preview only — CRE is not connected</p>
           <p className="text-xs text-gray-400 mt-1">(preview, not yet live)</p>
@@ -572,6 +590,13 @@ export default function Dashboard() {
         <div className="min-w-0 bg-slate-700 p-6 rounded-2xl border-2 border-slate-200 shadow-xl hover:border-white transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Shield size={20} /> Risk Profile</h2>
           <p className="text-2xl font-semibold">{risk}</p>
+          {vaultLimits.lines?.length ? (
+            <div className="mt-3 space-y-1">
+              {vaultLimits.lines.map((line) => (
+                <p key={line} className="text-xs text-gray-300 break-words">{line}</p>
+              ))}
+            </div>
+          ) : null}
           <button
             type="button"
             onClick={() => {
@@ -607,7 +632,7 @@ export default function Dashboard() {
                 onChange={(e) => setDraftExposure(e.target.value)}
                 className="w-full min-h-11 p-2 text-base bg-gray-700 rounded mb-2 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
               />
-              <p className="text-xs text-gray-400 mb-3">Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche, Robinhood Chain</p>
+              <p className="text-xs text-gray-400 mb-3">{selectorChainList()}</p>
               <button
                 type="button"
                 onClick={() => {
@@ -637,7 +662,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <VaultOraclePanel chainId={activeChainId} chainlink={chainlink} peg={peg} />
+      <VaultOraclePanel chainId={activeChainId} chainlink={chainlink} peg={peg} address={address} connected={isConnected} />
       <div id="testnet-vault">
       <VaultActions
         chainId={activeChainId}
@@ -771,17 +796,27 @@ export default function Dashboard() {
       </div>
 
       <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
-        <h2 className="text-lg mb-2 text-cyan-400">Illustrative sample (30d) — not account performance</h2>
-        <p className="text-xs text-gray-400 mb-4">Hypothetical sample data. Not past or future results, not account performance, and not a guaranteed return. This sample index is not a return and is not the ~8.4% APY target.</p>
+        <h2 className="text-lg mb-2 text-cyan-400">{vaultHistory.view.mode === 'live' ? vaultHistory.view.title : 'Illustrative sample (30d) — not account performance'}</h2>
+        <p className="text-xs text-gray-400 mb-4">{vaultHistory.view.caption}</p>
         <div className="w-full min-w-0 overflow-hidden">
         <ResponsiveContainer width="100%" height={220}>
-          <LineChart data={mockPerformance}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
-            <XAxis dataKey="day" stroke="#94a3b8" fontSize={12} />
-            <YAxis stroke="#94a3b8" fontSize={12} />
-            <Tooltip contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #22d3ee', borderRadius: '8px' }} />
-            <Line type="monotone" dataKey="value" name="Sample index (not a return)" stroke="#22d3ee" strokeWidth={3} dot={{ fill: '#22d3ee', r: 5 }} />
-          </LineChart>
+          {vaultHistory.view.mode === 'live' ? (
+            <LineChart data={vaultHistory.view.points}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+              <XAxis dataKey="label" stroke="#94a3b8" fontSize={12} />
+              <YAxis stroke="#94a3b8" fontSize={12} />
+              <Tooltip contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #22d3ee', borderRadius: '8px' }} />
+              <Line type="monotone" dataKey="value" name="USDC per share" stroke="#22d3ee" strokeWidth={3} dot={{ fill: '#22d3ee', r: 5 }} />
+            </LineChart>
+          ) : (
+            <LineChart data={mockPerformance}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+              <XAxis dataKey="day" stroke="#94a3b8" fontSize={12} />
+              <YAxis stroke="#94a3b8" fontSize={12} />
+              <Tooltip contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #22d3ee', borderRadius: '8px' }} />
+              <Line type="monotone" dataKey="value" name="Sample index (not a return)" stroke="#22d3ee" strokeWidth={3} dot={{ fill: '#22d3ee', r: 5 }} />
+            </LineChart>
+          )}
         </ResponsiveContainer>
         </div>
       </div>
