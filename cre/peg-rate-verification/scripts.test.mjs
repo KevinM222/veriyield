@@ -161,11 +161,12 @@ describe("predeploy static gates", () => {
     expect(forbiddenCommandScan({ "ci.yml": "run: cre workflow simulate w --broadcast" }).ok).toBe(false);
     expect(forbiddenCommandScan({ "ci.yml": "# never run cre workflow deploy\nrun: npx vitest run" }).ok).toBe(true);
   });
-  it("workflow.yaml: every target needs the do-not-deploy note", () => {
-    const y = (a, b) => `a-settings:\n  # ${a}\nb-settings:\n  # ${b}\n`;
-    expect(workflowYamlGate(y("Do not deploy", "Do not deploy")).ok).toBe(true);
-    expect(workflowYamlGate(y("Do not deploy", "fine")).ok).toBe(false);
-    expect(workflowYamlGate("only-settings:\n  # Do not deploy").ok).toBe(false);
+  it("workflow.yaml: every target needs the do-not-deploy note except the one deploy candidate", () => {
+    const t = (name, a) => `${name}:\n  user-workflow:\n    workflow-name: "x-${name}"\n    # ${a}\n    deployment-registry: "private"\n  workflow-artifacts:\n    config-path: "./config.${name === "sepolia-settings" ? "sepolia" : "other"}.json"\n    secrets-path: ""\n`;
+    const cand = t("sepolia-settings", "Deploy candidate: read-only").replace("x-sepolia-settings", "veriyield-sepolia-vault-monitor");
+    expect(workflowYamlGate(`${t("a-settings", "Do not deploy")}${cand}`).ok).toBe(true);
+    expect(workflowYamlGate(`${t("a-settings", "fine")}${cand}`).ok).toBe(false); // a non-candidate lost its note
+    expect(workflowYamlGate(t("only-settings", "Do not deploy")).ok).toBe(false);
     expect(workflowYamlGate(readFileSync(new URL("./workflow.yaml", import.meta.url), "utf8")).ok).toBe(true);
   });
   it("alerting must be off with no URL in every config", () => {
@@ -241,10 +242,11 @@ describe("solana gates", () => {
     expect(solanaLiveGate({ ...ok, ok: false, severity: "warning", summary: "FAIL" }, 5).ok).toBe(false);
     expect(solanaLiveGate(null, 5).ok).toBe(false);
   });
-  it("workflow.yaml has three do-not-deploy targets", () => {
+  it("workflow.yaml has three targets: two do-not-deploy and the sepolia deploy candidate", () => {
     const r = workflowYamlGate(readFileSync(new URL("./workflow.yaml", import.meta.url), "utf8"));
     expect(r.ok).toBe(true);
     expect(r.detail).toContain("3 targets");
+    expect(r.detail).toContain('2 marked "Do not deploy"');
   });
 });
 
