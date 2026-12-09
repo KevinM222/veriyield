@@ -860,6 +860,13 @@ test('portfolio shows the native balance and only deposit tokens the wallet hold
     if (held.includes('This wallet holds none of the listed deposit tokens')) {
       throw new Error('a wallet holding USDC was shown as empty');
     }
+    const portfolioCard = await session.page.evaluate(() => {
+      const heading = [...document.querySelectorAll('h2')].find((node) => node.textContent.trim() === 'Portfolio');
+      return heading?.parentElement?.innerText || '';
+    });
+    if (portfolioCard.includes('$0.00')) {
+      throw new Error('a zero native balance was priced at $0.00 under the portfolio headline');
+    }
 
     await chooseChain(session.page, 137);
     await expectText(session.page, '0 POL');
