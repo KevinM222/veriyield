@@ -9,6 +9,12 @@ import { formatDisplayAmount, formatUpdatedAt, shortenAddress } from '../_lib/fo
 import { buildPortfolioValue, asTokenRaw } from '../_lib/valuation';
 import { sumListedBalances } from '../_lib/holdings';
 import {
+  decorateHoldings,
+  filterHoldings,
+  sortHoldings,
+  withHoldingShares,
+} from '../_lib/holdingsView';
+import {
   balanceViewState,
   collectHeldTokens,
   describeHeldToken,
@@ -88,6 +94,11 @@ export function SolanaPortfolio() {
   });
   const [offline, setOffline] = useState(false);
   const [now, setNow] = useState(0);
+  const [holdingSort, setHoldingSort] = useState('value');
+  const [holdingFilter, setHoldingFilter] = useState('all');
+  const [hideSmall, setHideSmall] = useState(false);
+  const [openMint, setOpenMint] = useState('');
+  const [copiedMint, setCopiedMint] = useState('');
   const lastFocusRefresh = useRef(0);
   const refetchBalances = useRef(() => {});
   refetchBalances.current = () => {
@@ -215,6 +226,22 @@ export function SolanaPortfolio() {
     : prices.data
       ? 'Prices are delayed and estimated.'
       : '';
+  const holdingRows = withHoldingShares(decorateHoldings(displayTokens.rows, prices.data?.prices || {}));
+  const visibleHoldings = sortHoldings(
+    filterHoldings(holdingRows, { filter: holdingFilter, hideSmall }),
+    holdingSort,
+  );
+
+  async function copyMint(mint) {
+    if (!mint || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(mint);
+      setCopiedMint(mint);
+      window.setTimeout(() => setCopiedMint((current) => (current === mint ? '' : current)), 1500);
+    } catch {
+      setCopiedMint('');
+    }
+  }
 
   return (
     <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan/20 shadow-xl hover:shadow-cyan/20 transition-all duration-300">
@@ -274,22 +301,96 @@ export function SolanaPortfolio() {
             <p className="mt-2 text-sm text-gray-300">{statusLine}</p>
           ) : null}
           {loading ? <TokenSkeleton /> : (
-            <div className="mt-3">
-              {displayTokens.rows.map((token) => (
-                <div key={token.mint} className="flex min-h-11 items-center justify-between gap-3 border-b border-gray-700/50 py-2">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span aria-hidden="true" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-800 text-xs font-semibold text-cyan">{token.initials}</span>
-                    <div className="min-w-0">
-                      <p className="font-medium text-white">{token.symbol}</p>
-                      <p className="truncate text-xs text-gray-400">{token.verified ? token.name : 'Unverified token'}</p>
-                    </div>
+            <div className="mt-3 min-w-0">
+              {displayTokens.rows.length > 0 ? (
+                <div className="mb-3 min-w-0 space-y-2">
+                  <div className="flex flex-wrap gap-2" role="group" aria-label="Sort tokens">
+                    {[['value', 'USD value'], ['amount', 'Amount'], ['name', 'Name']].map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={holdingSort === value}
+                        onClick={() => setHoldingSort(value)}
+                        className={`min-h-11 rounded-lg px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan ${holdingSort === value ? 'bg-cyan text-navy' : 'border border-gray-600 bg-gray-800 text-white'}`}
+                      >
+                        {label}
+                      </button>
+                    ))}
                   </div>
-                  <div className="shrink-0 text-right">
-                    <p className="font-mono text-sm text-gray-200">{heldTokenAmountText(token)}</p>
-                    <p className="text-xs text-gray-400">{token.verified ? (valuation?.lines.find((line) => line.key === token.mint)?.label || (prices.isError ? 'USD unavailable' : '')) : 'Not priced'}</p>
+                  <div className="flex flex-wrap gap-2" role="group" aria-label="Filter tokens">
+                    {[['all', 'All'], ['verified', 'Verified'], ['unverified', 'Unverified']].map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={holdingFilter === value}
+                        onClick={() => setHoldingFilter(value)}
+                        className={`min-h-11 rounded-lg px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan ${holdingFilter === value ? 'bg-cyan text-navy' : 'border border-gray-600 bg-gray-800 text-white'}`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      aria-pressed={hideSmall}
+                      onClick={() => setHideSmall((current) => !current)}
+                      className={`min-h-11 rounded-lg px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan ${hideSmall ? 'bg-cyan text-navy' : 'border border-gray-600 bg-gray-800 text-white'}`}
+                    >
+                      Hide small balances
+                    </button>
                   </div>
                 </div>
-              ))}
+              ) : null}
+              {displayTokens.rows.length > 0 && visibleHoldings.length === 0 ? (
+                <p className="text-sm text-gray-200" role="status">No tokens match</p>
+              ) : null}
+              {visibleHoldings.map((token) => {
+                const open = openMint === token.mint;
+                const detailId = `holding-detail-${token.mint}`;
+                return (
+                  <div key={token.mint} className="min-w-0 border-b border-gray-700/50 py-2">
+                    <div className="flex min-h-11 min-w-0 items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span aria-hidden="true" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-800 text-xs font-semibold text-cyan">{token.initials}</span>
+                        <div className="min-w-0">
+                          <p className="font-medium text-white">{token.symbol}</p>
+                          <p className="truncate text-xs text-gray-400">{token.verified ? token.name : 'Unverified token'}</p>
+                          <p className="truncate text-xs text-gray-400" title={token.mint}>{token.mintShort}</p>
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="font-mono text-sm text-gray-200">{heldTokenAmountText(token)}</p>
+                        <p className="text-xs text-gray-400">{token.verified ? (valuation?.lines.find((line) => line.key === token.mint)?.label || (prices.isError ? 'USD unavailable' : '')) : 'Not priced'}</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      aria-expanded={open}
+                      aria-controls={detailId}
+                      onClick={() => setOpenMint(open ? '' : token.mint)}
+                      className="mt-1 min-h-11 rounded-lg border border-gray-600 bg-gray-800 px-3 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
+                    >
+                      {open ? 'Hide details' : 'Details'}
+                    </button>
+                    {open ? (
+                      <div id={detailId} className="mt-2 min-w-0">
+                        <p className="break-all text-xs text-gray-200">{token.mint}</p>
+                        <button
+                          type="button"
+                          aria-label={copiedMint === token.mint ? 'Copied mint' : `Copy mint ${token.mintShort}`}
+                          onClick={() => copyMint(token.mint)}
+                          className="mt-1 min-h-11 rounded-lg border border-gray-600 bg-gray-800 px-3 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
+                        >
+                          {copiedMint === token.mint ? 'Copied' : 'Copy'}
+                        </button>
+                        <p className="mt-1 text-sm text-gray-200">{token.decimals == null ? 'Decimals unavailable' : `Decimals ${token.decimals}`}</p>
+                        {token.program ? <p className="text-sm text-gray-200">Token program {token.program}</p> : null}
+                        <p className="text-sm text-gray-200">{token.verified ? 'Verified' : 'Unverified'}</p>
+                        {token.share ? <p className="text-sm text-gray-200">Share of verified USD {token.share}</p> : null}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
               {displayTokens.hiddenUnverified > 0 ? (
                 <p className="mt-3 text-xs text-gray-400">{displayTokens.hiddenUnverified} more unverified tokens are not listed. Their names were not checked.</p>
               ) : null}
