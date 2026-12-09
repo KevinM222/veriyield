@@ -160,6 +160,13 @@ export function getPriceFeed(chainId, pair) {
   return PRICE_FEEDS[chainId]?.[pair] ?? null;
 }
 
+/** Portfolio prices go stale after heartbeat plus one hour. The ETH/USD line uses the same limit. */
+export function ethUsdStaleAfterMs(chainId) {
+  const heartbeat = Number(getPriceFeed(chainId, "ETH/USD")?.heartbeat);
+  if (!Number.isFinite(heartbeat) || heartbeat < 0) return null;
+  return (heartbeat + STALENESS_MARGIN_SECONDS) * 1000;
+}
+
 export function feedsForChain(chainId) {
   return PRICE_FEEDS[chainId] ?? null;
 }

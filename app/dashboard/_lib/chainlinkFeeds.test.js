@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { getAddress } from "viem";
 import baseSepoliaManifest from "../../../contracts/deployments/base-sepolia.json";
 import { STALENESS_MARGIN_SECONDS } from "./validateRound";
+import { readFileSync } from "node:fs";
 import {
+  ethUsdStaleAfterMs,
   getPriceFeed,
   hasAnyPriceFeed,
   sequencerAddress,
@@ -41,5 +43,13 @@ describe("Base Sepolia USDC/USD feed", () => {
       sequencerOk: true,
     }, peg);
     expect(mainnet.sequencer.text).toBe("No L2 sequencer feed on this network");
+  });
+
+  it("stales the ETH/USD line on the same heartbeat-plus-hour limit as portfolio prices", () => {
+    expect(ethUsdStaleAfterMs(1)).toBe((3600 + STALENESS_MARGIN_SECONDS) * 1000);
+    expect(ethUsdStaleAfterMs(8453)).toBe((1200 + STALENESS_MARGIN_SECONDS) * 1000);
+    expect(ethUsdStaleAfterMs(999)).toBeNull();
+    const hook = readFileSync(new URL("./useChainlinkEthUsd.js", import.meta.url), "utf8");
+    expect(hook).toContain("ethUsdStaleAfterMs(chainId)");
   });
 });

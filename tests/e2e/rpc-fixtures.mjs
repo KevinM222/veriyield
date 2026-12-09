@@ -175,6 +175,16 @@ function nowSeconds() {
   return BigInt(Math.floor(Date.now() / 1000));
 }
 
+/**
+ * One clock for a scripted chain head. A later read must not make the
+ * 30-day sample look like 29 days just because the request took a second.
+ */
+function scenarioNow(scenario) {
+  if (!scenario.chainHead) return nowSeconds();
+  if (typeof scenario.clockSeconds !== "bigint") scenario.clockSeconds = nowSeconds();
+  return scenario.clockSeconds;
+}
+
 function encode(abi, functionName, result) {
   return encodeFunctionResult({ abi, functionName, result });
 }
@@ -397,7 +407,7 @@ function blockResult(param, scenario) {
     }
   }
   const ageBlocks = head > number ? head - number : 0n;
-  const timestamp = scenario.chainHead ? nowSeconds() - ageBlocks / 5n : nowSeconds();
+  const timestamp = scenario.chainHead ? scenarioNow(scenario) - ageBlocks / 5n : nowSeconds();
   const now = hexQuantity(timestamp);
   return {
     number: hexQuantity(number),
