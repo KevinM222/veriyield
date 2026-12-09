@@ -796,8 +796,9 @@ export default function Dashboard() {
       </div>
 
       <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
-        <h2 className="text-lg mb-2 text-cyan-400">{vaultHistory.view.mode === 'live' ? vaultHistory.view.title : 'Illustrative sample (30d) — not account performance'}</h2>
+        <h2 className="text-lg mb-2 text-cyan-400">{vaultHistory.view.mode === 'sample' ? 'Illustrative sample (30d) — not account performance' : vaultHistory.view.title}</h2>
         <p className="text-xs text-gray-400 mb-4">{vaultHistory.view.caption}</p>
+        {vaultHistory.view.mode === 'loading' ? null : (
         <div className="w-full min-w-0 overflow-hidden">
         <ResponsiveContainer width="100%" height={220}>
           {vaultHistory.view.mode === 'live' ? (
@@ -819,6 +820,7 @@ export default function Dashboard() {
           )}
         </ResponsiveContainer>
         </div>
+        )}
       </div>
 
       <ActivityLogList isConnected={isConnected} entries={activity.entries} onClear={activity.clear} />
