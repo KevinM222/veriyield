@@ -325,7 +325,7 @@ export function SolanaKamino() {
           <div className="mt-4" role="region" aria-labelledby="kamino-compare-title">
             <h3 id="kamino-compare-title" className="text-sm font-semibold uppercase tracking-wide text-gray-300">Compare</h3>
             <p className="mt-1 text-xs text-gray-300">Choose up to 3 products. Rates are variable and delayed. This is not a quote.</p>
-            {compared.length === 0 ? (
+            {compared.length < 2 ? (
               <p className="mt-2 text-sm text-gray-300">Add at least two products to compare them.</p>
             ) : (
               <div className="mt-3 grid grid-cols-1 gap-3 min-[431px]:grid-cols-3">

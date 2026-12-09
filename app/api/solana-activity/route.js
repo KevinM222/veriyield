@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'crypto';
 import { isSameOrigin } from '../solana-rpc/route';
+import { proxySecret, rpcUrls } from '../solana-upstream';
 import { SOLANA_TOKENS } from '../../solana/_lib/tokens';
 import {
   KAMINO_PROGRAM_IDS,
@@ -33,12 +34,6 @@ function sharedState() {
     };
   }
   return root.__veriyieldSolanaActivity;
-}
-
-function proxySecret() {
-  const raw = process.env.SOLANA_RPC_PROXY_SECRET;
-  const trimmed = typeof raw === 'string' ? raw.trim() : '';
-  return trimmed.length >= 32 ? trimmed : null;
 }
 
 function signPayload(payload) {
@@ -83,33 +78,6 @@ function readCookie(request) {
     if (trimmed.slice(0, eq) === COOKIE_NAME) return trimmed.slice(eq + 1);
   }
   return null;
-}
-
-function serverRpcUrl(name) {
-  const raw = process.env[name];
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  let parsed;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  if (parsed.username || parsed.password) return null;
-  const localhost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
-  if (parsed.protocol === 'https:') return parsed.toString();
-  if (parsed.protocol === 'http:' && localhost) return parsed.toString();
-  return null;
-}
-
-function rpcUrls() {
-  const primary = serverRpcUrl('SOLANA_RPC_URL');
-  const fallback = serverRpcUrl('SOLANA_RPC_FALLBACK_URL');
-  const urls = [];
-  if (primary) urls.push(primary);
-  if (fallback && fallback !== primary) urls.push(fallback);
-  return urls;
 }
 
 function clientKey(request) {
