@@ -303,6 +303,7 @@ test('activity-log import follows the data-feed imports and does not collide wit
     "import { selectorChainList } from './_lib/selectorChains';",
     "import { useVaultHistory } from './_hooks/useVaultHistory';",
     "import { useVaultLimits } from './_hooks/useVaultLimits';",
+    "import { useAgentStatus } from './_hooks/useAgentStatus';",
   ]);
 
   const activitySource = [

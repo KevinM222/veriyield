@@ -5,6 +5,8 @@
 import { readFileSync } from 'node:fs';
 import {
   decodeFunctionData,
+  encodeAbiParameters,
+  encodeEventTopics,
   encodeFunctionResult,
   multicall3Abi,
 } from 'viem';
@@ -40,6 +42,24 @@ const readAbi = [
   { type: 'function', name: 'minIdleBps', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'epochMoveBps', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'cooldown', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'totalIdle', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'totalDebt', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  {
+    type: 'function',
+    name: 'strategies',
+    stateMutability: 'view',
+    inputs: [{ type: 'address' }],
+    outputs: [
+      { name: 'activation', type: 'uint256' },
+      { name: 'last_report', type: 'uint256' },
+      { name: 'current_debt', type: 'uint256' },
+      { name: 'max_debt', type: 'uint256' },
+    ],
+  },
+  { type: 'function', name: 'lastReport', stateMutability: 'view', inputs: [{ type: 'address' }], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'allocators', stateMutability: 'view', inputs: [{ type: 'address' }], outputs: [{ type: 'bool' }] },
+  { type: 'function', name: 'lastMove', stateMutability: 'view', inputs: [{ type: 'address' }], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'vault', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
   { type: 'function', name: 'cap', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'pausedUntil', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'launchUnpaused', stateMutability: 'view', inputs: [], outputs: [{ type: 'bool' }] },
@@ -134,6 +154,7 @@ export function createScenario() {
     pricePerShare: SHARE_UNIT,
     totalAssets: 0n,
     cap: 1_000_000_000_000_000n,
+    feedAgeSeconds: 0,
     pausedUntil: 0n,
     tokenBalances: new Map(),
     failCalls: false,
@@ -145,6 +166,8 @@ export function createScenario() {
     epochMoveBps: 2_500n,
     cooldown: 3_600n,
     minimumIdle: 0n,
+    keeperAddress: '',
+    keeperLastMove: 0n,
   };
 }
 
@@ -183,6 +206,32 @@ function answerDecoded(decoded, target, scenario) {
   if (name === 'minIdleBps') return encode(readAbi, name, scenario.minIdleBps ?? 2_000n);
   if (name === 'epochMoveBps') return encode(readAbi, name, scenario.epochMoveBps ?? 2_500n);
   if (name === 'cooldown') return encode(readAbi, name, scenario.cooldown ?? 3_600n);
+  if (name === 'totalIdle') return encode(readAbi, name, scenario.totalIdle ?? 0n);
+  if (name === 'totalDebt') return encode(readAbi, name, scenario.totalDebt ?? 0n);
+  if (name === 'strategies') {
+    return encode(readAbi, name, [
+      scenario.strategyActivation ?? 0n,
+      scenario.strategyLastReport ?? 0n,
+      scenario.strategyDebt ?? 0n,
+      scenario.strategyMaxDebt ?? 0n,
+    ]);
+  }
+  if (name === 'lastReport') return encode(readAbi, name, scenario.reporterLastReport ?? 0n);
+  if (name === 'allocators') {
+    const who = String(decoded.args?.[0] || '').toLowerCase();
+    if (scenario.keeperAddress && who === scenario.keeperAddress.toLowerCase()) {
+      return encode(readAbi, name, true);
+    }
+    return encode(readAbi, name, Boolean(scenario.allocatorRegistered));
+  }
+  if (name === 'lastMove') {
+    const who = String(decoded.args?.[0] || '').toLowerCase();
+    if (scenario.keeperAddress && who === scenario.keeperAddress.toLowerCase()) {
+      return encode(readAbi, name, scenario.keeperLastMove ?? 0n);
+    }
+    return encode(readAbi, name, 0n);
+  }
+  if (name === 'vault') return encode(readAbi, name, scenario.vaultAddress);
   if (name === 'cap') return encode(readAbi, name, scenario.cap);
   if (name === 'pausedUntil') return encode(readAbi, name, scenario.pausedUntil);
   if (name === 'launchUnpaused') return encode(readAbi, name, true);
@@ -195,7 +244,9 @@ function answerDecoded(decoded, target, scenario) {
       return encode(readAbi, name, [1n, 0n, now - 7_200n, now - 7_200n, 1n]);
     }
     const answer = to === scenario.usdcFeed ? 100_000_000n : 300_000_000_000n;
-    return encode(readAbi, name, [1n, answer, now, now, 1n]);
+    const age = BigInt(scenario.feedAgeSeconds || 0);
+    const updated = age > 0n && now > age ? now - age : now;
+    return encode(readAbi, name, [1n, answer, updated, updated, 1n]);
   }
   if (name === 'getReserveData') {
     const now = nowSeconds();
@@ -285,7 +336,7 @@ export function answerEthCall(params, scenario) {
 
 function chainIdForUrl(url) {
   const value = String(url || '').toLowerCase();
-  if (value.includes('sepolia.base.org')) return 84532;
+  if (value.includes('sepolia.base.org') || value.includes('base-sepolia')) return 84532;
   if (value.includes('base.org')) return 8453;
   if (value.includes('arbitrum')) return 42161;
   if (value.includes('optimism')) return 10;
@@ -302,6 +353,33 @@ function isSigning(method) {
     || method === 'personal_sign'
     || method === 'eth_sign'
     || String(method).startsWith('eth_signTypedData');
+}
+
+function keeperGrantLogs(scenario) {
+  if (!scenario.keeperAddress) return [];
+  const topics = encodeEventTopics({
+    abi: [{
+      type: 'event',
+      name: 'AllocatorSet',
+      inputs: [
+        { name: 'who', type: 'address', indexed: true },
+        { name: 'ok', type: 'bool', indexed: false },
+      ],
+    }],
+    eventName: 'AllocatorSet',
+    args: { who: scenario.keeperAddress },
+  });
+  const data = encodeAbiParameters([{ type: 'bool' }], [true]);
+  return [{
+    address: manifest.allocatorGuard,
+    topics,
+    data,
+    blockNumber: '0x10',
+    blockHash: `0x${'11'.repeat(32)}`,
+    transactionHash: `0x${'ab'.repeat(32)}`,
+    logIndex: '0x0',
+    removed: false,
+  }];
 }
 
 function headBlock(scenario) {
@@ -357,7 +435,7 @@ export function rpcResult(request, scenario, url) {
   if (method === 'eth_estimateGas') return { jsonrpc: '2.0', id, result: '0x5208' };
   if (method === 'eth_getTransactionCount') return { jsonrpc: '2.0', id, result: '0x1' };
   if (method === 'eth_getCode') return { jsonrpc: '2.0', id, result: '0x01' };
-  if (method === 'eth_getLogs') return { jsonrpc: '2.0', id, result: [] };
+  if (method === 'eth_getLogs') return { jsonrpc: '2.0', id, result: keeperGrantLogs(scenario) };
   if (method === 'eth_getBlockByNumber' || method === 'eth_getBlockByHash') {
     return { jsonrpc: '2.0', id, result: blockResult(params?.[0], scenario) };
   }

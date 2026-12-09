@@ -445,6 +445,17 @@ test('the one network dropdown lists every chain and switching updates the page'
     await expectText(session.page, 'Epoch move cap 25% · cooldown 1 hour');
     await expectText(session.page, 'Illustrative sample (30d)');
     await expectText(session.page, '"CRE Verified" is preview only');
+    await expectText(session.page, '"Chainlink Secured" is preview only');
+    await expectText(session.page, 'Strategy is not active');
+    await expectText(session.page, 'No report has been recorded yet. Stale.');
+    await expectText(session.page, 'Idle 0 USDC · In the strategy 0 USDC.');
+    await expectText(session.page, 'No automated keeper is registered.');
+    const keeperText = await pageText(session.page);
+    if (keeperText.includes('running on a schedule')) throw new Error('the keeper line still claims a schedule');
+    await expectText(session.page, 'The published allocator address is not registered.');
+    const sepoliaCard = await pageText(session.page);
+    if (sepoliaCard.includes('Not running yet')) throw new Error('Base Sepolia still uses the preview agent headline');
+    if (/\bActive\b/.test(sepoliaCard)) throw new Error('Base Sepolia labeled the agent Active');
     await expectText(session.page, 'Withdraw or redeem');
     await expectText(session.page, 'Base Sepolia testnet: use the Testnet vault panel');
     const onSepolia = await session.page.evaluate(() => window.__veriyieldMock.chainId);
@@ -1075,6 +1086,91 @@ test('Base Sepolia charts price per share when the window is at least 12 hours',
     if (text.includes('Illustrative sample (30d)')) throw new Error('a real price series still showed the sample chart');
     if (text.includes('Target ~8.4% APY')) throw new Error('the chart still names the old APY target');
     if (text.includes('EVM Chains')) throw new Error('chain list introduced EVM Chains wording');
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('a keeper found in AllocatorSet logs is named without claiming a schedule', { timeout: 60000 }, async () => {
+  const session = await openSession();
+  try {
+    session.scenario.keeperAddress = '0x1111111111111111111111111111111111111111';
+    session.scenario.keeperLastMove = 0n;
+    await goto(session.page, '/dashboard');
+    await connect(session.page, { chainId: '0x14a34' });
+    await expectText(session.page, 'Keeper 0x11…11 is registered as an allocator. It has not moved funds through the guard yet.');
+    await expectText(session.page, 'The published allocator address is not registered.');
+    const text = await pageText(session.page);
+    if (text.includes('No automated keeper is registered')) throw new Error('a granted keeper was reported missing');
+    if (text.includes('schedule')) throw new Error('the keeper line claimed a schedule');
+    if (/\bActive\b/.test(text)) throw new Error('the keeper line labeled the agent Active');
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('Base Sepolia shows the wallet position, deposit room, feed age, and no realized APY', { timeout: 90000 }, async () => {
+  const session = await openSession();
+  try {
+    session.scenario.shares = 1_500_000n;
+    session.scenario.shareValue = 1_500_000n;
+    session.scenario.maxWithdraw = 10_000_000n;
+    session.scenario.maxDeposit = 997_490_000_000n;
+    session.scenario.usdcBalance = 2_000_000n;
+    await goto(session.page, '/dashboard');
+    await connect(session.page, { chainId: '0x14a34' });
+    await expectText(session.page, 'Vault shares: 1.5');
+    await expectText(session.page, 'Assets: 1.5 USDC');
+    await expectText(session.page, 'Max withdraw: 10 USDC');
+    await expectText(session.page, 'Hook cap 1,000,000,000 USDC · remaining room 997,490 USDC');
+    await expectText(session.page, 'Fresh. The deposit hook treats this feed as stale after 25 hours.');
+    const fresh = await pageText(session.page);
+    if (!/USDC\/USD feed updated (less than a minute|1 minute) ago\. Fresh\./.test(fresh)) {
+      throw new Error('a fresh USDC/USD round did not show its age');
+    }
+    await expectText(session.page, 'Realized vault APY unavailable. No price-per-share history is published for this vault.');
+    await expectText(session.page, '"CRE Verified" is preview only');
+    await expectText(session.page, '"Chainlink Secured" is preview only');
+    const text = await pageText(session.page);
+    if (text.includes('Target ~8.4% APY')) throw new Error('the sample chart was presented as the vault APY');
+    if (/\bActive\b/.test(text)) throw new Error('this pass labeled the agent Active');
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('a keeper lastMove is shown as an age', { timeout: 60000 }, async () => {
+  const session = await openSession();
+  try {
+    session.scenario.keeperAddress = '0x1111111111111111111111111111111111111111';
+    session.scenario.keeperLastMove = BigInt(Math.floor(Date.now() / 1000) - 7200);
+    await goto(session.page, '/dashboard');
+    await connect(session.page, { chainId: '0x14a34' });
+    await expectText(session.page, 'Keeper 0x11…11 is registered as an allocator. Last guard move 2 hours ago.');
+    const text = await pageText(session.page);
+    if (text.includes('has not moved funds')) throw new Error('a recorded lastMove was described as no move');
+    if (text.includes('schedule')) throw new Error('the keeper line claimed a schedule');
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('a Chainlink round older than 25 hours is marked stale', { timeout: 60000 }, async () => {
+  const session = await openSession();
+  try {
+    session.scenario.feedAgeSeconds = 90_001;
+    await goto(session.page, '/dashboard');
+    await connect(session.page, { chainId: '0x14a34' });
+    await expectText(session.page, 'USDC/USD stale');
+    await expectText(session.page, 'USDC/USD feed updated 1 day ago. Stale. The deposit hook treats this feed as stale after 25 hours.');
+    const text = await pageText(session.page);
+    if (text.includes('USDC/USD feed updated 1 day ago. Fresh')) {
+      throw new Error('a 25 hour old round was still fresh');
+    }
     await assertNeverSigned(session);
   } finally {
     await session.close();
