@@ -1,3 +1,5 @@
+import { activityStatusCopy } from './statusCopy';
+
 // Wallet-scoped session log. Entries live in memory and, when a Storage
 // object is passed, in sessionStorage under a key that includes the address.
 // Nothing here is shared across addresses.
@@ -20,6 +22,18 @@ export function chainLabel(chainId) {
   if (CHAIN_LABELS[chainId]) return CHAIN_LABELS[chainId];
   if (chainId == null) return 'Unknown network';
   return `Chain ${chainId}`;
+}
+
+export const ACTIVITY_READING = "Reading this wallet's activity…";
+
+/**
+ * While the wallet is reconnecting, an empty list is not proof that the
+ * session log is empty. The stored entries have not been read yet.
+ */
+export function activityListCopy({ isConnected = false, entryCount = 0, status = '' } = {}) {
+  const restoring = (status === 'connecting' || status === 'reconnecting') && isConnected && !entryCount;
+  if (restoring) return ACTIVITY_READING;
+  return activityStatusCopy(Boolean(isConnected), entryCount);
 }
 
 export function activityStorageKey(address) {
@@ -130,6 +144,11 @@ export function reduceActivity(state, action, now = Date.now()) {
           chain: chainLabel(chainId),
         }, now);
       }
+    } else if (state.chainId == null && chainId != null) {
+      const chain = chainLabel(chainId);
+      entries = state.entries.map((entry) => (
+        entry.chainId == null ? { ...entry, chainId, chain } : entry
+      ));
     } else if (state.chainId != null && chainId != null && state.chainId !== chainId) {
       entries = appendActivity(
         address,

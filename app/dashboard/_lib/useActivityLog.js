@@ -2,6 +2,7 @@
 
 import { useCallback, useLayoutEffect, useState } from 'react';
 import {
+  activityListCopy,
   clearActivityStorage,
   clearAddressActivity,
   emptyActivityState,
@@ -13,7 +14,6 @@ import {
   writeAddressLog,
 } from './activityLog';
 import { confirmedActivityLink } from './positionReadout';
-import { activityStatusCopy } from './statusCopy';
 
 function browserStorage() {
   if (typeof window === 'undefined') return null;
@@ -86,8 +86,12 @@ export function useActivityLog({ address, chainId, isConnected, status }) {
   };
 }
 
-export function ActivityLogList({ isConnected, entries, onClear }) {
-  const statusCopy = activityStatusCopy(isConnected, entries?.length || 0);
+export function ActivityLogList({ isConnected, entries, onClear, status }) {
+  const statusCopy = activityListCopy({
+    isConnected,
+    entryCount: entries?.length || 0,
+    status,
+  });
   const canClear = Boolean(isConnected && onClear && entries?.length);
   let body;
   if (statusCopy) {
