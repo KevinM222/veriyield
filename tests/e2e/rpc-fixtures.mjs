@@ -38,6 +38,10 @@ const readAbi = [
   { type: 'function', name: 'convertToAssets', stateMutability: 'view', inputs: [{ type: 'uint256' }], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'pricePerShare', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'totalAssets', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'minimum_total_idle', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'minIdleBps', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'epochMoveBps', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'cooldown', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'totalIdle', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'totalDebt', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   {
@@ -157,6 +161,11 @@ export function createScenario() {
     holdReads: false,
     forbidden: [],
     unknown: [],
+    chainHead: null,
+    minIdleBps: 2_000n,
+    epochMoveBps: 2_500n,
+    cooldown: 3_600n,
+    minimumIdle: 0n,
     keeperAddress: '',
     keeperLastMove: 0n,
   };
@@ -193,6 +202,10 @@ function answerDecoded(decoded, target, scenario) {
   }
   if (name === 'pricePerShare') return encode(readAbi, name, scenario.pricePerShare);
   if (name === 'totalAssets') return encode(readAbi, name, scenario.totalAssets);
+  if (name === 'minimum_total_idle') return encode(readAbi, name, scenario.minimumIdle ?? 0n);
+  if (name === 'minIdleBps') return encode(readAbi, name, scenario.minIdleBps ?? 2_000n);
+  if (name === 'epochMoveBps') return encode(readAbi, name, scenario.epochMoveBps ?? 2_500n);
+  if (name === 'cooldown') return encode(readAbi, name, scenario.cooldown ?? 3_600n);
   if (name === 'totalIdle') return encode(readAbi, name, scenario.totalIdle ?? 0n);
   if (name === 'totalDebt') return encode(readAbi, name, scenario.totalDebt ?? 0n);
   if (name === 'strategies') {
@@ -369,10 +382,25 @@ function keeperGrantLogs(scenario) {
   }];
 }
 
-function blockResult() {
-  const now = hexQuantity(nowSeconds());
+function headBlock(scenario) {
+  return typeof scenario.chainHead === 'bigint' ? scenario.chainHead : 0x10n;
+}
+
+function blockResult(param, scenario) {
+  const head = headBlock(scenario);
+  let number = head;
+  if (typeof param === 'string' && param.startsWith('0x')) {
+    try {
+      number = BigInt(param);
+    } catch {
+      number = head;
+    }
+  }
+  const ageBlocks = head > number ? head - number : 0n;
+  const timestamp = scenario.chainHead ? nowSeconds() - ageBlocks / 5n : nowSeconds();
+  const now = hexQuantity(timestamp);
   return {
-    number: '0x10',
+    number: hexQuantity(number),
     timestamp: now,
     hash: `0x${'11'.repeat(32)}`,
     parentHash: `0x${'22'.repeat(32)}`,
@@ -396,7 +424,7 @@ export function rpcResult(request, scenario, url) {
   if (method === 'eth_chainId') {
     return { jsonrpc: '2.0', id, result: hexQuantity(BigInt(chainIdForUrl(url))) };
   }
-  if (method === 'eth_blockNumber') return { jsonrpc: '2.0', id, result: '0x10' };
+  if (method === 'eth_blockNumber') return { jsonrpc: '2.0', id, result: hexQuantity(headBlock(scenario)) };
   if (method === 'eth_getBalance') {
     const value = nativeBalance(params?.[0]?.address || params?.[0], scenario);
     return { jsonrpc: '2.0', id, result: hexQuantity(value) };
@@ -409,7 +437,7 @@ export function rpcResult(request, scenario, url) {
   if (method === 'eth_getCode') return { jsonrpc: '2.0', id, result: '0x01' };
   if (method === 'eth_getLogs') return { jsonrpc: '2.0', id, result: keeperGrantLogs(scenario) };
   if (method === 'eth_getBlockByNumber' || method === 'eth_getBlockByHash') {
-    return { jsonrpc: '2.0', id, result: blockResult() };
+    return { jsonrpc: '2.0', id, result: blockResult(params?.[0], scenario) };
   }
   if (method === 'eth_call') {
     try {
