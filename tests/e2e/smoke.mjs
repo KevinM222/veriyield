@@ -346,6 +346,7 @@ test('dashboard checklist starts disconnected and does not request a wallet', { 
     await expectText(session.page, '"Chainlink Secured" is preview only');
     await expectText(session.page, '"CRE Verified" is preview only');
     await expectText(session.page, 'Illustrative sample (30d)');
+    await assertAbsent(session.page, 'Vault limits could not be read.');
     const early = await pageText(session.page);
     if (early.includes('Wallet connected')) throw new Error('checklist claimed a wallet before connect');
     if (early.includes('Later')) throw new Error('checklist still uses Later');
@@ -422,6 +423,7 @@ test('the one network dropdown lists every chain and switching updates the page'
     await expectText(session.page, 'The Base Sepolia testnet vault below is live.');
     const onBase = await session.page.evaluate(() => window.__veriyieldMock.chainId);
     if (onBase !== '0x2105') throw new Error(`Base switch left chain ${onBase}`);
+    await assertAbsent(session.page, 'Vault limits could not be read.');
 
     await chooseChain(session.page, 137);
     await expectText(session.page, 'Aave V3 USDC supply rate (live)');

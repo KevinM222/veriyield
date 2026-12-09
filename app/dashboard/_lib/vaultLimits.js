@@ -2,6 +2,16 @@ import { formatUsdcCap } from "./positionReadout";
 
 export const LIMITS_LOADING = "Reading vault limits…";
 export const LIMITS_UNAVAILABLE = "Vault limits could not be read.";
+export const LIMITS_OFF = { status: "off", lines: [] };
+
+/**
+ * Other chains and an inactive gate have no vault-limit read. Missing values
+ * there are not a failed read.
+ */
+export function selectVaultLimits({ enabled = false, ...fields } = {}) {
+  if (!enabled) return LIMITS_OFF;
+  return formatVaultLimits(fields);
+}
 
 function bpsLabel(bps) {
   if (typeof bps !== "bigint" || bps < 0n) return null;
