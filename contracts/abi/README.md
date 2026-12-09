@@ -8,6 +8,8 @@ These files are plain JSON ABI arrays. Import them directly (`import vaultAbi fr
 | `TestnetMigrator.json` | `TestnetMigrator` | v1 to v2 share migration. v1, v2, and the asset are constructor immutables. `migrate` pulls the caller's v1 shares, redeems, and deposits into v2 for that caller. No permit. |
 | `OracleDepositHook.json` | `OracleDepositHook` | Full ABI. Same contract on the testnet profile and the mainnet profile. |
 | `GuardianModule.json` | `GuardianModule` | Full ABI. Same contract on both profiles. |
+| `VaultLens.json` | `VaultLens` | Read-only dashboard view. `snapshot`, `apy`, `userView`. No state-changing functions. Field notes are in `docs/VAULT_LENS.md`. |
+| `PpsCheckpoint.json` | `PpsCheckpoint` | Permissionless price-per-share history used by `VaultLens.apy`. `record` is the only write. |
 
 ## Testnet vault vs the future mainnet Yearn vault
 

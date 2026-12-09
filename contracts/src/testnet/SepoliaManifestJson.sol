@@ -17,6 +17,16 @@ contract SepoliaManifestJson {
         return string.concat(this.assets(chainId, live, system), this.roles(live, system));
     }
 
+    /// @notice Same JSON as {render}, with the broadcast flag and the note chosen separately.
+    /// A reviewed candidate can be `broadcast: true` without the live-file note.
+    function renderNoted(uint256 chainId, bool broadcast, string memory note, SepoliaManifest.System memory system)
+        external
+        view
+        returns (string memory)
+    {
+        return string.concat(this.assets(chainId, broadcast, system), this.rolesNoted(system, note));
+    }
+
     function assets(uint256 chainId, bool live, SepoliaManifest.System memory system) external pure returns (string memory) {
         return string.concat(
             '{"kind":"base-sepolia-testnet","chainId":',
@@ -43,7 +53,11 @@ contract SepoliaManifestJson {
         string memory note = live
             ? "live Base Sepolia broadcast"
             : "candidate Base Sepolia manifest; not live until VERIYIELD_WRITE_MANIFEST replaces deployments/base-sepolia.json";
-        return string.concat(this.roleActors(system), this.roleLocks(system), this.roleTail(system, note));
+        return this.rolesNoted(system, note);
+    }
+
+    function rolesNoted(SepoliaManifest.System memory system, string memory note) external view returns (string memory) {
+        return string.concat(this.roleActors(system), this.roleLocks(system), this.roleExtra(system), this.roleTail(system, note));
     }
 
     function roleActors(SepoliaManifest.System memory system) external pure returns (string memory) {
@@ -76,6 +90,12 @@ contract SepoliaManifestJson {
         );
     }
 
+    function roleExtra(SepoliaManifest.System memory system) external pure returns (string memory) {
+        return string.concat(
+            _optional("migrator", system.migrator), _optional("v1Vault", system.v1Vault), _optional("v1Keeper", system.v1Keeper)
+        );
+    }
+
     function roleTail(SepoliaManifest.System memory system, string memory note) external pure returns (string memory) {
         return string.concat(
             '","deployer":"',
@@ -89,7 +109,9 @@ contract SepoliaManifestJson {
     }
 
     function diff(string memory before, string memory next) external view returns (string memory) {
-        return string.concat(this.diffAssets(before, next), this.diffRoles(before, next), this.diffFlag(before, next));
+        return string.concat(
+            this.diffAssets(before, next), this.diffRoles(before, next), this.diffExtra(before, next), this.diffFlag(before, next)
+        );
     }
 
     function diffAssets(string memory before, string memory next) external view returns (string memory) {
@@ -119,6 +141,12 @@ contract SepoliaManifestJson {
             this.line(before, next, "owner")
         );
         return string.concat(first, second);
+    }
+
+    function diffExtra(string memory before, string memory next) external view returns (string memory) {
+        return string.concat(
+            this.line(before, next, "migrator"), this.line(before, next, "v1Vault"), this.line(before, next, "v1Keeper")
+        );
     }
 
     function diffFlag(string memory before, string memory next) external view returns (string memory) {

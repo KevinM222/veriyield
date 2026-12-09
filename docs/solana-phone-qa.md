@@ -15,6 +15,10 @@ Manual checks for a real phone. The page is read-only. Nothing should open a sig
 2. Confirm an unverified airdrop shows initials, a short mint, and Unverified token. Extra rows stay capped.
 3. Turn on airplane mode. Confirm the offline line. Turn the network back on and confirm balances refresh.
 4. Leave the tab for over a minute, return, and confirm the stale line, then Refresh balances.
+5. Sort by USD value. Tokens without a USD price sit at the bottom. Amount and Name reorder the same rows.
+6. Filter All, Verified, and Unverified. Hide small balances hides amounts under $1 and unpriced dust. An empty filter says “No tokens match”.
+7. Open Details on a token. Confirm the full mint, Copy, decimals, Verified or Unverified, the token program when this page already knows it, and a share of the verified USD total when the token is priced. An unverified token stays Not priced. No token image appears.
+8. At a narrow width the token list does not scroll sideways.
 
 ## Allocation
 
@@ -27,6 +31,21 @@ Manual checks for a real phone. The page is read-only. Nothing should open a sig
 
 1. With no Kamino position, confirm “No Kamino position yet”.
 2. With a position, confirm the variable APY, a monthly amount, a yearly amount, and a combined rate. The card says the figure is estimated, variable, delayed, and not compounded.
+
+## Activity
+
+1. With no wallet, confirm the section asks you to connect and does not list transactions.
+2. Connect. Confirm up to 10 rows with a time, a short signature, In or Out when known, an amount, and a label such as SOL transfer, Token transfer, Kamino, Unknown, or Failed.
+3. An unverified token shows initials and Unverified token, not a remote image.
+4. If the list is empty, confirm “No recent activity”.
+5. If the load fails, confirm “Activity could not be loaded” and Retry. If older rows remain, confirm “Activity may be stale”.
+6. If the result is partial, confirm “Some transactions could not be read”.
+7. Open View on Solscan. It should leave the app, and the page must not ask for a signature.
+8. Filter All, SOL, Token, and Failed. Kamino and Unknown stay on All only. A filter with no rows says “No activity matches this filter”.
+9. Copy a signature. The button says Copied, and the control has a name a screen reader can use.
+10. The time reads as a relative phrase, and a long press or hover shows the absolute time. A missing time says Time pending.
+11. Refresh is disabled with a countdown after a load. It becomes available again before a seventh request in the same minute.
+12. Open Details. Confirm the memo when one exists, the full signature, the absolute time, and the Solscan link. The line above the list counts in, out, and failed rows.
 
 ## Kamino
 
@@ -46,10 +65,12 @@ Manual checks for a real phone. The page is read-only. Nothing should open a sig
 
 ## Compare
 
-1. Add two products, then a third. Confirm the cards stack on a narrow phone and sit side by side when the screen is wider.
-2. Each card shows APY, TVL, token, Lend or Earn, and whether the data is fresh.
-3. The note says the rate is variable and delayed. It must not say safe or guaranteed.
-4. A fourth product cannot be added until one is removed.
+1. Use All, Lend, and Earn, then the token filter. Sort by APY, TVL, and name. Lend and earn stay in one list.
+2. Add two products, then a third. Confirm the cards stack on a narrow phone and sit side by side when the screen is wider.
+3. Each card shows type, token, APY, TVL, and the detail lines. A missing figure says Not provided.
+4. The note says the rate is variable and delayed. It must not say safe or guaranteed.
+5. A fourth product cannot be added until one is removed.
+6. Reload the page. The same products stay selected. Disconnect the wallet and confirm the comparison does not change.
 
 ## Goal
 

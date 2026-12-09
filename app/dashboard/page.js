@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { useAccount, useBalance, useChainId, useReadContracts } from 'wagmi';
 import { ChainlinkEthUsdLine } from './_lib/useChainlinkEthUsd';
+import { ChainlinkStatusLines } from './_lib/useChainlinkStatus';
 import { parseUnits } from 'viem';
 import { useChainlinkPrices, usdcPegStatus, formatUsd, usdNotional } from './_hooks/useChainlinkPrices';
 import { hasAnyPriceFeed } from './_lib/chainlinkFeeds';
@@ -24,6 +25,11 @@ import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings }
 import { VaultAccounting } from './_components/VaultAccounting';
 import { subscribeVaultReads } from './_lib/vaultReads';
 import { guardrailSessionCopy, readGuardrails, writeGuardrails } from './_lib/guardrailSession';
+import { aaveRateDetail, networkActionMode, simulatedActionCopy, simulatedModalTitle } from './_lib/liveSurfaces';
+import { selectorChainList } from './_lib/selectorChains';
+import { useVaultHistory } from './_hooks/useVaultHistory';
+import { useVaultLimits } from './_hooks/useVaultLimits';
+import { useAgentStatus } from './_hooks/useAgentStatus';
 
 const mockPerformance = [
   { day: 'Day 1', value: 10000 },
@@ -154,10 +160,6 @@ function validateAction({ kind, connected, supported, amount, loading, balance }
   return '';
 }
 
-function simulatedMessage(kind, amount, asset) {
-  const label = kind === 'deposit' ? 'deposit' : 'withdrawal';
-  return `Simulated ${label} of ${normalizeAmount(amount)} ${asset}. No transaction was sent because the vault is not deployed yet.`;
-}
 
 
 function priceStatusCopy(status) {
@@ -205,8 +207,12 @@ export default function Dashboard() {
   const portfolioSupported = chainTokens.length > 0;
   const chainlink = useChainlinkPrices(activeChainId);
   const aaveApy = useAaveUsdcSupplyApy(activeChainId);
+  const vaultHistory = useVaultHistory(activeChainId);
+  const vaultLimits = useVaultLimits(activeChainId);
+  const agentStatus = useAgentStatus(activeChainId);
 
   const actionsBlocked = isConnected && !networkSupported;
+  const actionMode = networkActionMode(activeChainId, networkSupported);
   const activity = useActivityLog({
     address,
     chainId: isConnected ? activeChainId : null,
@@ -479,7 +485,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* CRE Verified and the APY line stay preview copy. The ETH/USD line is a live Chainlink read. */}
+      {/* CRE Verified stays preview copy. The Aave line is a supply rate, not vault earnings. */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
         <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Wallet size={20} /> Portfolio</h2>
@@ -552,13 +558,14 @@ export default function Dashboard() {
           </p>
           {activeChainId === ROBINHOOD_CHAIN_ID ? (
             <p className="text-xs text-gray-400 mt-2">Yield is not yet available on Robinhood Chain. USDG is Global Dollar. Tokenized stock assets are not supported or offered.</p>
-          ) : isConnected && activeChainId !== BASE_SEPOLIA_CHAIN_ID ? (
-            <p className="text-emerald-400 text-sm mt-2 font-medium">Target ~8.4% APY <span className="text-gray-400 font-normal">(preview, not yet live. Not a guaranteed return. Not a vault earnings figure.)</span></p>
           ) : null}
           <p className={`text-xs mt-2 ${aaveApy.status === 'live' ? 'text-gray-300' : 'text-gray-400'}`}>
             {aaveApy.text}
-            {aaveApy.status === 'live' ? ' · sourced from Aave, not Chainlink, not vault earnings' : null}
+            {aaveRateDetail(aaveApy.status)}
           </p>
+          {vaultHistory.returnText ? (
+            <p className="text-xs text-gray-300 mt-1">{vaultHistory.returnText}</p>
+          ) : null}
           {portfolioStatusText ? (
             <p role="status" aria-live="polite" className="text-xs text-gray-400 mt-3">{portfolioStatusText}</p>
           ) : null}
@@ -566,8 +573,15 @@ export default function Dashboard() {
 
         <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Activity size={20} /> SI Agent</h2>
-          <p className="text-2xl font-semibold text-cyan-300">Not running yet — &quot;Active&quot; is preview only</p>
-          <p className="text-sm text-gray-300 mt-2">Not monitoring • &quot;Chainlink Secured&quot; is preview only</p>
+          <ChainlinkStatusLines />
+          {agentStatus.mode === "preview" ? null : (
+            <>
+              {agentStatus.headline ? <p className="text-sm text-gray-300 mt-3">{agentStatus.headline}</p> : null}
+              {agentStatus.lines.map((line) => (
+                <p key={line} className="text-sm text-gray-300 mt-2">{line}</p>
+              ))}
+            </>
+          )}
           <ChainlinkEthUsdLine key={isConnected ? String(activeChainId) : 'disconnected'} chainId={activeChainId} connected={isConnected} usdcPeg={peg} />
           <p className="text-xs text-emerald-400 mt-3">&quot;CRE Verified&quot; is preview only — CRE is not connected</p>
           <p className="text-xs text-gray-400 mt-1">(preview, not yet live)</p>
@@ -576,6 +590,13 @@ export default function Dashboard() {
         <div className="min-w-0 bg-slate-700 p-6 rounded-2xl border-2 border-slate-200 shadow-xl hover:border-white transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Shield size={20} /> Risk Profile</h2>
           <p className="text-2xl font-semibold">{risk}</p>
+          {vaultLimits.lines?.length ? (
+            <div className="mt-3 space-y-1">
+              {vaultLimits.lines.map((line) => (
+                <p key={line} className="text-xs text-gray-300 break-words">{line}</p>
+              ))}
+            </div>
+          ) : null}
           <button
             type="button"
             onClick={() => {
@@ -611,7 +632,7 @@ export default function Dashboard() {
                 onChange={(e) => setDraftExposure(e.target.value)}
                 className="w-full min-h-11 p-2 text-base bg-gray-700 rounded mb-2 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
               />
-              <p className="text-xs text-gray-400 mb-3">Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche, Robinhood Chain</p>
+              <p className="text-xs text-gray-400 mb-3">{selectorChainList()}</p>
               <button
                 type="button"
                 onClick={() => {
@@ -641,21 +662,30 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <VaultOraclePanel chainId={activeChainId} chainlink={chainlink} peg={peg} />
+      <VaultOraclePanel chainId={activeChainId} chainlink={chainlink} peg={peg} address={address} connected={isConnected} />
+      <div id="testnet-vault">
       <VaultActions
         chainId={activeChainId}
         address={address}
         isConnected={isConnected}
         onActivity={activity.log}
       />
+      </div>
       <VaultAccounting chainId={activeChainId} />
 
       <div className="mb-8">
         <div className="flex flex-col sm:flex-row gap-4">
           <button
             type="button"
-            disabled={actionsBlocked}
+            disabled={actionsBlocked && actionMode !== 'vault-panel'}
             onClick={() => {
+              if (actionMode === 'vault-panel') {
+                setShowDeposit(false);
+                setShowWithdraw(false);
+                document.getElementById('testnet-vault')?.scrollIntoView({ block: 'start' });
+                setFeedback('Use the Testnet vault panel for a Base Sepolia deposit or withdraw.');
+                return;
+              }
               setShowDeposit(!showDeposit);
               setShowWithdraw(false);
               setFeedback(showDeposit ? 'Deposit closed' : 'Deposit opened');
@@ -666,8 +696,15 @@ export default function Dashboard() {
           </button>
           <button
             type="button"
-            disabled={actionsBlocked}
+            disabled={actionsBlocked && actionMode !== 'vault-panel'}
             onClick={() => {
+              if (actionMode === 'vault-panel') {
+                setShowDeposit(false);
+                setShowWithdraw(false);
+                document.getElementById('testnet-vault')?.scrollIntoView({ block: 'start' });
+                setFeedback('Use the Testnet vault panel for a Base Sepolia deposit or withdraw.');
+                return;
+              }
               setShowWithdraw(!showWithdraw);
               setShowDeposit(false);
               setFeedback(showWithdraw ? 'Withdraw closed' : 'Withdraw opened');
@@ -682,9 +719,9 @@ export default function Dashboard() {
           <p className="mt-4 text-sm text-gray-300">{unsupportedNetworkCopy(activeChainId, "This network isn't supported. Switch to a supported network to deposit or withdraw.")}</p>
         )}
 
-        {showDeposit && !actionsBlocked && (
+        {showDeposit && actionMode === 'simulated' && (
           <div className="mt-5 p-6 bg-gray-900/90 rounded-2xl border border-cyan-500/40 shadow-2xl">
-            <h3 className="text-xl mb-4 font-semibold text-cyan-300">Deposit to SI Agent (simulated — vault not deployed)</h3>
+            <h3 className="text-xl mb-4 font-semibold text-cyan-300">{simulatedModalTitle('deposit')}</h3>
             <label className="block mb-2 text-sm text-gray-300">Asset</label>
             <select value={selectedAsset} onChange={(e) => setDepositAsset(e.target.value)} className="w-full min-h-11 p-3 text-base bg-gray-800 rounded-lg mb-4 text-white border border-cyan-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan">
               {availableAssets.map((asset) => {
@@ -710,7 +747,7 @@ export default function Dashboard() {
                 disabled={Boolean(depositError)}
                 onClick={() => {
                   if (depositError || !selectedAsset) return;
-                  const message = simulatedMessage('deposit', depositAmount, selectedAsset);
+                  const message = simulatedActionCopy('deposit', depositAmount, selectedAsset);
                   activity.log('Simulated deposit', message);
                   setShowDeposit(false);
                   setFeedback(message);
@@ -725,9 +762,9 @@ export default function Dashboard() {
           </div>
         )}
 
-        {showWithdraw && !actionsBlocked && (
+        {showWithdraw && actionMode === 'simulated' && (
           <div className="mt-5 p-6 bg-gray-900/90 rounded-2xl border border-gray-600 shadow-2xl">
-            <h3 className="text-xl mb-4 font-semibold">Withdraw from SI Agent (simulated — vault not deployed)</h3>
+            <h3 className="text-xl mb-4 font-semibold">{simulatedModalTitle('withdraw')}</h3>
             {selectedAsset && (
               <p className="text-sm text-cyan-400 mb-3">Available: {availableText} {selectedAsset}</p>
             )}
@@ -742,7 +779,7 @@ export default function Dashboard() {
                 disabled={Boolean(withdrawError)}
                 onClick={() => {
                   if (withdrawError || !selectedAsset) return;
-                  const message = simulatedMessage('withdraw', withdrawAmount, selectedAsset);
+                  const message = simulatedActionCopy('withdraw', withdrawAmount, selectedAsset);
                   activity.log('Simulated withdrawal', message);
                   setShowWithdraw(false);
                   setFeedback(message);
@@ -759,17 +796,27 @@ export default function Dashboard() {
       </div>
 
       <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
-        <h2 className="text-lg mb-2 text-cyan-400">Illustrative sample (30d) — not account performance</h2>
-        <p className="text-xs text-gray-400 mb-4">Hypothetical sample data. Not past or future results, not account performance, and not a guaranteed return. This sample index is not a return and is not the ~8.4% APY target.</p>
+        <h2 className="text-lg mb-2 text-cyan-400">{vaultHistory.view.mode === 'live' ? vaultHistory.view.title : 'Illustrative sample (30d) — not account performance'}</h2>
+        <p className="text-xs text-gray-400 mb-4">{vaultHistory.view.caption}</p>
         <div className="w-full min-w-0 overflow-hidden">
         <ResponsiveContainer width="100%" height={220}>
-          <LineChart data={mockPerformance}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
-            <XAxis dataKey="day" stroke="#94a3b8" fontSize={12} />
-            <YAxis stroke="#94a3b8" fontSize={12} />
-            <Tooltip contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #22d3ee', borderRadius: '8px' }} />
-            <Line type="monotone" dataKey="value" name="Sample index (not a return)" stroke="#22d3ee" strokeWidth={3} dot={{ fill: '#22d3ee', r: 5 }} />
-          </LineChart>
+          {vaultHistory.view.mode === 'live' ? (
+            <LineChart data={vaultHistory.view.points}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+              <XAxis dataKey="label" stroke="#94a3b8" fontSize={12} />
+              <YAxis stroke="#94a3b8" fontSize={12} />
+              <Tooltip contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #22d3ee', borderRadius: '8px' }} />
+              <Line type="monotone" dataKey="value" name="USDC per share" stroke="#22d3ee" strokeWidth={3} dot={{ fill: '#22d3ee', r: 5 }} />
+            </LineChart>
+          ) : (
+            <LineChart data={mockPerformance}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+              <XAxis dataKey="day" stroke="#94a3b8" fontSize={12} />
+              <YAxis stroke="#94a3b8" fontSize={12} />
+              <Tooltip contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #22d3ee', borderRadius: '8px' }} />
+              <Line type="monotone" dataKey="value" name="Sample index (not a return)" stroke="#22d3ee" strokeWidth={3} dot={{ fill: '#22d3ee', r: 5 }} />
+            </LineChart>
+          )}
         </ResponsiveContainer>
         </div>
       </div>

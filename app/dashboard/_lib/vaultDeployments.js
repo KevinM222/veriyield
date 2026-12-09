@@ -29,6 +29,10 @@ export function readTestnetVaultDeployment(manifest = baseSepoliaManifest) {
     vault: null,
     usdc: null,
     hook: null,
+    strategy: null,
+    reporter: null,
+    allocator: null,
+    allocatorGuard: null,
     broadcast: false,
   };
   if (!manifest || typeof manifest !== "object") return inactive;
@@ -37,6 +41,10 @@ export function readTestnetVaultDeployment(manifest = baseSepoliaManifest) {
   const vault = isConfiguredAddress(manifest.vault) ? manifest.vault : null;
   const usdc = isConfiguredAddress(manifest.usdc) ? manifest.usdc : null;
   const hook = isConfiguredAddress(manifest.hook) ? manifest.hook : null;
+  const strategy = isConfiguredAddress(manifest.strategy) ? manifest.strategy : null;
+  const reporter = isConfiguredAddress(manifest.reporter) ? manifest.reporter : null;
+  const allocator = isConfiguredAddress(manifest.allocator) ? manifest.allocator : null;
+  const allocatorGuard = isConfiguredAddress(manifest.allocatorGuard) ? manifest.allocatorGuard : null;
   if (
     !broadcast
     || manifest.kind !== "base-sepolia-testnet"
@@ -53,6 +61,10 @@ export function readTestnetVaultDeployment(manifest = baseSepoliaManifest) {
     vault,
     usdc,
     hook,
+    strategy,
+    reporter,
+    allocator,
+    allocatorGuard,
     broadcast: true,
   };
 }
