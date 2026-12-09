@@ -40,8 +40,8 @@ function floorAssets(totalAssets, minIdleBps) {
 }
 
 /**
- * Read-only deposit cap, remaining room, idle floor, and allocator epoch settings.
- * A zero that was actually read stays zero.
+ * Read-only deposit cap, idle floor, and allocator epoch settings.
+ * Remaining room stays on the vault card. A zero that was actually read stays zero.
  */
 export function formatVaultLimits({
   pending = false,
@@ -77,7 +77,7 @@ export function formatVaultLimits({
   return {
     status: "live",
     lines: [
-      `Deposit cap ${formatUsdcCap(cap)} · remaining room ${formatUsdcCap(remaining)}`,
+      `Deposit cap ${formatUsdcCap(cap)}`,
       `Idle floor ${formatUsdcCap(floor)} (${floorPercent} of assets) · vault minimum idle ${formatUsdcCap(minimumIdle)}`,
       `Epoch move cap ${epoch} · cooldown ${wait}`,
     ],
