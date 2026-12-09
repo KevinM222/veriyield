@@ -32,6 +32,7 @@ import {
 import { VaultPanelView } from "./VaultPanelView";
 import { useDepositLimitReason } from "../_hooks/useDepositLimitReason";
 import { bindRefetchOnWindowFocus, notifyVaultReads } from "../_lib/vaultReads";
+import { vaultNoticeKey, vaultNoticeVisible } from "../_lib/vaultPanelState";
 
 function pickBigint(data, index) {
   const entry = data?.[index];
@@ -69,9 +70,10 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   const [withdrawLoss, setWithdrawLoss] = useState(String(WITHDRAW_DEFAULT_MAX_LOSS_BPS));
   const [redeemLoss, setRedeemLoss] = useState(String(REDEEM_DEFAULT_MAX_LOSS_BPS));
   const [phase, setPhase] = useState("");
-  const [message, setMessage] = useState("");
+  const [storedMessage, setMessage] = useState("");
   const [tone, setTone] = useState("");
   const [outcome, setOutcome] = useState(null);
+  const [noticeKey, setNoticeKey] = useState("");
   const chainIdRef = useRef(chainId);
   chainIdRef.current = chainId;
   const flowTokenRef = useRef(0);
@@ -169,6 +171,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   const withdrawParsed = parseTokenAmount(withdrawText);
 
   function showNotice(next) {
+    setNoticeKey(vaultNoticeKey({ address, chainId, connected: isConnected }));
     setMessage(next.message);
     setTone(next.tone);
     setOutcome(next.outcome);
@@ -317,6 +320,8 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     else readStatus = "ready";
   }
 
+  const noticeOn = vaultNoticeVisible(noticeKey, { address, chainId, connected: isConnected });
+  const message = noticeOn ? storedMessage : "";
   const panel = deriveVaultPanelState({
     gateEnabled: gate.enabled,
     gateLabel: gate.label,
@@ -330,8 +335,8 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     maxDeposit,
     maxWithdraw,
     maxRedeem,
-    phase,
-    outcome,
+    phase: noticeOn ? phase : "",
+    outcome: noticeOn ? outcome : null,
     depositText,
     withdrawText,
     redeemText,
