@@ -152,7 +152,7 @@ contract EnableKeeperForkTest is Test {
         script.runWith("schedule", address(0));
     }
 
-    function test_scheduleRefusesWhenThatKeeperIsAlreadyAnAllocator() public {
+    function test_scheduleWhenThatKeeperIsAlreadyAnAllocatorDoesNotDeployAnother() public {
         EnableTestnetKeeper script = new EnableTestnetKeeper();
         VerifyLiveSepolia.Manifest memory live = new VerifyLiveSepolia().manifest();
         address proposer = GuardianModule(live.guardianModule).OWNER_SAFE();
@@ -162,8 +162,35 @@ contract EnableKeeperForkTest is Test {
         script.scheduleStep(false, proposer, live, address(created), grant, script.SALT());
         script.warpAndExecute(proposer, live, address(created), grant, script.SALT(), true);
         assertTrue(AllocatorGuard(live.allocatorGuard).allocators(address(created)));
-        vm.expectRevert(abi.encodeWithSelector(EnableTestnetKeeper.KeeperAlreadyAllocator.selector, address(created)));
-        script.runWith("schedule", address(0));
+        vm.setEnv("VERIYIELD_KEEPER", "0x0000000000000000000000000000000000000000");
+        address again = script.runWith("schedule", address(0));
+        assertEq(again, address(created));
+        assertTrue(AllocatorGuard(live.allocatorGuard).allocators(again));
+        assertEq(script.runWith("confirm", address(created)), address(created));
+        vm.expectRevert(abi.encodeWithSelector(EnableTestnetKeeper.NotAllocator.selector, address(0xBEEF)));
+        script.runWith("confirm", address(0xBEEF));
+    }
+}
+
+/// @notice Current Base Sepolia, not the pinned block. The v1 keeper is already an allocator.
+contract EnableKeeperLatestForkTest is Test {
+    address internal constant LIVE_KEEPER = 0x50fbcf3d2BF63C923b8f710A82AA919714B06513;
+
+    function test_liveKeeperIsAlreadyEnabledOnTheCurrentFork() public {
+        string memory rpc = vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org"));
+        vm.createSelectFork(rpc);
+        vm.setEnv("VERIYIELD_ENABLE_KEEPER", "false");
+        vm.setEnv("VERIYIELD_KEEPER", "0x0000000000000000000000000000000000000000");
+        vm.setEnv("VERIYIELD_MANIFEST", "./deployments/base-sepolia.json");
+        vm.setEnv("VERIYIELD_KEEPER_PHASE", "all");
+        string memory before = vm.readFile("./deployments/base-sepolia.json");
+
+        EnableTestnetKeeper script = new EnableTestnetKeeper();
+        address keeper = script.run();
+        assertEq(keeper, LIVE_KEEPER);
+        assertTrue(AllocatorGuard(new VerifyLiveSepolia().manifest().allocatorGuard).allocators(keeper));
+        assertEq(script.runWith("confirm", keeper), keeper);
+        assertEq(vm.readFile("./deployments/base-sepolia.json"), before);
     }
 }
 
@@ -217,7 +244,11 @@ contract SepoliaManifestTest is Test {
     using stdJson for string;
 
     function setUp() public {
-        vm.setEnv("VERIYIELD_MANIFEST_OUT", "./deployments/base-sepolia.next.json");
+        vm.setEnv("VERIYIELD_MANIFEST_OUT", "./deployments/fixture-sepolia-next.json");
+        vm.setEnv("VERIYIELD_PROPOSER2", "0x0000000000000000000000000000000000000000");
+        vm.setEnv("VERIYIELD_MIGRATOR", "0x0000000000000000000000000000000000000000");
+        vm.setEnv("VERIYIELD_V1_VAULT", "0x0000000000000000000000000000000000000000");
+        vm.setEnv("VERIYIELD_V1_KEEPER", "0x0000000000000000000000000000000000000000");
     }
 
     function test_artifactBecomesACandidateAndLeavesTheLiveFile() public {
@@ -230,7 +261,7 @@ contract SepoliaManifestTest is Test {
         vm.setEnv("VERIYIELD_BROADCAST_ARTIFACT", "./deployments/fixture-broadcast.json");
         vm.setEnv("VERIYIELD_KEEPER", "0x00000000000000000000000000000000000000ee");
         string memory dest = writer.run();
-        assertEq(dest, "./deployments/base-sepolia.next.json");
+        assertEq(dest, "./deployments/fixture-sepolia-next.json");
 
         string memory out = vm.readFile(dest);
         assertEq(out.readUint(".chainId"), 84532);
@@ -252,7 +283,7 @@ contract SepoliaManifestTest is Test {
         assertEq(out.readAddress(".roleManager"), address(0x91));
         assertEq(vm.readFile("./deployments/base-sepolia.json"), before);
 
-        vm.removeFile("./deployments/base-sepolia.next.json");
+        vm.removeFile("./deployments/fixture-sepolia-next.json");
         vm.removeFile("./deployments/fixture-broadcast.json");
     }
 
@@ -339,6 +370,126 @@ contract SepoliaManifestTest is Test {
         vm.removeFile(dest);
     }
 
+    function test_realActorsAreBroadcastAndTheAnvilKeeperIsNotWritten() public {
+        string memory dest = "./deployments/fixture-real-next.json";
+        string memory before = vm.readFile("./deployments/base-sepolia.json");
+        string memory writtenTo = new WriteSepoliaManifest().runWithActors(
+            false,
+            "",
+            _addr("0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc"),
+            _addr("0x76360b6e54132e35f009ba5c9467221093b33f75"),
+            _addr("0xde26205a831414cd11e2d94fe58daff629c1b848"),
+            _addr("0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2"),
+            _addr("0x50fbcf3d2bf63c923b8f710a82aa919714b06513"),
+            dest
+        );
+        string memory out = vm.readFile(writtenTo);
+        assertEq(writtenTo, dest);
+        assertTrue(out.readBool(".broadcast"));
+        assertEq(out.readAddress(".proposer2"), _addr("0x76360b6e54132e35f009ba5c9467221093b33f75"));
+        assertEq(out.readAddress(".migrator"), _addr("0xde26205a831414cd11e2d94fe58daff629c1b848"));
+        assertEq(out.readAddress(".v1Vault"), _addr("0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2"));
+        assertEq(out.readAddress(".v1Keeper"), _addr("0x50fbcf3d2bf63c923b8f710a82aa919714b06513"));
+        assertEq(out.readAddressOr(".keeper", address(0)), address(0));
+        assertTrue(_contains(out, "v2 keeper is not set"));
+        assertFalse(_contains(out, "9965507d1a55bcc2695c58ba16fb37d819b0a4dc"));
+        assertFalse(_contains(out, "9965507D1a55bcC2695C58ba16FB37d819B0A4dc"));
+        assertEq(out.readAddress(".vault"), before.readAddress(".vault"));
+        assertEq(vm.readFile("./deployments/base-sepolia.json"), before);
+        vm.removeFile(dest);
+    }
+
+    function test_anvilProposerIsNotRecordedAndStaysADryRun() public {
+        string memory dest = new WriteSepoliaManifest().runWithActors(
+            false,
+            "",
+            address(0xEE),
+            _addr("0x15d34aaf54267db7d7c367839aaf71a00a2c6a65"),
+            address(0),
+            address(0),
+            address(0),
+            ""
+        );
+        string memory out = vm.readFile(dest);
+        assertFalse(out.readBool(".broadcast"));
+        assertEq(out.readAddress(".keeper"), address(0xEE));
+        assertEq(out.readAddressOr(".proposer2", address(0)), address(0));
+        assertFalse(_contains(out, "15d34aaf54267db7d7c367839aaf71a00a2c6a65"));
+        vm.removeFile(dest);
+    }
+
+    function test_artifactRecordsTheMigrator() public {
+        string memory path = "./deployments/fixture-broadcast-migrator.json";
+        vm.writeFile(path, _fixtureWith(string.concat(",", _create("TestnetMigrator", "0x00000000000000000000000000000000000000e1", "[]"))));
+        SepoliaManifest.System memory system = new WriteSepoliaManifest().fromArtifact(path);
+        assertEq(system.migrator, address(0xE1));
+        assertEq(system.proposer2, address(0xA2));
+        assertEq(system.vault, address(0x21));
+        vm.removeFile(path);
+    }
+
+    function test_committedCandidateRecordsDeployedV2() public view {
+        string memory out = vm.readFile("./deployments/base-sepolia.next.json");
+        assertEq(out.readUint(".chainId"), 84532);
+        assertTrue(out.readBool(".broadcast"));
+        assertEq(out.readAddress(".vault"), _addr("0xf12bbafe6c26c402af2c056080bf2bd682e040d0"));
+        assertEq(out.readAddress(".strategy"), _addr("0xf601913951b09889067badc2ebd582ec9366db46"));
+        assertEq(out.readAddress(".hook"), _addr("0x8e9ee4fb5df8896cab08fef0052babdc9f3c18b7"));
+        assertEq(out.readAddress(".sequencerBypass"), _addr("0xb8fa33ab616c825ae7aec069dd2a8b9d0df6bd88"));
+        assertEq(out.readAddress(".guardianModule"), _addr("0x919fc3584d159f512279447f723e8a8fa2d8c3fd"));
+        assertEq(out.readAddress(".allocatorGuard"), _addr("0xad43fbe4e03a87db6f4e741eb7a89b0b8ece2aae"));
+        assertEq(out.readAddress(".reporter"), _addr("0x0d0eed81ade020a29eb483d660d73162f5ba550f"));
+        assertEq(out.readAddress(".roleManager"), _addr("0x8d81219a877117a613f2ce6af68ef843cf1de325"));
+        assertEq(out.readAddress(".timelock48"), _addr("0xf0039755b96fc96351c2c8e6637d0de0958ffeca"));
+        assertEq(out.readAddress(".timelock72"), _addr("0xcb417c1fd988f13b82202dca146a2f3c03a768c2"));
+        assertEq(out.readAddress(".owner"), _addr("0x4b7a2251f58d5f0472c144e6b4ddf6365000abd2"));
+        assertEq(out.readAddress(".proposer2"), _addr("0x76360b6e54132e35f009ba5c9467221093b33f75"));
+        assertEq(out.readAddress(".guardian"), _addr("0xb1d573af3cd813530858e675a977dc9d29e51d89"));
+        assertEq(out.readAddress(".allocator"), _addr("0x269ff19bf193af132ce31f906c94febb25383a4c"));
+        assertEq(out.readAddress(".usdc"), _addr("0xba50cd2a20f6da35d788639e581bca8d0b5d4d5f"));
+        assertEq(out.readAddress(".usdcUsdFeed"), _addr("0xd30e2101a97dcbaebcbc04f14c3f624e67a35165"));
+        assertEq(out.readAddress(".migrator"), _addr("0xde26205a831414cd11e2d94fe58daff629c1b848"));
+        assertEq(out.readAddress(".v1Vault"), _addr("0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2"));
+        assertEq(out.readAddress(".v1Keeper"), _addr("0x50fbcf3d2bf63c923b8f710a82aa919714b06513"));
+        assertEq(out.readAddress(".deployer"), _addr("0x578edca76bea1d0c7a3542b003fee8a462f813a5"));
+        assertEq(out.readAddressOr(".keeper", address(0)), address(0));
+        assertTrue(_contains(out, "v2 keeper is not set"));
+        assertFalse(_contains(out, "9965507d1a55bcc2695c58ba16fb37d819b0a4dc"));
+        assertEq(
+            vm.readFile("./deployments/base-sepolia.json").readAddress(".vault"),
+            _addr("0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2")
+        );
+    }
+
+    function _fixtureWith(string memory extra) internal pure returns (string memory) {
+        return string.concat(_fixtureBody(), extra, "]}");
+    }
+
+    function _addr(string memory hexed) internal pure returns (address) {
+        bytes memory s = bytes(hexed);
+        uint160 acc;
+        for (uint256 i = 2; i < s.length; i++) {
+            uint8 c = uint8(s[i]);
+            uint8 d = c >= 97 ? c - 87 : c >= 65 ? c - 55 : c - 48;
+            acc = acc * 16 + d;
+        }
+        return address(acc);
+    }
+
+    function _contains(string memory haystack, string memory needle) internal pure returns (bool) {
+        bytes memory h = bytes(haystack);
+        bytes memory n = bytes(needle);
+        if (n.length == 0 || h.length < n.length) return false;
+        for (uint256 i = 0; i <= h.length - n.length; i++) {
+            bool same = true;
+            for (uint256 j = 0; j < n.length && same; j++) {
+                if (h[i + j] != n[j]) same = false;
+            }
+            if (same) return true;
+        }
+        return false;
+    }
+
     function _withReceipts(string memory fixture, bool failLast) internal view returns (string memory) {
         uint256 n;
         for (uint256 i = 0; i < 64; i++) {
@@ -380,6 +531,10 @@ contract SepoliaManifestTest is Test {
     }
 
     function _fixture() internal pure returns (string memory) {
+        return _fixtureWith("");
+    }
+
+    function _fixtureBody() internal pure returns (string memory) {
         return string.concat(
             '{"chain":84532,"transactions":[',
             _create(
@@ -417,8 +572,7 @@ contract SepoliaManifestTest is Test {
                 '["0x0000000000000000000000000000000000000021","0x0000000000000000000000000000000000000031","0x0000000000000000000000000000000000000012","0x00000000000000000000000000000000000000c1","0x0000000000000000000000000000000000000061"]'
             ),
             ",",
-            _create("VeriYieldRoleManager", "0x0000000000000000000000000000000000000091", "[]"),
-            "]}"
+            _create("VeriYieldRoleManager", "0x0000000000000000000000000000000000000091", "[]")
         );
     }
 
@@ -457,5 +611,16 @@ contract RestoreSepoliaV1Test is Test {
         restore.runWith(true, snapshot);
         assertEq(vm.readFile(live), before);
         vm.removeFile(snapshot);
+    }
+}
+
+/// @notice The committed candidate is the deployed v2 system. Latest Base Sepolia, not the pin.
+contract CandidateManifestForkTest is Test {
+    function test_candidateManifestPassesV2Checks() public {
+        string memory rpc = vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org"));
+        vm.createSelectFork(rpc);
+        string memory before = vm.readFile("./deployments/base-sepolia.json");
+        new VerifyKeeperAndV2().checkV2("./deployments/base-sepolia.next.json");
+        assertEq(vm.readFile("./deployments/base-sepolia.json"), before);
     }
 }

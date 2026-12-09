@@ -29,8 +29,9 @@ next-env.d.ts
 contracts/cache/
 contracts/broadcast/
 contracts/out/
-contracts/deployments/base-sepolia.next.json
 contracts/deployments/base-sepolia.v2check.json
+contracts/deployments/fixture-sepolia-next.json
+contracts/deployments/fixture-real-next.json
 contracts/deployments/base-sepolia.v1.json
 contracts/deployments/fixture-broadcast.json
 contracts/deployments/fixture-broadcast-bad.json
