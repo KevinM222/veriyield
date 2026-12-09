@@ -44,6 +44,9 @@ describe("published VaultLens", () => {
 
 describe("realized APY", () => {
   it("stays unavailable until two checkpoint points exist", () => {
+    expect(NO_REALIZED_APY).toMatch(/VaultLens address is published/);
+    expect(NO_REALIZED_APY).toMatch(/realized return over the readable window/);
+    expect(NO_REALIZED_APY).not.toMatch(/No price-per-share history|\d+(\.\d+)?%/);
     expect(formatRealizedApy(null)).toBe(NO_REALIZED_APY);
     expect(formatRealizedApy({
       apyWad: 0n,

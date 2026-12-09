@@ -6,7 +6,7 @@ import { formatUsdcAmount, formatUsdcCap } from "./positionReadout";
 export const BASE_SEPOLIA_FEED_STALE_AFTER_SECONDS = 90_000;
 export const FEED_STALE_MARGIN_SECONDS = 60 * 60;
 
-export const NO_REALIZED_APY = "Realized vault APY unavailable. No price-per-share history is published for this vault.";
+export const NO_REALIZED_APY = "Realized vault APY unavailable until a VaultLens address is published. The realized return over the readable window is shown with the portfolio.";
 export const REALIZED_APY_UNREADABLE = "Realized vault APY unavailable. The price-per-share history could not be read.";
 export const POSITION_CONNECT = "Connect a wallet to read your Base Sepolia vault shares, assets, and max withdraw.";
 
