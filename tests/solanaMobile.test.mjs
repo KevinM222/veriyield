@@ -116,10 +116,14 @@ test('hosted runtime without VERCEL_ENV does not mint a session', async () => {
     'sec-fetch-site': 'same-origin',
   }));
   assert.equal(session.status, 200);
-  const setCookie = session.headers.get('set-cookie') || '';
-  assert.match(setCookie, /SameSite=Lax/);
-  assert.match(setCookie, /Path=\/api;/);
-  const token = setCookie.split(';')[0].split('=').slice(1).join('=');
+  const setCookies = session.headers.getSetCookie();
+  assert.equal(setCookies.length, 2);
+  assert.equal(setCookies.every((cookie) => cookie.includes('SameSite=Lax')), true);
+  assert.equal(setCookies.some((cookie) => cookie.includes('Path=/api/solana-rpc')), true);
+  assert.equal(setCookies.some((cookie) => cookie.includes('Path=/api/solana-activity')), true);
+  assert.equal(setCookies.some((cookie) => /Path=\/api;/.test(cookie)), false);
+  const token = setCookies[0].split(';')[0].split('=').slice(1).join('=');
+  assert.equal(setCookies[1].startsWith(`veriyield_solana_rpc=${token}`), true);
   const post = await POST({
     ...request({
       host: 'veriyield.test',

@@ -120,17 +120,27 @@ function cookieIsSecure(request) {
   return true;
 }
 
-function sessionCookie(request) {
+function sessionCookie(request, token, path) {
   const parts = [
-    `${COOKIE_NAME}=${issueToken()}`,
+    `${COOKIE_NAME}=${token}`,
     'HttpOnly',
     // Lax is still withheld on cross-site POST. Strict cookies are dropped by some in-app webviews.
     'SameSite=Lax',
-    'Path=/api',
+    `Path=${path}`,
     `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
   ];
   if (cookieIsSecure(request)) parts.push('Secure');
   return parts.join('; ');
+}
+
+// One token, two paths. Path=/api/solana does not cover /api/solana-rpc,
+// because the next character is "-" rather than "/".
+function sessionCookies(request) {
+  const token = issueToken();
+  return [
+    sessionCookie(request, token, '/api/solana-rpc'),
+    sessionCookie(request, token, '/api/solana-activity'),
+  ];
 }
 
 function jsonResponse(status, payload, extraHeaders) {
@@ -422,7 +432,9 @@ export async function GET(request) {
   if (!slot) return rejected(429);
   try {
     if (!isSameOrigin(request)) return rejected(403);
-    return jsonResponse(200, { ok: true }, { 'set-cookie': sessionCookie(request) });
+    const headers = new Headers(jsonResponse(200, { ok: true }).headers);
+    for (const cookie of sessionCookies(request)) headers.append('set-cookie', cookie);
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
   } finally {
     releaseSlot(slot);
   }
