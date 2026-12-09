@@ -69,7 +69,7 @@ export function useVaultHistory(chainId) {
   if (!enabled) return { view: performanceView({ enabled: false }), returnText: "" };
   if (query.isPending) {
     const view = performanceView({ enabled: true, status: "loading" });
-    return { view, returnText: "Realized vault return …" };
+    return { view, returnText: view.returnText };
   }
   if (query.isError) {
     const view = performanceView({ enabled: true, status: "unavailable" });
