@@ -240,10 +240,11 @@ describe("solana gates", () => {
     expect(solanaLiveGate({ ...ok, ok: false, severity: "warning", summary: "FAIL" }, 5).ok).toBe(false);
     expect(solanaLiveGate(null, 5).ok).toBe(false);
   });
-  it("workflow.yaml has three do-not-deploy targets", () => {
+  it("workflow.yaml has four do-not-deploy targets (including sepolia-v2-settings)", () => {
     const r = workflowYamlGate(readFileSync(new URL("./workflow.yaml", import.meta.url), "utf8"));
     expect(r.ok).toBe(true);
-    expect(r.detail).toContain("3 targets");
+    expect(r.detail).toContain("4 targets");
+    expect(r.detail).toContain("sepolia-v2-settings");
   });
 });
 

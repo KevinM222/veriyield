@@ -7,20 +7,62 @@ import { RUNNER, SCHEMA, collectStatus } from './status';
 const NOW = FIXTURE_NOW;
 
 describe('collectStatus (mocked chain, shared CRE check code)', () => {
-  it('runs the Base mainnet and Base Sepolia profiles and reports a clean pass', async () => {
+  it('runs the Base mainnet, Base Sepolia v1 and Base Sepolia v2 profiles and reports a clean pass', async () => {
     const fake = fakeChain({ now: NOW });
     const body = await collectStatus({ transport: fake.transport, nowSeconds: NOW });
     expect(body.ok).toBe(true);
     expect(body.schema).toBe(SCHEMA);
     expect(body.severity).toBe('ok');
-    expect(body.summary).toBe('PASS: 32/32 checks passed');
+    expect(body.summary).toBe('PASS: 63/63 checks passed');
     expect(body.profiles.base).toMatchObject({ network: 'base', chainId: 8453, readBlock: 'finalized', passed: 6, total: 6, severity: 'ok' });
     expect(body.profiles.sepolia).toMatchObject({ network: 'base-sepolia', chainId: 84532, passed: 26, total: 26, severity: 'ok' });
+    expect(body.profiles.sepoliaV2).toMatchObject({ network: 'base-sepolia', chainId: 84532, readBlock: 'latest', passed: 31, total: 31, severity: 'ok' });
     expect(body.failedChecks).toEqual([]);
     expect(body.checkedAt).toBe(new Date(NOW * 1000).toISOString());
     expect(body.checkedAtUnix).toBe(NOW);
     expect(body.cacheTtlSeconds).toBe(120);
     expect(() => JSON.stringify(body)).not.toThrow();
+  });
+
+  it('lists the v2 testnet findings as informational: visible, but not counted and not a failure', async () => {
+    const body = await collectStatus({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW });
+    const v2 = body.profiles.sepoliaV2;
+    expect(v2.checks).toHaveLength(33);
+    expect(v2.informational.map((c) => c.name)).toEqual(['v2-timelock-min-delay', 'v2-temp-signers']);
+    expect(v2.informational.every((c) => c.status === 'fail')).toBe(true);
+    expect(v2.checks.filter((c) => c.informational).map((c) => c.name)).toEqual(['v2-timelock-min-delay', 'v2-temp-signers']);
+    expect(body.informational.map((c) => `${c.profile}:${c.name}`)).toEqual(['sepoliaV2:v2-timelock-min-delay', 'sepoliaV2:v2-temp-signers']);
+    expect(body.informational[0].detail).toContain('60s');
+    expect(body.failedChecks).toEqual([]);
+    expect(body.severity).toBe('ok');
+    // the other profiles are unchanged: nothing informational there
+    expect(body.profiles.base.informational).toEqual([]);
+    expect(body.profiles.sepolia.informational).toEqual([]);
+  });
+
+  it('returns the v2 feed round and facts as the hook sees them, and the contracts watched', async () => {
+    const body = await collectStatus({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW });
+    const v2 = body.profiles.sepoliaV2;
+    expect(v2.rounds).toHaveLength(1);
+    expect(v2.rounds[0]).toMatchObject({ id: 'sepolia-v2:usdc-usd', price: 0.99989, hookAccepts: true });
+    expect(v2.rounds[0].ageSeconds).toBeGreaterThanOrEqual(0);
+    expect(v2.rounds[0].secondsToHookCutoff).toBeLessThanOrEqual(90_000);
+    expect(v2.facts.feed).toMatchObject({ hookAccepts: true, cutoffSeconds: 90_000 });
+    expect(v2.facts.timelocks.tl48.minDelay).toBe(60);
+    expect(v2.contracts).toMatchObject({ vault: '0xf12bbafe6c26c402af2c056080bf2bd682e040d0', hook: '0x8e9ee4fb5df8896cab08fef0052babdc9f3c18b7' });
+    // v1 rounds still come from the v1 multicall even though both profiles share one chain
+    expect(body.profiles.sepolia.rounds[0]).toMatchObject({ id: 'sepolia:usdc-usd', updatedAt: NOW - 600 });
+  });
+
+  it('a stale v2 feed is critical and named, while v1 stays ok; v2 uses one extra read', async () => {
+    const { withV2, liveV2State } = await import('../../../../cre/peg-rate-verification/fixtures.v2');
+    const fake = fakeChain({ now: NOW, v2: withV2({ feed: { ageSeconds: 90_001 } }, liveV2State(NOW)) });
+    const body = await collectStatus({ transport: fake.transport, nowSeconds: NOW });
+    expect(body.severity).toBe('critical');
+    expect(body.failedChecks).toContainEqual({ profile: 'sepoliaV2', name: 'v2-hook-price-ok', severity: 'critical' });
+    expect(body.profiles.sepolia.severity).toBe('ok');
+    expect(body.profiles.sepoliaV2.rounds[0].hookAccepts).toBe(false);
+    expect(fake.seen.filter((s) => s.chain === 'ethereum-testnet-sepolia-base-1')).toHaveLength(4); // v1: 3, v2: 1
   });
 
   it('says plainly that this is an off-chain runner and not a CRE DON run', async () => {
@@ -129,7 +171,7 @@ describe('GET /api/chainlink-status', () => {
     expect(res.headers.get('content-type')).toContain('application/json');
     expect(res.headers.get('cache-control')).toBe('public, max-age=0, s-maxage=120, stale-while-revalidate=240');
     const body = await res.json();
-    expect(body).toMatchObject({ ok: true, severity: 'ok', passed: 32, total: 32, runner: { creDonRun: false } });
+    expect(body).toMatchObject({ ok: true, severity: 'ok', passed: 63, total: 63, runner: { creDonRun: false } });
     // only keyless public endpoints from live.rpcs.json were called, as plain POST eth_call reads
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.every((c) => c.method === 'eth_call')).toBe(true);

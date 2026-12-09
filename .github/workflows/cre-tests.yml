@@ -5,6 +5,7 @@ on:
     paths:
       - "cre/**"
       - "contracts/deployments/base-sepolia.json"
+      - "contracts/deployments/base-sepolia.v2.json"
       - ".github/workflows/cre-tests.yml"
       - ".github/workflows/cre-live-monitor.yml"
   workflow_dispatch:

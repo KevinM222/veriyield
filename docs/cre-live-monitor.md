@@ -6,12 +6,13 @@ This gives the same checks continuous coverage now, with no CRE login, no keys a
 ## What it is
 
 `npm run monitor:live` (from `cre/peg-rate-verification`, needs [bun](https://bun.sh)) runs **the same check code the CRE
-workflow runs** for all three profiles, reading public RPCs over plain JSON-RPC:
+workflow runs** for all four profiles, reading public RPCs over plain JSON-RPC:
 
 | Profile | Config | Checks |
 | --- | --- | --- |
 | `monitor` | `config.simulation.json` | 39: six-chain USDC/ETH/native feeds, sequencers, Aave APY, cross-chain spreads |
 | `sepolia` | `config.sepolia.json` | 26: Base Sepolia vault, wiring, backing, governance, flow reconciliation |
+| `sepoliaV2` | `config.sepolia-v2.json` | 31 counted + 2 informational: the v2 vault on Base Sepolia, the feed as the deposit hook sees it, vault health, role holders, timelock `minDelay`, reporter freshness, in **one** Multicall3 read |
 | `solana` | `config.solana.json` | 5: SOL / USD Solana feed + Ethereum cross-check ([chainlink-solana-feeds.md](chainlink-solana-feeds.md)) |
 
 It signs nothing, sends nothing and holds nothing. It is **not a CRE run**: no CRE capability, no DON consensus. The
@@ -30,6 +31,12 @@ npm run monitor:live -- --config-monitor /tmp/x.json   # failure injection with 
 npm run monitor:live -- --issues dry-run               # show the GitHub issue requests it WOULD make; sends none
 npm run monitor:live -- --help
 ```
+
+`--profile sepoliaV2` (config flag `--config-sepoliaV2`) runs only the v2 vault profile. Its two **informational** checks
+(`v2-timelock-min-delay`, `v2-temp-signers`) describe known testnet state: they are printed and listed in the report, but do not
+count in passed/total, severity, the exit code or the GitHub issue, so a healthy testnet v2 vault exits 0. Once the delays are raised and the temporary keys revoked they pass; to make a regression page, drop the
+`informational: true` marker on those two checks in `cre/peg-rate-verification/v2.ts` (a one-line change each). The same checks feed
+`/api/chainlink-status` (`profiles.sepoliaV2`, top-level `informational[]`).
 
 **Exit codes** (same as `monitor:report` and `solana:live`): `0` healthy, `1` warning, `2` critical, `3` the harness could not
 run (bad flag or config). The JSON has one report per profile (the same fields the CRE workflow returns, including
@@ -54,7 +61,7 @@ Endpoints live in `cre/peg-rate-verification/live.rpcs.json`: public, keyless, t
 | Base Sepolia | sepolia.base.org, base-sepolia-rpc.publicnode.com |
 | Solana | solana-rpc.publicnode.com, api.mainnet-beta.solana.com |
 
-A run makes 11 requests (6 mainnet multicalls, 3 Sepolia, 1 Solana, 1 Ethereum cross-check), twice an hour. A 429 or 5xx is
+A run makes 12 requests (6 mainnet multicalls, 3 Sepolia v1, 1 Sepolia v2, 1 Solana, 1 Ethereum cross-check), twice an hour. A 429 or 5xx is
 retried once on the same endpoint (0.5 s backoff), then the next endpoint is tried; the one that worked is preferred for the
 rest of the run. If every endpoint fails, the affected checks fail (critical for feeds/peg) and the error names each host and reason.
 Probed and rejected: llamarpc, cloudflare-eth, ankr (need keys or block), polygon-rpc.com (disabled), base.drpc.org (rate limited).

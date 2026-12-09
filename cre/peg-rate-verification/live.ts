@@ -11,7 +11,7 @@
  */
 import { bytesToHex, type Hex } from "viem";
 import { planAlert } from "./alerting";
-import type { MonitorConfig, SepoliaConfig, SolanaConfig, Config } from "./config";
+import type { MonitorConfig, SepoliaConfig, SepoliaV2Config, SolanaConfig, Config } from "./config";
 import { decodeFlow, flowCalls, flowChecks } from "./flow";
 import { decodeGovernance, governanceCalls, governanceChecks } from "./governance";
 import { buildMonitorReport, chainCalls, decodeChain } from "./monitor";
@@ -19,6 +19,7 @@ import { decimalsCall, decodeAggregate3, decodeFeed, encodeAggregate3, errorText
 import type { CheckEntry } from "./report";
 import { decodeSepolia, sepoliaCalls, sepoliaInputs } from "./sepolia";
 import { base58ToBytes, buildSolanaReport, type EvmCrossReading, type SolanaAccountReading, type SolanaReads } from "./solana";
+import { buildV2Report, v2Calls } from "./v2";
 import { buildVaultReport } from "./vaultReport";
 import defaultRpcs from "./live.rpcs.json";
 
@@ -30,8 +31,8 @@ export type Transport = {
   solanaAccounts(chainName: string, addresses: string[], commitment: "finalized" | "confirmed"): Promise<SolanaAccountReading[]>;
 };
 
-export type ProfileName = "monitor" | "sepolia" | "solana";
-export const PROFILES: ProfileName[] = ["monitor", "sepolia", "solana"];
+export type ProfileName = "monitor" | "sepolia" | "sepoliaV2" | "solana";
+export const PROFILES: ProfileName[] = ["monitor", "sepolia", "sepoliaV2", "solana"];
 
 export type Severity = "ok" | "warning" | "critical";
 const rank: Record<Severity, number> = { ok: 0, warning: 1, critical: 2 };
@@ -211,6 +212,20 @@ export async function runSepoliaLive(config: Config, t: Transport, nowSeconds: n
   return withDelivery(config, "sepolia", report, nowSeconds) as unknown as ProfileReport;
 }
 
+export async function runSepoliaV2Live(config: Config, t: Transport, nowSeconds: number): Promise<ProfileReport> {
+  const cfg = config.sepoliaV2 as SepoliaV2Config;
+  const calls = v2Calls(cfg);
+  let results: ReturnType<typeof decodeAggregate3> | null = null;
+  let error: string | undefined;
+  try {
+    results = decodeAggregate3(await t.evmCall(cfg.chainName, cfg.multicall3, encodeAggregate3(calls), cfg.readBlock ?? "finalized"), calls.length);
+  } catch (e) {
+    error = errText(e);
+  }
+  const report = buildV2Report(cfg, results, error, nowSeconds);
+  return withDelivery(config, "sepoliaV2", report, nowSeconds) as unknown as ProfileReport;
+}
+
 export async function runSolanaLive(config: Config, t: Transport, nowSeconds: number): Promise<ProfileReport> {
   const cfg = config.solana as SolanaConfig;
   let reads: SolanaReads;
@@ -239,6 +254,7 @@ export async function runSolanaLive(config: Config, t: Transport, nowSeconds: nu
 export const RUNNERS: Record<ProfileName, (c: Config, t: Transport, now: number) => Promise<ProfileReport>> = {
   monitor: runMonitorLive,
   sepolia: runSepoliaLive,
+  sepoliaV2: runSepoliaV2Live,
   solana: runSolanaLive,
 };
 
@@ -297,8 +313,10 @@ export async function runLive(configs: Partial<Record<ProfileName, Config>>, t: 
     if (results[i]!.transient) transient.push(n);
   });
   const severity = names.reduce<Severity>((w, n) => (rank[profiles[n]!.severity] > rank[w] ? profiles[n]!.severity : w), "ok");
-  const total = names.reduce((s, n) => s + profiles[n]!.checks.length, 0);
-  const passed = names.reduce((s, n) => s + profiles[n]!.checks.filter((c) => c.status === "pass").length, 0);
+  // Informational checks (CheckEntry.informational) are shown but never counted.
+  const counted = (n: ProfileName) => profiles[n]!.checks.filter((c) => !c.informational);
+  const total = names.reduce((s, n) => s + counted(n).length, 0);
+  const passed = names.reduce((s, n) => s + counted(n).filter((c) => c.status === "pass").length, 0);
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
   return {
     schema: ENVELOPE_SCHEMA,
@@ -314,7 +332,7 @@ export async function runLive(configs: Partial<Record<ProfileName, Config>>, t: 
 
 export function toMarkdown(env: LiveEnvelope): string {
   const lines = [`# VeriYield live monitor`, ``, `${env.summary} — severity **${env.severity}** (exit ${env.exitCode}). Generated ${env.generatedAt} (${env.source}).`, ``];
-  const titles: Record<ProfileName, string> = { monitor: "Mainnet monitor (six chains)", sepolia: "Base Sepolia vault (testnet)", solana: "Solana SOL / USD feed" };
+  const titles: Record<ProfileName, string> = { monitor: "Mainnet monitor (six chains)", sepolia: "Base Sepolia vault (testnet)", sepoliaV2: "Base Sepolia v2 vault (testnet)", solana: "Solana SOL / USD feed" };
   for (const n of PROFILES) {
     const r = env.profiles[n];
     if (!r) continue;

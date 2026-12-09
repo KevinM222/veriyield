@@ -9,6 +9,10 @@
  *   strategy wiring and backing (one Multicall3 read) plus guardian / allocator-guard / reporter /
  *   deposit-hook coverage (a second Multicall3 read; 2 of CRE's 15 reads).
  *
+ * - `sepoliaV2` (config.sepolia-v2.json, target sepolia-v2-settings): the Base Sepolia v2 vault: the v1 vault,
+ *   strategy, governance and flow checks pointed at v2, plus the feed as the deposit hook sees it, timelock
+ *   delays and role holders, vault role masks and a debt-aware reporter check. ONE Multicall3 read (v2.ts).
+ *
  * - `solana` (config.solana.json, target solana-settings): Chainlink Data Feeds on Solana mainnet,
  *   read-only through the CRE Solana capability (one getMultipleAccountsWithOpts read) and decoded
  *   fail-closed (solana.ts), plus an optional cross-check against the same pair on an EVM chain.
@@ -39,7 +43,7 @@ import {
 } from "@chainlink/cre-sdk";
 import { type Address, zeroAddress } from "viem";
 import { ackFromStatus, type AlertDelivery, type AlertRequest, planAlert } from "./alerting";
-import { configSchema, type Config, type MonitorConfig, type SepoliaConfig, type SolanaConfig } from "./config";
+import { configSchema, type Config, type MonitorConfig, type SepoliaConfig, type SepoliaV2Config, type SolanaConfig } from "./config";
 import { buildMonitorReport, chainCalls, decodeChain, type ChainReadings } from "./monitor";
 import { decimalsCall, decodeAggregate3, decodeFeed, encodeAggregate3, failure, latestRoundDataCall } from "./multicall";
 import type { CheckEntry } from "./report";
@@ -48,6 +52,7 @@ import { buildVaultReport } from "./vaultReport";
 import { decodeSepolia, sepoliaCalls, sepoliaInputs } from "./sepolia";
 import { decodeFlow, flowCalls, flowChecks } from "./flow";
 import { decodeGovernance, governanceCalls, governanceChecks } from "./governance";
+import { buildV2Report, v2Calls } from "./v2";
 
 function evmClientFor(chainName: string): EVMClient {
   const network = getNetwork({ chainFamily: "evm", chainSelectorName: chainName });
@@ -164,6 +169,25 @@ const runSepolia = (runtime: Runtime<Config>, cfg: SepoliaConfig) => {
   return JSON.stringify({ ...report, alertDelivery: deliverAlert(runtime, "sepolia", report, nowSeconds) });
 };
 
+const runSepoliaV2 = (runtime: Runtime<Config>, cfg: SepoliaV2Config) => {
+  // ONE Multicall3 aggregate3 read (1 of CRE's 15): feed, vault, strategy, hook, governance, flow, role manager,
+  // timelocks and role holders for the v2 vault. Each sub-call decodes on its own (v2.ts).
+  const calls = v2Calls(cfg);
+  let results: ReturnType<typeof decodeAggregate3> | null = null;
+  let error: string | undefined;
+  try {
+    const client = evmClientFor(cfg.chainName);
+    const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(calls), cfg.readBlock ?? "finalized").result();
+    results = decodeAggregate3(bytesToHex(reply.data), calls.length);
+  } catch (e) {
+    error = errText(e);
+  }
+  const nowSeconds = Math.floor(runtime.now().getTime() / 1000);
+  const report = buildV2Report(cfg, results, error, nowSeconds);
+  logReport(runtime, "VeriYield Base Sepolia v2 vault verification", report);
+  return JSON.stringify({ ...report, alertDelivery: deliverAlert(runtime, "sepoliaV2", report, nowSeconds) });
+};
+
 const runSolana = (runtime: Runtime<Config>, cfg: SolanaConfig) => {
   // One Solana read (getMultipleAccountsWithOpts, consensus-verified by the Solana capability DON) for
   // every feed's Transmissions account. Any failure becomes failing checks with the reason.
@@ -257,9 +281,10 @@ const deliverAlert = (
 export const onCronTrigger = (runtime: Runtime<Config>) => {
   const config = runtime.config;
   if (config.sepolia) return runSepolia(runtime, config.sepolia);
+  if (config.sepoliaV2) return runSepoliaV2(runtime, config.sepoliaV2);
   if (config.solana) return runSolana(runtime, config.solana);
   if (config.monitor) return runMonitor(runtime, config.monitor);
-  throw new Error('config must contain "monitor", "sepolia" or "solana"');
+  throw new Error('config must contain "monitor", "sepolia", "sepoliaV2" or "solana"');
 };
 
 const initWorkflow = (config: Config) => {

@@ -23,6 +23,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { alertingOffGate, configSanityGate, liveMonitorWorkflowGate, solanaConfigGate, solanaLiveGate, forbiddenCommandScan, manifestGate, secretScan, simulationGate, workflowYamlGate } from "./lib/gates.mjs";
+import { v2ConfigGate } from "./lib/gatesV2.mjs";
 import { creBinary, simulate } from "./lib/runSim.mjs";
 
 const creDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -78,6 +79,9 @@ const solanaCfg = json(join(pkgDir, "config.solana.json"));
 record("static", "alerting-off", r, ms);
 [r, ms] = timed(() => manifestGate(sepoliaCfg, json(join(repo, "contracts/deployments/base-sepolia.json"))));
 record("static", "addresses-match-manifest", r, ms);
+const sepoliaV2Cfg = json(join(pkgDir, "config.sepolia-v2.json"));
+[r, ms] = timed(() => v2ConfigGate(sepoliaV2Cfg, json(join(repo, "contracts/deployments/base-sepolia.v2.json"))));
+record("static", "v2-addresses-match-manifest", r, ms);
 [r, ms] = timed(() => configSanityGate(monitorCfg, sepoliaCfg));
 record("static", "config-sanity", r, ms);
 [r, ms] = timed(() => solanaConfigGate(solanaCfg, readFileSync(join(creDir, "project.yaml"), "utf8")));

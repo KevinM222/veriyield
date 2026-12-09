@@ -21,15 +21,15 @@ export type CliDeps = {
   err: (s: string) => void;
 };
 
-const CONFIG_FILES: Record<ProfileName, string> = { monitor: "config.simulation.json", sepolia: "config.sepolia.json", solana: "config.solana.json" };
+const CONFIG_FILES: Record<ProfileName, string> = { monitor: "config.simulation.json", sepolia: "config.sepolia.json", sepoliaV2: "config.sepolia-v2.json", solana: "config.solana.json" };
 
 export const USAGE = `monitor:live — run the VeriYield CRE checks against public RPCs (read-only; no CRE login, keys or secrets)
 
-  --profile <all|monitor,sepolia,solana>   default all
+  --profile <all|monitor,sepolia,sepoliaV2,solana>   default all
   --json                  print the report JSON (schema veriyield.monitor.live/v1) instead of the summary
   --markdown              print the markdown report
   --out <dir>             write report.json, report.md and issues.json there
-  --config-monitor|--config-sepolia|--config-solana <file>   local failure-injection copies
+  --config-monitor|--config-sepolia|--config-sepoliaV2|--config-solana <file>   local failure-injection copies
   --rpc <chain>=<url>[,<url>]   override a chain's endpoint list (repeatable)
   --confirm-delay <seconds>     re-read an unhealthy profile once after this delay (default 0)
   --issues-min <warning|critical>  lowest severity that opens an issue (default warning)
@@ -83,6 +83,7 @@ export function parseArgs(argv: string[]): Parsed {
         break;
       case "--config-monitor":
       case "--config-sepolia":
+      case "--config-sepoliaV2":
       case "--config-solana":
         p.configs[a.slice("--config-".length) as ProfileName] = val(i++, a);
         break;
