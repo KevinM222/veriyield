@@ -176,6 +176,159 @@ test('parser fixtures cover transfers, kamino, failures, memos, and missing deci
     transaction: null,
   }), null);
 
+  const someoneElse = parseActivityTransaction({
+    wallet: WALLET,
+    signature: SIG_A,
+    transaction: {
+      meta: {
+        err: null,
+        preTokenBalances: [{
+          accountIndex: 1,
+          mint: MINT,
+          owner: OTHER,
+          uiTokenAmount: { amount: '5000000', decimals: 6 },
+        }],
+        postTokenBalances: [{
+          accountIndex: 1,
+          mint: MINT,
+          owner: OTHER,
+          uiTokenAmount: { amount: '2500000', decimals: 6 },
+        }],
+      },
+      transaction: {
+        message: {
+          instructions: [{
+            program: 'spl-token',
+            programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+            parsed: {
+              type: 'transfer',
+              info: {
+                source: 'SrcAcctFake11111111111111111111111111111111',
+                destination: 'TokAcctFake11111111111111111111111111111111',
+                authority: OTHER,
+                amount: '2500000',
+              },
+            },
+          }],
+        },
+      },
+    },
+    tokens: TOKENS,
+  });
+  assert.equal(someoneElse.label, 'Unknown');
+  assert.equal(someoneElse.direction, null);
+  assert.equal(someoneElse.amount, null);
+  assert.equal(someoneElse.symbol, null);
+  assert.equal(someoneElse.name, null);
+  assert.equal(JSON.stringify(someoneElse).includes('unscaled'), false);
+  assert.equal(JSON.stringify(someoneElse).includes('Unverified'), false);
+
+  const solAfterOther = parseActivityTransaction({
+    wallet: WALLET,
+    signature: SIG_A,
+    transaction: tx([
+      {
+        program: 'spl-token',
+        programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+        parsed: {
+          type: 'transfer',
+          info: {
+            source: 'SrcAcctFake11111111111111111111111111111111',
+            destination: 'TokAcctFake11111111111111111111111111111111',
+            authority: OTHER,
+            amount: '2500000',
+          },
+        },
+      },
+      {
+        programId: '11111111111111111111111111111111',
+        parsed: { type: 'transfer', info: { source: WALLET, destination: PEER, lamports: 1_000_000_000 } },
+      },
+    ]),
+  });
+  assert.equal(solAfterOther.label, 'SOL transfer');
+  assert.equal(solAfterOther.direction, 'out');
+  assert.equal(solAfterOther.amount, '1.0000');
+  assert.equal(solAfterOther.symbol, 'SOL');
+
+  const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const JITOSOL_MINT = 'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn';
+  const splitTokens = [
+    { symbol: 'USDC', name: 'USD Coin', mint: USDC_MINT, decimals: 6 },
+    { symbol: 'JitoSOL', name: 'Jito Staked SOL', mint: JITOSOL_MINT, decimals: 9 },
+  ];
+  function owned(mint, owner, amount, decimals) {
+    return { accountIndex: 1, mint, owner, uiTokenAmount: { amount, decimals } };
+  }
+  const splitBalances = {
+    err: null,
+    preTokenBalances: [
+      owned(USDC_MINT, WALLET, '0', 6),
+      owned(JITOSOL_MINT, WALLET, '2000000', 9),
+    ],
+    postTokenBalances: [
+      owned(USDC_MINT, WALLET, '1500000', 6),
+      owned(JITOSOL_MINT, WALLET, '0', 9),
+    ],
+  };
+  const largerUi = parseActivityTransaction({
+    wallet: WALLET,
+    signature: SIG_A,
+    transaction: {
+      meta: splitBalances,
+      transaction: {
+        message: {
+          instructions: [{
+            program: 'spl-token',
+            programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+            parsed: {
+              type: 'transfer',
+              info: {
+                source: 'SrcAcctFake11111111111111111111111111111111',
+                destination: 'TokAcctFake11111111111111111111111111111111',
+                amount: '1',
+              },
+            },
+          }],
+        },
+      },
+    },
+    tokens: splitTokens,
+  });
+  assert.equal(largerUi.label, 'Token transfer');
+  assert.equal(largerUi.direction, 'in');
+  assert.equal(largerUi.amount, '1.5000');
+  assert.equal(largerUi.symbol, 'USDC');
+  const namedMint = parseActivityTransaction({
+    wallet: WALLET,
+    signature: SIG_A,
+    transaction: {
+      meta: splitBalances,
+      transaction: {
+        message: {
+          instructions: [{
+            program: 'spl-token',
+            programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+            parsed: {
+              type: 'transferChecked',
+              info: {
+                source: 'SrcAcctFake11111111111111111111111111111111',
+                destination: 'TokAcctFake11111111111111111111111111111111',
+                mint: JITOSOL_MINT,
+                tokenAmount: { amount: '2000000', decimals: 9 },
+              },
+            },
+          }],
+        },
+      },
+    },
+    tokens: splitTokens,
+  });
+  assert.equal(namedMint.label, 'Token transfer');
+  assert.equal(namedMint.direction, 'out');
+  assert.equal(namedMint.amount, '0.0020');
+  assert.equal(namedMint.symbol, 'JitoSOL');
+
   const named = parseActivityTransaction({
     wallet: WALLET,
     signature: SIG_A,

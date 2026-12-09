@@ -60,10 +60,15 @@ function mintTotals(rows, wallet) {
   return totals;
 }
 
-function walletMintMove(transaction, wallet, direction) {
+function scaledAbs(abs, decimals) {
+  const scale = Number.isInteger(decimals) && decimals >= 0 && decimals <= 18 ? decimals : 0;
+  return abs * (10n ** BigInt(18 - scale));
+}
+
+function walletMintMove(transaction, wallet, direction, preferredMint) {
   const pre = mintTotals(transaction?.meta?.preTokenBalances, wallet);
   const post = mintTotals(transaction?.meta?.postTokenBalances, wallet);
-  let best = null;
+  const moves = [];
   for (const mint of new Set([...pre.keys(), ...post.keys()])) {
     const before = pre.get(mint);
     const after = post.get(mint);
@@ -72,11 +77,31 @@ function walletMintMove(transaction, wallet, direction) {
     if (direction === 'out' && delta > 0n) continue;
     if (direction === 'in' && delta < 0n) continue;
     const abs = delta < 0n ? -delta : delta;
-    if (!best || abs > best.abs || (abs === best.abs && mint < best.mint)) {
-      best = { mint, delta, abs, decimals: after?.decimals ?? before?.decimals ?? null };
-    }
+    const decimals = after?.decimals ?? before?.decimals ?? null;
+    moves.push({ mint, delta, abs, decimals, rank: scaledAbs(abs, decimals) });
+  }
+  if (preferredMint) {
+    const named = moves.find((move) => move.mint === preferredMint);
+    if (named) return named;
+  }
+  let best = null;
+  for (const move of moves) {
+    if (!best || move.rank > best.rank || (move.rank === best.rank && move.mint < best.mint)) best = move;
   }
   return best;
+}
+
+function tokenRowFromMove(move, tokens) {
+  const known = lookupMint(move.mint, tokens);
+  const decimals = Number.isInteger(move.decimals) ? move.decimals : known?.decimals;
+  return {
+    label: 'Token transfer',
+    direction: move.delta > 0n ? 'in' : 'out',
+    amount: amountText(move.abs, decimals),
+    symbol: known?.symbol || shortenAddress(move.mint),
+    name: known?.name || 'Unverified token',
+    unverified: !known,
+  };
 }
 
 function tokenRowNeedsBalance(row) {
@@ -148,6 +173,7 @@ function classifyInstruction(instruction, wallet, tokens, kaminoPrograms) {
     return {
       label: 'Token transfer',
       direction,
+      mint,
       amount: amountText(raw, decimals),
       symbol: known?.symbol || (mint ? shortenAddress(mint) : null),
       name: known?.name || 'Unverified token',
@@ -197,29 +223,38 @@ export function parseActivityTransaction({
 
   let memo = null;
   let chosen = null;
+  let hintedMint = '';
   for (const instruction of instructionsOf(transaction)) {
     const memoText = memoFrom(instruction);
     if (memoText !== undefined && memo == null) memo = sanitizeMemo(memoText);
     const classified = classifyInstruction(instruction, wallet, tokens, programs);
     if (!classified) continue;
+    if (classified.label === 'Token transfer' && !classified.direction) {
+      if (!hintedMint && classified.mint) hintedMint = classified.mint;
+      continue;
+    }
     if (!chosen) chosen = classified;
     else if (chosen.label === 'Kamino' && classified.label !== 'Kamino') chosen = classified;
   }
   if (tokenRowNeedsBalance(chosen)) {
-    const move = walletMintMove(transaction, wallet, chosen.direction);
+    const move = walletMintMove(transaction, wallet, chosen.direction, chosen.mint);
     if (move) {
-      const known = lookupMint(move.mint, tokens);
-      const decimals = Number.isInteger(move.decimals) ? move.decimals : known?.decimals;
+      const filled = tokenRowFromMove(move, tokens);
       chosen = {
         ...chosen,
-        direction: chosen.direction || (move.delta > 0n ? 'in' : 'out'),
-        amount: amountText(move.abs, decimals),
-        symbol: known?.symbol || shortenAddress(move.mint),
-        name: known?.name || 'Unverified token',
-        unverified: !known,
+        direction: chosen.direction || filled.direction,
+        amount: filled.amount,
+        symbol: filled.symbol,
+        name: filled.name,
+        unverified: filled.unverified,
       };
     }
   }
+  if (!chosen) {
+    const move = walletMintMove(transaction, wallet, null, hintedMint);
+    if (move) chosen = tokenRowFromMove(move, tokens);
+  }
+  if (chosen && Object.hasOwn(chosen, 'mint')) delete chosen.mint;
   if (!chosen) {
     return { ...base, label: 'Unknown', memo };
   }
