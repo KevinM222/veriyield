@@ -1,0 +1,167 @@
+name: cre-simulate
+
+# Scheduled run of the REAL CRE CLI local simulator: `cre workflow simulate` for the read-only peg-rate-verification
+# workflow, targets sepolia-settings (Base Sepolia vault) and simulation-settings (mainnet, six chains). The result is
+# published as a small JSON file labeled "CRE simulation" that GET /api/chainlink-status shows.
+#
+# What this is NOT: a CRE DON run. Nothing is deployed, registered or activated, there is no DON consensus, and
+# broadcast is off (no `--broadcast`, nothing is written onchain, no wallet key is used). creDonRun stays false.
+# See docs/cre-simulation.md.
+#
+# Needs ONE repository secret, CRE_API_KEY. `cre workflow simulate` refuses to run without a signed-in CLI, and
+# `cre login` needs a browser, so CI can only use an API key (cre login --help). Without the secret this workflow
+# skips cleanly (green, with a notice) and publishes nothing.
+#
+# Least privilege: the job that holds the secret (simulate) has contents: read. The job that can push (publish) has
+# contents: write and never sees the secret. The data lives on the orphan branch cre-sim-data (one commit per run,
+# never force-pushed).
+#
+# - schedule: every 6 hours (GitHub cron can drift or skip under load; the site marks a result stale after 13 hours).
+# - workflow_dispatch: manual run; `publish` can be turned off to simulate without publishing.
+# - pull_request: offline preflight only (saved real simulator output, no CLI, no secret, no publish).
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the result to the cre-sim-data branch"
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - ".github/workflows/cre-simulate.yml"
+      - "cre/scripts/cre-sim-*.mjs"
+      - "cre/scripts/lib/simRecord.mjs"
+      - "cre/peg-rate-verification/fixtures/sim-logs/**"
+
+permissions:
+  contents: read
+
+# One run at a time; a run is never cancelled in the middle of a publish, the next one waits.
+concurrency:
+  group: cre-simulate
+  cancel-in-progress: false
+
+env:
+  # Pinned CLI release and the SHA-256 of its linux/amd64 archive (also in the release's checksums.txt).
+  CRE_VERSION: v1.42.0
+  CRE_SHA256: 0fcb391057c8ad3ea2e5147f8e622c2de37eae3538ddbc36d60b4f1e27f85368
+
+jobs:
+  preflight:
+    # Pull requests from this repository only. No secret, no CLI: parses saved simulator output and dry-runs the publisher.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build a record from saved simulator output
+        run: node cre/scripts/cre-sim-record.mjs --from-logs cre/peg-rate-verification/fixtures/sim-logs --out "$RUNNER_TEMP/sim.json"
+      - name: Publisher dry run (validates labels, pushes nothing)
+        run: node cre/scripts/cre-sim-publish.mjs --in "$RUNNER_TEMP/sim.json" --dry-run
+
+  simulate:
+    if: github.event_name != 'pull_request' && github.event.repository.fork == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      ran: ${{ steps.record.outputs.ran }}
+    defaults:
+      run:
+        working-directory: cre/peg-rate-verification
+    steps:
+      - name: Check for the CRE_API_KEY secret
+        id: key
+        working-directory: ${{ github.workspace }}
+        env:
+          HAS_KEY: ${{ secrets.CRE_API_KEY != '' }}
+        run: |
+          echo "present=$HAS_KEY" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::notice title=CRE simulation skipped::The CRE_API_KEY repository secret is not set. cre workflow simulate needs a signed-in CLI and CI can only sign in with an API key, so nothing ran and nothing was published. See docs/cre-simulation.md."
+            {
+              echo "### CRE simulation skipped"
+              echo
+              echo "The \`CRE_API_KEY\` repository secret is not set, so \`cre workflow simulate\` was not run and nothing was published."
+              echo "The site keeps showing its last published CRE simulation (marked stale after 13 hours), or none."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.present == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.key.outputs.present == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cre/peg-rate-verification/package-lock.json
+      - name: Install workflow dependencies
+        if: steps.key.outputs.present == 'true'
+        run: npm ci --no-audit --no-fund
+      # `cre workflow simulate` compiles the TypeScript workflow with bun.
+      - uses: oven-sh/setup-bun@v2
+        if: steps.key.outputs.present == 'true'
+      - name: Install the CRE CLI (pinned, checksum verified)
+        if: steps.key.outputs.present == 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL -o cre.tar.gz "https://github.com/smartcontractkit/cre-cli/releases/download/${CRE_VERSION}/cre_linux_amd64.tar.gz"
+          echo "${CRE_SHA256}  cre.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf cre.tar.gz -C "$RUNNER_TEMP/bin"
+          mv "$RUNNER_TEMP/bin/cre_${CRE_VERSION}_linux_amd64" "$RUNNER_TEMP/bin/cre"
+          chmod +x "$RUNNER_TEMP/bin/cre"
+          "$RUNNER_TEMP/bin/cre" version
+      - name: Simulate both targets (local simulator, broadcast off) and write the record
+        id: record
+        if: steps.key.outputs.present == 'true'
+        env:
+          CRE_API_KEY: ${{ secrets.CRE_API_KEY }}
+        run: |
+          set +e
+          node ../scripts/cre-sim-record.mjs --cre-bin "$RUNNER_TEMP/bin/cre" --out "$RUNNER_TEMP/sim/sim.json"
+          code=$?
+          if [ "$code" -eq 0 ]; then
+            echo "ran=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "### CRE simulation (local simulator, not a CRE DON run)"
+              echo
+              jq -r '"\(.passed)/\(.total) checks across \(.targetsRan)/\(.targetsTotal) targets, severity \(.severity), CLI \(.cli.version)", "", (.targets[] | "- \(.target): " + (if .ran then "\(.passed)/\(.total) passed" + (if (.failedChecks|length) > 0 then " (failed: " + (.failedChecks|join(", ")) + ")" else "" end) else "COULD NOT RUN: \(.error)" end))' "$RUNNER_TEMP/sim/sim.json"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error title=CRE simulation failed::No target produced a simulation result (exit $code). Common causes: the CRE_API_KEY is invalid or lacks access (the CRE docs say API-key auth needs deploy access on the account), or the CRE API was unavailable. Nothing was published."
+          fi
+          exit "$code"
+      - name: Upload record
+        if: steps.record.outputs.ran == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cre-simulation
+          path: ${{ runner.temp }}/sim/sim.json
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: simulate
+    if: needs.simulate.outputs.ran == 'true' && (github.event_name == 'schedule' || inputs.publish)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: cre-simulation
+          path: ${{ runner.temp }}/sim
+      - name: Publish to the cre-sim-data branch (new commit, never force)
+        run: node cre/scripts/cre-sim-publish.mjs --in "$RUNNER_TEMP/sim/sim.json" --branch cre-sim-data

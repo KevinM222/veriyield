@@ -1,6 +1,7 @@
 "use client";
 
 import { useVaultAccounting } from "../_hooks/useVaultAccounting";
+import { useRealizedVaultApy } from "../_hooks/useRealizedVaultApy";
 
 export function VaultAccountingView({ model }) {
   if (!model?.visible) return null;
@@ -11,6 +12,7 @@ export function VaultAccountingView({ model }) {
         <p className="text-sm text-gray-300">Price per share: {model.pricePerShare}</p>
         <p className="text-sm text-gray-300">Assets for 1.0 share (convertToAssets): {model.converted}</p>
         <p className="text-sm text-gray-300">Total assets: {model.totalAssetsText}</p>
+        {model.realizedApy ? <p className="text-sm text-gray-300">{model.realizedApy}</p> : null}
       </div>
     </section>
   );
@@ -18,5 +20,6 @@ export function VaultAccountingView({ model }) {
 
 export function VaultAccounting({ chainId }) {
   const model = useVaultAccounting(chainId);
-  return <VaultAccountingView model={model} />;
+  const realizedApy = useRealizedVaultApy(chainId);
+  return <VaultAccountingView model={{ ...model, realizedApy: model.visible ? realizedApy : "" }} />;
 }

@@ -104,6 +104,10 @@ describe("readTestnetVaultDeployment", () => {
     expect(committed.vault).toBe(baseSepoliaManifest.vault);
     expect(committed.usdc).toBe(baseSepoliaManifest.usdc);
     expect(committed.hook).toBe(baseSepoliaManifest.hook);
+    expect(committed.strategy).toBe(baseSepoliaManifest.strategy);
+    expect(committed.reporter).toBe(baseSepoliaManifest.reporter);
+    expect(committed.allocator).toBe(baseSepoliaManifest.allocator);
+    expect(committed.allocatorGuard).toBe(baseSepoliaManifest.allocatorGuard);
     expect(committed.vault.toLowerCase()).toBe(LIVE_VAULT.toLowerCase());
     expect(committed.usdc.toLowerCase()).toBe(LIVE_USDC.toLowerCase());
 
@@ -142,6 +146,10 @@ describe("readTestnetVaultDeployment", () => {
       expect(gate.vault).toBeNull();
       expect(gate.usdc).toBeNull();
       expect(gate.hook).toBeNull();
+      expect(gate.strategy).toBeNull();
+      expect(gate.reporter).toBeNull();
+      expect(gate.allocator).toBeNull();
+      expect(gate.allocatorGuard).toBeNull();
     }
   });
 });

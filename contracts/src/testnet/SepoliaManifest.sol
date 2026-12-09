@@ -27,6 +27,9 @@ library SepoliaManifest {
         address keeper;
         address deployer;
         address owner;
+        address migrator;
+        address v1Vault;
+        address v1Keeper;
     }
 
     function livePath() internal pure returns (string memory) {
