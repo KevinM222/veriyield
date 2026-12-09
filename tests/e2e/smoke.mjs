@@ -439,6 +439,11 @@ test('the one network dropdown lists every chain and switching updates the page'
     await expectText(session.page, 'Hook cap 1,000,000,000 USDC');
     await expectText(session.page, 'USDC/USD $1.00');
     await expectText(session.page, 'Aave V3 USDC supply rate (live)');
+    await expectText(session.page, 'Realized vault return: not enough price-per-share history.');
+    await expectText(session.page, 'Deposit cap 1,000,000,000 USDC · remaining room 1,000,000 USDC');
+    await expectText(session.page, 'Idle floor 0 USDC (20% of assets) · vault minimum idle 0 USDC');
+    await expectText(session.page, 'Epoch move cap 25% · cooldown 1 hour');
+    await expectText(session.page, 'Illustrative sample (30d)');
     await expectText(session.page, '"CRE Verified" is preview only');
     await expectText(session.page, 'Withdraw or redeem');
     await expectText(session.page, 'Base Sepolia testnet: use the Testnet vault panel');
@@ -1031,6 +1036,9 @@ test('guardrail Save keeps the profile for this browser session', { timeout: 600
       const label = [...document.querySelectorAll('label')].find((node) => node.textContent.includes('Max Exposure'));
       return label?.parentElement?.querySelector('input')?.value === '12';
     });
+    await expectText(session.page, 'Robinhood Chain, Base Sepolia');
+    const networks = await pageText(session.page);
+    if (networks.includes('EVM Chains')) throw new Error('guardrails introduced EVM Chains wording');
     await session.page.evaluate(() => {
       const button = [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Save');
       button.click();
@@ -1048,6 +1056,25 @@ test('guardrail Save keeps the profile for this browser session', { timeout: 600
     });
     if (!profile.includes('Conservative')) throw new Error(`profile was not restored: ${profile}`);
     if (/\bBalanced\b/.test(profile)) throw new Error(`profile still showed Balanced: ${profile}`);
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('Base Sepolia charts price per share when the window is at least 12 hours', { timeout: 90000 }, async () => {
+  const session = await openSession();
+  try {
+    session.scenario.chainHead = 20_000_000n;
+    await goto(session.page, '/dashboard');
+    await connect(session.page, { chainId: '0x14a34' });
+    await expectText(session.page, 'Vault price per share');
+    await expectText(session.page, 'Realized vault return 0.00% over 30 days (price per share). Not the Aave supply rate.');
+    await expectText(session.page, 'Aave V3 USDC supply rate (live)');
+    const text = await pageText(session.page);
+    if (text.includes('Illustrative sample (30d)')) throw new Error('a real price series still showed the sample chart');
+    if (text.includes('Target ~8.4% APY')) throw new Error('the chart still names the old APY target');
+    if (text.includes('EVM Chains')) throw new Error('chain list introduced EVM Chains wording');
     await assertNeverSigned(session);
   } finally {
     await session.close();
