@@ -77,3 +77,39 @@ export function holdingsStatusMessage({ anyFailed = false, heldCount = 0, native
   if (heldCount === 0 && !nativeHeld) return EMPTY_DEPOSIT_TOKENS;
   return "";
 }
+
+function accountKey(value) {
+  return typeof value === "string" ? value.toLowerCase() : "";
+}
+
+/**
+ * Chain id and account from a wagmi balance or readContracts query key.
+ * A multicall keeps the account in the first contract's args.
+ */
+export function readQueryAccount(queryKey) {
+  const params = queryKey?.[1];
+  if (!params || typeof params !== "object") return { chainId: undefined, address: undefined };
+  const contract = Array.isArray(params.contracts)
+    ? params.contracts.find((item) => item && (item.address || item.args))
+    : null;
+  const rawAddress = params.address ?? contract?.args?.[0];
+  return {
+    chainId: params.chainId ?? contract?.chainId,
+    address: typeof rawAddress === "string" ? rawAddress : undefined,
+  };
+}
+
+/** A ready snapshot from another account or chain must not paint as this wallet. */
+export function portfolioSnapshotReady({
+  connected = false,
+  portfolioSupported = false,
+  snapshot,
+  chainId,
+  address,
+} = {}) {
+  if (!connected || !portfolioSupported || !snapshot || snapshot.status !== "ready") return false;
+  if (snapshot.chainId !== chainId) return false;
+  const shown = accountKey(snapshot.address);
+  const current = accountKey(address);
+  return Boolean(shown) && shown === current;
+}

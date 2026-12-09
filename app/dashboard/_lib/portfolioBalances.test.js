@@ -5,6 +5,8 @@ import {
   holdingsStatusMessage,
   portfolioListedHoldings,
   portfolioNativeSymbol,
+  portfolioSnapshotReady,
+  readQueryAccount,
 } from "./portfolioBalances";
 import { withBaseSepoliaAaveTokens } from "./baseSepoliaAaveTokens";
 import { portfolioTokensForChain } from "./baseSepoliaPortfolio";
@@ -88,5 +90,50 @@ describe("portfolio balance rows", () => {
     const tokens = withBaseSepoliaAaveTokens(84532, portfolioTokensForChain(84532, []));
     expect(tokens.some((token) => token.symbol === "WBTC" && token.decimals === 8)).toBe(true);
     expect(tokens.some((token) => token.symbol === "LINK" && token.decimals === 18)).toBe(true);
+  });
+
+  it("does not treat another wallet's ready snapshot as this account", () => {
+    const ready = {
+      chainId: 1,
+      address: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      status: "ready",
+      bySymbol: { ETH: { ok: true, raw: 1n, display: "1.0000", decimals: 18 } },
+    };
+    expect(portfolioSnapshotReady({
+      connected: true,
+      portfolioSupported: true,
+      snapshot: ready,
+      chainId: 1,
+      address: "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    })).toBe(true);
+    expect(portfolioSnapshotReady({
+      connected: true,
+      portfolioSupported: true,
+      snapshot: ready,
+      chainId: 1,
+      address: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    })).toBe(false);
+    expect(portfolioSnapshotReady({
+      connected: true,
+      portfolioSupported: true,
+      snapshot: ready,
+      chainId: 8453,
+      address: ready.address,
+    })).toBe(false);
+    expect(readQueryAccount(["balance", {
+      address: "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa",
+      chainId: 8453,
+    }])).toEqual({
+      chainId: 8453,
+      address: "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa",
+    });
+    expect(readQueryAccount(["readContracts", {
+      chainId: 1,
+      contracts: [{
+        address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        chainId: 1,
+        args: ["0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
+      }],
+    }]).address).toBe("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
   });
 });

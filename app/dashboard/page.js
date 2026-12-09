@@ -20,7 +20,7 @@ import { unsupportedNetworkCopy } from './_lib/vaultActions';
 import { portfolioTokensForChain } from './_lib/baseSepoliaPortfolio';
 import { withBaseSepoliaAaveTokens } from './_lib/baseSepoliaAaveTokens';
 import { BASE_SEPOLIA_CHAIN_ID } from './_lib/vaultDeployments';
-import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings, portfolioNativeSymbol } from './_lib/portfolioBalances';
+import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings, portfolioNativeSymbol, portfolioSnapshotReady, readQueryAccount } from './_lib/portfolioBalances';
 import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings } from './_lib/statusCopy';
 import { VaultAccounting } from './_components/VaultAccounting';
 import { subscribeVaultReads } from './_lib/vaultReads';
@@ -123,12 +123,6 @@ function amountShapeError(value) {
   if (!/^\d+(\.\d+)?$/.test(normalized)) return 'Enter a valid amount.';
   if (/^0+(\.0+)?$/.test(normalized)) return 'Amount must be greater than zero.';
   return '';
-}
-
-function queryChainId(queryKey) {
-  const params = queryKey?.[1];
-  if (!params || typeof params !== 'object') return undefined;
-  return params.chainId;
 }
 
 function sameBalances(left, right) {
@@ -250,6 +244,7 @@ export default function Dashboard() {
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [balanceSnapshot, setBalanceSnapshot] = useState({
     chainId: null,
+    address: '',
     status: 'idle',
     bySymbol: {},
   });
@@ -280,8 +275,9 @@ export default function Dashboard() {
     query: { enabled: Boolean(isConnected && address && portfolioSupported) },
   });
 
-  const nativeReadChainId = queryChainId(nativeQueryKey);
-  const erc20ReadChainId = queryChainId(erc20QueryKey);
+  const nativeRead = readQueryAccount(nativeQueryKey);
+  const erc20Read = readQueryAccount(erc20QueryKey);
+  const accountKey = typeof address === 'string' ? address.toLowerCase() : '';
 
   useEffect(() => subscribeVaultReads(() => {
     void refetchNative();
@@ -292,26 +288,40 @@ export default function Dashboard() {
     if (!isConnected || !address || !portfolioSupported || activeChainId == null) {
       setBalanceSnapshot((prev) => {
         const nextChain = activeChainId ?? null;
-        if (prev.status === 'idle' && prev.chainId === nextChain && Object.keys(prev.bySymbol).length === 0) return prev;
-        return { chainId: nextChain, status: 'idle', bySymbol: {} };
+        if (
+          prev.status === 'idle'
+          && prev.chainId === nextChain
+          && prev.address === accountKey
+          && Object.keys(prev.bySymbol).length === 0
+        ) return prev;
+        return { chainId: nextChain, address: accountKey, status: 'idle', bySymbol: {} };
       });
       return;
     }
 
     const tokens = chainTokens;
     const erc20Tokens = tokens.filter((token) => token.address);
-    const nativeSettled = nativeReadChainId === activeChainId
+    const nativeAccount = typeof nativeRead.address === 'string' ? nativeRead.address.toLowerCase() : '';
+    const erc20Account = typeof erc20Read.address === 'string' ? erc20Read.address.toLowerCase() : '';
+    const nativeSettled = nativeRead.chainId === activeChainId
+      && nativeAccount === accountKey
       && !nativeIsPlaceholder
       && (nativeIsError || nativeBalance != null);
     const erc20Settled = erc20Tokens.length === 0
-      || (erc20ReadChainId === activeChainId
+      || (erc20Read.chainId === activeChainId
+        && erc20Account === accountKey
         && !erc20IsPlaceholder
         && (erc20IsError || erc20Data != null));
 
     if (!nativeSettled || !erc20Settled) {
       setBalanceSnapshot((prev) => {
-        if (prev.chainId === activeChainId && prev.status === 'loading' && Object.keys(prev.bySymbol).length === 0) return prev;
-        return { chainId: activeChainId, status: 'loading', bySymbol: {} };
+        if (
+          prev.chainId === activeChainId
+          && prev.address === accountKey
+          && prev.status === 'loading'
+          && Object.keys(prev.bySymbol).length === 0
+        ) return prev;
+        return { chainId: activeChainId, address: accountKey, status: 'loading', bySymbol: {} };
       });
       return;
     }
@@ -326,22 +336,30 @@ export default function Dashboard() {
     });
 
     setBalanceSnapshot((prev) => {
-      if (prev.chainId === activeChainId && prev.status === 'ready' && sameBalances(prev.bySymbol, bySymbol)) return prev;
-      return { chainId: activeChainId, status: 'ready', bySymbol };
+      if (
+        prev.chainId === activeChainId
+        && prev.address === accountKey
+        && prev.status === 'ready'
+        && sameBalances(prev.bySymbol, bySymbol)
+      ) return prev;
+      return { chainId: activeChainId, address: accountKey, status: 'ready', bySymbol };
     });
   }, [
+    accountKey,
     activeChainId,
     address,
     erc20Data,
     erc20IsError,
     erc20IsPlaceholder,
-    erc20ReadChainId,
+    erc20Read.address,
+    erc20Read.chainId,
     isConnected,
     nativeBalance,
     nativeIsError,
     nativeIsPlaceholder,
     chainTokens,
-    nativeReadChainId,
+    nativeRead.address,
+    nativeRead.chainId,
     portfolioSupported,
   ]);
 
@@ -351,10 +369,13 @@ export default function Dashboard() {
     setDepositAsset((current) => (symbols.includes(current) ? current : symbols[0]));
   }, [activeChainId]);
 
-  const balancesReady = isConnected
-    && portfolioSupported
-    && balanceSnapshot.status === 'ready'
-    && balanceSnapshot.chainId === activeChainId;
+  const balancesReady = portfolioSnapshotReady({
+    connected: isConnected,
+    portfolioSupported,
+    snapshot: balanceSnapshot,
+    chainId: activeChainId,
+    address,
+  });
   const visibleBalances = balancesReady ? balanceSnapshot.bySymbol : {};
   const balancesLoading = Boolean(isConnected && portfolioSupported && !balancesReady);
   const selectedBalance = selectedAsset ? visibleBalances[selectedAsset] : undefined;
