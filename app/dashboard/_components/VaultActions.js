@@ -69,7 +69,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   const [withdrawLoss, setWithdrawLoss] = useState(String(WITHDRAW_DEFAULT_MAX_LOSS_BPS));
   const [redeemLoss, setRedeemLoss] = useState(String(REDEEM_DEFAULT_MAX_LOSS_BPS));
   const [phase, setPhase] = useState("");
-  const [message, setMessage] = useState("");
+  const [storedMessage, setMessage] = useState("");
   const [tone, setTone] = useState("");
   const [outcome, setOutcome] = useState(null);
   const [noticeKey, setNoticeKey] = useState("");
@@ -320,6 +320,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   }
 
   const noticeOn = vaultNoticeVisible(noticeKey, { address, chainId, connected: isConnected });
+  const message = noticeOn ? storedMessage : "";
   const panel = deriveVaultPanelState({
     gateEnabled: gate.enabled,
     gateLabel: gate.label,
@@ -361,7 +362,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
         maxRedeem: labeledRead(5, { unit: "shares", zeroMeansUnavailable: true }),
         pending: (readsPending && !readsFailed) || position.loading,
       } : null}
-      feedback={noticeOn && message ? { tone, text: message } : null}
+      feedback={message ? { tone, text: message } : null}
       depositText={depositText}
       withdrawText={withdrawText}
       redeemText={redeemText}
