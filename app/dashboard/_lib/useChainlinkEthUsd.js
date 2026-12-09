@@ -1,9 +1,11 @@
 'use client';
 
 import { useReadContract } from 'wagmi';
+import { ethUsdStaleAfterMs } from './chainlinkFeeds';
 import {
   AGGREGATOR_V3_ABI,
   PRICE_REFETCH_MS,
+  STALE_AFTER_MS,
   ethUsdLine,
   feedForChain,
   networkPriceFeedLine,
@@ -61,6 +63,7 @@ export function useChainlinkEthUsd(chainId, connected) {
     updatedAt: ready ? roundFields.updatedAt : null,
     failed,
     nowMs: Date.now(),
+    staleAfterMs: ethUsdStaleAfterMs(chainId) ?? STALE_AFTER_MS,
   });
 }
 

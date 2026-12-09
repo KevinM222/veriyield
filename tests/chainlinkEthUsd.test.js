@@ -60,16 +60,40 @@ test('line copy covers disconnected, unsupported, loading, failed, live, and sta
     }).text,
     'ETH/USD $1,652.07 · updated 14 min ago · Chainlink feed',
   );
+  const mainnetLimit = (3600 + 3600) * 1000;
+  const withinHeartbeat = ethUsdLine({
+    connected: true,
+    chainId: 1,
+    answer: 165549141758n,
+    decimals: 8,
+    updatedAt: Math.floor((NOW - 90 * 60 * 1000) / 1000),
+    failed: false,
+    nowMs: NOW,
+    staleAfterMs: mainnetLimit,
+  }).text;
+  assert.equal(withinHeartbeat, 'ETH/USD $1,655.49 · updated 1h 30m ago · Chainlink feed');
   const staleText = ethUsdLine({
     connected: true,
     chainId: 1,
     answer: 165549141758n,
     decimals: 8,
-    updatedAt: Math.floor((NOW - 2 * 60 * 60 * 1000) / 1000),
+    updatedAt: Math.floor((NOW - mainnetLimit - 60_000) / 1000),
     failed: false,
     nowMs: NOW,
+    staleAfterMs: mainnetLimit,
   }).text;
-  assert.match(staleText, /^ETH\/USD \$1,655\.49 · stale · updated 2h ago · Chainlink feed$/);
+  assert.match(staleText, /^ETH\/USD \$1,655\.49 · stale · updated 2h 1m ago · Chainlink feed$/);
+  const baseStillFresh = ethUsdLine({
+    connected: true,
+    chainId: 8453,
+    answer: 165207307311n,
+    decimals: 8,
+    updatedAt: Math.floor((NOW - 70 * 60 * 1000) / 1000),
+    failed: false,
+    nowMs: NOW,
+    staleAfterMs: (1200 + 3600) * 1000,
+  });
+  assert.equal(baseStillFresh.status, 'live');
 });
 
 test('Base Sepolia price line uses the USDC feed and other networks keep ETH/USD', () => {
