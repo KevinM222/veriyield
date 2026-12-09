@@ -41,6 +41,7 @@ Manual checks for a real phone. The page is read-only. Nothing should open a sig
 9. Copy a signature. The button says Copied, and the control has a name a screen reader can use.
 10. The time reads as a relative phrase, and a long press or hover shows the absolute time. A missing time says Time pending.
 11. Refresh is disabled with a countdown after a load. It becomes available again before a seventh request in the same minute.
+12. Open Details. Confirm the memo when one exists, the full signature, the absolute time, and the Solscan link. The line above the list counts in, out, and failed rows.
 
 ## Kamino
 

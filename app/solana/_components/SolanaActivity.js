@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSelectedWalletAccount } from '@solana/react';
 import {
+  activityCounts,
   activityRowView,
   filterActivityRows,
   formatRelativeTime,
@@ -34,6 +35,7 @@ export function SolanaActivity() {
   const [selectedAccount] = useSelectedWalletAccount();
   const [mounted, setMounted] = useState(false);
   const [filter, setFilter] = useState('all');
+  const [openKey, setOpenKey] = useState('');
   const [copied, setCopied] = useState('');
   const [now, setNow] = useState(0);
   const lastActivityAt = useRef(0);
@@ -96,6 +98,7 @@ export function SolanaActivity() {
 
   const rows = (query.data?.rows || []).slice(0, 10).map(activityRowView).filter(Boolean);
   const visible = filterActivityRows(rows, filter);
+  const counts = activityCounts(rows);
   const loading = Boolean(address) && !sessionUnavailable && !query.data && (!sessionReady || query.isPending || query.isFetching);
   const failed = Boolean(address) && ((sessionUnavailable && !query.data) || (query.isError && !query.data));
   const stale = Boolean(query.data) && query.isError;
@@ -159,6 +162,9 @@ export function SolanaActivity() {
       ) : null}
       {stale ? <p className="mt-3 text-sm text-gray-300" role="status">Activity may be stale.</p> : null}
       {partial ? <p className="mt-3 text-sm text-gray-300" role="status">Some transactions could not be read.</p> : null}
+      {rows.length ? (
+        <p className="mt-3 text-sm text-gray-200">{counts.incoming} in · {counts.outgoing} out · {counts.failed} failed</p>
+      ) : null}
       {address && !loading && !failed && rows.length === 0 ? (
         <p className="mt-3 text-sm text-gray-200">No recent activity.</p>
       ) : null}
@@ -169,6 +175,8 @@ export function SolanaActivity() {
         <ul className="mt-4 min-w-0">
           {visible.map((row) => {
             const when = row.timeMs == null ? 'Time pending' : formatRelativeTime(row.timeMs, now);
+            const open = openKey === row.key;
+            const detailId = `activity-detail-${row.key}`;
             return (
               <li key={row.key} className="min-w-0 border-b border-gray-700/50 py-3">
                 <div className="flex min-w-0 items-start gap-3">
@@ -200,7 +208,23 @@ export function SolanaActivity() {
                           View on Solscan
                         </a>
                       ) : null}
+                      <button
+                        type="button"
+                        aria-expanded={open}
+                        aria-controls={detailId}
+                        onClick={() => setOpenKey(open ? '' : row.key)}
+                        className="min-h-11 rounded-lg border border-gray-600 bg-gray-800 px-3 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
+                      >
+                        {open ? 'Hide details' : 'Details'}
+                      </button>
                     </div>
+                    {open ? (
+                      <div id={detailId} className="mt-2 min-w-0">
+                        <p className="break-words text-sm text-gray-200">Memo {row.memo || 'No memo'}</p>
+                        <p className="mt-1 break-all text-xs text-gray-300">{row.tx || 'Signature unavailable'}</p>
+                        <p className="mt-1 text-xs text-gray-300">{row.absoluteTime || 'Time pending'}</p>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               </li>
