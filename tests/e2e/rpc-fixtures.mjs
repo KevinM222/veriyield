@@ -150,6 +150,7 @@ export function createScenario() {
     pricePerShare: SHARE_UNIT,
     totalAssets: 0n,
     cap: 1_000_000_000_000_000n,
+    feedAgeSeconds: 0,
     pausedUntil: 0n,
     tokenBalances: new Map(),
     failCalls: false,
@@ -230,7 +231,9 @@ function answerDecoded(decoded, target, scenario) {
       return encode(readAbi, name, [1n, 0n, now - 7_200n, now - 7_200n, 1n]);
     }
     const answer = to === scenario.usdcFeed ? 100_000_000n : 300_000_000_000n;
-    return encode(readAbi, name, [1n, answer, now, now, 1n]);
+    const age = BigInt(scenario.feedAgeSeconds || 0);
+    const updated = age > 0n && now > age ? now - age : now;
+    return encode(readAbi, name, [1n, answer, updated, updated, 1n]);
   }
   if (name === 'getReserveData') {
     const now = nowSeconds();

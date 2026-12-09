@@ -480,7 +480,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* CRE Verified and the APY line stay preview copy. The ETH/USD line is a live Chainlink read. */}
+      {/* CRE Verified stays preview copy. The Aave line is a supply rate, not vault earnings. */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
         <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl hover:shadow-cyan-500/20 transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Wallet size={20} /> Portfolio</h2>
@@ -647,7 +647,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <VaultOraclePanel chainId={activeChainId} chainlink={chainlink} peg={peg} />
+      <VaultOraclePanel chainId={activeChainId} chainlink={chainlink} peg={peg} address={address} connected={isConnected} />
       <div id="testnet-vault">
       <VaultActions
         chainId={activeChainId}
