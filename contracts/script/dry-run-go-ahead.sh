@@ -89,7 +89,8 @@ run_script MigrateV1ToV2 script/MigrateV1ToV2.s.sol --tc MigrateV1ToV2
 # Candidate file only. A keeper address is the input when there is no artifact.
 # The Anvil placeholder is not a keeper, and this step must not replace the
 # committed candidate at deployments/base-sepolia.next.json.
-manifest_out="$(mktemp)"
+# Foundry may write only under ./deployments. /tmp is outside that permission.
+manifest_out="./deployments/dry-run-next.json"
 VERIYIELD_KEEPER=0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc \
   VERIYIELD_WRITE_MANIFEST=false \
   VERIYIELD_MANIFEST_OUT="$manifest_out" \
