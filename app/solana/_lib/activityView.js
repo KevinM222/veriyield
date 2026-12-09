@@ -1,5 +1,5 @@
 import { shortenAddress } from './format';
-import { isActivitySignature } from './activity';
+import { isActivitySignature, sanitizeMemo } from './activity';
 
 export const ACTIVITY_EXPLORER_HOST = 'https://solscan.io';
 export const ACTIVITY_REFRESH_GAP_MS = 10_000;
@@ -72,6 +72,15 @@ export function refreshCooldown(lastAt, now, gap = ACTIVITY_REFRESH_GAP_MS) {
   return { ready: false, secondsLeft: Math.ceil(left / 1000) };
 }
 
+export function activityCounts(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  return {
+    incoming: list.filter((row) => row?.direction === 'in').length,
+    outgoing: list.filter((row) => row?.direction === 'out').length,
+    failed: list.filter((row) => row?.label === 'Failed').length,
+  };
+}
+
 export function activityExplorerUrl(signature) {
   if (!isActivitySignature(signature)) return null;
   return `${ACTIVITY_EXPLORER_HOST}/tx/${signature}`;
@@ -97,5 +106,6 @@ export function activityRowView(row) {
     label,
     initials: activityInitials(row.symbol || row.name),
     href: activityExplorerUrl(txSignature),
+    memo: sanitizeMemo(row.memo),
   };
 }
