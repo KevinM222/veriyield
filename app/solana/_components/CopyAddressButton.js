@@ -1,9 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { clearScheduledCopy, scheduleCopyReset } from '../_lib/copyReset';
 
 export function CopyAddressButton({ address }) {
   const [label, setLabel] = useState('Copy');
+  const copyTimer = useRef(0);
+  useEffect(() => () => clearScheduledCopy(copyTimer.current, window.clearTimeout), []);
 
   async function copyAddress() {
     if (!address) return;
@@ -13,7 +16,13 @@ export function CopyAddressButton({ address }) {
     } catch {
       setLabel('Copy failed');
     }
-    window.setTimeout(() => setLabel('Copy'), 2000);
+    copyTimer.current = scheduleCopyReset(
+      copyTimer.current,
+      window.clearTimeout,
+      window.setTimeout,
+      2000,
+      () => setLabel('Copy'),
+    );
   }
 
   return (
