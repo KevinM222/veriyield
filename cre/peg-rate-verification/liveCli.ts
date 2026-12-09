@@ -32,6 +32,7 @@ export const USAGE = `monitor:live — run the VeriYield CRE checks against publ
   --config-monitor|--config-sepolia|--config-solana <file>   local failure-injection copies
   --rpc <chain>=<url>[,<url>]   override a chain's endpoint list (repeatable)
   --confirm-delay <seconds>     re-read an unhealthy profile once after this delay (default 0)
+  --aligned-recheck on|off      re-check a failing cross-chain spread on aligned latest reads (default on)
   --issues-min <warning|critical>  lowest severity that opens an issue (default warning)
   --issues <off|dry-run|apply>  default off. dry-run prints the GitHub requests it WOULD make and sends none.
                                 apply needs GITHUB_ACTIONS=true, GITHUB_TOKEN and GITHUB_REPOSITORY.
@@ -45,13 +46,14 @@ type Parsed = {
   configs: Partial<Record<ProfileName, string>>;
   rpcs: RpcMap;
   confirmDelay: number;
+  alignedRecheck: boolean;
   issues: "off" | "dry-run" | "apply";
   issuesMin: "warning" | "critical";
   help: boolean;
 };
 
 export function parseArgs(argv: string[]): Parsed {
-  const p: Parsed = { profiles: [...PROFILES], json: false, markdown: false, configs: {}, rpcs: {}, confirmDelay: 0, issues: "off", issuesMin: "warning", help: false };
+  const p: Parsed = { profiles: [...PROFILES], json: false, markdown: false, configs: {}, rpcs: {}, confirmDelay: 0, alignedRecheck: true, issues: "off", issuesMin: "warning", help: false };
   const val = (i: number, flag: string) => {
     const v = argv[i + 1];
     if (v === undefined || v.startsWith("--")) throw new Error(`${flag} needs a value`);
@@ -101,6 +103,12 @@ export function parseArgs(argv: string[]): Parsed {
         p.confirmDelay = n;
         break;
       }
+      case "--aligned-recheck": {
+        const v = val(i++, a);
+        if (v !== "on" && v !== "off") throw new Error("--aligned-recheck must be on or off");
+        p.alignedRecheck = v === "on";
+        break;
+      }
       case "--issues": {
         const v = val(i++, a);
         if (v !== "off" && v !== "dry-run" && v !== "apply") throw new Error("--issues must be off, dry-run or apply");
@@ -145,7 +153,7 @@ export async function runCli(argv: string[], env: Record<string, string | undefi
   }
 
   const transport = d.transport ?? httpTransport({ rpcs: { ...(defaultRpcs as RpcMap), ...args.rpcs }, fetchImpl: d.fetchImpl, sleep: d.sleep });
-  const env1: LiveEnvelope = await runLive(configs, transport, { now: d.now, sleep: d.sleep, confirmDelayMs: args.confirmDelay * 1000 });
+  const env1: LiveEnvelope = await runLive(configs, transport, { now: d.now, sleep: d.sleep, confirmDelayMs: args.confirmDelay * 1000, alignedRecheck: args.alignedRecheck });
   const markdown = toMarkdown(env1);
 
   // ---- issues (off by default)

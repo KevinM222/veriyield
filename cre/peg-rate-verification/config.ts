@@ -175,7 +175,12 @@ export const sepoliaSchema = z.object({
   pegMin: z.number(),
   pegMax: z.number(),
   feedHeartbeatSeconds: z.number().int().positive(),
+  /** The vault's deposit hook rejects the feed round at heartbeat + this margin (BaseConstants.STALENESS = 86,400 + 3,600). */
   stalenessMarginSeconds: z.number().int().min(0),
+  /** Early warning: warn once the round is older than heartbeat + this (default 300; observed daily jitter is under 100 s). */
+  feedLateGraceSeconds: z.number().int().min(0).optional(),
+  /** Early warning: critical once the round is within this many seconds of the vault's cutoff (heartbeat + margin). */
+  feedCriticalHeadroomSeconds: z.number().int().min(0).optional(),
   vault: vaultSchema,
 });
 

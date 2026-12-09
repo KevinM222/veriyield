@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildReport, rollup, RAY, type CheckEntry } from "./report";
+import { buildReport, checkFreshness, rollup, RAY, type CheckEntry } from "./report";
 import {
   buildVaultReport,
   checkVaultAsset,
   checkVaultNotShutdown,
   checkVaultTotals,
+  feedFreshnessCheck,
 } from "./vaultReport";
 
 const USDC = "0xba50Cd2A20f6DA35D788639E581bca8d0B5d4D5f";
@@ -192,5 +193,93 @@ describe("buildVaultReport read failures and markdown", () => {
     const lines = r.markdown.split("\n");
     expect(lines[0]).toBe("**VeriYield Base Sepolia vault: PASS** (PASS: 6/6 checks passed; severity ok)");
     expect(lines).toHaveLength(4 + 6);
+  });
+});
+
+describe("sepolia feed early warning (heartbeat overdue -> warning, near the vault cutoff -> critical)", () => {
+  const now = 1_796_400_000;
+  // Real Base Sepolia numbers: heartbeat 86,400 s, vault cutoff 90,000 s (BaseConstants.STALENESS), 300 s grace, 900 s headroom.
+  const feed = (age: number | null, extra: Record<string, unknown> = {}) => ({
+    answer: 99_963_457n,
+    decimals: 8,
+    updatedAt: age == null ? null : BigInt(now - age),
+    maxAgeSeconds: 90_000,
+    heartbeatSeconds: 86_400,
+    lateGraceSeconds: 300,
+    criticalHeadroomSeconds: 900,
+    ...extra,
+  });
+  const check = (age: number | null, extra: Record<string, unknown> = {}) => {
+    const f = feed(age, extra);
+    return feedFreshnessCheck(f, checkFreshness(f.updatedAt, now, f.maxAgeSeconds));
+  };
+
+  it.each([
+    [0, "pass", "warning"],
+    [86_017, "pass", "warning"], // the live reading at 06:51 ET on 4 Dec 2026 (23.89 h)
+    [86_400, "pass", "warning"], // exactly the heartbeat
+    [86_700, "pass", "warning"], // end of the grace
+    [86_701, "fail", "warning"], // first second of "late"
+    [89_099, "fail", "warning"],
+    [89_100, "fail", "critical"], // 900 s before the cutoff
+    [89_999, "fail", "critical"],
+    [90_000, "fail", "critical"], // the cutoff itself: the hook rejects at age > 90,000, so it is the last open second
+    [90_001, "fail", "critical"],
+    [200_000, "fail", "critical"],
+  ])("age %i s -> %s (%s)", (age, status, severity) => {
+    const c = check(age);
+    expect(c.name).toBe("sepolia-usdc-feed-freshness");
+    expect(c.status).toBe(status);
+    expect(c.severity).toBe(severity);
+  });
+
+  it("detail states the age, the heartbeat, the cutoff and the time left", () => {
+    expect(check(86_017).detail).toContain("updated 86017s ago");
+    expect(check(86_017).detail).toContain("heartbeat 86400s, vault stops accepting deposits at 90000s (3983s = 1h06m left)");
+    expect(check(88_000).detail).toContain("88000s ago");
+    expect(check(88_000).detail).toContain("is 1600s past its heartbeat");
+    expect(check(89_500).detail).toContain("will stop accepting deposits unless the feed updates");
+    expect(check(91_000).detail).toContain("passed 1000s ago");
+    expect(check(91_000).detail).toContain("has stopped accepting deposits");
+  });
+
+  it("thresholds come from the inputs, not constants", () => {
+    // 2-hour heartbeat, 1 h margin, no grace, 10 min headroom
+    const x = { maxAgeSeconds: 10_800, heartbeatSeconds: 7_200, lateGraceSeconds: 0, criticalHeadroomSeconds: 600 };
+    expect(check(7_200, x).status).toBe("pass");
+    expect(check(7_201, x)).toMatchObject({ status: "fail", severity: "warning" });
+    expect(check(10_199, x).severity).toBe("warning");
+    expect(check(10_200, x)).toMatchObject({ status: "fail", severity: "critical" });
+  });
+
+  it("without a heartbeat it is the old binary check against maxAgeSeconds (warning)", () => {
+    const x = { heartbeatSeconds: undefined };
+    expect(check(89_999, x)).toMatchObject({ status: "pass", severity: "warning" });
+    expect(check(90_001, x)).toMatchObject({ status: "fail", severity: "warning" });
+  });
+
+  it("an unreadable or missing round is a failure and a feed read error keeps its message", () => {
+    expect(check(null).status).toBe("fail");
+    const e = check(10, { error: "rpc down" });
+    expect(e.detail).toBe("Sepolia USDC/USD read failed: rpc down");
+  });
+
+  it("flows into the report: late = warning alert, near cutoff = critical alert, healthy = none", () => {
+    const base = {
+      nowSeconds: BigInt(now),
+      pegMin: 0.98,
+      pegMax: 1.02,
+      vault: { asset: USDC, expectedAsset: USDC, totalAssets: 10_000_000n, totalSupply: 10_000_000n, isShutdown: false, sharePriceMin: 0.99, sharePriceMax: 2 },
+    };
+    const run = (age: number) => buildVaultReport({ ...base, feed: feed(age) });
+    expect(run(86_017).severity).toBe("ok");
+    const late = run(88_000);
+    expect(late.severity).toBe("warning");
+    expect(late.failedChecks).toEqual(["sepolia-usdc-feed-freshness"]);
+    expect(late.alert).toContain("[WARNING]");
+    const near = run(89_500);
+    expect(near.severity).toBe("critical");
+    expect(near.alert).toContain("[CRITICAL]");
+    expect(near.checks).toHaveLength(6); // no extra check, existing names unchanged
   });
 });

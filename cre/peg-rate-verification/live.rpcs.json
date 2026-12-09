@@ -1,11 +1,41 @@
 {
-  "_note": "Public, keyless JSON-RPC endpoints per CRE chain name, tried in order (first = the endpoint cre/project.yaml uses). Probed 3 Dec 2026 for eth_call and the `finalized` block tag. Public endpoints rate-limit and can disappear: add or reorder here, never put an API key in this file.",
-  "ethereum-mainnet": ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org", "https://1rpc.io/eth"],
-  "ethereum-mainnet-base-1": ["https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://1rpc.io/base"],
-  "ethereum-mainnet-arbitrum-1": ["https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com"],
-  "ethereum-mainnet-optimism-1": ["https://mainnet.optimism.io", "https://optimism-rpc.publicnode.com"],
-  "polygon-mainnet": ["https://polygon-bor-rpc.publicnode.com"],
-  "avalanche-mainnet": ["https://api.avax.network/ext/bc/C/rpc", "https://avalanche-c-chain-rpc.publicnode.com"],
-  "ethereum-testnet-sepolia-base-1": ["https://sepolia.base.org", "https://base-sepolia-rpc.publicnode.com"],
-  "solana-mainnet": ["https://solana-rpc.publicnode.com", "https://api.mainnet-beta.solana.com"]
+  "_note": "Public, keyless JSON-RPC endpoints per CRE chain name, tried in order (first = the endpoint cre/project.yaml uses). Every endpoint must answer eth_call at the `finalized` block tag and report a feed round within 300 s of the first one: run `npm run probe:rpcs` to re-check. Public endpoints rate-limit and can disappear: add or reorder here, never put an API key in this file.",
+  "ethereum-mainnet": [
+    "https://ethereum-rpc.publicnode.com",
+    "https://eth.drpc.org",
+    "https://1rpc.io/eth"
+  ],
+  "ethereum-mainnet-base-1": [
+    "https://mainnet.base.org",
+    "https://base-rpc.publicnode.com",
+    "https://1rpc.io/base"
+  ],
+  "ethereum-mainnet-arbitrum-1": [
+    "https://arb1.arbitrum.io/rpc",
+    "https://arbitrum.gateway.tenderly.co",
+    "https://1rpc.io/arb"
+  ],
+  "ethereum-mainnet-optimism-1": [
+    "https://mainnet.optimism.io",
+    "https://optimism-rpc.publicnode.com"
+  ],
+  "polygon-mainnet": [
+    "https://polygon-bor-rpc.publicnode.com",
+    "https://polygon.drpc.org",
+    "https://1rpc.io/matic",
+    "https://tenderly.rpc.polygon.community",
+    "https://rpc-mainnet.matic.quiknode.pro"
+  ],
+  "avalanche-mainnet": [
+    "https://api.avax.network/ext/bc/C/rpc",
+    "https://avalanche-c-chain-rpc.publicnode.com"
+  ],
+  "ethereum-testnet-sepolia-base-1": [
+    "https://sepolia.base.org",
+    "https://base-sepolia-rpc.publicnode.com"
+  ],
+  "solana-mainnet": [
+    "https://solana-rpc.publicnode.com",
+    "https://api.mainnet-beta.solana.com"
+  ]
 }

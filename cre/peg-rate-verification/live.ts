@@ -14,7 +14,7 @@ import { planAlert } from "./alerting";
 import type { MonitorConfig, SepoliaConfig, SolanaConfig, Config } from "./config";
 import { decodeFlow, flowCalls, flowChecks } from "./flow";
 import { decodeGovernance, governanceCalls, governanceChecks } from "./governance";
-import { buildMonitorReport, chainCalls, decodeChain } from "./monitor";
+import { buildMonitorReport, chainCalls, decodeChain, type ChainReadings } from "./monitor";
 import { decimalsCall, decodeAggregate3, decodeFeed, encodeAggregate3, errorText, latestRoundDataCall } from "./multicall";
 import type { CheckEntry } from "./report";
 import { decodeSepolia, sepoliaCalls, sepoliaInputs } from "./sepolia";
@@ -158,20 +158,62 @@ const withDelivery = <R extends { severity: Severity; ok: boolean; summary: stri
   return { ...report, alertDelivery: plan.send ? { status: "failed", detail: "relay delivery is not performed by the live harness" } : { status: plan.status, detail: plan.reason } };
 };
 
-export async function runMonitorLive(config: Config, t: Transport, nowSeconds: number): Promise<ProfileReport> {
-  const cfg = config.monitor as MonitorConfig;
-  const readings = await Promise.all(
+/** One line per cross-chain check the harness re-evaluated on aligned `latest` reads (see runMonitorLive). */
+export type RecheckNote = {
+  profile: ProfileName;
+  check: string;
+  /** explained: the finalized-read spread was timing skew between chains and the aligned reads agree (check reported as pass). confirmed: the aligned reads disagree too, unavailable: too few chains answered at latest (both leave the check unchanged). */
+  outcome: "explained" | "confirmed" | "unavailable";
+  finalized: string;
+  aligned: string;
+};
+
+export type RunContext = { notes: RecheckNote[]; alignedRecheck: boolean };
+
+const SPREAD_FAIL = /spread -?[\d.]+ bps/;
+
+async function readMonitorChains(cfg: MonitorConfig, t: Transport, block: Block): Promise<ChainReadings[]> {
+  return Promise.all(
     cfg.chains.map(async (chain) => {
       const calls = chainCalls(chain);
       try {
-        const data = await t.evmCall(chain.chainName, chain.multicall3, encodeAggregate3(calls), "finalized");
+        const data = await t.evmCall(chain.chainName, chain.multicall3, encodeAggregate3(calls), block);
         return decodeChain(chain, decodeAggregate3(data, calls.length));
       } catch (e) {
         return decodeChain(chain, null, errText(e));
       }
     }),
   );
-  const report = buildMonitorReport(cfg, readings, nowSeconds);
+}
+
+/**
+ * Same reads and report as the CRE workflow (finalized block on every chain). One addition that CRE's 15-read budget does not allow:
+ * chains finalize on very different clocks (Polygon and Avalanche within seconds, Ethereum and the L2s 15-30 minutes), so a fast market
+ * makes the finalized-read cross-chain spread look wide even though every feed is correct. When a cross-chain spread check fails, the
+ * harness reads every chain once more at `latest` (all within the same second) and re-evaluates only that check on those aligned prices.
+ * If the aligned prices agree, the check is reported as a pass with both numbers in its detail; if they disagree too, the original
+ * check is kept untouched and the aligned numbers go to `ctx.notes`. Per-feed checks always use the finalized read.
+ */
+export async function runMonitorLive(config: Config, t: Transport, nowSeconds: number, ctx?: RunContext): Promise<ProfileReport> {
+  const cfg = config.monitor as MonitorConfig;
+  const readings = await readMonitorChains(cfg, t, "finalized");
+  let report = buildMonitorReport(cfg, readings, nowSeconds);
+  const spreadFails = report.checks.filter((c) => c.name.startsWith("cross:") && c.status === "fail" && SPREAD_FAIL.test(c.detail));
+  if (spreadFails.length > 0 && ctx?.alignedRecheck) {
+    const aligned = buildMonitorReport(cfg, await readMonitorChains(cfg, t, "latest"), nowSeconds);
+    const overrides: Record<string, CheckEntry> = {};
+    for (const f of spreadFails) {
+      const a = aligned.checks.find((c) => c.name === f.name);
+      if (!a) continue;
+      const measured = SPREAD_FAIL.test(a.detail); // false when too few chains could be read at latest
+      const explained = a.status === "pass" && measured;
+      ctx.notes.push({ profile: "monitor", check: f.name, outcome: explained ? "explained" : measured ? "confirmed" : "unavailable", finalized: f.detail, aligned: a.detail });
+      if (explained) {
+        overrides[f.name] = { ...f, status: "pass", detail: `${a.detail}. Finalized-block reads showed a wider spread (${f.detail}); reads at aligned latest blocks agree, so this is chain finalization lag, not a feed mismatch` } as CheckEntry;
+      }
+    }
+    if (Object.keys(overrides).length > 0) report = buildMonitorReport(cfg, readings, nowSeconds, overrides);
+  }
   return withDelivery(config, "monitor", report, nowSeconds) as unknown as ProfileReport;
 }
 
@@ -236,7 +278,7 @@ export async function runSolanaLive(config: Config, t: Transport, nowSeconds: nu
   return withDelivery(config, "solana", report, nowSeconds) as unknown as ProfileReport;
 }
 
-export const RUNNERS: Record<ProfileName, (c: Config, t: Transport, now: number) => Promise<ProfileReport>> = {
+export const RUNNERS: Record<ProfileName, (c: Config, t: Transport, now: number, ctx?: RunContext) => Promise<ProfileReport>> = {
   monitor: runMonitorLive,
   sepolia: runSepoliaLive,
   solana: runSolanaLive,
@@ -256,6 +298,10 @@ export type LiveEnvelope = {
   summary: string;
   /** Profiles that failed on the first read and were healthy on the confirmation re-read. */
   transient: string[];
+  /** Optional (absent when empty): what the first read of each `transient` profile looked like, so blips can be studied. */
+  transientDetails?: { profile: ProfileName; severity: Severity; summary: string; failedChecks: string[] }[];
+  /** Optional (absent when no cross-chain spread failed): aligned `latest` re-check results, see runMonitorLive. */
+  rechecks?: RecheckNote[];
   profiles: Partial<Record<ProfileName, ProfileReport>>;
 };
 
@@ -266,14 +312,19 @@ export type RunOptions = {
   /** Re-read an unhealthy profile once after this delay before reporting it (filters RPC blips). 0 disables. */
   confirmDelayMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** Re-evaluate failing cross-chain spread checks on aligned `latest` reads (default true). */
+  alignedRecheck?: boolean;
 };
 
+type ProfileResult = { report: ProfileReport; transient: boolean; first?: ProfileReport; notes: RecheckNote[] };
+
 /** One profile, with a single confirmation re-read when it is not healthy. A crash becomes a critical report. */
-export async function runProfile(name: ProfileName, config: Config, t: Transport, o: RunOptions = {}): Promise<{ report: ProfileReport; transient: boolean }> {
+export async function runProfile(name: ProfileName, config: Config, t: Transport, o: RunOptions = {}): Promise<ProfileResult> {
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
+  const ctx: RunContext = { notes: [], alignedRecheck: o.alignedRecheck !== false };
   const once = async (): Promise<ProfileReport> => {
     try {
-      return await RUNNERS[name](config, t, now());
+      return await RUNNERS[name](config, t, now(), ctx);
     } catch (e) {
       const detail = `the live runner crashed: ${errText(e)}`;
       const check: CheckEntry = { name: `${name}:runner`, status: "fail", severity: "critical", detail } as CheckEntry;
@@ -281,10 +332,12 @@ export async function runProfile(name: ProfileName, config: Config, t: Transport
     }
   };
   const first = await once();
-  if (first.severity === "ok" || !o.confirmDelayMs) return { report: first, transient: false };
+  if (first.severity === "ok" || !o.confirmDelayMs) return { report: first, transient: false, notes: ctx.notes };
   await (o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(o.confirmDelayMs);
+  const firstNotes = ctx.notes.splice(0);
   const second = await once();
-  return { report: second, transient: second.severity === "ok" };
+  // Notes describe the report that is returned: keep the first read's notes only when the re-read was healthy (they explain the blip).
+  return { report: second, transient: second.severity === "ok", first, notes: second.severity === "ok" ? [...firstNotes, ...ctx.notes] : ctx.notes };
 }
 
 export async function runLive(configs: Partial<Record<ProfileName, Config>>, t: Transport, o: RunOptions = {}): Promise<LiveEnvelope> {
@@ -292,22 +345,32 @@ export async function runLive(configs: Partial<Record<ProfileName, Config>>, t: 
   const results = await Promise.all(names.map((n) => runProfile(n, configs[n]!, t, o)));
   const profiles: LiveEnvelope["profiles"] = {};
   const transient: string[] = [];
+  const transientDetails: NonNullable<LiveEnvelope["transientDetails"]> = [];
+  const rechecks: RecheckNote[] = [];
   names.forEach((n, i) => {
-    profiles[n] = results[i]!.report;
-    if (results[i]!.transient) transient.push(n);
+    const r = results[i]!;
+    profiles[n] = r.report;
+    rechecks.push(...r.notes);
+    if (r.transient && r.first) {
+      transient.push(n);
+      transientDetails.push({ profile: n, severity: r.first.severity, summary: r.first.summary, failedChecks: r.first.failedChecks });
+    }
   });
   const severity = names.reduce<Severity>((w, n) => (rank[profiles[n]!.severity] > rank[w] ? profiles[n]!.severity : w), "ok");
   const total = names.reduce((s, n) => s + profiles[n]!.checks.length, 0);
   const passed = names.reduce((s, n) => s + profiles[n]!.checks.filter((c) => c.status === "pass").length, 0);
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
+  const explained = rechecks.filter((r) => r.outcome === "explained").length;
   return {
     schema: ENVELOPE_SCHEMA,
     generatedAt: new Date(now() * 1000).toISOString(),
     source: "live harness over public RPCs (not a CRE run)",
     severity,
     exitCode: exitCodeFor(severity),
-    summary: `${severity === "ok" ? "PASS" : "FAIL"}: ${passed}/${total} checks passed across ${names.join(", ")}${transient.length ? ` (recovered on re-read: ${transient.join(", ")})` : ""}`,
+    summary: `${severity === "ok" ? "PASS" : "FAIL"}: ${passed}/${total} checks passed across ${names.join(", ")}${transient.length ? ` (recovered on re-read: ${transient.join(", ")})` : ""}${explained ? ` (${explained} cross-chain spread explained by finalization lag)` : ""}`,
     transient,
+    ...(transientDetails.length ? { transientDetails } : {}),
+    ...(rechecks.length ? { rechecks } : {}),
     profiles,
   };
 }
@@ -319,6 +382,16 @@ export function toMarkdown(env: LiveEnvelope): string {
     const r = env.profiles[n];
     if (!r) continue;
     lines.push(`## ${titles[n]}: ${r.severity}`, ``, r.markdown, ``);
+  }
+  if (env.transientDetails?.length) {
+    lines.push(`## Recovered on re-read`, ``);
+    for (const d of env.transientDetails) lines.push(`- **${d.profile}** first read was ${d.severity}: ${d.summary}`);
+    lines.push(``);
+  }
+  if (env.rechecks?.length) {
+    lines.push(`## Aligned cross-chain re-checks`, ``);
+    for (const r of env.rechecks) lines.push(`- \`${r.check}\` **${r.outcome}**. Finalized reads: ${r.finalized}. Aligned latest reads: ${r.aligned}`);
+    lines.push(``);
   }
   return `${lines.join("\n").trimEnd()}\n`;
 }
