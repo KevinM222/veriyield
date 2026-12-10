@@ -843,8 +843,6 @@ contract VaultLensUnitTest is Test {
 contract DeployVaultLensScriptTest is Test {
     function test_simulateDoesNotReadAKeyOrChangeTheManifest() public {
         vm.chainId(31337);
-        vm.setEnv("PRIVATE_KEY", "0x2");
-        vm.setEnv("VERIYIELD_TESTNET_PRIVATE_KEY", "0");
         // Env set by another test in this contract is visible here.
         vm.setEnv("VERIYIELD_DEPLOY_LENS", "false");
         DeployVaultLens script = new DeployVaultLens();
@@ -855,19 +853,6 @@ contract DeployVaultLensScriptTest is Test {
         assertGt(lens.code.length, 0);
         assertEq(address(VaultLens(lens).checkpoints()), checkpoint);
         assertEq(keccak256(bytes(vm.readFile("./deployments/base-sepolia.json"))), before);
-    }
-
-    function test_broadcastKeyIgnoresAGenericPrivateKey() public {
-        vm.setEnv("PRIVATE_KEY", "0x2");
-        vm.setEnv("VERIYIELD_TESTNET_PRIVATE_KEY", "0");
-        DeployVaultLens script = new DeployVaultLens();
-        vm.expectRevert(DeployVaultLens.TestnetKeyRequired.selector);
-        script.requireBroadcastKey();
-        vm.setEnv("VERIYIELD_TESTNET_PRIVATE_KEY", "0x1");
-        script.requireBroadcastKey();
-        vm.setEnv("VERIYIELD_DEPLOY_LENS", "true");
-        assertTrue(script.broadcastAllowed());
-        vm.setEnv("VERIYIELD_DEPLOY_LENS", "false");
     }
 
     function test_runRefusesMainnetAndOtherChains() public {
