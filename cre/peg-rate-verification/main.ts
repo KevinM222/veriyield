@@ -185,6 +185,11 @@ const runSepoliaV2 = (runtime: Runtime<Config>, cfg: SepoliaV2Config) => {
   const nowSeconds = Math.floor(runtime.now().getTime() / 1000);
   const report = buildV2Report(cfg, results, error, nowSeconds);
   logReport(runtime, "VeriYield Base Sepolia v2 vault verification", report);
+  if (report.sentinel) {
+    // Agent 1 (Risk & Depeg Sentinel): tier and UNSIGNED guardian proposals. Nothing is signed or sent.
+    runtime.log(("sentinel " + report.sentinel.tier + ": " + report.sentinel.summary).slice(0, 900));
+    for (const p of report.sentinel.proposals) runtime.log(("  proposal [" + p.tier + "] " + p.id + " to " + p.target + " (unsigned, broadcast false)").slice(0, 900));
+  }
   return JSON.stringify({ ...report, alertDelivery: deliverAlert(runtime, "sepoliaV2", report, nowSeconds) });
 };
 

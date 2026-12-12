@@ -43,6 +43,17 @@
       "capUtilizationWarnBps": 8000,
       "maxReportAgeSeconds": 172800
     },
+    "sentinel": {
+      "_note": "Agent 1 (Risk & Depeg Sentinel, sentinel.ts): tiers NORMAL < WATCH < WARNING < CRITICAL and UNSIGNED GuardianModule proposals (requiresHumanSignature, never broadcast). Depeg bands are bps from $1 (critical 200 = the hook's DEPEG_MIN/MAX band). deallocateMaxLossBps = BaseConstants.MAX_LOSS_BPS, pauseMaxSeconds = BaseConstants.PAUSE_MAX, reporter.watchAgeSeconds = REPORT_INTERVAL, reporter.warningAgeSeconds = governance.maxReportAgeSeconds; sentinel.test.ts drift-tests all four.",
+      "chainId": 84532,
+      "depeg": { "watchBps": 50, "warningBps": 100, "criticalBps": 200 },
+      "capUtilization": { "watchBps": 8000, "warningBps": 9500 },
+      "idleCriticalFractionBps": 5000,
+      "reporter": { "watchAgeSeconds": 43200, "warningAgeSeconds": 172800 },
+      "strategyLoss": { "warningBps": 10, "criticalBps": 100 },
+      "deallocateMaxLossBps": 10,
+      "pauseMaxSeconds": 1209600
+    },
     "usdcUsdFeed": "0xd30e2101a97dcbaebcbc04f14c3f624e67a35165",
     "pegMin": 0.98,
     "pegMax": 1.02,

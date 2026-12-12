@@ -38,7 +38,7 @@ export type V2State = {
     asset: string;
     roles: Record<string, bigint>;
   };
-  strategy: { totalAssets: bigint; activationAgoSeconds: number; lastReportAgoSeconds: number; currentDebt: bigint; maxDebt: bigint; aToken: string; vault: string; aTokenBalance: bigint };
+  strategy: { totalAssets: bigint; activationAgoSeconds: number; lastReportAgoSeconds: number; currentDebt: bigint; maxDebt: bigint; aToken: string; vault: string; aTokenBalance: bigint; shutdown: boolean; emergencyAdmin: string };
   hook: { vault: string; guardianModule: string; timelock: string; priceFeed: string; sequencerFeed: string; testnetProfile: boolean; cap: bigint; launchUnpaused: boolean; pausedUntil: bigint; pauseUsed: bigint; limitOverride?: bigint };
   guardianModule: { vault: string; tl48: string; tl72: string; guardian: string; hook: string; hookSet: boolean; closed: boolean; twoKey: boolean; shutdownAt: bigint; shutdownConfirmed: boolean };
   allocatorGuard: { vault: string; guardianModule: string; timelock: string; allocatorEnabled: boolean; approved: boolean; capAbs: bigint; capBps: bigint; epochMoveBps: bigint; cooldown: bigint; minIdleBps: bigint };
@@ -83,7 +83,7 @@ export function liveV2State(now = V2_NOW): V2State {
       asset: V.expectedAsset,
       roles: Object.fromEntries(v2Cfg.holders.vaultRoles.map((r) => [lc(r.holder), BigInt(r.mask)])),
     },
-    strategy: { totalAssets: 0n, activationAgoSeconds: 293_345, lastReportAgoSeconds: 293_345, currentDebt: 0n, maxDebt: 40_000_000_000n, aToken: V.aUsdc!, vault: V.vault, aTokenBalance: 0n },
+    strategy: { totalAssets: 0n, activationAgoSeconds: 293_345, lastReportAgoSeconds: 293_345, currentDebt: 0n, maxDebt: 40_000_000_000n, aToken: V.aUsdc!, vault: V.vault, aTokenBalance: 0n, shutdown: false, emergencyAdmin: G.guardianModule },
     hook: { vault: V.vault, guardianModule: G.guardianModule, timelock: G.timelock48, priceFeed: v2Cfg.hook.priceFeed, sequencerFeed: v2Cfg.hook.sequencerFeed, testnetProfile: true, cap: 1_000_000_000_000n, launchUnpaused: true, pausedUntil: 0n, pauseUsed: 0n },
     guardianModule: { vault: V.vault, tl48: G.timelock48, tl72: G.timelock72, guardian: G.guardian, hook: V.hook!, hookSet: true, closed: true, twoKey: false, shutdownAt: 0n, shutdownConfirmed: false },
     allocatorGuard: { vault: V.vault, guardianModule: G.guardianModule, timelock: G.timelock72, allocatorEnabled: true, approved: true, capAbs: 40_000_000_000n, capBps: 8_000n, epochMoveBps: 2_500n, cooldown: 3_600n, minIdleBps: 2_000n },
@@ -129,7 +129,13 @@ const vaultAbi = parseAbi([
   "function balanceOf(address) view returns (uint256)",
   "function roles(address) view returns (uint256)",
 ]);
-const strategyAbi = parseAbi(["function totalAssets() view returns (uint256)", "function aToken() view returns (address)", "function vault() view returns (address)"]);
+const strategyAbi = parseAbi([
+  "function totalAssets() view returns (uint256)",
+  "function aToken() view returns (address)",
+  "function vault() view returns (address)",
+  "function isShutdown() view returns (bool)",
+  "function emergencyAdmin() view returns (address)",
+]);
 const hookAbi = parseAbi([
   "function VAULT() view returns (address)",
   "function GUARDIAN_MODULE() view returns (address)",
@@ -238,7 +244,7 @@ function contracts(s: V2State): Map<string, Handler> {
   add(V.strategy!, {
     key: "strategy",
     abi: strategyAbi,
-    answer: (fn, _a, st) => (fn === "totalAssets" ? st.strategy.totalAssets : fn === "aToken" ? st.strategy.aToken : st.strategy.vault),
+    answer: (fn, _a, st) => ({ totalAssets: st.strategy.totalAssets, aToken: st.strategy.aToken, vault: st.strategy.vault, isShutdown: st.strategy.shutdown, emergencyAdmin: st.strategy.emergencyAdmin } as Record<string, unknown>)[fn],
   });
   add(V.hook!, {
     key: "hook",
