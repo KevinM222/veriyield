@@ -7,7 +7,9 @@ import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IER
 
 import {IAggregatorV3} from "../src/interfaces/IChainlink.sol";
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
+import {BaseMainnetFork} from "./BaseMainnetFork.sol";
 import {VeriYieldBoundedTradingStrategy} from "../src/VeriYieldBoundedTradingStrategy.sol";
+import {VeriYieldCreReceiver} from "../src/VeriYieldCreReceiver.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 import {DeployFreshStack} from "../script/DeployFreshStack.s.sol";
 import {SeedSepoliaUniPool} from "../script/SeedSepoliaUniPool.s.sol";
@@ -105,9 +107,12 @@ contract SepoliaPoolSeedTest is Test {
 
 /// @notice A real USDC/WETH swap on a Base mainnet fork. Sepolia pools are too
 /// far from the oracle for the guard, so the swap is rehearsed here.
-contract MainnetTradingSwapTest is Test {
+contract MainnetTradingSwapTest is BaseMainnetFork {
     function test_swapAndFlattenOnTheMainnetPool() public {
-        vm.createSelectFork(vm.envOr("BASE_RPC_URL", string("https://mainnet.base.org")));
+        if (!_selectBaseMainnet(BASE_MAINNET_PIN)) {
+            vm.skip(true);
+            return;
+        }
         assertEq(block.chainid, BaseConstants.CHAIN_ID);
         assertGt(BaseConstants.SWAP_ROUTER_02.code.length, 0, "router");
         address pool = IForkFactory(BaseConstants.UNISWAP_V3_FACTORY)
@@ -188,5 +193,13 @@ contract FreshStackForkTest is Test {
         assertTrue(script.twoKeyFromSafe());
         assertTrue(script.shutdownConfirmed());
         assertTrue(script.depositsClosed());
+        assertTrue(script.receiverIsTrader());
+        assertTrue(script.receiverIsAllocator());
+        assertGt(script.creReceiver().code.length, 0);
+        VeriYieldCreReceiver wired = VeriYieldCreReceiver(payable(script.creReceiver()));
+        assertFalse(wired.isForwarder(0x82300bd7c3958625581cc2F77bC6464dcEcDF3e5));
+        assertTrue(wired.isForwarder(0xF8344CFd5c43616a4366C34E3EEE75af79a74482));
+        assertTrue(wired.isForwarder(TestnetConstants.CRE_FORWARDER));
+        assertFalse(wired.isForwarder(TestnetConstants.CRE_SIM_FORWARDER));
     }
 }

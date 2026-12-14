@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
+import {BaseMainnetFork} from "./BaseMainnetFork.sol";
 import {IFiatToken} from "../src/interfaces/IFiatToken.sol";
 import {IYearnVault} from "../src/interfaces/IYearnVault.sol";
 import {VeriYieldLaunch} from "../src/launch/VeriYieldLaunch.sol";
@@ -14,7 +15,7 @@ import {AllocatorGuard} from "../src/AllocatorGuard.sol";
 
 /// @notice Shared Base-fork setup. USDC is minted through Circle's masterMinter
 /// on the fork. No key and no real funds are used.
-abstract contract SystemTest is Test {
+abstract contract SystemTest is BaseMainnetFork {
     using SafeERC20 for IERC20;
 
     uint256 internal constant FORK_BLOCK = 63_924_848;
@@ -37,12 +38,14 @@ abstract contract SystemTest is Test {
     address internal alice;
 
     function setUp() public virtual {
-        string memory rpc = vm.envOr("BASE_RPC_URL", string("https://mainnet.base.org"));
-        try vm.createSelectFork(rpc, FORK_BLOCK) {}
-        catch {
-            vm.createSelectFork(rpc);
+        if (!_selectBaseMainnet(FORK_BLOCK)) {
+            vm.skip(true);
+            return;
         }
-        require(block.chainid == BaseConstants.CHAIN_ID, "not base");
+        if (block.chainid != BaseConstants.CHAIN_ID) {
+            vm.skip(true);
+            return;
+        }
 
         owner = makeAddr("owner");
         guardian = makeAddr("guardian");

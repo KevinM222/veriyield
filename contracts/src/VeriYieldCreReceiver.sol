@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: AGPL-3.0
+pragma solidity 0.8.28;
+
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
+
+import {IReceiver} from "./interfaces/IReceiver.sol";
+import {TestnetConstants} from "./testnet/TestnetConstants.sol";
+
+interface ICreStrategy {
+    function executeTrade(
+        bytes32 intentId,
+        address tokenIn,
+        address tokenOut,
+        uint256 amountIn,
+        uint256 minAmountOut,
+        uint24 poolFee,
+        uint256 deadline
+    ) external returns (uint256 amountOut);
+
+    function flattenToUSDC(bytes32 intentId, address tokenIn, uint256 minUsdcOut, uint24 poolFee, uint256 deadline)
+        external
+        returns (uint256 usdcOut);
+}
+
+interface ICreGuard {
+    function setTargetDebt(address strategy, uint256 targetDebt, uint256 maxLossBps) external;
+}
+
+/// @title VeriYieldCreReceiver
+/// @notice Chainlink CRE consumer for the bounded trading strategy.
+/// It holds no tokens and has no sweep. Trades and flattens call the strategy's
+/// locked functions, so every cap, oracle check, cooldown, and breaker still
+/// applies. Allocation calls only {AllocatorGuard.setTargetDebt}. The guardian
+/// module can pause delivery. The TL72 timelock, which the Safe drives, manages
+/// the forwarder list and the workflow tuple list, and grants or revokes this
+/// contract's trader and allocator roles when the receiver is swapped.
+///
+/// Only the production Keystone forwarder belongs on a receiver that can trade.
+/// The simulation forwarder accepts a report from anyone and skips signature
+/// checks. `cre workflow simulate --broadcast` has to target a different
+/// receiver that has no roles and no balance.
+contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
+    uint8 public constant ACTION_EXECUTE_TRADE = 1;
+    uint8 public constant ACTION_FLATTEN = 2;
+    uint8 public constant ACTION_SET_TARGET_DEBT = 3;
+
+    /// @dev Production KeystoneForwarder on Base Sepolia. This is the forwarder
+    /// a funded receiver allow-lists. The simulation forwarder is not.
+    address public constant BASE_SEPOLIA_FORWARDER = TestnetConstants.CRE_FORWARDER;
+
+    /// @dev `gasleft()` required before the strategy or guard call. Covers
+    /// `executeTrade` (about 472k) after the EIP-150 63/64 stipend. The timelock
+    /// may raise it. It cannot be set lower.
+    uint256 public constant DEFAULT_MIN_GAS = 500_000;
+    /// @dev Largest accepted jump above {lastNonce}. A valid report cannot
+    /// set the nonce to `type(uint64).max` and brick later reports.
+    uint64 public constant DEFAULT_MAX_NONCE_GAP = 1000;
+
+    address public immutable STRATEGY;
+    address public immutable GUARD;
+    address public immutable GUARDIAN_MODULE;
+    address public immutable TIMELOCK;
+    /// @dev Chainlink chain selector this receiver accepts. Base Sepolia is
+    /// 10344971235874465080. A different selector is discarded.
+    uint64 public immutable CHAIN_SELECTOR;
+
+    mapping(address => bool) public isForwarder;
+    /// @dev `keccak256(abi.encode(workflowId, encodedName, owner))`. More than one
+    /// tuple may be set during a workflow rollover.
+    mapping(bytes32 => bool) public allowedWorkflows;
+    /// @dev Unix expiry for a tuple. Zero means the tuple does not expire.
+    mapping(bytes32 => uint64) public workflowExpiry;
+
+    /// @dev Last nonce that executed. The next execution must be strictly greater.
+    uint64 public lastNonce;
+    /// @dev Highest nonce on an authenticated report, including ones that were
+    /// discarded after the tuple check. The gap is measured from this, not only
+    /// from {lastNonce}, so a run of discards cannot lock the receiver.
+    uint64 public highestSeenNonce;
+    bool public paused;
+    uint256 public minGas;
+    uint64 public maxNonceGap;
+    /// @dev True on the receiver that can trade. That receiver cannot allow-list
+    /// the Base Sepolia simulation forwarder. The throwaway simulator receiver
+    /// is constructed with this false.
+    bool public immutable WIRED;
+
+    event ReportAccepted(bytes32 indexed workflowId, uint64 indexed nonce, uint8 action, address indexed forwarder);
+    event ReportRejected(bytes32 indexed workflowId, uint64 indexed nonce, uint8 action, bytes4 reason);
+    event ForwarderUpdated(address indexed forwarder, bool ok);
+    event WorkflowUpdated(bytes32 indexed id, bytes10 name, address indexed owner, bool ok, uint64 expiry);
+    event MinGasUpdated(uint256 floor);
+    event NonceGapUpdated(uint64 gap);
+    event NonceReset(uint64 nonce);
+    event ReceiverPaused(address indexed by);
+    event ReceiverUnpaused(address indexed by);
+
+    error NotForwarder();
+    error BadMetadata();
+    error WorkflowNotAllowed();
+    error WorkflowExpired();
+    error StaleNonce();
+    error NonceGap();
+    error ResetNotForward();
+    error SimForwarder();
+    error Expired();
+    error WrongChain();
+    error WrongReceiver();
+    error UnknownAction();
+    error BadPayload();
+    error ReportPaused();
+    error NotGovernor();
+    error NotGuardian();
+    error TwoKeyRequired();
+    error BadParams();
+    error CallFailed();
+    error InsufficientGas();
+
+    struct Init {
+        address strategy;
+        address guard;
+        address guardianModule;
+        address timelock;
+        uint64 chainSelector;
+        bytes32 workflowId;
+        string workflowName;
+        address workflowOwner;
+        bool wired;
+    }
+
+    constructor(Init memory init, address[] memory forwarders) {
+        if (
+            init.strategy == address(0) || init.guard == address(0) || init.guardianModule == address(0)
+                || init.timelock == address(0) || init.chainSelector == 0 || init.workflowId == bytes32(0)
+                || init.workflowOwner == address(0) || bytes(init.workflowName).length == 0
+        ) revert BadParams();
+        STRATEGY = init.strategy;
+        GUARD = init.guard;
+        GUARDIAN_MODULE = init.guardianModule;
+        TIMELOCK = init.timelock;
+        CHAIN_SELECTOR = init.chainSelector;
+        WIRED = init.wired;
+        minGas = DEFAULT_MIN_GAS;
+        maxNonceGap = DEFAULT_MAX_NONCE_GAP;
+        bytes10 encoded = encodeWorkflowName(init.workflowName);
+        bytes32 key = workflowKey(init.workflowId, encoded, init.workflowOwner);
+        allowedWorkflows[key] = true;
+        emit WorkflowUpdated(init.workflowId, encoded, init.workflowOwner, true, 0);
+        emit MinGasUpdated(DEFAULT_MIN_GAS);
+        emit NonceGapUpdated(DEFAULT_MAX_NONCE_GAP);
+        uint256 n = forwarders.length;
+        for (uint256 i = 0; i < n; ++i) {
+            if (forwarders[i] == address(0)) revert BadParams();
+            if (init.wired && forwarders[i] == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();
+            isForwarder[forwarders[i]] = true;
+            emit ForwarderUpdated(forwarders[i], true);
+        }
+    }
+
+    /// @dev Refuses ETH. There is no token sweep and no path that keeps a balance.
+    receive() external payable {
+        revert BadParams();
+    }
+
+    /// @inheritdoc IERC165
+    function supportsInterface(bytes4 interfaceId) external pure returns (bool) {
+        return interfaceId == type(IReceiver).interfaceId || interfaceId == type(IERC165).interfaceId;
+    }
+
+    /// @notice SHA-256 the workflow name, keep the first 10 hex characters, and
+    /// store those ASCII bytes. This is the `bytes10` the forwarder puts in metadata.
+    /// `"my_workflow"` encodes as `0x62373666336165316465`.
+    function encodeWorkflowName(string memory name) public pure returns (bytes10 encoded) {
+        bytes32 hash = sha256(bytes(name));
+        bytes memory hexits = new bytes(10);
+        for (uint256 i = 0; i < 10; ++i) {
+            uint8 value = uint8(hash[i / 2]);
+            value = i % 2 == 0 ? value >> 4 : value & 0x0f;
+            hexits[i] = value < 10 ? bytes1(uint8(0x30) + value) : bytes1(uint8(0x57) + value);
+        }
+        assembly {
+            encoded := mload(add(hexits, 32))
+        }
+    }
+
+    /// @notice Tuple key for the workflow allow-list. `name` is the encoded
+    /// `bytes10`, the same bytes metadata carries, not the plaintext.
+    function workflowKey(bytes32 id, bytes10 name, address workflowOwner) public pure returns (bytes32) {
+        return keccak256(abi.encode(id, name, workflowOwner));
+    }
+
+    /// @notice CRE entrypoint. Only an allow-listed forwarder can call it.
+    /// Metadata from both Base Sepolia forwarders is 64 bytes. A stale, expired,
+    /// paused, wrong-chain, wrong-receiver, out-of-range-nonce, or unknown-workflow
+    /// report is discarded: the event stays and the nonce does not move. The
+    /// forwarder records that return as success, so the workflow must watch
+    /// {ReportRejected}. An unknown action reverts. A strategy or guard revert
+    /// is discarded the same way and does not consume the nonce. A call that
+    /// does not have `minGas`, or that dies on the EIP-150 stipend, reverts
+    /// {InsufficientGas} so the forwarder records a failure and can retry.
+    function onReport(bytes calldata metadata, bytes calldata report) external nonReentrant {
+        if (!isForwarder[msg.sender]) revert NotForwarder();
+        if (metadata.length != 64) {
+            emit ReportRejected(bytes32(0), 0, 0, BadMetadata.selector);
+            return;
+        }
+        (bytes32 workflowId, bytes10 workflowName, address workflowOwner) = _decodeMetadata(metadata);
+        bytes32 key = workflowKey(workflowId, workflowName, workflowOwner);
+        if (!allowedWorkflows[key]) {
+            emit ReportRejected(workflowId, 0, 0, WorkflowNotAllowed.selector);
+            return;
+        }
+        uint64 tupleExpiry = workflowExpiry[key];
+        if (tupleExpiry != 0 && block.timestamp > tupleExpiry) {
+            emit ReportRejected(workflowId, 0, 0, WorkflowExpired.selector);
+            return;
+        }
+        (uint8 action, uint64 nonce, uint64 expiry, uint64 chainSelector, address receiver, bytes memory payload) =
+            abi.decode(report, (uint8, uint64, uint64, uint64, address, bytes));
+        uint64 anchor = lastNonce > highestSeenNonce ? lastNonce : highestSeenNonce;
+        if (uint256(nonce) > uint256(anchor) + uint256(maxNonceGap)) {
+            emit ReportRejected(workflowId, nonce, action, NonceGap.selector);
+            return;
+        }
+        if (nonce > highestSeenNonce) highestSeenNonce = nonce;
+        if (chainSelector != CHAIN_SELECTOR) {
+            emit ReportRejected(workflowId, nonce, action, WrongChain.selector);
+            return;
+        }
+        if (receiver != address(this)) {
+            emit ReportRejected(workflowId, nonce, action, WrongReceiver.selector);
+            return;
+        }
+        if (paused) {
+            emit ReportRejected(workflowId, nonce, action, ReportPaused.selector);
+            return;
+        }
+        if (nonce <= lastNonce) {
+            emit ReportRejected(workflowId, nonce, action, StaleNonce.selector);
+            return;
+        }
+        if (block.timestamp > uint256(expiry)) {
+            emit ReportRejected(workflowId, nonce, action, Expired.selector);
+            return;
+        }
+        if (action != ACTION_EXECUTE_TRADE && action != ACTION_FLATTEN && action != ACTION_SET_TARGET_DEBT) {
+            revert UnknownAction();
+        }
+        if (!_dispatch(action, payload)) {
+            emit ReportRejected(workflowId, nonce, action, CallFailed.selector);
+            return;
+        }
+        lastNonce = nonce;
+        emit ReportAccepted(workflowId, nonce, action, msg.sender);
+    }
+
+    function pause() external {
+        if (!_isGuardian(msg.sender)) revert NotGuardian();
+        paused = true;
+        emit ReceiverPaused(msg.sender);
+    }
+
+    function unpause() external {
+        if (!_isGuardian(msg.sender) && msg.sender != TIMELOCK) revert NotGuardian();
+        paused = false;
+        emit ReceiverUnpaused(msg.sender);
+    }
+
+    function setForwarder(address forwarder, bool ok) external {
+        if (msg.sender != TIMELOCK) revert NotGovernor();
+        if (WIRED && ok && forwarder == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();
+        if (forwarder == address(0)) revert BadParams();
+        if (ok && !isForwarder[forwarder]) _requireTwoKey(keccak256(abi.encode("forwarder", forwarder, ok)));
+        isForwarder[forwarder] = ok;
+        emit ForwarderUpdated(forwarder, ok);
+    }
+
+    /// @notice Allow or remove one `(id, name, owner)` tuple. `name` is the
+    /// plaintext workflow name. `expiry` is a unix time on an allowed tuple, or
+    /// zero for no expiry. Adding a tuple needs the guardian two-key switch.
+    /// Pushing an existing expiry later, or clearing it, needs two-key too.
+    /// An old tuple can stay allowed, with an expiry, while the new one is added.
+    function setWorkflow(bytes32 id, string calldata name, address workflowOwner, bool ok, uint64 expiry) external {
+        if (msg.sender != TIMELOCK) revert NotGovernor();
+        if (id == bytes32(0) || workflowOwner == address(0) || bytes(name).length == 0) revert BadParams();
+        bytes10 encoded = encodeWorkflowName(name);
+        bytes32 key = workflowKey(id, encoded, workflowOwner);
+        if (ok && !allowedWorkflows[key]) _requireTwoKey(keccak256(abi.encode("workflow", key, ok)));
+        if (ok && allowedWorkflows[key]) {
+            uint64 prev = workflowExpiry[key];
+            if ((expiry == 0 && prev != 0) || (prev != 0 && expiry > prev)) {
+                _requireTwoKey(keccak256(abi.encode("workflowExpiry", key, expiry)));
+            }
+        }
+        allowedWorkflows[key] = ok;
+        workflowExpiry[key] = ok ? expiry : 0;
+        emit WorkflowUpdated(id, encoded, workflowOwner, ok, ok ? expiry : 0);
+    }
+
+    /// @notice Set how far above {lastNonce} the next nonce may sit. Zero is
+    /// rejected. Raising the gap needs the guardian two-key switch.
+    function setMaxNonceGap(uint64 gap) external {
+        if (msg.sender != TIMELOCK) revert NotGovernor();
+        if (gap == 0) revert BadParams();
+        if (gap > maxNonceGap) _requireTwoKey(keccak256(abi.encode("nonceGap", gap)));
+        maxNonceGap = gap;
+        emit NonceGapUpdated(gap);
+    }
+
+    /// @notice Move {lastNonce} forward. Only TL72. A backwards value would
+    /// let an unexpired report execute again, so `nonce` must be greater than
+    /// the current {lastNonce}.
+    function resetNonce(uint64 nonce) external {
+        if (msg.sender != TIMELOCK) revert NotGovernor();
+        if (nonce <= lastNonce) revert ResetNotForward();
+        lastNonce = nonce;
+        if (nonce > highestSeenNonce) highestSeenNonce = nonce;
+        emit NonceReset(nonce);
+    }
+
+    /// @notice Raise or restore the gas floor. The floor cannot go under
+    /// {DEFAULT_MIN_GAS}. Lowering it, while staying at or above that default,
+    /// needs the guardian two-key switch.
+    function setMinGas(uint256 floor) external {
+        if (msg.sender != TIMELOCK) revert NotGovernor();
+        if (floor < DEFAULT_MIN_GAS) revert BadParams();
+        if (floor < minGas) _requireTwoKey(keccak256(abi.encode("minGas", floor)));
+        minGas = floor;
+        emit MinGasUpdated(floor);
+    }
+
+    function _dispatch(uint8 action, bytes memory payload) internal returns (bool ok) {
+        if (gasleft() < minGas) revert InsufficientGas();
+        if (action == ACTION_EXECUTE_TRADE) {
+            if (payload.length != 224) revert BadPayload();
+            (
+                bytes32 intentId,
+                address tokenIn,
+                address tokenOut,
+                uint256 amountIn,
+                uint256 minAmountOut,
+                uint24 poolFee,
+                uint256 deadline
+            ) = abi.decode(payload, (bytes32, address, address, uint256, uint256, uint24, uint256));
+            return _callOrStarve(
+                STRATEGY,
+                abi.encodeCall(
+                    ICreStrategy.executeTrade, (intentId, tokenIn, tokenOut, amountIn, minAmountOut, poolFee, deadline)
+                )
+            );
+        }
+        if (action == ACTION_FLATTEN) {
+            if (payload.length != 160) revert BadPayload();
+            (bytes32 intentId, address tokenIn, uint256 minUsdcOut, uint24 poolFee, uint256 deadline) =
+                abi.decode(payload, (bytes32, address, uint256, uint24, uint256));
+            return _callOrStarve(
+                STRATEGY, abi.encodeCall(ICreStrategy.flattenToUSDC, (intentId, tokenIn, minUsdcOut, poolFee, deadline))
+            );
+        }
+        if (payload.length != 96) revert BadPayload();
+        (address strategy, uint256 targetDebt, uint256 maxLossBps) = abi.decode(payload, (address, uint256, uint256));
+        return _callOrStarve(GUARD, abi.encodeCall(ICreGuard.setTargetDebt, (strategy, targetDebt, maxLossBps)));
+    }
+
+    /// @dev A normal revert is a failed call and does not move the nonce. A call
+    /// that returns with only the EIP-150 1/64 stipend left was out of gas. That
+    /// reverts the report so the forwarder can retry it.
+    function _callOrStarve(address target, bytes memory data) internal returns (bool ok) {
+        uint256 stipend = gasleft();
+        uint256 len = data.length;
+        assembly {
+            ok := call(gas(), target, 0, add(data, 32), len, 0, 0)
+        }
+        if (ok) return true;
+        if (gasleft() <= stipend / 64) revert InsufficientGas();
+        return false;
+    }
+
+    /// @dev The first 62 bytes are the workflow identity. Byte 62 is the `bytes2`
+    /// report id both forwarders append. The id is not an allow-list field.
+    function _decodeMetadata(bytes calldata metadata)
+        internal
+        pure
+        returns (bytes32 workflowId, bytes10 workflowName, address workflowOwner)
+    {
+        workflowId = bytes32(metadata[0:32]);
+        workflowName = bytes10(metadata[32:42]);
+        workflowOwner = address(bytes20(metadata[42:62]));
+    }
+
+    function _isGuardian(address who) internal view returns (bool) {
+        if (who == GUARDIAN_MODULE) return true;
+        (bool ok, bytes memory data) = GUARDIAN_MODULE.staticcall(abi.encodeWithSignature("guardian()"));
+        return ok && data.length >= 32 && abi.decode(data, (address)) == who;
+    }
+
+    function _requireTwoKey(bytes32 op) internal view {
+        (bool ok, bytes memory data) = GUARDIAN_MODULE.staticcall(abi.encodeWithSignature("twoKeyShutdown()"));
+        if (!ok || data.length < 32 || !abi.decode(data, (bool))) revert TwoKeyRequired();
+        (ok, data) = GUARDIAN_MODULE.staticcall(abi.encodeWithSignature("requiresLooseningConfirm()"));
+        if (!ok || data.length < 32 || !abi.decode(data, (bool))) return;
+        (ok, data) = GUARDIAN_MODULE.staticcall(abi.encodeWithSignature("operationConfirmed(bytes32)", op));
+        if (!ok || data.length < 32 || !abi.decode(data, (bool))) revert TwoKeyRequired();
+    }
+}
