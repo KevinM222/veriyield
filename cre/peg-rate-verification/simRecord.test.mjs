@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { SIM_MODE, SIM_NOTICE, SIM_SCHEMA, SIM_TARGETS, buildSimulationRecord, parseCliVersion, parseEngineReads, simulateError, sourceFromEnv, targetEntry, validateSimulationRecord } from "../scripts/lib/simRecord.mjs";
+import { SIM_MODE, SIM_NOTICE, SIM_SCHEMA, SIM_TARGETS, SIM_V2_TARGETS, v2TargetEntry, buildSimulationRecord, parseCliVersion, parseEngineReads, simulateError, sourceFromEnv, targetEntry, validateSimulationRecord } from "../scripts/lib/simRecord.mjs";
 import { jobBlocks, simulateWorkflowGate } from "../scripts/lib/simWorkflowGate.mjs";
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
@@ -325,5 +325,85 @@ describe("cre-simulate.yml", () => {
   ])("the gate catches %s", (_n, mutated) => {
     expect(mutated).not.toBe(workflowYaml);
     expect(simulateWorkflowGate(mutated).ok).toBe(false);
+  });
+});
+
+describe("v2 vault in the scheduled CRE simulation (records key)", () => {
+  const v2Log = readFileSync(`${logs}/sepolia-v2-settings.txt`, "utf8");
+  const V2 = SIM_V2_TARGETS[0];
+  const logs2 = logs;
+
+  it("the v2 entry counts 31/31: the two informational testnet findings are listed, not counted", () => {
+    const e = v2TargetEntry(V2, v2Log);
+    expect(e).toMatchObject({ target: "sepolia-v2-settings", label: "Base Sepolia v2 vault", ran: true, severity: "ok", passed: 31, total: 31, reads: 1 });
+    expect(e.failedChecks).toEqual([]);
+    expect(e.informational).toEqual([
+      { name: "v2-timelock-min-delay", status: "fail" },
+      { name: "v2-temp-signers", status: "fail" },
+    ]);
+    expect(e.checks).toHaveLength(33);
+  });
+
+  it("keeps the v1 record unchanged and adds the v2 record only under `records`", () => {
+    const plain = goodRecord();
+    const withV2 = buildSimulationRecord({ entries: [targetEntry(SEPOLIA, sepoliaLog), targetEntry(MAINNET, mainnetLog)], cliVersion: "v1.42.0", now: NOW, source: { runner: "github-actions", runUrl: "https://github.com/KevinM222/veriyield/actions/runs/123" }, records: { "sepolia-v2-settings": v2TargetEntry(V2, v2Log) } });
+    expect("records" in plain).toBe(false);
+    const { records, ...rest } = withV2;
+    expect(rest).toEqual(plain);
+    expect(Object.keys(records)).toEqual(["sepolia-v2-settings"]);
+  });
+
+  it("validator: passes a valid records map through, drops a malformed one, never invalidates the v1 record", () => {
+    const good = buildSimulationRecord({ entries: [targetEntry(SEPOLIA, sepoliaLog), targetEntry(MAINNET, mainnetLog)], cliVersion: "v1.42.0", now: NOW, records: { "sepolia-v2-settings": v2TargetEntry(V2, v2Log) } });
+    const v = validateSimulationRecord(good, { nowMs: NOW.getTime() + 1000 });
+    expect(v.records["sepolia-v2-settings"]).toMatchObject({ ran: true, passed: 31, total: 31, reads: 1 });
+    expect(v.records["sepolia-v2-settings"].checks).toBeUndefined();
+    for (const bad of ["x", 5, [], { "sepolia-v2-settings": { target: "other", ran: true, severity: "ok", passed: 1, total: 1 } }, { "Bad Key": {} }]) {
+      const r = validateSimulationRecord({ ...good, records: bad }, { nowMs: NOW.getTime() + 1000 });
+      expect(r).not.toBeNull();
+      expect(r.records).toBeUndefined();
+      expect(r.passed).toBe(64);
+    }
+    const old = validateSimulationRecord(goodRecord(), { nowMs: NOW.getTime() + 1000 });
+    expect(old.records).toBeUndefined();
+  });
+
+  it("record script: --with-v2 adds the v2 record from saved logs; without it the output has no records key", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cre-sim-v2-"));
+    try {
+      const run = (extra) => spawnSync(process.execPath, [recordScript, "--from-logs", logs2, "--out", join(dir, "o.json"), ...extra], { encoding: "utf8" });
+      expect(run([]).status).toBe(0);
+      const plain = JSON.parse(readFileSync(join(dir, "o.json"), "utf8"));
+      expect("records" in plain).toBe(false);
+      expect(run(["--with-v2"]).status).toBe(0);
+      const v2 = JSON.parse(readFileSync(join(dir, "o.json"), "utf8"));
+      expect(v2.records["sepolia-v2-settings"]).toMatchObject({ ran: true, passed: 31, total: 31 });
+      const { records, ...rest } = v2;
+      expect(rest.targets.map((t) => t.target)).toEqual(plain.targets.map((t) => t.target));
+      expect([rest.passed, rest.total, rest.targetsRan, rest.targetsTotal]).toEqual([plain.passed, plain.total, plain.targetsRan, plain.targetsTotal]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("record script: a missing v2 log is a ran:false v2 record, and the v1 record is still written", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cre-sim-v2b-"));
+    try {
+      mkdirSync(join(dir, "logs"));
+      writeFileSync(join(dir, "logs", "sepolia-settings.txt"), sepoliaLog);
+      writeFileSync(join(dir, "logs", "simulation-settings.txt"), mainnetLog);
+      const r = spawnSync(process.execPath, [recordScript, "--from-logs", join(dir, "logs"), "--with-v2", "--out", join(dir, "o.json")], { encoding: "utf8" });
+      expect(r.status).toBe(0);
+      const out = JSON.parse(readFileSync(join(dir, "o.json"), "utf8"));
+      expect(out.records["sepolia-v2-settings"]).toMatchObject({ ran: false, passed: 0, total: 0 });
+      expect(out.records["sepolia-v2-settings"].error).toContain("no saved log");
+      expect(out.targetsRan).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("the workflow runs the record step with --with-v2 in both preflight and simulate", () => {
+    expect(workflowYaml.match(/cre-sim-record\.mjs[^\n]*--with-v2/g)).toHaveLength(2);
   });
 });

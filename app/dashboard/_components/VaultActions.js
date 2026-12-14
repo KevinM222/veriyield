@@ -22,8 +22,8 @@ import {
   vaultWrite,
 } from "../_lib/vaultActions";
 import { deriveVaultPanelState, reduceVaultNotice } from "../_lib/vaultPanelState";
-import { bigintReadLabel } from "../_lib/statusCopy";
 import {
+  actionLimitText,
   classifyContractRead,
   classifyShareValueRead,
   depositLimitText,
@@ -32,6 +32,7 @@ import {
 import { VaultPanelView } from "./VaultPanelView";
 import { useDepositLimitReason } from "../_hooks/useDepositLimitReason";
 import { bindRefetchOnWindowFocus, notifyVaultReads } from "../_lib/vaultReads";
+import { vaultNoticeKey, vaultNoticeVisible } from "../_lib/vaultPanelState";
 
 function pickBigint(data, index) {
   const entry = data?.[index];
@@ -69,9 +70,10 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   const [withdrawLoss, setWithdrawLoss] = useState(String(WITHDRAW_DEFAULT_MAX_LOSS_BPS));
   const [redeemLoss, setRedeemLoss] = useState(String(REDEEM_DEFAULT_MAX_LOSS_BPS));
   const [phase, setPhase] = useState("");
-  const [message, setMessage] = useState("");
+  const [storedMessage, setMessage] = useState("");
   const [tone, setTone] = useState("");
   const [outcome, setOutcome] = useState(null);
+  const [noticeKey, setNoticeKey] = useState("");
   const chainIdRef = useRef(chainId);
   chainIdRef.current = chainId;
   const flowTokenRef = useRef(0);
@@ -117,14 +119,6 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   const refetchShares = shareValueQuery.refetch;
   const readsPending = Boolean(isPlaceholderData) || !Array.isArray(data);
   const readsFailed = Boolean(isError) && !Array.isArray(data) && !isPlaceholderData;
-  function labeledRead(index, options = {}) {
-    return bigintReadLabel(readsPending ? undefined : data[index], {
-      queryError: readsFailed,
-      hasData: !readsPending,
-      format: formatTokenAmount,
-      ...options,
-    });
-  }
   const sharesRead = classifyContractRead(readsPending ? undefined : data?.[2], {
     pending: readsPending,
     failed: readsFailed,
@@ -169,6 +163,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   const withdrawParsed = parseTokenAmount(withdrawText);
 
   function showNotice(next) {
+    setNoticeKey(vaultNoticeKey({ address, chainId, connected: isConnected }));
     setMessage(next.message);
     setTone(next.tone);
     setOutcome(next.outcome);
@@ -317,6 +312,8 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     else readStatus = "ready";
   }
 
+  const noticeOn = vaultNoticeVisible(noticeKey, { address, chainId, connected: isConnected });
+  const message = noticeOn ? storedMessage : "";
   const panel = deriveVaultPanelState({
     gateEnabled: gate.enabled,
     gateLabel: gate.label,
@@ -330,8 +327,8 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     maxDeposit,
     maxWithdraw,
     maxRedeem,
-    phase,
-    outcome,
+    phase: noticeOn ? phase : "",
+    outcome: noticeOn ? outcome : null,
     depositText,
     withdrawText,
     redeemText,
@@ -354,8 +351,8 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
         shares: position.shares.text,
         shareValue: position.shareValue.text,
         maxDeposit: depositLimitText(data?.[3], { pending: readsPending, failed: readsFailed }),
-        maxWithdraw: labeledRead(4, { unit: "USDC", zeroMeansUnavailable: true }),
-        maxRedeem: labeledRead(5, { unit: "shares", zeroMeansUnavailable: true }),
+        maxWithdraw: actionLimitText(data?.[4], "USDC", { pending: readsPending, failed: readsFailed }),
+        maxRedeem: actionLimitText(data?.[5], "shares", { pending: readsPending, failed: readsFailed }),
         pending: (readsPending && !readsFailed) || position.loading,
       } : null}
       feedback={message ? { tone, text: message } : null}

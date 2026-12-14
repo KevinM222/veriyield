@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useReadContracts } from "wagmi";
 import { agentStatusContracts, deriveAgentStatus } from "../_lib/agentStatus";
 import { discoverKeeper, keeperLogClient } from "../_lib/readKeeper";
 import { BASE_SEPOLIA_CHAIN_ID, readTestnetVaultDeployment } from "../_lib/vaultDeployments";
+import { subscribeVaultReads } from "../_lib/vaultReads";
 
 const REFETCH_MS = 20_000;
 const KEEPER_REFETCH_MS = 60_000;
@@ -23,10 +24,15 @@ export function useAgentStatus(chainId) {
     [gate, onSepolia],
   );
   const enabled = contracts.length > 0;
-  const { data, isError, isPlaceholderData } = useReadContracts({
+  const { data, isError, isPlaceholderData, refetch } = useReadContracts({
     contracts,
     query: { enabled, refetchInterval: REFETCH_MS },
   });
+
+  useEffect(() => subscribeVaultReads(() => {
+    if (!enabled) return;
+    void refetch();
+  }), [enabled, refetch]);
   const keeperQuery = useQuery({
     queryKey: ["keeper-registration", gate.allocatorGuard, gate.vault],
     enabled,

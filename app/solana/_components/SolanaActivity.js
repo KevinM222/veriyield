@@ -4,12 +4,14 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSelectedWalletAccount } from '@solana/react';
 import {
+  activityClockOnAddressChange,
   activityCounts,
   activityRowView,
   filterActivityRows,
   formatRelativeTime,
   refreshCooldown,
 } from '../_lib/activityView';
+import { clearScheduledCopy, scheduleCopyReset } from '../_lib/copyReset';
 import { useSolanaSessionReady, useSolanaSessionUnavailable } from './SolanaProvider';
 
 const FILTERS = [
@@ -40,8 +42,12 @@ export function SolanaActivity() {
   const [now, setNow] = useState(0);
   const lastActivityAt = useRef(0);
   const seenBalanceAt = useRef(0);
+  const trackedAddress = useRef(undefined);
+  const copyTimer = useRef(0);
   const refetchActivity = useRef(() => {});
   const queryClient = useQueryClient();
+
+  useEffect(() => () => clearScheduledCopy(copyTimer.current, window.clearTimeout), []);
 
   useEffect(() => {
     setMounted(true);
@@ -49,6 +55,14 @@ export function SolanaActivity() {
   }, []);
 
   const address = mounted ? selectedAccount?.address : undefined;
+  useEffect(() => {
+    const reset = activityClockOnAddressChange(trackedAddress.current, address);
+    trackedAddress.current = address;
+    if (!reset) return;
+    seenBalanceAt.current = reset.seenBalanceAt;
+    lastActivityAt.current = reset.lastActivityAt;
+    setNow(Date.now());
+  }, [address]);
   const query = useQuery({
     queryKey: ['solana-activity', address],
     enabled: Boolean(address && sessionReady),
@@ -114,7 +128,13 @@ export function SolanaActivity() {
     try {
       await navigator.clipboard.writeText(signature);
       setCopied(signature);
-      window.setTimeout(() => setCopied((current) => (current === signature ? '' : current)), 1500);
+      copyTimer.current = scheduleCopyReset(
+        copyTimer.current,
+        window.clearTimeout,
+        window.setTimeout,
+        1500,
+        () => setCopied((current) => (current === signature ? '' : current)),
+      );
     } catch {
       setCopied('');
     }

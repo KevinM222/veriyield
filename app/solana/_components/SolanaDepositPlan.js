@@ -10,6 +10,7 @@ import { asTokenRaw } from '../_lib/valuation';
 import { readSolanaBalances } from '../_lib/balances';
 import { SOLANA_TOKENS } from '../_lib/tokens';
 import { formatDisplayAmount } from '../_lib/format';
+import { clearScheduledCopy, scheduleCopyReset } from '../_lib/copyReset';
 import { useSolanaRpc, useSolanaSessionReady } from './SolanaProvider';
 
 const DEPOSIT_STEPS = ['Choose product', 'Enter amount', 'Review', 'Confirm in wallet'];
@@ -46,6 +47,8 @@ export function SolanaDepositPlan({ product, positions, kaminoUpdatedAt = 0 }) {
   const [horizon, setHorizon] = useState('12');
   const [step, setStep] = useState(0);
   const [copied, setCopied] = useState(false);
+  const copyTimer = useRef(0);
+  useEffect(() => () => clearScheduledCopy(copyTimer.current, window.clearTimeout), []);
   const [now, setNow] = useState(0);
   const reviewRef = useRef(null);
 
@@ -166,7 +169,13 @@ export function SolanaDepositPlan({ product, positions, kaminoUpdatedAt = 0 }) {
     } catch {
       setCopied(false);
     }
-    window.setTimeout(() => setCopied(false), 2000);
+    copyTimer.current = scheduleCopyReset(
+      copyTimer.current,
+      window.clearTimeout,
+      window.setTimeout,
+      2000,
+      () => setCopied(false),
+    );
   }
 
   return (
