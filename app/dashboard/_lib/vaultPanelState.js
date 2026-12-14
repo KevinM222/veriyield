@@ -155,7 +155,7 @@ export function deriveVaultPanelState(input = {}) {
   const maxRedeem = canRead ? bigintOrNull(input.maxRedeem) : null;
   const outcome = input.outcome && typeof input.outcome === "object" ? input.outcome : null;
   const txHash = typeof outcome?.hash === "string" ? outcome.hash : "";
-  const explorerUrl = outcome?.ok === true ? sepoliaTxUrl(txHash) : null;
+  const explorerUrl = canRead && outcome?.ok === true ? sepoliaTxUrl(txHash) : null;
 
   const depositText = input.depositText ?? "";
   const withdrawText = input.withdrawText ?? "";
@@ -340,6 +340,19 @@ export function deriveVaultPanelState(input = {}) {
     faucetUrl: AAVE_BASE_SEPOLIA_FAUCET_URL,
     faucetLabel: AAVE_FAUCET_LINK_LABEL,
   };
+}
+
+export function vaultNoticeKey({ address, chainId, connected } = {}) {
+  if (!connected) return "";
+  const who = typeof address === "string" ? address.toLowerCase() : "";
+  if (!who) return "";
+  return `${who}:${chainId ?? ""}`;
+}
+
+/** A receipt belongs on screen only for the account and chain that produced it. */
+export function vaultNoticeVisible(noticeKey, account) {
+  const current = vaultNoticeKey(account);
+  return Boolean(noticeKey) && noticeKey === current;
 }
 
 /**

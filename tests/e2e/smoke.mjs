@@ -662,6 +662,9 @@ test('a full withdraw reads back as a true zero, not a pending or failed positio
     await expectText(session.page, 'Vault shares: 0');
     await expectText(session.page, 'Share value: 0 USDC');
     await expectText(session.page, 'Wallet USDC: 5 USDC');
+    await expectText(session.page, 'Max withdraw: 0 USDC');
+    await expectText(session.page, 'Withdraw limit: 0 USDC');
+    await expectText(session.page, 'Redeem limit: 0 shares');
     await expectText(session.page, 'No vault shares yet.');
     const text = await pageText(session.page);
     if (text.includes('Vault shares: …') || text.includes('Vault shares: Unavailable')) {
@@ -669,6 +672,9 @@ test('a full withdraw reads back as a true zero, not a pending or failed positio
     }
     if (text.includes('Share value: …') || text.includes('Share value: Unavailable')) {
       throw new Error('a confirmed zero share value was still pending or failed');
+    }
+    if (text.includes('Withdraw limit: Unavailable') || text.includes('Redeem limit: Unavailable')) {
+      throw new Error('a confirmed zero withdraw or redeem limit was shown as unavailable');
     }
     const redeem = await vaultButtons(session.page, 'Redeem');
     if (!redeem || redeem.some((button) => !button.disabled)) {
@@ -864,6 +870,13 @@ test('portfolio shows the native balance and only deposit tokens the wallet hold
     const held = await pageText(session.page);
     if (held.includes('This wallet holds none of the listed deposit tokens')) {
       throw new Error('a wallet holding USDC was shown as empty');
+    }
+    const portfolioCard = await session.page.evaluate(() => {
+      const heading = [...document.querySelectorAll('h2')].find((node) => node.textContent.trim() === 'Portfolio');
+      return heading?.parentElement?.innerText || '';
+    });
+    if (portfolioCard.includes('$0.00')) {
+      throw new Error('a zero native balance was priced at $0.00 under the portfolio headline');
     }
 
     await chooseChain(session.page, 137);

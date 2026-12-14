@@ -107,10 +107,11 @@ export function performanceView({ enabled, status, series }) {
   }
   if (status === "loading") {
     return {
-      mode: "sample",
-      title: "Illustrative sample (30d) — not account performance",
-      caption: `${SAMPLE_CAPTION} Reading price-per-share history…`,
+      mode: "loading",
+      title: "Vault price per share",
+      caption: "Reading price-per-share history…",
       points: [],
+      returnText: HISTORY_LOADING,
     };
   }
   if (series?.status === "live") {

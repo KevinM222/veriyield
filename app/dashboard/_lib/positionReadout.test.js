@@ -13,6 +13,7 @@ import {
   confirmedActivityTxUrl,
   formatPositionStats,
   formatUsdcAmount,
+  actionLimitText,
   depositLimitText,
   formatUsdcCap,
   vaultStatusCopy,
@@ -35,6 +36,15 @@ describe("6-decimal USDC position math", () => {
     expect(depositLimitText({ status: "success", result: 0n }, { pending: false, failed: false })).toBe("Unavailable");
     expect(depositLimitText(undefined, { pending: true, failed: false })).toBe("…");
     expect(depositLimitText(undefined, { pending: true, failed: true })).toBe("Unavailable");
+    expect(actionLimitText({ status: "success", result: 0n }, "USDC", { pending: false, failed: false })).toBe("0 USDC");
+    expect(actionLimitText({ status: "success", result: 0n }, "shares", { pending: false, failed: false })).toBe("0 shares");
+    expect(actionLimitText({ status: "success", result: 10_000_000n }, "USDC", { pending: false, failed: false })).toBe("10 USDC");
+    expect(actionLimitText(undefined, "USDC", { pending: true, failed: false })).toBe("…");
+    expect(actionLimitText({ status: "failure" }, "shares", { pending: false, failed: true })).toBe("Unavailable");
+    const panel = readFileSync(new URL("../_components/VaultActions.js", import.meta.url), "utf8");
+    expect(panel).toContain('actionLimitText(data?.[4], "USDC"');
+    expect(panel).toContain('actionLimitText(data?.[5], "shares"');
+    expect(panel).not.toContain("zeroMeansUnavailable");
     expect(formatUsdcCap(1_500_000n)).toBe("1.5 USDC");
     expect(formatUsdcCap(null)).toBe("Unavailable");
     expect(formatUsdcAmount(10_000_000n)).toBe("10");
