@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   bindRefetchOnWindowFocus,
@@ -30,5 +31,20 @@ describe("vault allowance refresh", () => {
     stop();
     notifyVaultReads();
     expect(calls).toEqual(["checklist"]);
+  });
+
+  it("refreshes vault balances that are not the panel's own query", () => {
+    const hooks = [
+      "../_hooks/useVaultPosition.js",
+      "../_hooks/useVaultAccounting.js",
+      "../_hooks/useVaultHookState.js",
+      "../_hooks/useAgentStatus.js",
+      "../_hooks/useVaultLimits.js",
+    ];
+    for (const hook of hooks) {
+      const source = readFileSync(new URL(hook, import.meta.url), "utf8");
+      expect(source).toContain("subscribeVaultReads");
+      expect(source).toContain("void refetch()");
+    }
   });
 });

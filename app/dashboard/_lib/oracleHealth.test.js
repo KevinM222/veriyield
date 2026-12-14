@@ -31,4 +31,21 @@ describe("oracle status lines", () => {
     expect(lines.filter((line) => line.id === "freshness")).toHaveLength(1);
     expect(lines.find((line) => line.id === "freshness").text).toMatch(/USDC\/USD live/);
   });
+
+  it("states the same feed age as the vault feed line", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const ninetySeconds = oracleHealth(84532, {
+      status: "ready",
+      usdcUsd: { status: "live", updatedAt: now - 90, pair: "USDC/USD" },
+      sequencerOk: true,
+    }, { text: "USDC/USD $1.00", live: true, status: "live" });
+    expect(ninetySeconds.freshness.text).toBe("USDC/USD live (1 minute ago)");
+
+    const ninetyMinutes = oracleHealth(84532, {
+      status: "ready",
+      usdcUsd: { status: "live", updatedAt: now - 90 * 60, pair: "USDC/USD" },
+      sequencerOk: true,
+    }, { text: "USDC/USD $1.00", live: true, status: "live" });
+    expect(ninetyMinutes.freshness.text).toBe("USDC/USD live (1 hour ago)");
+  });
 });

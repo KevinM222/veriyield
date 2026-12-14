@@ -103,6 +103,52 @@ export function preferredPinKey(storageKey) {
   return pin ? pin.key : null;
 }
 
+function savedAddress(savedKey) {
+  if (typeof savedKey !== 'string') return '';
+  const splitAt = savedKey.indexOf(':');
+  if (splitAt < 0) return '';
+  return savedKey.slice(splitAt + 1);
+}
+
+function accountStorageKey(wallet, account) {
+  const name = String(wallet?.name || '').replace(/:/g, '_');
+  if (!name || !account?.address) return '';
+  return `${name}:${account.address}`;
+}
+
+// Keep a saved account only when it is one of the connected wallet's current
+// accounts. A stale address falls back to that wallet's first account.
+export function restoreWalletAccount({ selectedAddress, savedKey, wallets } = {}) {
+  const list = Array.isArray(wallets) ? wallets : [];
+  const saved = savedAddress(savedKey);
+  const connected = list.find((wallet) => (
+    (wallet?.accounts || []).some((account) => account?.address === selectedAddress)
+  ));
+  if (connected) {
+    const accounts = connected.accounts || [];
+    if (saved && accounts.some((account) => account?.address === saved)) {
+      return { account: null, storage: null };
+    }
+    const current = accounts.find((account) => account?.address === selectedAddress) || accounts[0] || null;
+    if (!current?.address) return { account: null, storage: '' };
+    return {
+      account: current.address === selectedAddress ? null : current,
+      storage: accountStorageKey(connected, current),
+    };
+  }
+  const named = findPinnedWallet(list, preferredPinKey(savedKey));
+  const accounts = named?.accounts || [];
+  if (saved && accounts.some((account) => account?.address === saved)) {
+    return {
+      account: accounts.find((account) => account.address === saved) || null,
+      storage: null,
+    };
+  }
+  const first = accounts[0] || null;
+  if (!first?.address) return { account: null, storage: savedKey ? '' : null };
+  return { account: first, storage: accountStorageKey(named, first) };
+}
+
 export function arrangeWalletRows(wallets, {
   isMobile = false,
   preferredKey = null,

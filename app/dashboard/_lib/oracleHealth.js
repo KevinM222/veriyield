@@ -1,4 +1,5 @@
 import { SEQUENCER_FEEDS } from "./chainlinkFeeds";
+import { formatFeedAge } from "./vaultLiveFacts";
 import { BASE_SEPOLIA_CHAIN_ID } from "./vaultDeployments";
 
 /** Base Sepolia has no Chainlink L2 sequencer feed. The vault hook bypasses that check. */
@@ -13,7 +14,8 @@ function freshnessLabel(quote) {
   if (quote.status !== "live") return { text: "USDC/USD unavailable", status: "unavailable" };
   const age = quote.updatedAt != null ? Math.max(0, Math.floor(Date.now() / 1000) - Number(quote.updatedAt)) : null;
   if (age == null || !Number.isFinite(age)) return { text: "USDC/USD live", status: "live" };
-  const pretty = age < 60 ? `${age}s` : age < 3600 ? `${Math.round(age / 60)}m` : `${(age / 3600).toFixed(1)}h`;
+  const pretty = formatFeedAge(age);
+  if (!pretty) return { text: "USDC/USD live", status: "live" };
   return { text: `USDC/USD live (${pretty} ago)`, status: "live" };
 }
 
