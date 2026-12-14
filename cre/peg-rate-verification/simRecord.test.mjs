@@ -335,13 +335,23 @@ describe("v2 vault in the scheduled CRE simulation (records key)", () => {
 
   it("the v2 entry counts 31/31: the two informational testnet findings are listed, not counted", () => {
     const e = v2TargetEntry(V2, v2Log);
-    expect(e).toMatchObject({ target: "sepolia-v2-settings", label: "Base Sepolia v2 vault", ran: true, severity: "ok", passed: 31, total: 31, reads: 1 });
+    expect(e).toMatchObject({ target: "sepolia-v2-settings", label: "Base Sepolia v2 vault", ran: true, severity: "ok", passed: 31, total: 31, reads: 2 });
     expect(e.failedChecks).toEqual([]);
     expect(e.informational).toEqual([
       { name: "v2-timelock-min-delay", status: "fail" },
       { name: "v2-temp-signers", status: "fail" },
     ]);
     expect(e.checks).toHaveLength(33);
+  });
+
+  it("the Agent 1 sentinel and Agent 2 keeper log lines (and the keeper's own second read) do not change the v2 counts", () => {
+    expect(v2Log).toMatch(/\[USER LOG\] keeper v2: /);
+    expect(v2Log).toMatch(/\[USER LOG\] sentinel /);
+    const e = v2TargetEntry(V2, v2Log);
+    expect(e.reads).toBe(2);
+    expect(e.reads).toBeLessThanOrEqual(e.readLimit);
+    expect(e.checks.some((c) => /keeper|sentinel/i.test(c.name))).toBe(false);
+    expect(e.total).toBe(31);
   });
 
   it("keeps the v1 record unchanged and adds the v2 record only under `records`", () => {
@@ -356,7 +366,7 @@ describe("v2 vault in the scheduled CRE simulation (records key)", () => {
   it("validator: passes a valid records map through, drops a malformed one, never invalidates the v1 record", () => {
     const good = buildSimulationRecord({ entries: [targetEntry(SEPOLIA, sepoliaLog), targetEntry(MAINNET, mainnetLog)], cliVersion: "v1.42.0", now: NOW, records: { "sepolia-v2-settings": v2TargetEntry(V2, v2Log) } });
     const v = validateSimulationRecord(good, { nowMs: NOW.getTime() + 1000 });
-    expect(v.records["sepolia-v2-settings"]).toMatchObject({ ran: true, passed: 31, total: 31, reads: 1 });
+    expect(v.records["sepolia-v2-settings"]).toMatchObject({ ran: true, passed: 31, total: 31, reads: 2 });
     expect(v.records["sepolia-v2-settings"].checks).toBeUndefined();
     for (const bad of ["x", 5, [], { "sepolia-v2-settings": { target: "other", ran: true, severity: "ok", passed: 1, total: 1 } }, { "Bad Key": {} }]) {
       const r = validateSimulationRecord({ ...good, records: bad }, { nowMs: NOW.getTime() + 1000 });

@@ -67,7 +67,7 @@ With `--with-v2`, `cre-sim-record.mjs` also runs `cre workflow simulate ... --ta
 }
 ```
 
-The v2 target makes one Multicall3 read. Its two **informational** checks (60 s timelock delays, temporary signers on testnet) are listed under `informational` and are not counted in `passed`/`total`/`failedChecks`, the same rule the v2 monitor and the live status use. If the v2 target cannot run, its record says `ran: false` with an error and the v1 record is still written and published. A malformed `records` map in the published file is dropped by the site; it never makes the v1 record invalid.
+The v2 target makes two Multicall3 reads: the checks read plus the Agent 2 keeper's separate read (its result is logged as a "keeper v2:" line and is not counted in the checks). Its two **informational** checks (60 s timelock delays, temporary signers on testnet) are listed under `informational` and are not counted in `passed`/`total`/`failedChecks`, the same rule the v2 monitor and the live status use. If the v2 target cannot run, its record says `ran: false` with an error and the v1 record is still written and published. A malformed `records` map in the published file is dropped by the site; it never makes the v1 record invalid.
 
 ## Run it by hand
 
