@@ -59,10 +59,11 @@ export function formatEthUsdPrice(answer, decimals) {
   return `$${whole}.${fraction}`;
 }
 
-export function formatUpdatedAge(updatedAtSeconds, nowMs) {
+export function formatUpdatedAge(updatedAtSeconds, nowMs, staleAfterMs = STALE_AFTER_MS) {
   const updatedMs = Number(updatedAtSeconds) * 1000;
   if (!Number.isFinite(updatedMs) || updatedMs <= 0) return null;
   const ageMs = Math.max(0, nowMs - updatedMs);
+  const limit = Number.isFinite(staleAfterMs) && staleAfterMs >= 0 ? staleAfterMs : STALE_AFTER_MS;
   const minutes = Math.floor(ageMs / 60000);
   let label = '<1 min ago';
   if (minutes >= 1 && minutes < 60) label = `${minutes} min ago`;
@@ -72,7 +73,7 @@ export function formatUpdatedAge(updatedAtSeconds, nowMs) {
     if (hours < 48) label = rem === 0 ? `${hours}h ago` : `${hours}h ${rem}m ago`;
     else label = `${Math.floor(hours / 24)}d ago`;
   }
-  return { stale: ageMs > STALE_AFTER_MS, label, ageMs };
+  return { stale: ageMs > limit, label, ageMs };
 }
 
 export function readRoundFields(data) {
@@ -99,13 +100,14 @@ export function ethUsdLine({
   updatedAt,
   failed,
   nowMs,
+  staleAfterMs = STALE_AFTER_MS,
 }) {
   if (!connected) return { status: 'disconnected', text: 'ETH/USD — connect a wallet' };
   if (!feedForChain(chainId)) {
     return { status: 'unsupported', text: 'Price feed not available on this network' };
   }
   const price = formatEthUsdPrice(answer, decimals);
-  const age = price ? formatUpdatedAge(updatedAt, nowMs) : null;
+  const age = price ? formatUpdatedAge(updatedAt, nowMs, staleAfterMs) : null;
   if (!price || !age) {
     if (failed || answer != null || updatedAt != null) {
       return { status: 'unavailable', text: 'ETH/USD unavailable' };
