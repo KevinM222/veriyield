@@ -53,6 +53,7 @@ import { decodeSepolia, sepoliaCalls, sepoliaInputs } from "./sepolia";
 import { decodeFlow, flowCalls, flowChecks } from "./flow";
 import { decodeGovernance, governanceCalls, governanceChecks } from "./governance";
 import { buildV2Report, v2Calls } from "./v2";
+import { buildKeeperReport, keeperCalls, keeperTargetV2 } from "./keeperRead";
 
 function evmClientFor(chainName: string): EVMClient {
   const network = getNetwork({ chainFamily: "evm", chainSelectorName: chainName });
@@ -185,6 +186,30 @@ const runSepoliaV2 = (runtime: Runtime<Config>, cfg: SepoliaV2Config) => {
   const nowSeconds = Math.floor(runtime.now().getTime() / 1000);
   const report = buildV2Report(cfg, results, error, nowSeconds);
   logReport(runtime, "VeriYield Base Sepolia v2 vault verification", report);
+  if (report.sentinel) {
+    // Agent 1 (Risk & Depeg Sentinel): tier and UNSIGNED guardian proposals. Nothing is signed or sent.
+    runtime.log(("sentinel " + report.sentinel.tier + ": " + report.sentinel.summary).slice(0, 900));
+    for (const p of report.sentinel.proposals) runtime.log(("  proposal [" + p.tier + "] " + p.id + " to " + p.target + " (unsigned, broadcast false)").slice(0, 900));
+  }
+  if (cfg.keeper) {
+    // Agent 2 (Keeper / Reporter): a SECOND isolated Multicall3 read (2 of CRE's 15) that reads the Reporter, vault
+    // and strategy and simulates the three Reporter calls with eth_call. It proposes UNSIGNED Reporter calls only.
+    // A failed read becomes "read failed, nothing due"; it never changes the checks, verdict or sentinel above.
+    const target = keeperTargetV2(cfg);
+    const kCalls = keeperCalls(target, cfg.keeper);
+    let kResults: ReturnType<typeof decodeAggregate3> | null = null;
+    let kError: string | undefined;
+    try {
+      const client = evmClientFor(cfg.chainName);
+      const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(kCalls), cfg.readBlock ?? "finalized").result();
+      kResults = decodeAggregate3(bytesToHex(reply.data), kCalls.length);
+    } catch (e) {
+      kError = errText(e);
+    }
+    report.keeper = buildKeeperReport(target, cfg.keeper, kResults, kError, nowSeconds, report.sentinel?.tier ?? null);
+    runtime.log(report.keeper.summary.slice(0, 900));
+    for (const d of report.keeper.due) runtime.log(("  due " + d.action + " to " + d.to + " data " + d.calldata + " (unsigned, broadcast false): " + d.code).slice(0, 900));
+  }
   return JSON.stringify({ ...report, alertDelivery: deliverAlert(runtime, "sepoliaV2", report, nowSeconds) });
 };
 

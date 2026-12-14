@@ -421,6 +421,8 @@ const parityCases: [string, "monitor" | "sepolia" | "sepoliaV2" | "solana", unkn
   ["sepolia v2 stale feed past the hook cutoff (critical)", "sepoliaV2", sepoliaV2Json, { v2: withV2({ feed: { ageSeconds: 90_001 } }, liveV2State(FIXTURE_NOW)) }],
   ["sepolia v2 timelock delays raised to 48h and 72h", "sepoliaV2", sepoliaV2Json, { v2: withV2({ timelocks: { tl48: { minDelay: 172_800n }, tl72: { minDelay: 259_200n } } }, liveV2State(FIXTURE_NOW)) }],
   ["sepolia v2 RPC down", "sepoliaV2", sepoliaV2Json, { down: { "ethereum-testnet-sepolia-base-1": "sepolia rpc down" } }],
+  ["sepolia v2 keeper: reportStrategy due at sentinel CRITICAL", "sepoliaV2", sepoliaV2Json, { v2: withV2({ feed: { answer: 97_500_000n }, vault: { totalAssets: 50_000_000_000n, totalSupply: 50_000_000_000n, idle: 12_000_000_000n, debt: 38_000_000_000n, cash: 12_000_000_000n }, strategy: { totalAssets: 38_001_000_000n, currentDebt: 38_000_000_000n, aTokenBalance: 38_001_000_000n, lastReportAgoSeconds: 50_000 }, reporter: { lastReportAgoSeconds: 50_000 } }, liveV2State(FIXTURE_NOW)) }],
+  ["sepolia v2 keeper: tend ready but held at sentinel WARNING", "sepoliaV2", sepoliaV2Json, { v2: withV2({ feed: { answer: 98_900_000n }, strategy: { tendReady: true } }, liveV2State(FIXTURE_NOW)) }],
   ["solana healthy", "solana", solanaJson, {}],
   ["solana wrong owner (critical)", "solana", solanaJson, { solanaOwner: new Uint8Array(32) }],
   ["solana stale round", "solana", solanaJson, { solanaData: undefined }],
@@ -445,7 +447,7 @@ for (const [label, profile, cfgJson, over] of parityCases) {
 
 // ---------------- Sepolia v2 profile ----------------
 
-test("sepolia v2: live state passes 31/31 (+2 informational) with ONE read at the latest block, alerting off", () => {
+test("sepolia v2: live state passes 31/31 (+2 informational) with one check read plus one keeper read at the latest block, alerting off", () => {
   const cfg = parse(sepoliaV2Json).sepoliaV2!;
   const f = wireFake({ now: FIXTURE_NOW });
   const sent = mockRelay(() => 200);
@@ -455,12 +457,37 @@ test("sepolia v2: live state passes 31/31 (+2 informational) with ONE read at th
   expect(out.checks).toHaveLength(33);
   expect(out.facts.feed).toMatchObject({ hookAccepts: true, cutoffSeconds: 90_000 });
   expect(out.facts.timelocks.tl48).toEqual({ minDelay: 60, floor: 60, expected: 172_800 });
-  // one EVM read for the whole profile (CRE allows 15 per run)
-  expect(f.seen).toHaveLength(1);
+  // one EVM read for the checks + one isolated Agent 2 keeper read (2 of CRE's 15 per run)
+  expect(f.seen).toHaveLength(2);
   expect(f.seen[0]).toMatchObject({ chain: cfg.chainName, block: "latest", to: cfg.multicall3.toLowerCase() });
+  expect(f.seen[1]).toMatchObject({ chain: cfg.chainName, block: "latest", to: cfg.multicall3.toLowerCase(), subcalls: 16 });
+  // keeper: nothing due on the live 9 Dec state; nothing signed or sent
+  expect(out.keeper).toMatchObject({ schema: "veriyield.keeper/v1", due: [], broadcast: false, requiresSignature: true });
+  expect(out.keeper.skipped.map((k: { action: string; code: string }) => k.action + ":" + k.code)).toEqual(["reportStrategy:NOTHING_TO_BOOK", "reportVaultIdle:NOTHING_TO_BOOK", "tend:TEND_UNSUPPORTED"]);
+  expect(logs.some((l) => l.includes("keeper v2: nothing due"))).toBe(true);
   expect(out.alertDelivery).toEqual({ status: "disabled", detail: "alerting is disabled in config" });
   expect(sent).toHaveLength(0);
   expect(logs.some((l) => l.includes("PASS: 31/31"))).toBe(true);
+});
+
+test("sepolia v2: Agent 2 keeper in the CRE handler proposes an unsigned reportStrategy when the pace elapsed, even at sentinel CRITICAL", () => {
+  const U = 1_000_000n;
+  const due = withV2(
+    {
+      feed: { answer: 97_500_000n },
+      vault: { totalAssets: 50_000n * U, totalSupply: 50_000n * U, idle: 12_000n * U, debt: 38_000n * U, cash: 12_000n * U },
+      strategy: { totalAssets: 38_001n * U, currentDebt: 38_000n * U, aTokenBalance: 38_001n * U, lastReportAgoSeconds: 50_000 },
+      reporter: { lastReportAgoSeconds: 50_000 },
+    },
+    liveV2State(FIXTURE_NOW),
+  );
+  wireFake({ now: FIXTURE_NOW, v2: due });
+  const { out, logs } = run(parse(sepoliaV2Json), FIXTURE_NOW);
+  expect(out.sentinel.tier).toBe("CRITICAL");
+  expect(out.keeper.due).toHaveLength(1);
+  expect(out.keeper.due[0]).toMatchObject({ action: "reportStrategy", code: "PACE_ELAPSED", preflight: "ok", accountingOnly: true, calldata: "0xd9aba111000000000000000000000000f601913951b09889067badc2ebd582ec9366db46" });
+  expect(out.keeper.due[0].tx).toMatchObject({ chainId: 84532, to: "0x0d0eed81ade020a29eb483d660d73162f5ba550f", broadcast: false, requiresSignature: true, from: null });
+  expect(logs.some((l) => l.includes("due reportStrategy") && l.includes("broadcast false"))).toBe(true);
 });
 
 test("sepolia v2: a stale feed POSTs one critical alert (alerting enabled); informational findings alone never do", () => {

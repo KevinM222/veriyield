@@ -20,16 +20,25 @@ import type { CheckEntry } from "./report";
 import { decodeSepolia, sepoliaCalls, sepoliaInputs } from "./sepolia";
 import { base58ToBytes, buildSolanaReport, type EvmCrossReading, type SolanaAccountReading, type SolanaReads } from "./solana";
 import { buildV2Report, v2Calls } from "./v2";
+import { buildKeeperReport, keeperCalls, keeperTargetV2 } from "./keeperRead";
 import { buildVaultReport } from "./vaultReport";
 import defaultRpcs from "./live.rpcs.json";
 
 export type Block = "finalized" | "latest";
 
 /** The only I/O the runner does. Real: JSON-RPC over HTTPS. Tests: an in-memory fake chain. */
+export type BlockHeader = { number: bigint; timestamp: number };
 export type Transport = {
   evmCall(chainName: string, to: string, data: Hex, block: Block): Promise<Hex>;
   solanaAccounts(chainName: string, addresses: string[], commitment: "finalized" | "confirmed"): Promise<SolanaAccountReading[]>;
+  /** Optional: the RPC's block header at a tag (eth_getBlockByNumber), used by the dashboard route's head-block sanity check. */
+  blockHeader?(chainName: string, tag: Block): Promise<BlockHeader>;
+  /** Optional: the latest block header from EACH endpoint already configured for the chain (one request each, no retries, no new endpoints). */
+  endpointHeads?(chainName: string): Promise<EndpointHead[]>;
+  /** Optional: host of the endpoint that answered the most recent successful read on the chain (null before any read). */
+  usedEndpoint?(chainName: string): string | null;
 };
+export type EndpointHead = { endpoint: string; number?: bigint; timestamp?: number; error?: string };
 
 export type ProfileName = "monitor" | "sepolia" | "sepoliaV2" | "solana";
 export const PROFILES: ProfileName[] = ["monitor", "sepolia", "sepoliaV2", "solana"];
@@ -99,7 +108,10 @@ export function httpTransport(opts: HttpOptions = {}): Transport {
           const timer = setTimeout(() => ctl.abort(), timeoutMs);
           let res: Response;
           try {
-            res = await doFetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: ctl.signal });
+            // cache: "no-store": JSON-RPC answers must never be cached. Next.js 14 patches fetch and, in a GET route handler,
+            // stores POST responses in its Data Cache by default (revalidate = 1 year), which served 8-9 day old eth_call
+            // results on /api/chainlink-status (14 Dec 2026). Plain Node and bun ignore the flag for caching purposes.
+            res = await doFetch(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: ctl.signal });
           } finally {
             clearTimeout(timer);
           }
@@ -133,6 +145,38 @@ export function httpTransport(opts: HttpOptions = {}): Transport {
       const r = await rpc(chainName, "eth_call", [{ to, data }, block]);
       if (typeof r !== "string" || !r.startsWith("0x")) throw new Error(`eth_call returned a non-hex result on ${chainName}`);
       return r as Hex;
+    },
+    async endpointHeads(chainName) {
+      const urls = urlsFor(chainName);
+      return Promise.all(
+        urls.map(async (url): Promise<EndpointHead> => {
+          const endpoint = hostOf(url);
+          const ctl = new AbortController();
+          const timer = setTimeout(() => ctl.abort(), timeoutMs);
+          try {
+            const res = await doFetch(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getBlockByNumber", params: ["latest", false] }), signal: ctl.signal });
+            if (!res.ok) return { endpoint, error: `HTTP ${res.status}` };
+            const body = (await res.json()) as { result?: { number?: string; timestamp?: string } | null; error?: { message?: string } };
+            const r = body.result;
+            if (!r || typeof r.number !== "string" || typeof r.timestamp !== "string") return { endpoint, error: (body.error?.message ?? "no block").slice(0, 120) };
+            return { endpoint, number: BigInt(r.number), timestamp: Number(BigInt(r.timestamp)) };
+          } catch (e) {
+            return { endpoint, error: errorText(e).slice(0, 120) };
+          } finally {
+            clearTimeout(timer);
+          }
+        }),
+      );
+    },
+    usedEndpoint(chainName) {
+      const urls = urlsFor(chainName);
+      const idx = preferred.get(chainName);
+      return idx == null ? null : hostOf(urls[idx]!);
+    },
+    async blockHeader(chainName, tag) {
+      const r = (await rpc(chainName, "eth_getBlockByNumber", [tag, false])) as { number?: string; timestamp?: string } | null;
+      if (!r || typeof r.number !== "string" || typeof r.timestamp !== "string") throw new Error(`eth_getBlockByNumber(${tag}) returned no block on ${chainName}`);
+      return { number: BigInt(r.number), timestamp: Number(BigInt(r.timestamp)) };
     },
     async solanaAccounts(chainName, addresses, commitment) {
       const r = (await rpc(chainName, "getMultipleAccounts", [addresses, { encoding: "base64", commitment }])) as {
@@ -265,6 +309,19 @@ export async function runSepoliaV2Live(config: Config, t: Transport, nowSeconds:
     error = errText(e);
   }
   const report = buildV2Report(cfg, results, error, nowSeconds);
+  if (cfg.keeper) {
+    // Agent 2 keeper: the same second, isolated read main.ts makes (handler_spec.ts parity-tests the two).
+    const target = keeperTargetV2(cfg);
+    const kCalls = keeperCalls(target, cfg.keeper);
+    let kResults: ReturnType<typeof decodeAggregate3> | null = null;
+    let kError: string | undefined;
+    try {
+      kResults = decodeAggregate3(await t.evmCall(cfg.chainName, cfg.multicall3, encodeAggregate3(kCalls), cfg.readBlock ?? "finalized"), kCalls.length);
+    } catch (e) {
+      kError = errText(e);
+    }
+    report.keeper = buildKeeperReport(target, cfg.keeper, kResults, kError, nowSeconds, report.sentinel?.tier ?? null);
+  }
   return withDelivery(config, "sepoliaV2", report, nowSeconds) as unknown as ProfileReport;
 }
 

@@ -5,6 +5,8 @@
  * - Base Sepolia vault check (`config.sepolia.json`): a `vault` block.
  */
 import { z } from "zod";
+import { keeperConfigSchema } from "./keeper";
+import { sentinelConfigSchema } from "./sentinel";
 
 const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/, "must be a 20-byte hex address");
 
@@ -231,6 +233,10 @@ export const sepoliaV2Schema = sepoliaSchema
       /** Expected `vault.roles(address)` bit masks (VaultRoles.sol). Any other listed holder must be 0. */
       vaultRoles: z.array(z.object({ holder: address, label: z.string(), mask: z.number().int().min(0) })),
     }),
+    /** Agent 1 (Risk & Depeg Sentinel) thresholds. Absent: the report carries no sentinel block (sentinel.ts). */
+    sentinel: sentinelConfigSchema.optional(),
+    /** Agent 2 (Keeper / Reporter) policy. Absent: the report carries no keeper block and no keeper read (keeper.ts). */
+    keeper: keeperConfigSchema.optional(),
   })
   .refine((c) => c.hook.priceFeed.toLowerCase() === c.usdcUsdFeed.toLowerCase(), { message: "hook.priceFeed must equal usdcUsdFeed" })
   .refine((c) => c.hook.depegMin < c.hook.depegMax, { message: "hook.depegMin must be below depegMax" });

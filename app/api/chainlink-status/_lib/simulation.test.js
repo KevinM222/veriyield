@@ -204,7 +204,7 @@ describe('creSimulation.records (Base Sepolia v2 vault, additive)', () => {
       severity: 'ok',
       passed: 31,
       total: 31,
-      reads: 1,
+      reads: 2,
       failedChecks: [],
       informational: [
         { name: 'v2-timelock-min-delay', status: 'fail' },

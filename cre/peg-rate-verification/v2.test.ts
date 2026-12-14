@@ -151,7 +151,7 @@ describe("read budget", () => {
   it("is ONE aggregate3 call (1 of CRE's 15 reads) and every sub-call decodes against the real ABIs", () => {
     const calls = v2Calls(v2Cfg);
     // 14 vault/feed + 31 governance + 13 flow + the v2-only reads (18 fixed + 2 timelocks x (2 + 5 holders x 4 roles) + 8 vault roles)
-    expect(calls.length).toBe(14 + 31 + 13 + (18 + 2 * (2 + 5 * 4) + 8));
+    expect(calls.length).toBe(14 + 31 + 13 + (20 + 2 * (2 + 5 * 4) + 8));
     const reply = answerV2(calls, liveV2State());
     // the fake reverts on any selector that is not in the real ABI: nothing in the live monitor may revert
     expect(reply.every((r) => r.success && r.returnData !== "0x")).toBe(true);
