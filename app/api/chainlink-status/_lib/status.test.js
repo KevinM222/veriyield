@@ -311,3 +311,68 @@ describe('collectStatus head-block sanity (stale RPC data is degraded, never cri
     expect(body.profiles.base.degraded.reasons[0]).toContain('could not confirm the RPC head');
   });
 });
+
+describe('collectStatus cross-RPC check', () => {
+  const NB = 0x4400000n;
+  const eps = (list, used) => ({
+    ...fakeChain({ now: NOW }).transport,
+    async evmCall(chain, to, data, block) {
+      if (data === GET_BLOCK_NUMBER) return '0x' + NB.toString(16).padStart(64, '0');
+      return fakeChain({ now: NOW }).transport.evmCall(chain, to, data, block);
+    },
+    async blockHeader() { return { number: NB, timestamp: NOW }; },
+    async endpointHeads() { return list; },
+    usedEndpoint() { return used; },
+  });
+  const cur = (endpoint) => ({ endpoint, number: NB, timestamp: NOW });
+  const lag = (endpoint) => ({ endpoint, number: NB - 5000n, timestamp: NOW - 10_000 });
+
+  it('names a lagging endpoint in dataQuality; profiles stay ok when the reads came from a current endpoint', async () => {
+    const body = await collectStatus({ transport: eps([cur('rpc-a.example'), lag('rpc-b.example')], 'rpc-a.example'), nowSeconds: NOW });
+    expect(body.severity).toBe('ok');
+    expect(body.dataQuality.status).toBe('ok');
+    expect(body.dataQuality.laggingEndpoints).toEqual(['ethereum-mainnet-base-1: rpc-b.example', 'ethereum-testnet-sepolia-base-1: rpc-b.example']);
+    expect(body.dataQuality.chains[0].rpcEndpoints.endpoints.find((e) => e.endpoint === 'rpc-b.example')).toMatchObject({ status: 'lagging', lagSeconds: 10_000, blocksBehind: 5000, used: false });
+  });
+
+  it('degrades the profiles (warning, never critical) when the reads came from the lagging endpoint, and says which', async () => {
+    const body = await collectStatus({ transport: eps([cur('rpc-a.example'), lag('rpc-b.example')], 'rpc-b.example'), nowSeconds: NOW });
+    expect(body.severity).toBe('warning');
+    expect(body.dataQuality.degradedProfiles).toEqual(['base', 'sepolia', 'sepoliaV2']);
+    expect(body.profiles.base.degraded.reasons[0]).toMatch(/rpc-b\.example\) is 10000s \/ 5000 blocks behind rpc-a\.example/);
+    expect(body.dataQuality.chains[0].rpcEndpoints.endpoints.find((e) => e.endpoint === 'rpc-b.example').used).toBe(true);
+    expect(body.failedChecks.some((c) => c.severity === 'critical')).toBe(false);
+  });
+
+  it('through the real httpTransport: asks only the configured endpoints, no-store, and flags the lagging host', async () => {
+    const { httpTransport } = await import('../../../../cre/peg-rate-verification/live');
+    const urls = { 'ethereum-mainnet-base-1': ['https://one.example/', 'https://two.example/'], 'ethereum-testnet-sepolia-base-1': ['https://one.example/', 'https://two.example/'] };
+    const asked = [];
+    const fetchImpl = async (url, init) => {
+      asked.push({ url: String(url), cache: init.cache, method: JSON.parse(init.body).method });
+      const body = JSON.parse(init.body);
+      const old = String(url).startsWith('https://two.example');
+      const result = body.method === 'eth_getBlockByNumber' ? { number: '0x' + (old ? 100n : NB).toString(16), timestamp: '0x' + (old ? NOW - 900 : NOW).toString(16) } : '0x' + NB.toString(16).padStart(64, '0');
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), { status: 200 });
+    };
+    const t = httpTransport({ rpcs: urls, fetchImpl });
+    const heads = await t.endpointHeads('ethereum-mainnet-base-1');
+    expect(heads.map((h) => h.endpoint)).toEqual(['one.example', 'two.example']);
+    expect(asked.map((a) => a.url)).toEqual(['https://one.example/', 'https://two.example/']);
+    expect(asked.every((a) => a.cache === 'no-store' && a.method === 'eth_getBlockByNumber')).toBe(true);
+    expect(t.usedEndpoint('ethereum-mainnet-base-1')).toBeNull();
+    await t.evmCall('ethereum-mainnet-base-1', '0x0000000000000000000000000000000000000001', '0x', 'latest');
+    expect(t.usedEndpoint('ethereum-mainnet-base-1')).toBe('one.example');
+  });
+
+  it('only configured endpoints are ever asked: every host is in live.rpcs.json', async () => {
+    const allowed = new Set(Object.values(rpcs).flat().filter((u) => typeof u === 'string' && u.startsWith('http')).map((u) => new URL(u).host));
+    const { httpTransport } = await import('../../../../cre/peg-rate-verification/live');
+    const seenHosts = new Set();
+    const t = httpTransport({ fetchImpl: async (url, init) => { seenHosts.add(new URL(String(url)).host); return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { number: '0x1', timestamp: '0x1' } }), { status: 200 }); } });
+    await t.endpointHeads('ethereum-mainnet-base-1');
+    await t.endpointHeads('ethereum-testnet-sepolia-base-1');
+    expect(seenHosts.size).toBeGreaterThan(1);
+    for (const h of seenHosts) expect(allowed.has(h)).toBe(true);
+  });
+});

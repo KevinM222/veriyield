@@ -33,7 +33,12 @@ export type Transport = {
   solanaAccounts(chainName: string, addresses: string[], commitment: "finalized" | "confirmed"): Promise<SolanaAccountReading[]>;
   /** Optional: the RPC's block header at a tag (eth_getBlockByNumber), used by the dashboard route's head-block sanity check. */
   blockHeader?(chainName: string, tag: Block): Promise<BlockHeader>;
+  /** Optional: the latest block header from EACH endpoint already configured for the chain (one request each, no retries, no new endpoints). */
+  endpointHeads?(chainName: string): Promise<EndpointHead[]>;
+  /** Optional: host of the endpoint that answered the most recent successful read on the chain (null before any read). */
+  usedEndpoint?(chainName: string): string | null;
 };
+export type EndpointHead = { endpoint: string; number?: bigint; timestamp?: number; error?: string };
 
 export type ProfileName = "monitor" | "sepolia" | "sepoliaV2" | "solana";
 export const PROFILES: ProfileName[] = ["monitor", "sepolia", "sepoliaV2", "solana"];
@@ -140,6 +145,33 @@ export function httpTransport(opts: HttpOptions = {}): Transport {
       const r = await rpc(chainName, "eth_call", [{ to, data }, block]);
       if (typeof r !== "string" || !r.startsWith("0x")) throw new Error(`eth_call returned a non-hex result on ${chainName}`);
       return r as Hex;
+    },
+    async endpointHeads(chainName) {
+      const urls = urlsFor(chainName);
+      return Promise.all(
+        urls.map(async (url): Promise<EndpointHead> => {
+          const endpoint = hostOf(url);
+          const ctl = new AbortController();
+          const timer = setTimeout(() => ctl.abort(), timeoutMs);
+          try {
+            const res = await doFetch(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getBlockByNumber", params: ["latest", false] }), signal: ctl.signal });
+            if (!res.ok) return { endpoint, error: `HTTP ${res.status}` };
+            const body = (await res.json()) as { result?: { number?: string; timestamp?: string } | null; error?: { message?: string } };
+            const r = body.result;
+            if (!r || typeof r.number !== "string" || typeof r.timestamp !== "string") return { endpoint, error: (body.error?.message ?? "no block").slice(0, 120) };
+            return { endpoint, number: BigInt(r.number), timestamp: Number(BigInt(r.timestamp)) };
+          } catch (e) {
+            return { endpoint, error: errorText(e).slice(0, 120) };
+          } finally {
+            clearTimeout(timer);
+          }
+        }),
+      );
+    },
+    usedEndpoint(chainName) {
+      const urls = urlsFor(chainName);
+      const idx = preferred.get(chainName);
+      return idx == null ? null : hostOf(urls[idx]!);
     },
     async blockHeader(chainName, tag) {
       const r = (await rpc(chainName, "eth_getBlockByNumber", [tag, false])) as { number?: string; timestamp?: string } | null;

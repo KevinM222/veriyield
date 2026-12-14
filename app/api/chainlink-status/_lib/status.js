@@ -10,7 +10,7 @@ import { decodeSepolia, sepoliaCalls } from '../../../../cre/peg-rate-verificati
 import simulation from '../../../../cre/peg-rate-verification/config.simulation.json';
 import sepoliaConfig from '../../../../cre/peg-rate-verification/config.sepolia.json';
 import sepoliaV2Config from '../../../../cre/peg-rate-verification/config.sepolia-v2.json';
-import { degradeView, factsReadLag, probeChain } from './rpcSanity';
+import { degradeView, endpointReasons, factsReadLag, probeChain, probeEndpoints } from './rpcSanity';
 
 export const SCHEMA = 'veriyield.chainlink-status/v1';
 export const TTL_SECONDS = 120;
@@ -158,6 +158,12 @@ function view(label, network, chainId, readBlock, report, rounds, extra = {}) {
   };
 }
 
+// The endpoints are probed in parallel with the reads, so which endpoint served the reads is only known afterwards.
+function resolveUsed(inner, chainName, eps) {
+  const used = typeof inner.usedEndpoint === 'function' ? inner.usedEndpoint(chainName) : null;
+  return { ...eps, endpoints: eps.endpoints.map((e) => ({ ...e, used: e.endpoint === used })), usedEndpointLagging: eps.endpoints.some((e) => e.status === 'lagging' && e.endpoint === used) };
+}
+
 /**
  * Run the profiles once (Base mainnet, Base Sepolia v1 vault, Base Sepolia v2 vault). `transport` and `nowSeconds` are injectable for tests; the route passes the real
  * public-RPC transport. Never throws for a chain problem: a failed read becomes a failed check.
@@ -169,13 +175,21 @@ export async function collectStatus({ transport, nowSeconds = Math.floor(Date.no
   const baseChain = baseConfig().monitor.chains[0];
   const sep = sepoliaConfig.sepolia;
   // The head probes use the raw transport so they never become the "first seen" read the round decoders use.
-  const [base, sepolia, sepoliaV2, baseProbe, sepoliaProbe] = await Promise.all([
+  const [base, sepolia, sepoliaV2, baseProbe, sepoliaProbe, baseEps, sepoliaEps] = await Promise.all([
     runProfile('monitor', baseConfig(), rec, opts),
     runProfile('sepolia', sepoliaOnly(), rec, opts),
     runProfile('sepoliaV2', sepoliaV2Only(), rec, opts),
     probeChain(inner, baseChain.chainName, baseChain.multicall3, nowSeconds),
     probeChain(inner, sep.chainName, sep.multicall3, nowSeconds),
+    // Cross-RPC: the latest head of every endpoint already configured for the chain. Judged after the reads, once the
+    // endpoint that served them is known.
+    probeEndpoints(inner, baseChain.chainName, null),
+    probeEndpoints(inner, sep.chainName, null),
   ]);
+  const baseEndpoints = resolveUsed(inner, baseChain.chainName, baseEps);
+  const sepoliaEndpoints = resolveUsed(inner, sep.chainName, sepoliaEps);
+  const baseReasons = [...baseProbe.reasons, ...endpointReasons(baseChain.chainName, baseEndpoints)];
+  const sepoliaReasons = [...sepoliaProbe.reasons, ...endpointReasons(sep.chainName, sepoliaEndpoints)];
   const v2 = sepoliaV2Config.sepoliaV2;
   const rawProfiles = {
     base: view('Base mainnet', 'base', 8453, READ_BLOCK, base.report, baseRounds(seen, nowSeconds)),
@@ -188,14 +202,18 @@ export async function collectStatus({ transport, nowSeconds = Math.floor(Date.no
     }),
   };
   // Head-block sanity: stale chain data makes a profile "degraded" (warning, unverified), never critical.
-  const probes = [baseProbe, sepoliaProbe];
+  const probes = [
+    { ...baseProbe, rpcEndpoints: baseEndpoints },
+    { ...sepoliaProbe, rpcEndpoints: sepoliaEndpoints },
+  ];
   const profiles = {
-    base: degradeView(rawProfiles.base, baseProbe.reasons),
-    sepolia: degradeView(rawProfiles.sepolia, sepoliaProbe.reasons),
-    sepoliaV2: degradeView(rawProfiles.sepoliaV2, [...sepoliaProbe.reasons, ...factsReadLag(sepoliaV2.report.facts, nowSeconds)]),
+    base: degradeView(rawProfiles.base, baseReasons),
+    sepolia: degradeView(rawProfiles.sepolia, sepoliaReasons),
+    sepoliaV2: degradeView(rawProfiles.sepoliaV2, [...sepoliaReasons, ...factsReadLag(sepoliaV2.report.facts, nowSeconds)]),
   };
   const degraded = Object.entries(profiles).filter(([, p]) => p.status === 'degraded').map(([id]) => id);
-  const dataQuality = { status: degraded.length ? 'degraded' : 'ok', readBlock: READ_BLOCK, degradedProfiles: degraded, chains: probes };
+  const laggingEndpoints = probes.flatMap((p) => p.rpcEndpoints.laggingEndpoints.map((e) => `${p.chainName}: ${e}`));
+  const dataQuality = { status: degraded.length ? 'degraded' : 'ok', readBlock: READ_BLOCK, degradedProfiles: degraded, laggingEndpoints, chains: probes };
   const severity = Object.values(profiles).reduce((worst, p) => (RANK[p.severity] > RANK[worst] ? p.severity : worst), 'ok');
   const passed = Object.values(profiles).reduce((n, p) => n + p.passed, 0);
   const total = Object.values(profiles).reduce((n, p) => n + p.total, 0);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GET_BLOCK_NUMBER, HEAD_MAX_LAG_SECONDS, READ_MAX_BEHIND_BLOCKS, READ_MAX_LAG_SECONDS, degradeView, factsReadLag, probeChain } from './rpcSanity';
+import { ENDPOINT_MAX_LAG_SECONDS, GET_BLOCK_NUMBER, classifyEndpoints, endpointReasons, probeEndpoints, HEAD_MAX_LAG_SECONDS, READ_MAX_BEHIND_BLOCKS, READ_MAX_LAG_SECONDS, degradeView, factsReadLag, probeChain } from './rpcSanity';
 
 const NOW = 1_797_283_614;
 const word = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
@@ -66,5 +66,37 @@ describe('degradeView', () => {
   });
   it('returns the view unchanged when there is no reason', () => {
     expect(degradeView(view, [])).toBe(view);
+  });
+});
+
+describe('cross-RPC endpoint check', () => {
+  const h = (endpoint, number, timestamp) => ({ endpoint, number: BigInt(number), timestamp });
+  it('marks an endpoint that lags the freshest one by more than the limit, and names it', () => {
+    const c = classifyEndpoints([h('a.example', 1000, NOW), h('b.example', 900, NOW - 200), h('c.example', 999, NOW - 2)], 'b.example');
+    expect(c).toMatchObject({ status: 'degraded', compared: true, referenceEndpoint: 'a.example', laggingEndpoints: ['b.example'], usedEndpointLagging: true });
+    expect(c.endpoints.find((e) => e.endpoint === 'b.example')).toMatchObject({ status: 'lagging', lagSeconds: 200, blocksBehind: 100, used: true });
+    expect(c.endpoints.find((e) => e.endpoint === 'c.example')).toMatchObject({ status: 'ok', lagSeconds: 2, blocksBehind: 1 });
+    expect(endpointReasons('base', c)[0]).toMatch(/b\.example\) is 200s \/ 100 blocks behind a\.example/);
+  });
+  it('normal skew is fine, and the limit is exclusive', () => {
+    expect(classifyEndpoints([h('a', 1000, NOW), h('b', 989, NOW - 22)]).status).toBe('ok');
+    expect(classifyEndpoints([h('a', 1000, NOW), h('b', 970, NOW - ENDPOINT_MAX_LAG_SECONDS)]).status).toBe('ok');
+    expect(classifyEndpoints([h('a', 1000, NOW), h('b', 969, NOW - ENDPOINT_MAX_LAG_SECONDS - 1)]).status).toBe('degraded');
+  });
+  it('a lagging endpoint that did not serve the reads is reported in dataQuality but does not degrade the profile', () => {
+    const c = classifyEndpoints([h('a', 1000, NOW), h('b', 100, NOW - 1800)], 'a');
+    expect(c.laggingEndpoints).toEqual(['b']);
+    expect(c.usedEndpointLagging).toBe(false);
+    expect(endpointReasons('base', c)).toEqual([]);
+  });
+  it('an unreachable endpoint is not a lag, and one answering endpoint has nothing to compare against', () => {
+    const c = classifyEndpoints([h('a', 1000, NOW), { endpoint: 'b', error: 'HTTP 503' }]);
+    expect(c).toMatchObject({ status: 'ok', compared: false, laggingEndpoints: [] });
+    expect(c.endpoints[1]).toMatchObject({ status: 'unreachable', detail: 'HTTP 503' });
+  });
+  it('probeEndpoints skips a transport without endpointHeads and survives one that throws', async () => {
+    expect((await probeEndpoints({}, 'base', null)).status).toBe('skipped');
+    const p = await probeEndpoints({ endpointHeads: async () => { throw new Error('boom'); } }, 'base', null);
+    expect(p).toMatchObject({ status: 'skipped', usedEndpointLagging: false, error: 'boom' });
   });
 });
