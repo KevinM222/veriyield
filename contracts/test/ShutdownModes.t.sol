@@ -43,8 +43,7 @@ contract ShutdownFaucet {
     }
 }
 
-/// @dev Holds USDC the testnet vault pushes in. No Aave. Used to show that
-/// TestnetVault.update_debt still accepts a higher target after shutdown.
+/// @dev Holds USDC the testnet vault pushes in. No Aave.
 contract HoldingStrategy {
     IERC20 public immutable asset;
     address public immutable vault;
@@ -346,9 +345,9 @@ contract ShutdownModesTest is Test, TestnetDeployer {
         mainnet.shutdownVault();
     }
 
-    /// @dev Yearn VaultV3 forces the debt target to 0 while shutdown. This stand-in
-    /// only sets the flag, so a later debt update can still move idle into the strategy.
-    function test_testnetVaultShutdownStillAcceptsAHigherDebtTarget() public {
+    /// @dev Yearn VaultV3 3.0.4 forces the debt target to 0 while shutdown.
+    /// An increase reverts. Idle can still be withdrawn.
+    function test_testnetVaultShutdownRejectsAHigherDebtTarget() public {
         ShutdownFaucet usdc = new ShutdownFaucet();
         TestnetVault bare = new TestnetVault(address(usdc), address(this), address(uint160(uint256(keccak256("bare")))));
         HoldingStrategy lender = new HoldingStrategy(address(usdc), address(bare));
@@ -360,14 +359,20 @@ contract ShutdownModesTest is Test, TestnetDeployer {
         bare.deposit(100e6, address(this));
         uint256 quoted = bare.maxWithdraw(address(this));
 
+        bare.update_debt(address(lender), 40e6, 0);
+        assertEq(bare.totalDebt(), 40e6);
+
         bare.shutdown_vault();
         assertTrue(bare.isShutdown());
         assertEq(bare.maxDeposit(address(this)), 0);
-        assertEq(bare.totalDebt(), 0);
 
-        bare.update_debt(address(lender), 40e6, 0);
+        vm.expectRevert(TestnetVault.Closed.selector);
+        bare.update_debt(address(lender), 50e6, 0);
         assertEq(bare.totalDebt(), 40e6);
-        assertEq(bare.totalIdle(), 60e6);
+
+        bare.update_debt(address(lender), 10e6, 0);
+        assertEq(bare.totalDebt(), 0);
+        assertEq(bare.totalIdle(), 100e6);
         assertEq(bare.maxWithdraw(address(this)), quoted);
 
         uint256 cash = usdc.balanceOf(address(this));

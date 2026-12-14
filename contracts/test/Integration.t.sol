@@ -102,7 +102,6 @@ contract IntegrationTest is SystemTest {
         Reporter(reporterAddr).reportStrategy(strategyAddr);
 
         vm.prank(stranger);
-        vm.expectRevert(Reporter.TendNotReady.selector);
         Reporter(reporterAddr).tend(strategyAddr);
     }
 

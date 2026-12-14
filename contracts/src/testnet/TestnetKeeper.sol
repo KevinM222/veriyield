@@ -163,7 +163,7 @@ contract TestnetKeeper {
     /// supplies it. Both directions share the epoch budget and the cooldown.
     function _targetDebt(uint256 current) internal view returns (uint256 target, bytes32 skip) {
         if (!guard.allocators(address(this))) return (current, SKIP_NOT_ALLOCATOR);
-        (bool approved,,) = guard.configs(address(strategy));
+        (bool approved,,,) = _config(address(strategy));
         if (!approved) return (current, SKIP_NO_ROOM);
 
         uint256 assets = vault.totalAssets();
@@ -195,7 +195,7 @@ contract TestnetKeeper {
         view
         returns (uint256 target, bytes32 skip)
     {
-        (, uint256 capAbs, uint256 capBps) = guard.configs(address(strategy));
+        (, uint256 capAbs, uint256 capBps,) = _config(address(strategy));
         uint256 capByBps = (assets * capBps) / BaseConstants.BPS;
         uint256 cap = capAbs < capByBps ? capAbs : capByBps;
         uint256 want = short;
@@ -214,7 +214,7 @@ contract TestnetKeeper {
         view
         returns (uint256 target, bytes32 skip)
     {
-        (, uint256 capAbs, uint256 capBps) = guard.configs(address(strategy));
+        (, uint256 capAbs, uint256 capBps,) = _config(address(strategy));
         uint256 capByBps = (assets * capBps) / BaseConstants.BPS;
         uint256 cap = capAbs < capByBps ? capAbs : capByBps;
         if (current >= cap) return (current, SKIP_NO_ROOM);
@@ -231,6 +231,23 @@ contract TestnetKeeper {
         uint256 last = guard.lastMove(address(strategy));
         if (last != 0 && block.timestamp < last + guard.cooldown()) return (current, SKIP_COOLDOWN);
         return (target, bytes32(0));
+    }
+
+    /// @dev The live guard returns three words. A guard built with a per-strategy
+    /// loss cap returns four. The first three are the fields this keeper uses.
+    function _config(address strategy_)
+        internal
+        view
+        returns (bool approved, uint256 capAbs, uint256 capBps, uint256 maxLossBps)
+    {
+        (bool ok, bytes memory data) = address(guard).staticcall(abi.encodeWithSignature("configs(address)", strategy_));
+        if (!ok || data.length < 96) return (false, 0, 0, BaseConstants.MAX_LOSS_BPS);
+        (approved, capAbs, capBps) = abi.decode(data, (bool, uint256, uint256));
+        if (data.length >= 128) {
+            (, , , maxLossBps) = abi.decode(data, (bool, uint256, uint256, uint256));
+        } else {
+            maxLossBps = BaseConstants.MAX_LOSS_BPS;
+        }
     }
 
     function _notMainnet() internal view {

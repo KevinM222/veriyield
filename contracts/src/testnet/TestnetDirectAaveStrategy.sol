@@ -48,6 +48,13 @@ contract TestnetDirectAaveStrategy {
         return shutdown;
     }
 
+    /// @notice Nothing to tend. Reporter treats a false trigger as a no-op.
+    function tendTrigger() external pure returns (bool, bytes memory) {
+        return (false, "");
+    }
+
+    function tend() external pure {}
+
     function deposit(uint256 assets, address receiver) external returns (uint256) {
         if (shutdown) revert StrategyShutdown();
         if (msg.sender != vault || receiver != vault) revert OnlyVault();

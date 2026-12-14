@@ -88,9 +88,9 @@ The Safe and the replacement below exist only in that simulation. A later run of
 
 `maxDeposit` before shutdown was 999,940 USDC. The 1 USDC deposit and withdraw round-tripped, and it round-tripped again after the Safe's confirm failed and before the old module shut the vault.
 
-## Contract change required
+## Contract change required for the live module
 
-Not in this pull request. The contracts in `src/` are the ones already deployed. Editing them would not change the Base Sepolia bytecode.
+This pull request does not upgrade the live vault at `0xf12bbAFe6C26C402aF2C056080bf2bD682E040D0`. A new source file does not change that bytecode.
 
 `OWNER_SAFE` has no setter. That part is solved by deploying a new module, which this rehearsal does. What it cannot do is hand the new module the rights the old one has. Four addresses are fixed:
 
@@ -121,3 +121,19 @@ Wait. Leave the live module where it is: `twoKeyShutdown` false, `OWNER_SAFE` th
 Do not send the role-manager batch. It reverts, and during the 60 seconds a temporary canceller can cancel it. Do not send the canceller revoke while the old module still has `EMERGENCY_MANAGER`. Do not call `enableTwoKeyShutdown` on the live module to imitate a Safe owner. Do not switch `deployments/base-sepolia.json`.
 
 After the contract change above exists, run this rehearsal again against that bytecode, then ask Kevin before any broadcast.
+
+## Fresh stack, separate from the live module
+
+The live module cannot be pointed at a Safe. A new vault can be constructed with a Safe as `OWNER_SAFE` from the start. `script/DeployFreshStack.s.sol` is that rehearsal. It does not call the live vault, the live module, or the live role manager. It deploys a new vault, the Aave lender, `VeriYieldBoundedTradingStrategy`, the hook, AllocatorGuard, a guardian module, the role manager, TL48, TL72, and the reporter.
+
+The Safe comes from the same v1.4.1 L2 factory and singleton as the rehearsal above, threshold 2. The guardian module is the testnet profile. Kevin's proposer, guardian, allocator, and trader addresses are placeholders, listed in [TRADING_STRATEGY.md](TRADING_STRATEGY.md). The trading strategy's admin is TL72. AllocatorGuard approves it at 1,500 bps, 200,000 USDC absolute, and 100 bps max loss.
+
+On the fork the Safe calls `enableTwoKeyShutdown` (one signature reverts `GS020`, two succeed). The placeholder guardian calls `proposeShutdown`. The Safe calls `confirmShutdown`. The new vault shuts and `maxDeposit` is 0. One fork run on 14 Dec 2026 against `https://sepolia.base.org` did that. Foundry did not report an on-chain execution. The manifests were unchanged.
+
+From `contracts/`:
+
+```bash
+bash script/dry-run-fresh-stack.sh
+```
+
+The wrapper also runs `SeedSepoliaUniPool`, which only reports the existing 0.05% pool. See [TRADING_STRATEGY.md](TRADING_STRATEGY.md). `runAs(true)` reverts `BroadcastRefused`. Chain 8453 reverts. No key is read. This is not a go-ahead to broadcast.

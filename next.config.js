@@ -16,6 +16,28 @@ const RPC_ORIGINS = [
   'https://base-sepolia-rpc.publicnode.com',
 ];
 
+// Wallet SDK, Safe and 4byte hosts that the report-only policy flagged for the connect flows.
+const EXTRA_CONNECT_ORIGINS = [
+  'https://metamask-sdk.api.cx.metamask.io',
+  'https://mm-sdk-analytics.api.cx.metamask.io',
+  'https://app.safe.global',
+  'https://safe-client.safe.global',
+  'https://4byte.sourcify.dev',
+];
+
+/** Origin of NEXT_PUBLIC_ROBINHOOD_RPC_URL, or '' when it is unset, not https, or not a valid URL (same rule as providers.js). */
+function robinhoodRpcOrigin(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  try {
+    const url = new URL(raw.trim());
+    return url.protocol === 'https:' ? url.origin : '';
+  } catch {
+    return '';
+  }
+}
+
+const ROBINHOOD_RPC_ORIGIN = robinhoodRpcOrigin(process.env.NEXT_PUBLIC_ROBINHOOD_RPC_URL);
+
 const WALLET_ORIGINS = [
   'https://*.walletconnect.com',
   'https://*.walletconnect.org',
@@ -37,7 +59,7 @@ const CONTENT_SECURITY_POLICY_REPORT_ONLY = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  `connect-src 'self' ${[...RPC_ORIGINS, ...WALLET_ORIGINS].join(' ')}`,
+  `connect-src 'self' ${[...new Set([...RPC_ORIGINS, ...(ROBINHOOD_RPC_ORIGIN ? [ROBINHOOD_RPC_ORIGIN] : []), ...WALLET_ORIGINS, ...EXTRA_CONNECT_ORIGINS])].join(' ')}`,
   "frame-src 'self' https://verify.walletconnect.com https://verify.walletconnect.org https://*.reown.com https://*.coinbase.com https://*.cbwallet.com",
   "worker-src 'self' blob:",
   "object-src 'none'",
