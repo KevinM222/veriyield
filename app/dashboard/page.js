@@ -829,7 +829,7 @@ export default function Dashboard() {
         )}
       </div>
 
-      <ActivityLogList isConnected={isConnected} entries={activity.entries} onClear={activity.clear} />
+      <ActivityLogList isConnected={isConnected} entries={activity.entries} onClear={activity.clear} status={status} />
     </main>
   );
 }
