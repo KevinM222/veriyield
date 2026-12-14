@@ -16,6 +16,19 @@ library TestnetConstants {
     /// @dev aBasSepUSDC. UNDERLYING_ASSET_ADDRESS is USDC above.
     address internal constant AUSDC = 0x10F1A9D11CDf50041f3f8cB7191CBE2f31750ACC;
 
+    /// @dev Canonical OP-stack WETH. symbol "WETH", decimals 18.
+    address internal constant WETH = 0x4200000000000000000000000000000000000006;
+
+    /// @dev Uniswap v3 SwapRouter02 on Base Sepolia. Confirmed by code size.
+    address internal constant SWAP_ROUTER_02 = 0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4;
+
+    /// @dev Uniswap v3 factory and position manager on Base Sepolia.
+    address internal constant UNISWAP_V3_FACTORY = 0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24;
+    address internal constant UNISWAP_POSITION_MANAGER = 0x27F971cb582BF9E50F397e4d29a5C7A34f11faA2;
+
+    /// @dev Chainlink ETH/USD proxy. description "ETH / USD", decimals 8.
+    address internal constant ETH_USD_FEED = 0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1;
+
     /// @dev Chainlink USDC/USD proxy. description "USDC / USD", decimals 8.
     /// The answer and `updatedAt` move. The deposit hook rejects a round when
     /// `block.timestamp - updatedAt` is greater than {BaseConstants.STALENESS}

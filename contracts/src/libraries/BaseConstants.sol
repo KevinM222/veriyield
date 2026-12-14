@@ -11,6 +11,13 @@ library BaseConstants {
     address internal constant AAVE_POOL = 0xA238Dd80C259a72e81d7e4664a9801593F98d1c5;
     address internal constant AUSDC = 0x4e65fE4DbA92790696d040ac24Aa414708F5c0AB;
     address internal constant USDC_USD_FEED = 0x7e860098F58bBFC8648a4311b374B1D669a2bc6B;
+    /// @dev Chainlink ETH/USD on Base. description "ETH / USD", decimals 8.
+    address internal constant ETH_USD_FEED = 0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70;
+    /// @dev Canonical OP-stack WETH.
+    address internal constant WETH = 0x4200000000000000000000000000000000000006;
+    /// @dev Uniswap v3 SwapRouter02 and factory on Base mainnet.
+    address internal constant SWAP_ROUTER_02 = 0x2626664c2603336E57B271c5C0b26F421741e481;
+    address internal constant UNISWAP_V3_FACTORY = 0x33128a8fC17869897dcE68Ed026d694621f6FDfD;
     address internal constant SEQUENCER_FEED = 0xBCF85224fc0756B9Fa45aA7892530B47e10b6433;
 
     /// @dev Yearn factory governance. Read-only for tests that prove a fee change cannot charge us.

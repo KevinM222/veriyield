@@ -16,6 +16,7 @@ import {TestnetConstants} from "./TestnetConstants.sol";
 import {TestnetSequencerBypass} from "./TestnetSequencerBypass.sol";
 import {TestnetVault} from "./TestnetVault.sol";
 import {TestnetDirectAaveStrategy} from "./TestnetDirectAaveStrategy.sol";
+import {VeriYieldBoundedTradingStrategy} from "../VeriYieldBoundedTradingStrategy.sol";
 
 /// @notice Result of one Base Sepolia deploy. Not a contract: nothing here is
 /// deployed as a factory. The script (and the tests) create each contract with
@@ -38,6 +39,19 @@ struct TestnetDeployment {
     address priceFeed;
     /// @dev Second timelock proposer. Zero on the original testnet deploy path.
     address proposer2;
+    /// @dev Bounded trading strategy. Zero on the original single-strategy path.
+    address tradingStrategy;
+}
+
+/// @notice Optional second strategy and a third timelock proposer. Zero trader
+/// keeps the original Aave-only deploy.
+struct FreshConfig {
+    address trader;
+    address proposer3;
+    uint256 tradingCapAbs;
+    uint256 tradingCapBps;
+    uint256 tradingMaxLossBps;
+    VeriYieldBoundedTradingStrategy.Limits limits;
 }
 
 /// @title TestnetDeployer
@@ -89,6 +103,21 @@ abstract contract TestnetDeployer {
         address allocator_,
         uint256 seed_,
         address proposer2_
+    ) internal returns (TestnetDeployment memory) {
+        FreshConfig memory none;
+        return _deploy(actor, ownerSafe_, guardian_, allocator_, seed_, proposer2_, none);
+    }
+
+    /// @dev `fresh.trader` adds the bounded trading strategy and approves it on the guard.
+    /// `fresh.proposer3` is a third timelock proposer and executor. Zero skips both.
+    function _deploy(
+        address actor,
+        address ownerSafe_,
+        address guardian_,
+        address allocator_,
+        uint256 seed_,
+        address proposer2_,
+        FreshConfig memory fresh
     ) internal returns (TestnetDeployment memory d) {
         if (block.chainid == BaseConstants.CHAIN_ID) revert MainnetBlocked();
         if (block.chainid != TestnetConstants.CHAIN_ID && block.chainid != 31337) revert WrongChain(block.chainid);
@@ -97,6 +126,17 @@ abstract contract TestnetDeployer {
         if (
             proposer2_ != address(0)
                 && (proposer2_ == actor || proposer2_ == ownerSafe_ || proposer2_ == guardian_ || proposer2_ == allocator_)
+        ) revert BadActors();
+        if (
+            fresh.proposer3 != address(0)
+                && (
+                    fresh.proposer3 == actor || fresh.proposer3 == ownerSafe_ || fresh.proposer3 == guardian_
+                        || fresh.proposer3 == allocator_ || fresh.proposer3 == proposer2_
+                )
+        ) revert BadActors();
+        if (
+            fresh.trader != address(0)
+                && (fresh.trader == actor || fresh.trader == ownerSafe_ || fresh.trader == guardian_ || fresh.trader == allocator_)
         ) revert BadActors();
         if (seed_ == 0 || IERC20(TestnetConstants.USDC).balanceOf(actor) < seed_) revert SeedMissing();
 
@@ -107,7 +147,7 @@ abstract contract TestnetDeployer {
         d.proposer2 = proposer2_;
         d.priceFeed = TestnetConstants.USDC_USD_FEED;
 
-        (d.timelock48, d.timelock72) = _timelocks(ownerSafe_, actor, proposer2_);
+        (d.timelock48, d.timelock72) = _timelocks(ownerSafe_, actor, proposer2_, fresh.proposer3);
         d.vault = address(new TestnetVault(TestnetConstants.USDC, actor, FACTORY_MARKER));
         d.guardianModule = _guardian(ownerSafe_, guardian_, d.vault, d.timelock48, d.timelock72, actor);
         _grantCanceller(d.timelock48, d.guardianModule, actor);
@@ -136,6 +176,12 @@ abstract contract TestnetDeployer {
         );
         d.reporter = address(new Reporter(d.vault));
         d.allocatorGuard = address(new AllocatorGuard(d.vault, d.guardianModule, d.timelock72, allocator_, d.strategy));
+        if (fresh.trader != address(0)) {
+            d.tradingStrategy = _trading(d, fresh);
+            AllocatorGuard(d.allocatorGuard)
+                .bootstrapStrategy(d.tradingStrategy, fresh.tradingCapAbs, fresh.tradingCapBps, fresh.tradingMaxLossBps);
+        }
+        AllocatorGuard(d.allocatorGuard).sealBootstrap();
         d.roleManager = address(
             new VeriYieldRoleManager(
                 d.timelock72,
@@ -177,14 +223,29 @@ abstract contract TestnetDeployer {
         internal
         returns (address tl48, address tl72)
     {
-        uint256 count = proposer2_ == address(0) ? 1 : 2;
+        return _timelocks(ownerSafe_, admin, proposer2_, address(0));
+    }
+
+    function _timelocks(address ownerSafe_, address admin, address proposer2_, address proposer3_)
+        internal
+        returns (address tl48, address tl72)
+    {
+        uint256 count = 1;
+        if (proposer2_ != address(0)) count++;
+        if (proposer3_ != address(0)) count++;
         address[] memory proposers = new address[](count);
         address[] memory executors = new address[](count);
         proposers[0] = ownerSafe_;
         executors[0] = ownerSafe_;
-        if (count == 2) {
-            proposers[1] = proposer2_;
-            executors[1] = proposer2_;
+        uint256 n = 1;
+        if (proposer2_ != address(0)) {
+            proposers[n] = proposer2_;
+            executors[n] = proposer2_;
+            n++;
+        }
+        if (proposer3_ != address(0)) {
+            proposers[n] = proposer3_;
+            executors[n] = proposer3_;
         }
         tl48 =
             address(new VeriYieldTimelock(TestnetConstants.DELAY, proposers, executors, admin, TestnetConstants.DELAY));
@@ -211,11 +272,31 @@ abstract contract TestnetDeployer {
         TestnetVault(d.vault).set_deposit_hook(d.hook, false);
         TestnetVault(d.vault).add_strategy(d.strategy, true);
         TestnetVault(d.vault).update_max_debt_for_strategy(d.strategy, BaseConstants.AAVE_CAP_ABS);
+        if (d.tradingStrategy != address(0)) {
+            (, uint256 capAbs,,) = AllocatorGuard(d.allocatorGuard).configs(d.tradingStrategy);
+            TestnetVault(d.vault).add_strategy(d.tradingStrategy, true);
+            TestnetVault(d.vault).update_max_debt_for_strategy(d.tradingStrategy, capAbs);
+        }
 
         VeriYieldRoleManager(d.roleManager).commitVault(d.vault);
         TestnetVault(d.vault).transfer_role_manager(d.roleManager);
         VeriYieldRoleManager(d.roleManager).acceptVaultRoleManager();
         VeriYieldRoleManager(d.roleManager).grantLaunchRoles(d.timelock48);
         VeriYieldRoleManager(d.roleManager).close();
+    }
+
+    function _trading(TestnetDeployment memory d, FreshConfig memory fresh) internal returns (address) {
+        VeriYieldBoundedTradingStrategy.Init memory init = VeriYieldBoundedTradingStrategy.Init({
+            vault: d.vault,
+            usdc: TestnetConstants.USDC,
+            weth: TestnetConstants.WETH,
+            router: TestnetConstants.SWAP_ROUTER_02,
+            ethUsdFeed: TestnetConstants.ETH_USD_FEED,
+            usdcUsdFeed: TestnetConstants.USDC_USD_FEED,
+            guardianModule: d.guardianModule,
+            timelock: d.timelock72,
+            trader: fresh.trader
+        });
+        return address(new VeriYieldBoundedTradingStrategy(init, fresh.limits));
     }
 }

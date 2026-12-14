@@ -142,10 +142,11 @@ contract PostDeployAssertions {
 
         AllocatorGuard guard = AllocatorGuard(s.guard);
         _eq(guard.VAULT(), s.vault, "guard vault");
-        (bool approved, uint256 capAbs, uint256 capBps) = guard.configs(s.strategy);
+        (bool approved, uint256 capAbs, uint256 capBps, uint256 maxLossBps) = guard.configs(s.strategy);
         if (!approved) revert AssertionFailed("aave not approved");
         _eq(capAbs, BaseConstants.AAVE_CAP_ABS, "cap abs");
         _eq(capBps, BaseConstants.AAVE_CAP_BPS, "cap bps");
+        _eq(maxLossBps, BaseConstants.MAX_LOSS_BPS, "max loss");
         _eq(guard.epochMoveBps(), BaseConstants.EPOCH_MOVE_BPS, "epoch");
         _eq(guard.cooldown(), BaseConstants.COOLDOWN, "cooldown");
         _eq(guard.minIdleBps(), BaseConstants.MIN_IDLE_BPS, "min idle bps");
