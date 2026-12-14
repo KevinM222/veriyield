@@ -5,10 +5,13 @@ import {Script, console2} from "forge-std/Script.sol";
 import {VmSafe} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
+import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
+
 import {AllocatorGuard} from "../src/AllocatorGuard.sol";
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
 import {GuardianModule} from "../src/GuardianModule.sol";
 import {VeriYieldBoundedTradingStrategy} from "../src/VeriYieldBoundedTradingStrategy.sol";
+import {VeriYieldCreReceiver} from "../src/VeriYieldCreReceiver.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 import {FreshConfig, TestnetDeployment, TestnetDeployer} from "../src/testnet/TestnetDeployer.sol";
 import {TestnetVault} from "../src/testnet/TestnetVault.sol";
@@ -78,6 +81,10 @@ contract DeployFreshStack is Script, TestnetDeployer {
     address public constant SAFE_FACTORY = 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67;
     address public constant SAFE_FALLBACK = 0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99;
 
+    /// @dev Placeholder until `cre workflow deploy` prints the real workflow id.
+    /// Replace it with setWorkflowId through TL72. Do not treat this hash as the live id.
+    bytes32 public constant PLACEHOLDER_WORKFLOW_ID = keccak256("veriyield.cre.workflow.placeholder");
+
     uint256 internal constant TRADING_CAP_ABS = 200_000e6;
     uint256 internal constant TRADING_CAP_BPS = 1_500;
     uint256 internal constant TRADING_MAX_LOSS = 100;
@@ -95,6 +102,9 @@ contract DeployFreshStack is Script, TestnetDeployer {
     bool public twoKeyFromSafe;
     bool public shutdownConfirmed;
     bool public depositsClosed;
+    address public creReceiver;
+    bool public receiverIsTrader;
+    bool public receiverIsAllocator;
 
     uint256 internal keyA;
     uint256 internal keyB;
@@ -218,6 +228,7 @@ contract DeployFreshStack is Script, TestnetDeployer {
         _exec(system.guardianModule, enable, true);
         if (!GuardianModule(system.guardianModule).twoKeyShutdown()) revert NotWired();
         twoKeyFromSafe = true;
+        _wireReceiver();
 
         vm.prank(PLACEHOLDER_GUARDIAN);
         GuardianModule(system.guardianModule).proposeShutdown();
@@ -226,6 +237,50 @@ contract DeployFreshStack is Script, TestnetDeployer {
         shutdownConfirmed = TestnetVault(system.vault).isShutdown();
         depositsClosed = TestnetVault(system.vault).maxDeposit(address(1)) == 0;
         if (!shutdownConfirmed || !depositsClosed) revert NotWired();
+    }
+
+    function _wireReceiver() internal {
+        creReceiver = _newReceiver();
+        _grantReceiver();
+        receiverIsTrader = VeriYieldBoundedTradingStrategy(system.tradingStrategy).isTrader(creReceiver);
+        receiverIsAllocator = AllocatorGuard(system.allocatorGuard).allocators(creReceiver);
+        if (!receiverIsTrader || !receiverIsAllocator) revert NotWired();
+    }
+
+    function _newReceiver() internal returns (address) {
+        address[] memory forwarders = new address[](2);
+        forwarders[0] = TestnetConstants.CRE_FORWARDER;
+        forwarders[1] = TestnetConstants.CRE_SIM_FORWARDER;
+        return address(
+            new VeriYieldCreReceiver(
+                VeriYieldCreReceiver.Init({
+                    strategy: system.tradingStrategy,
+                    guard: system.allocatorGuard,
+                    guardianModule: system.guardianModule,
+                    timelock: system.timelock72,
+                    workflowId: PLACEHOLDER_WORKFLOW_ID,
+                    workflowName: "veriyield",
+                    workflowOwner: PLACEHOLDER_A
+                }),
+                forwarders
+            )
+        );
+    }
+
+    function _grantReceiver() internal {
+        TimelockController tl = TimelockController(payable(system.timelock72));
+        bytes memory traderData = abi.encodeCall(VeriYieldBoundedTradingStrategy.setTrader, (creReceiver, true));
+        bytes memory allocData = abi.encodeCall(AllocatorGuard.setAllocator, (creReceiver, true));
+        bytes32 traderSalt = keccak256("veriyield.cre.trader");
+        bytes32 allocSalt = keccak256("veriyield.cre.allocator");
+        uint256 delay = tl.getMinDelay();
+        vm.startPrank(PLACEHOLDER_A);
+        tl.schedule(system.tradingStrategy, 0, traderData, bytes32(0), traderSalt, delay);
+        tl.schedule(system.allocatorGuard, 0, allocData, bytes32(0), allocSalt, delay);
+        vm.warp(block.timestamp + delay);
+        tl.execute(system.tradingStrategy, 0, traderData, bytes32(0), traderSalt);
+        tl.execute(system.allocatorGuard, 0, allocData, bytes32(0), allocSalt);
+        vm.stopPrank();
     }
 
     function _exec(address to, bytes memory data, bool both) internal {
@@ -307,6 +362,9 @@ contract DeployFreshStack is Script, TestnetDeployer {
         console2.log("two key from safe", twoKeyFromSafe);
         console2.log("shutdown confirmed", shutdownConfirmed);
         console2.log("deposits closed", depositsClosed);
+        console2.log("cre receiver", creReceiver);
+        console2.log("receiver is trader", receiverIsTrader);
+        console2.log("receiver is allocator", receiverIsAllocator);
         console2.log("no broadcast");
     }
 

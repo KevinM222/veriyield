@@ -107,8 +107,11 @@ contract SepoliaPoolSeedTest is Test {
 /// far from the oracle for the guard, so the swap is rehearsed here.
 contract MainnetTradingSwapTest is Test {
     function test_swapAndFlattenOnTheMainnetPool() public {
-        vm.createSelectFork(vm.envOr("BASE_RPC_URL", string("https://mainnet.base.org")));
+        // Same pin as the CRE fork. A public RPC often answers "block not found"
+        // for an unpinned head.
+        vm.createSelectFork(vm.envOr("BASE_RPC_URL", string("https://mainnet.base.org")), 70_472_711);
         assertEq(block.chainid, BaseConstants.CHAIN_ID);
+        assertEq(block.number, 70_472_711);
         assertGt(BaseConstants.SWAP_ROUTER_02.code.length, 0, "router");
         address pool = IForkFactory(BaseConstants.UNISWAP_V3_FACTORY)
             .getPool(BaseConstants.WETH, BaseConstants.USDC, 500);
@@ -188,5 +191,8 @@ contract FreshStackForkTest is Test {
         assertTrue(script.twoKeyFromSafe());
         assertTrue(script.shutdownConfirmed());
         assertTrue(script.depositsClosed());
+        assertTrue(script.receiverIsTrader());
+        assertTrue(script.receiverIsAllocator());
+        assertGt(script.creReceiver().code.length, 0);
     }
 }

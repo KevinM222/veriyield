@@ -26,6 +26,11 @@ library TestnetConstants {
     address internal constant UNISWAP_V3_FACTORY = 0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24;
     address internal constant UNISWAP_POSITION_MANAGER = 0x27F971cb582BF9E50F397e4d29a5C7A34f11faA2;
 
+    /// @dev Chainlink CRE KeystoneForwarder. Production delivery on Base Sepolia.
+    address internal constant CRE_FORWARDER = 0xF8344CFd5c43616a4366C34E3EEE75af79a74482;
+    /// @dev Chainlink CRE simulation forwarder on Base Sepolia.
+    address internal constant CRE_SIM_FORWARDER = 0x82300bd7c3958625581cc2F77bC6464dcEcDF3e5;
+
     /// @dev Chainlink ETH/USD proxy. description "ETH / USD", decimals 8.
     address internal constant ETH_USD_FEED = 0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1;
 

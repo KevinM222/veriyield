@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: AGPL-3.0
+pragma solidity 0.8.28;
+
+import {Test} from "forge-std/Test.sol";
+
+import {VeriYieldCreReceiver} from "../src/VeriYieldCreReceiver.sol";
+import {IReceiver} from "../src/interfaces/IReceiver.sol";
+import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
+
+contract MockCreBook {
+    uint256 public trades;
+    uint256 public flats;
+    bytes32 public lastIntent;
+    bool public fail;
+
+    function setFail(bool value) external {
+        fail = value;
+    }
+
+    function executeTrade(
+        bytes32 intentId,
+        address,
+        address,
+        uint256 amountIn,
+        uint256,
+        uint24,
+        uint256
+    ) external returns (uint256) {
+        if (fail) revert("guard");
+        trades++;
+        lastIntent = intentId;
+        return amountIn;
+    }
+
+    function flattenToUSDC(bytes32 intentId, address, uint256 minUsdcOut, uint24, uint256) external returns (uint256) {
+        if (fail) revert("guard");
+        flats++;
+        lastIntent = intentId;
+        return minUsdcOut;
+    }
+}
+
+contract MockCreGuard {
+    address public strategy;
+    uint256 public target;
+    uint256 public loss;
+    bool public fail;
+
+    function setFail(bool value) external {
+        fail = value;
+    }
+
+    function setTargetDebt(address strategy_, uint256 target_, uint256 loss_) external {
+        if (fail) revert("cap");
+        strategy = strategy_;
+        target = target_;
+        loss = loss_;
+    }
+}
+
+contract CreGuardianStub {
+    bool public twoKeyShutdown;
+    address public guardian;
+
+    constructor(address guardian_) {
+        guardian = guardian_;
+    }
+
+    function setTwoKey(bool value) external {
+        twoKeyShutdown = value;
+    }
+
+    function requiresLooseningConfirm() external pure returns (bool) {
+        return false;
+    }
+}
+
+/// @notice CRE receiver checks. No fork and no broadcast.
+contract CreReceiverTest is Test {
+    bytes32 internal constant WORKFLOW_ID = keccak256("veriyield.cre.test");
+    address internal forwarder = makeAddr("forwarder");
+    address internal owner = makeAddr("workflow-owner");
+    address internal guardian = makeAddr("guardian");
+    address internal timelock = makeAddr("timelock");
+
+    MockCreBook internal book;
+    MockCreGuard internal guard;
+    CreGuardianStub internal module;
+    VeriYieldCreReceiver internal receiver;
+    bytes10 internal name;
+
+    function setUp() public {
+        vm.warp(1_700_000_000);
+        book = new MockCreBook();
+        guard = new MockCreGuard();
+        module = new CreGuardianStub(guardian);
+        address[] memory forwarders = new address[](1);
+        forwarders[0] = forwarder;
+        receiver = new VeriYieldCreReceiver(
+            VeriYieldCreReceiver.Init({
+                strategy: address(book),
+                guard: address(guard),
+                guardianModule: address(module),
+                timelock: timelock,
+                workflowId: WORKFLOW_ID,
+                workflowName: "my_workflow",
+                workflowOwner: owner
+            }),
+            forwarders
+        );
+        name = receiver.encodeWorkflowName("my_workflow");
+    }
+
+    function test_workflowNameMatchesTheChainlinkExample() public view {
+        assertEq(name, bytes10(hex"62373666336165316465"));
+        assertTrue(receiver.supportsInterface(type(IReceiver).interfaceId));
+        assertTrue(receiver.supportsInterface(type(IERC165).interfaceId));
+        assertEq(address(receiver).balance, 0);
+    }
+
+    function test_tradeFlattenAndAllocationUseTheLockedCalls() public {
+        bytes32 intent = keccak256("intent");
+        vm.prank(forwarder);
+        receiver.onReport(_meta(false), _report(1, 1, _trade(intent, 1_000e6)));
+        assertEq(receiver.lastNonce(), 1);
+        assertEq(book.trades(), 1);
+        assertEq(book.lastIntent(), intent);
+
+        vm.prank(forwarder);
+        receiver.onReport(_meta(true), _report(2, 2, _flatten(intent)));
+        assertEq(receiver.lastNonce(), 2);
+        assertEq(book.flats(), 1);
+
+        vm.prank(forwarder);
+        receiver.onReport(_meta(false), _report(3, 3, abi.encode(address(book), uint256(50e6), uint256(10))));
+        assertEq(guard.target(), 50e6);
+        assertEq(guard.loss(), 10);
+        assertEq(guard.strategy(), address(book));
+        assertEq(address(receiver).balance, 0);
+    }
+
+    function test_wrongForwarderReverts() public {
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert(VeriYieldCreReceiver.NotForwarder.selector);
+        receiver.onReport(_meta(false), _report(1, 1, _trade(bytes32("a"), 1)));
+    }
+
+    function test_badMetadataWorkflowReplayExpiryAndUnknownAction() public {
+        vm.prank(forwarder);
+        receiver.onReport(hex"01", _report(1, 1, _trade(bytes32("a"), 1)));
+        assertEq(receiver.lastNonce(), 0);
+
+        vm.prank(forwarder);
+        receiver.onReport(_metaWith(keccak256("other"), name, owner, false), _report(1, 1, _trade(bytes32("a"), 1)));
+        assertEq(receiver.lastNonce(), 0);
+
+        vm.prank(forwarder);
+        receiver.onReport(_meta(false), _report(1, 1, _trade(bytes32("a"), 1)));
+        vm.prank(forwarder);
+        receiver.onReport(_meta(false), _report(1, 1, _trade(bytes32("b"), 1)));
+        assertEq(receiver.lastNonce(), 1);
+
+        bytes memory soon = abi.encode(uint8(1), uint64(5), uint64(block.timestamp + 30 minutes), _trade(bytes32("d"), 1));
+        vm.warp(block.timestamp + 2 hours);
+        vm.prank(forwarder);
+        receiver.onReport(_meta(false), soon);
+        assertEq(receiver.lastNonce(), 1);
+
+        vm.warp(1_700_000_000);
+        vm.prank(forwarder);
+        vm.expectRevert(VeriYieldCreReceiver.UnknownAction.selector);
+        receiver.onReport(_meta(false), abi.encode(uint8(9), uint64(5), uint64(block.timestamp + 1 hours), bytes("")));
+    }
+
+    function test_strategyRevertDoesNotConsumeTheNonce() public {
+        book.setFail(true);
+        vm.prank(forwarder);
+        receiver.onReport(_meta(false), _report(1, 1, _trade(bytes32("a"), 1)));
+        assertEq(receiver.lastNonce(), 0);
+        book.setFail(false);
+        vm.prank(forwarder);
+        receiver.onReport(_meta(false), _report(1, 1, _trade(bytes32("a"), 1)));
+        assertEq(receiver.lastNonce(), 1);
+    }
+
+    function test_pauseAndListChanges() public {
+        vm.prank(guardian);
+        receiver.pause();
+        vm.prank(forwarder);
+        receiver.onReport(_meta(false), _report(1, 1, _trade(bytes32("a"), 1)));
+        assertEq(receiver.lastNonce(), 0);
+        vm.prank(timelock);
+        receiver.unpause();
+
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.TwoKeyRequired.selector);
+        receiver.setForwarder(makeAddr("next"), true);
+        module.setTwoKey(true);
+        vm.prank(timelock);
+        receiver.setForwarder(makeAddr("next"), true);
+        assertTrue(receiver.isForwarder(makeAddr("next")));
+        vm.prank(timelock);
+        receiver.setForwarder(makeAddr("next"), false);
+        assertFalse(receiver.isForwarder(makeAddr("next")));
+
+        vm.deal(address(this), 1);
+        (bool paid,) = address(receiver).call{value: 1}("");
+        assertFalse(paid);
+        assertEq(address(receiver).balance, 0);
+    }
+
+    function testFuzz_strangerIsNeverAForwarder(address caller, bytes calldata meta, bytes calldata report) public {
+        vm.assume(caller != forwarder);
+        vm.prank(caller);
+        vm.expectRevert(VeriYieldCreReceiver.NotForwarder.selector);
+        receiver.onReport(meta, report);
+        assertEq(receiver.lastNonce(), 0);
+        assertEq(address(receiver).balance, 0);
+    }
+
+    function testFuzz_wrongLengthMetadataDoesNotAdvance(uint16 lenSeed) public {
+        uint256 len = bound(lenSeed, 0, 300);
+        vm.assume(len != 62 && len != 64);
+        vm.prank(forwarder);
+        receiver.onReport(new bytes(len), _report(1, 1, _trade(bytes32("a"), 1)));
+        assertEq(receiver.lastNonce(), 0);
+    }
+
+    function testFuzz_replayAndExpiryStayPut(uint64 nonce, uint64 expiry, uint8 action) public {
+        nonce = uint64(bound(nonce, 0, 1));
+        expiry = uint64(bound(expiry, 0, uint64(block.timestamp - 1)));
+        action = uint8(bound(action, 1, 3));
+        vm.prank(forwarder);
+        receiver.onReport(_meta(false), abi.encode(action, nonce, expiry, _payload(action)));
+        assertEq(receiver.lastNonce(), 0);
+    }
+
+    function testFuzz_garbageReportRevertsOrStaysAtZero(bytes calldata report) public {
+        vm.prank(forwarder);
+        try receiver.onReport(_meta(false), report) {
+            assertEq(receiver.lastNonce(), 0);
+        } catch {
+            assertEq(receiver.lastNonce(), 0);
+        }
+        assertEq(address(receiver).balance, 0);
+    }
+
+    function _report(uint8 action, uint64 nonce, bytes memory payload) internal view returns (bytes memory) {
+        return abi.encode(action, nonce, uint64(block.timestamp + 1 hours), payload);
+    }
+
+    function _trade(bytes32 intentId, uint256 amount) internal view returns (bytes memory) {
+        return abi.encode(intentId, address(1), address(2), amount, uint256(0), uint24(500), block.timestamp + 1 hours);
+    }
+
+    function _flatten(bytes32 intentId) internal view returns (bytes memory) {
+        return abi.encode(intentId, address(2), uint256(0), uint24(500), block.timestamp + 1 hours);
+    }
+
+    function _payload(uint8 action) internal view returns (bytes memory) {
+        if (action == 1) return _trade(bytes32("z"), 1);
+        if (action == 2) return _flatten(bytes32("z"));
+        return abi.encode(address(book), uint256(1), uint256(1));
+    }
+
+    function _meta(bool withId) internal view returns (bytes memory) {
+        return _metaWith(WORKFLOW_ID, name, owner, withId);
+    }
+
+    function _metaWith(bytes32 id, bytes10 workflowName, address workflowOwner, bool withId)
+        internal
+        pure
+        returns (bytes memory)
+    {
+        if (withId) return abi.encodePacked(id, workflowName, workflowOwner, bytes2(uint16(7)));
+        return abi.encodePacked(id, workflowName, workflowOwner);
+    }
+}

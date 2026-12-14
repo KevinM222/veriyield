@@ -128,7 +128,7 @@ The live module cannot be pointed at a Safe. A new vault can be constructed with
 
 The Safe comes from the same v1.4.1 L2 factory and singleton as the rehearsal above, threshold 2. The guardian module is the testnet profile. Kevin's proposer, guardian, allocator, and trader addresses are placeholders, listed in [TRADING_STRATEGY.md](TRADING_STRATEGY.md). The trading strategy's admin is TL72. AllocatorGuard approves it at 1,500 bps, 200,000 USDC absolute, and 100 bps max loss.
 
-On the fork the Safe calls `enableTwoKeyShutdown` (one signature reverts `GS020`, two succeed). The placeholder guardian calls `proposeShutdown`. The Safe calls `confirmShutdown`. The new vault shuts and `maxDeposit` is 0. One fork run on 14 Dec 2026 against `https://sepolia.base.org` did that. Foundry did not report an on-chain execution. The manifests were unchanged.
+On the fork the Safe calls `enableTwoKeyShutdown` (one signature reverts `GS020`, two succeed). TL72 then grants `VeriYieldCreReceiver` trader on the trading strategy and allocator on the guard. The placeholder trader stays. The placeholder guardian calls `proposeShutdown`. The Safe calls `confirmShutdown`. The new vault shuts and `maxDeposit` is 0. The receiver's report encoding is in [CRE_RECEIVER.md](CRE_RECEIVER.md). One fork run on 14 Dec 2026 against `https://sepolia.base.org` did that. Foundry did not report an on-chain execution. The manifests were unchanged.
 
 From `contracts/`:
 
