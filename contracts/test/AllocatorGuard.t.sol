@@ -135,6 +135,43 @@ contract AllocatorGuardTest is Test {
         }
     }
 
+    function test_raisingMaxLossNeedsTwoKeyAndALoweringDoesNot() public {
+        vault.set(40_000e6, 0);
+        (,,, uint256 lossCap) = guard.configs(strategy);
+        assertEq(lossCap, BaseConstants.MAX_LOSS_BPS);
+
+        vm.prank(allocator);
+        vm.expectRevert(AllocatorGuard.LossTooHigh.selector);
+        guard.setTargetDebt(strategy, 1_000e6, 11);
+
+        vm.prank(timelock);
+        vm.expectRevert(AllocatorGuard.TwoKeyRequired.selector);
+        guard.setMaxLossBps(strategy, 100);
+
+        twoKey.set(true);
+        vm.prank(timelock);
+        guard.setMaxLossBps(strategy, 100);
+        (,,, lossCap) = guard.configs(strategy);
+        assertEq(lossCap, 100);
+
+        vm.prank(allocator);
+        guard.setTargetDebt(strategy, 1_000e6, 100);
+        assertEq(vault.debt(), 1_000e6);
+
+        vault.set(40_000e6, 1_000e6);
+        vm.warp(block.timestamp + 1 hours);
+        vm.prank(allocator);
+        vm.expectRevert(AllocatorGuard.LossTooHigh.selector);
+        guard.setTargetDebt(strategy, 2_000e6, 101);
+
+        // 100 -> 50 is tighter. No two-key.
+        twoKey.set(false);
+        vm.prank(timelock);
+        guard.setMaxLossBps(strategy, 50);
+        (,,, lossCap) = guard.configs(strategy);
+        assertEq(lossCap, 50);
+    }
+
     function test_strangerCannotAllocate() public {
         vault.set(40_000e6, 0);
         vm.prank(makeAddr("stranger"));

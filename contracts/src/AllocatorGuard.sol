@@ -19,6 +19,9 @@ contract AllocatorGuard is ReentrancyGuard {
         bool approved;
         uint256 capAbs;
         uint256 capBps;
+        /// @dev Loss the allocator may pass to the vault for this strategy.
+        /// The default is {BaseConstants.MAX_LOSS_BPS}. Raising it is a loosening.
+        uint256 maxLossBps;
     }
 
     struct Params {
@@ -53,7 +56,8 @@ contract AllocatorGuard is ReentrancyGuard {
         uint256 capAbs,
         uint256 capBps,
         uint256 epochMoveBps,
-        uint256 minIdleBps
+        uint256 minIdleBps,
+        uint256 maxLossBps
     );
     event AllocatorSet(address indexed who, bool ok);
 
@@ -71,6 +75,10 @@ contract AllocatorGuard is ReentrancyGuard {
     error TwoKeyRequired();
     error BadParams();
 
+    /// @dev Deployer that may approve one extra strategy before {sealBootstrap}.
+    /// Zero after the seal. Later approvals go through {setParams} and two-key.
+    address public bootstrapper;
+
     constructor(address vault_, address guardianModule_, address timelock_, address allocator_, address aaveStrategy_) {
         if (
             vault_ == address(0) || guardianModule_ == address(0) || timelock_ == address(0) || allocator_ == address(0)
@@ -80,16 +88,46 @@ contract AllocatorGuard is ReentrancyGuard {
         GUARDIAN_MODULE = guardianModule_;
         TIMELOCK = timelock_;
         allocators[allocator_] = true;
-        configs[aaveStrategy_] =
-            StrategyConfig({approved: true, capAbs: BaseConstants.AAVE_CAP_ABS, capBps: BaseConstants.AAVE_CAP_BPS});
+        bootstrapper = msg.sender;
+        configs[aaveStrategy_] = StrategyConfig({
+            approved: true,
+            capAbs: BaseConstants.AAVE_CAP_ABS,
+            capBps: BaseConstants.AAVE_CAP_BPS,
+            maxLossBps: BaseConstants.MAX_LOSS_BPS
+        });
         epochMoveBps = BaseConstants.EPOCH_MOVE_BPS;
         cooldown = BaseConstants.COOLDOWN;
         minIdleBps = BaseConstants.MIN_IDLE_BPS;
         epochStart = block.timestamp;
         emit AllocatorSet(allocator_, true);
         emit ParamsUpdated(
-            aaveStrategy_, true, BaseConstants.AAVE_CAP_ABS, BaseConstants.AAVE_CAP_BPS, epochMoveBps, minIdleBps
+            aaveStrategy_,
+            true,
+            BaseConstants.AAVE_CAP_ABS,
+            BaseConstants.AAVE_CAP_BPS,
+            epochMoveBps,
+            minIdleBps,
+            BaseConstants.MAX_LOSS_BPS
         );
+    }
+
+    /// @notice Approve one strategy during deploy. The loss cap is set here so a
+    /// trading strategy can start above the 10 bps default. Raising it later
+    /// still needs two-key. One call, then {sealBootstrap}.
+    function bootstrapStrategy(address strategy, uint256 capAbs, uint256 capBps, uint256 maxLossBps_) external {
+        if (msg.sender != bootstrapper) revert NotTimelock();
+        if (strategy == address(0) || configs[strategy].approved) revert BadParams();
+        if (capBps > BaseConstants.BPS || maxLossBps_ == 0 || maxLossBps_ > BaseConstants.BPS) revert BadParams();
+        configs[strategy] =
+            StrategyConfig({approved: true, capAbs: capAbs, capBps: capBps, maxLossBps: maxLossBps_});
+        emit ParamsUpdated(strategy, true, capAbs, capBps, epochMoveBps, minIdleBps, maxLossBps_);
+    }
+
+    /// @notice Close the deploy-time approval. The deployer calls this in the
+    /// same transaction as construction.
+    function sealBootstrap() external {
+        if (msg.sender != bootstrapper && msg.sender != TIMELOCK) revert NotTimelock();
+        bootstrapper = address(0);
     }
 
     function setTargetDebt(address strategy, uint256 targetDebt, uint256 maxLossBps) external nonReentrant {
@@ -118,7 +156,7 @@ contract AllocatorGuard is ReentrancyGuard {
         // lastMove 0 means this strategy has not moved yet. A live chain is already
         // past cooldown after the unix epoch, but the zero check is the actual rule.
         if (lastMove[strategy] != 0 && block.timestamp < lastMove[strategy] + cooldown) revert CooldownActive();
-        if (maxLossBps > BaseConstants.MAX_LOSS_BPS) revert LossTooHigh();
+        if (maxLossBps > cfg.maxLossBps) revert LossTooHigh();
 
         // Charge the requested move before the vault call. A partial fill still
         // consumes the full request, which is the stricter reading of the cap.
@@ -155,11 +193,32 @@ contract AllocatorGuard is ReentrancyGuard {
         if (loosening && !ITwoKey(GUARDIAN_MODULE).twoKeyShutdown()) revert TwoKeyRequired();
         if (loosening && !_looseningOk(_paramsHash(next))) revert TwoKeyRequired();
 
-        configs[next.strategy] = StrategyConfig({approved: next.approved, capAbs: next.capAbs, capBps: next.capBps});
+        uint256 loss = old.maxLossBps;
+        if (loss == 0 && !old.approved) loss = BaseConstants.MAX_LOSS_BPS;
+        configs[next.strategy] = StrategyConfig({
+            approved: next.approved, capAbs: next.capAbs, capBps: next.capBps, maxLossBps: loss
+        });
         epochMoveBps = next.epochMoveBps;
         cooldown = next.cooldown;
         minIdleBps = next.minIdleBps;
-        emit ParamsUpdated(next.strategy, next.approved, next.capAbs, next.capBps, next.epochMoveBps, next.minIdleBps);
+        emit ParamsUpdated(
+            next.strategy, next.approved, next.capAbs, next.capBps, next.epochMoveBps, next.minIdleBps, loss
+        );
+    }
+
+    /// @notice Per-strategy loss cap. Raising it above the current cap is a loosening.
+    function setMaxLossBps(address strategy, uint256 bps) external nonReentrant {
+        if (msg.sender != TIMELOCK) revert NotTimelock();
+        if (strategy == address(0) || !configs[strategy].approved || bps > BaseConstants.BPS) revert BadParams();
+        uint256 old = configs[strategy].maxLossBps;
+        if (bps > old) _requireTwoKey(keccak256(abi.encode("maxLoss", strategy, bps)));
+        configs[strategy].maxLossBps = bps;
+        emit ParamsUpdated(strategy, true, configs[strategy].capAbs, configs[strategy].capBps, epochMoveBps, minIdleBps, bps);
+    }
+
+    function _requireTwoKey(bytes32 op) internal view {
+        if (!ITwoKey(GUARDIAN_MODULE).twoKeyShutdown()) revert TwoKeyRequired();
+        if (!_looseningOk(op)) revert TwoKeyRequired();
     }
 
     function _paramsHash(Params calldata next) internal pure returns (bytes32) {

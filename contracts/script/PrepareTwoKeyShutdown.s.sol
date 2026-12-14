@@ -249,7 +249,7 @@ contract PrepareTwoKeyShutdown is Script {
 
     function _proveLooseningBlocked() internal {
         AllocatorGuard guard = AllocatorGuard(GUARD);
-        (approvedBefore, capAbsBefore, capBpsBefore) = guard.configs(STRATEGY);
+        (approvedBefore, capAbsBefore, capBpsBefore) = _liveConfig(GUARD, STRATEGY);
         epochBefore = guard.epochMoveBps();
         cooldownBefore = guard.cooldown();
         minIdleBefore = guard.minIdleBps();
@@ -352,7 +352,7 @@ contract PrepareTwoKeyShutdown is Script {
         minIdleAfter = guard.minIdleBps();
         if (minIdleAfter != minIdleBefore - 1) revert ParamsFailed(minIdleAfter);
         if (guard.epochMoveBps() != epochBefore || guard.cooldown() != cooldownBefore) revert ParamsFailed(minIdleAfter);
-        (bool approved, uint256 capAbs, uint256 capBps) = guard.configs(STRATEGY);
+        (bool approved, uint256 capAbs, uint256 capBps) = _liveConfig(GUARD, STRATEGY);
         if (!approved || capAbs != capAbsBefore || capBps != capBpsBefore) revert ParamsFailed(minIdleAfter);
         setParamsExecuted = true;
         console2.log("minIdleBps", minIdleBefore);
@@ -468,6 +468,18 @@ contract PrepareTwoKeyShutdown is Script {
         console2.log("summary confirmShutdown", shutdownConfirmedOnFork);
         console2.log("summary holderWithdrawn", holderWithdrawn);
         console2.log("summary no broadcast");
+    }
+
+    /// @dev Live `configs` returns three words. A newer guard appends maxLossBps.
+    /// The first three fields are what this rehearsal compares.
+    function _liveConfig(address guard, address strategy)
+        internal
+        view
+        returns (bool approved, uint256 capAbs, uint256 capBps)
+    {
+        (bool ok, bytes memory data) = guard.staticcall(abi.encodeWithSignature("configs(address)", strategy));
+        if (!ok || data.length < 96) revert CannotLoosen();
+        (approved, capAbs, capBps) = abi.decode(data, (bool, uint256, uint256));
     }
 
     function _broadcasting() internal view returns (bool) {

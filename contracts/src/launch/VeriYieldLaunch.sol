@@ -94,6 +94,7 @@ contract VeriYieldLaunch {
         lock.close();
 
         AllocatorGuard guard = new AllocatorGuard(vault_, address(gm), tl72, allocator_, address(strategy_));
+        guard.sealBootstrap();
         allocatorGuard = address(guard);
 
         VeriYieldRoleManager rm = new VeriYieldRoleManager(

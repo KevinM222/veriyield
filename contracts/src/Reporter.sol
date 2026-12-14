@@ -21,7 +21,6 @@ contract Reporter is ReentrancyGuard {
 
     error TooSoon(uint256 next);
     error Inactive();
-    error TendNotReady();
 
     constructor(address vault_) {
         if (vault_ == address(0)) revert Inactive();
@@ -46,10 +45,12 @@ contract Reporter is ReentrancyGuard {
         emit Reported(VAULT, profit, loss, msg.sender);
     }
 
+    /// @notice Calls {IStrategyControl.tend} when the strategy says it is ready.
+    /// A false trigger is a no-op. It does not revert.
     function tend(address strategy) external nonReentrant {
         if (IYearnVault(VAULT).strategies(strategy).activation == 0) revert Inactive();
         (bool ready,) = IStrategyControl(strategy).tendTrigger();
-        if (!ready) revert TendNotReady();
+        if (!ready) return;
         IStrategyControl(strategy).tend();
         emit Tended(strategy);
     }
