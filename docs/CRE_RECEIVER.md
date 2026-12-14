@@ -73,7 +73,9 @@ abi.encode(
 )
 ```
 
-`expiry` is a unix timestamp. `block.timestamp > expiry` is discarded. Nonces start at 1. Each accepted report must use a nonce strictly greater than the last accepted one. An equal or lower nonce is discarded. A gap is allowed.
+`expiry` is a unix timestamp. `block.timestamp > expiry` is discarded. Nonces start at 1. An accepted nonce has to satisfy `lastNonce < nonce && nonce <= lastNonce + maxNonceGap`. `maxNonceGap` starts at 1000. TL72 sets it with `setMaxNonceGap`. Raising it needs the guardian two-key switch. A nonce below or equal to `lastNonce` is discarded as `StaleNonce`. A nonce above the gap is discarded as `NonceGap`. In both cases `ReportRejected` is stored and `lastNonce` does not move, so a report cannot jump the nonce to `2^64-1` and stick there. TL72 can call `resetNonce(uint64)` to write `lastNonce` itself. The guardian and the forwarder cannot.
+
+A discarded report returns from `onReport` without reverting. The Keystone forwarder stores that as a successful transmission and will not deliver it again. The workflow has to monitor `ReportRejected`. `NotForwarder`, `UnknownAction`, `BadPayload`, and `InsufficientGas` revert, which is the path the forwarder can retry.
 
 `chainSelector` must equal the selector stored at construction. On Base Sepolia that is `10344971235874465080`. `receiver` must equal this contract. Either mismatch is discarded and emitted (`WrongChain` or `WrongReceiver`). The call does not revert, so the forwarder will not retry a report that can never succeed here, and the nonce does not move.
 

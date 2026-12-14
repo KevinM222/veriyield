@@ -9,6 +9,7 @@ import {IAggregatorV3} from "../src/interfaces/IChainlink.sol";
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
 import {BaseMainnetFork} from "./BaseMainnetFork.sol";
 import {VeriYieldBoundedTradingStrategy} from "../src/VeriYieldBoundedTradingStrategy.sol";
+import {VeriYieldCreReceiver} from "../src/VeriYieldCreReceiver.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 import {DeployFreshStack} from "../script/DeployFreshStack.s.sol";
 import {SeedSepoliaUniPool} from "../script/SeedSepoliaUniPool.s.sol";
@@ -195,5 +196,10 @@ contract FreshStackForkTest is Test {
         assertTrue(script.receiverIsTrader());
         assertTrue(script.receiverIsAllocator());
         assertGt(script.creReceiver().code.length, 0);
+        VeriYieldCreReceiver wired = VeriYieldCreReceiver(payable(script.creReceiver()));
+        assertFalse(wired.isForwarder(0x82300bd7c3958625581cc2F77bC6464dcEcDF3e5));
+        assertTrue(wired.isForwarder(0xF8344CFd5c43616a4366C34E3EEE75af79a74482));
+        assertTrue(wired.isForwarder(TestnetConstants.CRE_FORWARDER));
+        assertFalse(wired.isForwarder(TestnetConstants.CRE_SIM_FORWARDER));
     }
 }

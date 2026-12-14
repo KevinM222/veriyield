@@ -53,6 +53,9 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
     /// `executeTrade` (about 472k) after the EIP-150 63/64 stipend. The timelock
     /// may raise it. It cannot be set lower.
     uint256 public constant DEFAULT_MIN_GAS = 500_000;
+    /// @dev Largest accepted jump above {lastNonce}. A valid report cannot
+    /// set the nonce to `type(uint64).max` and brick later reports.
+    uint64 public constant DEFAULT_MAX_NONCE_GAP = 1000;
 
     address public immutable STRATEGY;
     address public immutable GUARD;
@@ -67,16 +70,20 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
     /// tuple may be set during a workflow rollover.
     mapping(bytes32 => bool) public allowedWorkflows;
 
-    /// @dev Last accepted nonce. The next report must be strictly greater.
+    /// @dev Last accepted nonce. The next report must be strictly greater,
+    /// and no further above this than {maxNonceGap}.
     uint64 public lastNonce;
     bool public paused;
     uint256 public minGas;
+    uint64 public maxNonceGap;
 
     event ReportAccepted(bytes32 indexed workflowId, uint64 indexed nonce, uint8 action, address indexed forwarder);
     event ReportRejected(bytes32 indexed workflowId, uint64 indexed nonce, uint8 action, bytes4 reason);
     event ForwarderUpdated(address indexed forwarder, bool ok);
     event WorkflowUpdated(bytes32 indexed id, bytes10 name, address indexed owner, bool ok);
     event MinGasUpdated(uint256 floor);
+    event NonceGapUpdated(uint64 gap);
+    event NonceReset(uint64 nonce);
     event ReceiverPaused(address indexed by);
     event ReceiverUnpaused(address indexed by);
 
@@ -84,6 +91,7 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
     error BadMetadata();
     error WorkflowNotAllowed();
     error StaleNonce();
+    error NonceGap();
     error Expired();
     error WrongChain();
     error WrongReceiver();
@@ -120,11 +128,13 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
         TIMELOCK = init.timelock;
         CHAIN_SELECTOR = init.chainSelector;
         minGas = DEFAULT_MIN_GAS;
+        maxNonceGap = DEFAULT_MAX_NONCE_GAP;
         bytes10 encoded = encodeWorkflowName(init.workflowName);
         bytes32 key = workflowKey(init.workflowId, encoded, init.workflowOwner);
         allowedWorkflows[key] = true;
         emit WorkflowUpdated(init.workflowId, encoded, init.workflowOwner, true);
         emit MinGasUpdated(DEFAULT_MIN_GAS);
+        emit NonceGapUpdated(DEFAULT_MAX_NONCE_GAP);
         uint256 n = forwarders.length;
         for (uint256 i = 0; i < n; ++i) {
             if (forwarders[i] == address(0)) revert BadParams();
@@ -167,9 +177,10 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
 
     /// @notice CRE entrypoint. Only an allow-listed forwarder can call it.
     /// Metadata from both Base Sepolia forwarders is 64 bytes. A stale, expired,
-    /// paused, wrong-chain, wrong-receiver, or unknown-workflow report is
-    /// discarded: the event stays and the nonce does not move, so the forwarder
-    /// does not retry it. An unknown action reverts. A strategy or guard revert
+    /// paused, wrong-chain, wrong-receiver, out-of-range-nonce, or unknown-workflow
+    /// report is discarded: the event stays and the nonce does not move. The
+    /// forwarder records that return as success, so the workflow must watch
+    /// {ReportRejected}. An unknown action reverts. A strategy or guard revert
     /// is discarded the same way and does not consume the nonce. A call that
     /// does not have `minGas`, or that dies on the EIP-150 stipend, reverts
     /// {InsufficientGas} so the forwarder records a failure and can retry.
@@ -200,6 +211,10 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
         }
         if (nonce <= lastNonce) {
             emit ReportRejected(workflowId, nonce, action, StaleNonce.selector);
+            return;
+        }
+        if (uint256(nonce) > uint256(lastNonce) + uint256(maxNonceGap)) {
+            emit ReportRejected(workflowId, nonce, action, NonceGap.selector);
             return;
         }
         if (block.timestamp > uint256(expiry)) {
@@ -248,6 +263,24 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
         if (ok && !allowedWorkflows[key]) _requireTwoKey(keccak256(abi.encode("workflow", key, ok)));
         allowedWorkflows[key] = ok;
         emit WorkflowUpdated(id, encoded, workflowOwner, ok);
+    }
+
+    /// @notice Set how far above {lastNonce} the next nonce may sit. Zero is
+    /// rejected. Raising the gap needs the guardian two-key switch.
+    function setMaxNonceGap(uint64 gap) external {
+        if (msg.sender != TIMELOCK) revert NotGovernor();
+        if (gap == 0) revert BadParams();
+        if (gap > maxNonceGap) _requireTwoKey(keccak256(abi.encode("nonceGap", gap)));
+        maxNonceGap = gap;
+        emit NonceGapUpdated(gap);
+    }
+
+    /// @notice Set {lastNonce} directly. Only TL72. Used when a workflow must
+    /// continue from a chosen nonce after a gap was discarded.
+    function resetNonce(uint64 nonce) external {
+        if (msg.sender != TIMELOCK) revert NotGovernor();
+        lastNonce = nonce;
+        emit NonceReset(nonce);
     }
 
     /// @notice Raise or restore the gas floor. The floor cannot go under

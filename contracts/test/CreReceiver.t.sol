@@ -272,6 +272,64 @@ contract CreReceiverTest is Test {
         assertEq(address(receiver).balance, 0);
     }
 
+    function test_nonceGapRejectsABrickAndResetIsTimelockOnly() public {
+        bytes memory trade = _trade(bytes32("gap"), 1);
+        uint64 gap = receiver.maxNonceGap();
+        assertEq(gap, 1000);
+
+        vm.expectEmit(true, true, false, true, address(receiver));
+        emit VeriYieldCreReceiver.ReportRejected(
+            WORKFLOW_ID, type(uint64).max, 1, VeriYieldCreReceiver.NonceGap.selector
+        );
+        vm.prank(forwarder);
+        receiver.onReport(_meta(), _report(1, type(uint64).max, trade));
+        assertEq(receiver.lastNonce(), 0);
+        assertEq(book.trades(), 0);
+
+        vm.prank(forwarder);
+        receiver.onReport(_meta(), _report(1, gap, trade));
+        assertEq(receiver.lastNonce(), gap);
+        assertEq(book.trades(), 1);
+
+        vm.prank(forwarder);
+        receiver.onReport(_meta(), _report(1, uint64(gap + gap + 1), trade));
+        assertEq(receiver.lastNonce(), gap);
+        assertEq(book.trades(), 1);
+
+        vm.prank(forwarder);
+        receiver.onReport(_meta(), _report(1, uint64(gap + gap), trade));
+        assertEq(receiver.lastNonce(), uint64(gap + gap));
+        assertEq(book.trades(), 2);
+
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert(VeriYieldCreReceiver.NotGovernor.selector);
+        receiver.resetNonce(5);
+        vm.prank(guardian);
+        vm.expectRevert(VeriYieldCreReceiver.NotGovernor.selector);
+        receiver.resetNonce(5);
+        vm.prank(forwarder);
+        vm.expectRevert(VeriYieldCreReceiver.NotGovernor.selector);
+        receiver.resetNonce(5);
+        vm.prank(timelock);
+        receiver.resetNonce(5);
+        assertEq(receiver.lastNonce(), 5);
+
+        vm.prank(forwarder);
+        receiver.onReport(_meta(), _report(1, 6, trade));
+        assertEq(receiver.lastNonce(), 6);
+        assertEq(book.trades(), 3);
+
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert(VeriYieldCreReceiver.NotGovernor.selector);
+        receiver.setMaxNonceGap(2);
+        vm.prank(timelock);
+        receiver.setMaxNonceGap(2);
+        assertEq(receiver.maxNonceGap(), 2);
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.TwoKeyRequired.selector);
+        receiver.setMaxNonceGap(1000);
+    }
+
     function test_wrongChainAndWrongReceiverAreDiscarded() public {
         bytes memory trade = _trade(bytes32("a"), 1);
         vm.prank(forwarder);
