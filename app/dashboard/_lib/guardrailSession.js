@@ -2,8 +2,17 @@ export const GUARDRAIL_STORAGE_KEY = 'veriyield.guardrails.v1';
 export const GUARDRAIL_RISKS = ['Conservative', 'Balanced', 'Aggressive'];
 export const DEFAULT_GUARDRAILS = { risk: 'Balanced', maxExposure: '30' };
 
+export function guardrailExposureLabel(maxExposure) {
+  return `max exposure ${maxExposure}%`;
+}
+
+/** Closed risk card. The profile is a browser-session setting, not a vault limit. */
+export function guardrailCardExposure(maxExposure) {
+  return `Max exposure ${maxExposure}% (simulated)`;
+}
+
 export function guardrailSessionCopy(risk, maxExposure) {
-  return `${risk}, max exposure ${maxExposure}%. Saved for this browser session on this device.`;
+  return `${risk}, ${guardrailExposureLabel(maxExposure)}. Saved for this browser session on this device.`;
 }
 
 export function parseGuardrails(value) {

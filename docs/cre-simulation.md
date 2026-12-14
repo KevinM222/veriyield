@@ -8,6 +8,7 @@ A GitHub Actions job runs the real CRE CLI's local simulator on a schedule and p
 | --- | --- | --- |
 | `sepolia-settings` | Base Sepolia vault (public RPC `https://sepolia.base.org`) | 26 |
 | `simulation-settings` | Mainnet monitor, six chains (public RPCs in `cre/project.yaml`) | 39 |
+| `sepolia-v2-settings` | Base Sepolia **v2** vault, only with `--with-v2` (the scheduled job passes it); published under the new `records` key, not in `targets` | 31 counted + 2 informational |
 
 **What it is not:** a CRE DON run. Nothing is deployed, registered or activated, there is no DON consensus, `--broadcast` is never passed (nothing is written onchain, no wallet key is used) and `creDonRun` stays `false`. The published file and the API answer both say so in their own fields (`mode: "cre-workflow-simulate"`, `creDonRun: false`, `broadcast: false`, plus a notice), and the site and the publisher refuse any file that does not carry those labels.
 
@@ -50,6 +51,23 @@ Add a repository secret named **`CRE_API_KEY`** (Settings, Secrets and variables
   "targets": [ { "target": "sepolia-settings", "label": "Base Sepolia vault", "ran": true, "severity": "warning", "passed": 25, "total": 26, "reads": 3, "failedChecks": ["reporter-freshness"] }, "..." ]
 }
 ```
+
+## The v2 vault record (`records`)
+
+With `--with-v2`, `cre-sim-record.mjs` also runs `cre workflow simulate ... --target sepolia-v2-settings` and writes that result under a **new top-level key `records`**, keyed by target name. The two v1 targets, `targets`, `passed`, `total` and `targetsRan`/`targetsTotal` stay exactly as before, so old consumers of `latest.json` see no change. The publisher writes the file as it is (one commit to `cre-sim-data`, never forced), so no publisher change was needed.
+
+`GET /api/chainlink-status` returns it as `creSimulation.records`, `{}` when the published file has none:
+
+```json
+"creSimulation": {
+  "...": "all existing keys unchanged",
+  "records": {
+    "sepolia-v2-settings": { "target": "sepolia-v2-settings", "label": "Base Sepolia v2 vault", "ran": true, "severity": "ok", "passed": 31, "total": 31, "reads": 1, "failedChecks": [], "informational": [ { "name": "v2-timelock-min-delay", "status": "fail" }, { "name": "v2-temp-signers", "status": "fail" } ] }
+  }
+}
+```
+
+The v2 target makes one Multicall3 read. Its two **informational** checks (60 s timelock delays, temporary signers on testnet) are listed under `informational` and are not counted in `passed`/`total`/`failedChecks`, the same rule the v2 monitor and the live status use. If the v2 target cannot run, its record says `ran: false` with an error and the v1 record is still written and published. A malformed `records` map in the published file is dropped by the site; it never makes the v1 record invalid.
 
 ## Run it by hand
 

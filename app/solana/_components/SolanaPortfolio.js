@@ -25,6 +25,7 @@ import {
 import { portfolioStatusLine, showFundingHints } from '../_lib/portfolioStatus';
 import { loadKamino } from '../_lib/kaminoClient';
 import { SOL_DECIMALS, SOLANA_TOKENS } from '../_lib/tokens';
+import { clearScheduledCopy, scheduleCopyReset } from '../_lib/copyReset';
 import { CopyAddressButton } from './CopyAddressButton';
 import { useSolanaRpc, useSolanaSessionReady, useSolanaSessionUnavailable } from './SolanaProvider';
 
@@ -100,6 +101,8 @@ export function SolanaPortfolio() {
   const [openMint, setOpenMint] = useState('');
   const [copiedMint, setCopiedMint] = useState('');
   const lastFocusRefresh = useRef(0);
+  const copyTimer = useRef(0);
+  useEffect(() => () => clearScheduledCopy(copyTimer.current, window.clearTimeout), []);
   const refetchBalances = useRef(() => {});
   refetchBalances.current = () => {
     if (address && sessionReady) query.refetch();
@@ -237,7 +240,13 @@ export function SolanaPortfolio() {
     try {
       await navigator.clipboard.writeText(mint);
       setCopiedMint(mint);
-      window.setTimeout(() => setCopiedMint((current) => (current === mint ? '' : current)), 1500);
+      copyTimer.current = scheduleCopyReset(
+        copyTimer.current,
+        window.clearTimeout,
+        window.setTimeout,
+        1500,
+        () => setCopiedMint((current) => (current === mint ? '' : current)),
+      );
     } catch {
       setCopiedMint('');
     }

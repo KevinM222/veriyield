@@ -21,15 +21,16 @@ import { portfolioTokensForChain } from './_lib/baseSepoliaPortfolio';
 import { withBaseSepoliaAaveTokens } from './_lib/baseSepoliaAaveTokens';
 import { BASE_SEPOLIA_CHAIN_ID } from './_lib/vaultDeployments';
 import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings, portfolioNativeSymbol } from './_lib/portfolioBalances';
-import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings } from './_lib/statusCopy';
+import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings, showNativeNotional } from './_lib/statusCopy';
 import { VaultAccounting } from './_components/VaultAccounting';
 import { subscribeVaultReads } from './_lib/vaultReads';
-import { guardrailSessionCopy, readGuardrails, writeGuardrails } from './_lib/guardrailSession';
+import { guardrailCardExposure, guardrailSessionCopy, readGuardrails, writeGuardrails } from './_lib/guardrailSession';
 import { aaveRateDetail, networkActionMode, simulatedActionCopy, simulatedModalTitle } from './_lib/liveSurfaces';
 import { selectorChainList } from './_lib/selectorChains';
 import { useVaultHistory } from './_hooks/useVaultHistory';
 import { useVaultLimits } from './_hooks/useVaultLimits';
 import { useAgentStatus } from './_hooks/useAgentStatus';
+import { portfolioSnapshotReady, readQueryAccount } from './_lib/portfolioBalances';
 
 const mockPerformance = [
   { day: 'Day 1', value: 10000 },
@@ -123,12 +124,6 @@ function amountShapeError(value) {
   if (!/^\d+(\.\d+)?$/.test(normalized)) return 'Enter a valid amount.';
   if (/^0+(\.0+)?$/.test(normalized)) return 'Amount must be greater than zero.';
   return '';
-}
-
-function queryChainId(queryKey) {
-  const params = queryKey?.[1];
-  if (!params || typeof params !== 'object') return undefined;
-  return params.chainId;
 }
 
 function sameBalances(left, right) {
@@ -250,6 +245,7 @@ export default function Dashboard() {
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [balanceSnapshot, setBalanceSnapshot] = useState({
     chainId: null,
+    address: '',
     status: 'idle',
     bySymbol: {},
   });
@@ -280,8 +276,9 @@ export default function Dashboard() {
     query: { enabled: Boolean(isConnected && address && portfolioSupported) },
   });
 
-  const nativeReadChainId = queryChainId(nativeQueryKey);
-  const erc20ReadChainId = queryChainId(erc20QueryKey);
+  const nativeRead = readQueryAccount(nativeQueryKey);
+  const erc20Read = readQueryAccount(erc20QueryKey);
+  const accountKey = typeof address === 'string' ? address.toLowerCase() : '';
 
   useEffect(() => subscribeVaultReads(() => {
     void refetchNative();
@@ -292,26 +289,40 @@ export default function Dashboard() {
     if (!isConnected || !address || !portfolioSupported || activeChainId == null) {
       setBalanceSnapshot((prev) => {
         const nextChain = activeChainId ?? null;
-        if (prev.status === 'idle' && prev.chainId === nextChain && Object.keys(prev.bySymbol).length === 0) return prev;
-        return { chainId: nextChain, status: 'idle', bySymbol: {} };
+        if (
+          prev.status === 'idle'
+          && prev.chainId === nextChain
+          && prev.address === accountKey
+          && Object.keys(prev.bySymbol).length === 0
+        ) return prev;
+        return { chainId: nextChain, address: accountKey, status: 'idle', bySymbol: {} };
       });
       return;
     }
 
     const tokens = chainTokens;
     const erc20Tokens = tokens.filter((token) => token.address);
-    const nativeSettled = nativeReadChainId === activeChainId
+    const nativeAccount = typeof nativeRead.address === 'string' ? nativeRead.address.toLowerCase() : '';
+    const erc20Account = typeof erc20Read.address === 'string' ? erc20Read.address.toLowerCase() : '';
+    const nativeSettled = nativeRead.chainId === activeChainId
+      && nativeAccount === accountKey
       && !nativeIsPlaceholder
       && (nativeIsError || nativeBalance != null);
     const erc20Settled = erc20Tokens.length === 0
-      || (erc20ReadChainId === activeChainId
+      || (erc20Read.chainId === activeChainId
+        && erc20Account === accountKey
         && !erc20IsPlaceholder
         && (erc20IsError || erc20Data != null));
 
     if (!nativeSettled || !erc20Settled) {
       setBalanceSnapshot((prev) => {
-        if (prev.chainId === activeChainId && prev.status === 'loading' && Object.keys(prev.bySymbol).length === 0) return prev;
-        return { chainId: activeChainId, status: 'loading', bySymbol: {} };
+        if (
+          prev.chainId === activeChainId
+          && prev.address === accountKey
+          && prev.status === 'loading'
+          && Object.keys(prev.bySymbol).length === 0
+        ) return prev;
+        return { chainId: activeChainId, address: accountKey, status: 'loading', bySymbol: {} };
       });
       return;
     }
@@ -326,22 +337,30 @@ export default function Dashboard() {
     });
 
     setBalanceSnapshot((prev) => {
-      if (prev.chainId === activeChainId && prev.status === 'ready' && sameBalances(prev.bySymbol, bySymbol)) return prev;
-      return { chainId: activeChainId, status: 'ready', bySymbol };
+      if (
+        prev.chainId === activeChainId
+        && prev.address === accountKey
+        && prev.status === 'ready'
+        && sameBalances(prev.bySymbol, bySymbol)
+      ) return prev;
+      return { chainId: activeChainId, address: accountKey, status: 'ready', bySymbol };
     });
   }, [
+    accountKey,
     activeChainId,
     address,
     erc20Data,
     erc20IsError,
     erc20IsPlaceholder,
-    erc20ReadChainId,
+    erc20Read.address,
+    erc20Read.chainId,
     isConnected,
     nativeBalance,
     nativeIsError,
     nativeIsPlaceholder,
     chainTokens,
-    nativeReadChainId,
+    nativeRead.address,
+    nativeRead.chainId,
     portfolioSupported,
   ]);
 
@@ -351,10 +370,13 @@ export default function Dashboard() {
     setDepositAsset((current) => (symbols.includes(current) ? current : symbols[0]));
   }, [activeChainId]);
 
-  const balancesReady = isConnected
-    && portfolioSupported
-    && balanceSnapshot.status === 'ready'
-    && balanceSnapshot.chainId === activeChainId;
+  const balancesReady = portfolioSnapshotReady({
+    connected: isConnected,
+    portfolioSupported,
+    snapshot: balanceSnapshot,
+    chainId: activeChainId,
+    address,
+  });
   const visibleBalances = balancesReady ? balanceSnapshot.bySymbol : {};
   const balancesLoading = Boolean(isConnected && portfolioSupported && !balancesReady);
   const selectedBalance = selectedAsset ? visibleBalances[selectedAsset] : undefined;
@@ -501,7 +523,12 @@ export default function Dashboard() {
               ) : displayBalance}
             </p>
           )}
-          {portfolioSupported && nativeQuote.status === 'live' && isConnected && (
+          {showNativeNotional({
+            connected: isConnected,
+            supported: portfolioSupported,
+            quoteLive: nativeQuote.status === 'live',
+            nativeIsZero,
+          }) && (
             <p className="text-sm text-gray-300 mt-1">
               {nativeQuote.display}{' '}
               <LiveFeedLabel />
@@ -590,6 +617,7 @@ export default function Dashboard() {
         <div className="min-w-0 bg-slate-700 p-6 rounded-2xl border-2 border-slate-200 shadow-xl hover:border-white transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Shield size={20} /> Risk Profile</h2>
           <p className="text-2xl font-semibold">{risk}</p>
+          <p className="text-sm text-gray-300 mt-1">{guardrailCardExposure(maxExposure)}</p>
           {vaultLimits.lines?.length ? (
             <div className="mt-3 space-y-1">
               {vaultLimits.lines.map((line) => (
@@ -796,8 +824,9 @@ export default function Dashboard() {
       </div>
 
       <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
-        <h2 className="text-lg mb-2 text-cyan-400">{vaultHistory.view.mode === 'live' ? vaultHistory.view.title : 'Illustrative sample (30d) — not account performance'}</h2>
+        <h2 className="text-lg mb-2 text-cyan-400">{vaultHistory.view.mode === 'sample' ? 'Illustrative sample (30d) — not account performance' : vaultHistory.view.title}</h2>
         <p className="text-xs text-gray-400 mb-4">{vaultHistory.view.caption}</p>
+        {vaultHistory.view.mode === 'loading' ? null : (
         <div className="w-full min-w-0 overflow-hidden">
         <ResponsiveContainer width="100%" height={220}>
           {vaultHistory.view.mode === 'live' ? (
@@ -819,9 +848,10 @@ export default function Dashboard() {
           )}
         </ResponsiveContainer>
         </div>
+        )}
       </div>
 
-      <ActivityLogList isConnected={isConnected} entries={activity.entries} onClear={activity.clear} />
+      <ActivityLogList isConnected={isConnected} entries={activity.entries} onClear={activity.clear} status={status} />
     </main>
   );
 }

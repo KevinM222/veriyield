@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bytesFromKey } from '../app/solana/_lib/legacyInjectedWallet.js';
-import { arrangeWalletRows, isSolanaMainnetChain } from '../app/solana/_lib/mobileWallet.js';
+import { arrangeWalletRows, isSolanaMainnetChain, restoreWalletAccount } from '../app/solana/_lib/mobileWallet.js';
+import { clearScheduledCopy, scheduleCopyReset } from '../app/solana/_lib/copyReset.js';
 import { sumListedBalances } from '../app/solana/_lib/holdings.js';
 import { formatAmount, formatDisplayAmount, formatUpdatedAt } from '../app/solana/_lib/format.js';
 import { portfolioStatusLine, showFundingHints } from '../app/solana/_lib/portfolioStatus.js';
@@ -24,6 +25,46 @@ test('mainnet chain check accepts solana:mainnet only', () => {
   assert.equal(isSolanaMainnetChain('solana:mainnet'), true);
   assert.equal(isSolanaMainnetChain('solana:mainnet-beta'), true);
   assert.equal(isSolanaMainnetChain('solana:devnet'), false);
+});
+
+test('a stale saved account is replaced by the connected wallet’s first account', () => {
+  const solflare = { address: 'So1flare111111111111111111111111111111111' };
+  const phantomNew = { address: 'PhantomNew111111111111111111111111111111' };
+  const wallets = [
+    { name: 'Phantom', accounts: [phantomNew] },
+    { name: 'Solflare', accounts: [solflare, { address: 'So1flare222222222222222222222222222222222' }] },
+  ];
+  const kept = restoreWalletAccount({
+    selectedAddress: solflare.address,
+    savedKey: 'Solflare:So1flare111111111111111111111111111111111',
+    wallets,
+  });
+  assert.equal(kept.account, null);
+  assert.equal(kept.storage, null);
+  const stale = restoreWalletAccount({
+    selectedAddress: solflare.address,
+    savedKey: 'Phantom:PhantomOld11111111111111111111111111111',
+    wallets,
+  });
+  assert.equal(stale.account, null);
+  assert.equal(stale.storage, `Solflare:${solflare.address}`);
+  const missing = restoreWalletAccount({
+    selectedAddress: 'PhantomOld11111111111111111111111111111',
+    savedKey: 'Phantom:PhantomOld11111111111111111111111111111',
+    wallets,
+  });
+  assert.equal(missing.account, phantomNew);
+  assert.equal(missing.storage, `Phantom:${phantomNew.address}`);
+});
+
+test('a copy timer replaces the previous one and can be cleared', () => {
+  const cleared = [];
+  const first = scheduleCopyReset(0, (id) => cleared.push(id), () => 4, 1500, () => {});
+  const second = scheduleCopyReset(first, (id) => cleared.push(id), () => 9, 1500, () => {});
+  assert.deepEqual(cleared, [4]);
+  assert.equal(second, 9);
+  assert.equal(clearScheduledCopy(second, (id) => cleared.push(id)), 0);
+  assert.deepEqual(cleared, [4, 9]);
 });
 
 test('inside a wallet browser a missing wallet is not a deep link', () => {

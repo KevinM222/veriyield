@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_DEPOSIT_TOKENS, SOME_BALANCES_UNAVAILABLE } from "./statusCopy";
+import { actionError, EMPTY_DEPOSIT_TOKENS, SOME_BALANCES_UNAVAILABLE } from "./statusCopy";
 import {
   balanceEntriesFromReads,
+  formatBalance,
   holdingsStatusMessage,
   portfolioListedHoldings,
   portfolioNativeSymbol,
+  portfolioSnapshotReady,
+  readQueryAccount,
 } from "./portfolioBalances";
 import { withBaseSepoliaAaveTokens } from "./baseSepoliaAaveTokens";
 import { portfolioTokensForChain } from "./baseSepoliaPortfolio";
@@ -84,9 +87,83 @@ describe("portfolio balance rows", () => {
     expect(portfolioNativeSymbol(undefined, undefined)).toBe("ETH");
   });
 
+  it("floors a balance so the amount on screen can be confirmed", () => {
+    expect(formatBalance(999_960n, 6)).toBe("0.9999");
+    expect(formatBalance(1_000_050n, 6)).toBe("1.0000");
+    expect(formatBalance(1_234_560_000_000_000_000n, 18)).toBe("1.2345");
+    expect(formatBalance(99n, 6)).toBe("<0.0001");
+    expect(formatBalance(100n, 6)).toBe("0.0001");
+    expect(formatBalance(1n, 18)).toBe("<0.0001");
+    expect(formatBalance(0n, 18)).toBe("0");
+    expect(formatBalance(9_007_199_254_740_993n * 1_000_000n, 6)).toBe("9007199254740993.0000");
+    expect(formatBalance(-1n, 6)).toBe(null);
+
+    for (const [raw, decimals] of [
+      [999_960n, 6],
+      [1_000_050n, 6],
+      [1_234_560_000_000_000_000n, 18],
+      [100n, 6],
+    ]) {
+      const display = formatBalance(raw, decimals);
+      expect(actionError({
+        kind: "deposit",
+        connected: true,
+        supported: true,
+        amount: display,
+        loading: false,
+        balance: { ok: true, raw, decimals, display },
+      })).toBe("");
+    }
+  });
+
   it("can price the Base Sepolia list, including WBTC and LINK", () => {
     const tokens = withBaseSepoliaAaveTokens(84532, portfolioTokensForChain(84532, []));
     expect(tokens.some((token) => token.symbol === "WBTC" && token.decimals === 8)).toBe(true);
     expect(tokens.some((token) => token.symbol === "LINK" && token.decimals === 18)).toBe(true);
+  });
+
+  it("does not treat another wallet's ready snapshot as this account", () => {
+    const ready = {
+      chainId: 1,
+      address: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      status: "ready",
+      bySymbol: { ETH: { ok: true, raw: 1n, display: "1.0000", decimals: 18 } },
+    };
+    expect(portfolioSnapshotReady({
+      connected: true,
+      portfolioSupported: true,
+      snapshot: ready,
+      chainId: 1,
+      address: "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    })).toBe(true);
+    expect(portfolioSnapshotReady({
+      connected: true,
+      portfolioSupported: true,
+      snapshot: ready,
+      chainId: 1,
+      address: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    })).toBe(false);
+    expect(portfolioSnapshotReady({
+      connected: true,
+      portfolioSupported: true,
+      snapshot: ready,
+      chainId: 8453,
+      address: ready.address,
+    })).toBe(false);
+    expect(readQueryAccount(["balance", {
+      address: "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa",
+      chainId: 8453,
+    }])).toEqual({
+      chainId: 8453,
+      address: "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa",
+    });
+    expect(readQueryAccount(["readContracts", {
+      chainId: 1,
+      contracts: [{
+        address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        chainId: 1,
+        args: ["0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
+      }],
+    }]).address).toBe("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
   });
 });

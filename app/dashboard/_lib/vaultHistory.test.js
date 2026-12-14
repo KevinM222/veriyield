@@ -54,8 +54,13 @@ describe("vault price history", () => {
     expect(off.caption).toBe(SAMPLE_CAPTION);
     expect(off.caption).not.toMatch(/8\.4/);
     const loading = performanceView({ enabled: true, status: "loading" });
-    expect(loading.caption).toContain("Reading price-per-share history");
-    expect(loading.caption).not.toContain(HISTORY_LOADING);
+    expect(loading.mode).toBe("loading");
+    expect(loading.title).toBe("Vault price per share");
+    expect(loading.caption).toBe("Reading price-per-share history…");
+    expect(loading.caption).not.toContain("Hypothetical");
+    expect(loading.caption).not.toContain("not a vault return");
+    expect(loading.points).toEqual([]);
+    expect(loading.returnText).toBe(HISTORY_LOADING);
     const short = performanceView({ enabled: true, status: "short", series: { status: "short" } });
     expect(short.mode).toBe("sample");
     expect(short.caption).toContain(NOT_ENOUGH_HISTORY);

@@ -15,6 +15,12 @@ export const SIM_NOTICE =
 export const CRE_READ_LIMIT = 15;
 export const WORKFLOW = "peg-rate-verification";
 
+/**
+ * Extra read-only target (Base Sepolia v2 vault, #96). Opt-in (`--with-v2`): it is NOT added to `targets`, so the v1
+ * `latest.json` shape (two targets, its totals) is unchanged. Its record goes under the new top-level key `records`.
+ */
+export const SIM_V2_TARGETS = Object.freeze([{ target: "sepolia-v2-settings", label: "Base Sepolia v2 vault" }]);
+
 /** The two read-only targets from cre/project.yaml that run without a private key. */
 export const SIM_TARGETS = Object.freeze([
   { target: "sepolia-settings", label: "Base Sepolia vault" },
@@ -76,10 +82,32 @@ export function targetEntry({ target, label }, logText, { error } = {}) {
 }
 
 /**
+ * Same as targetEntry, except that checks the report marks `informational` (the v2 testnet findings: 60 s timelock
+ * delays, temporary signers) are listed under `informational` and are not counted in passed/total or failedChecks,
+ * the same rule the v2 monitor and /api/chainlink-status use.
+ */
+export function v2TargetEntry(target, logText, opts = {}) {
+  const e = targetEntry(target, logText, opts);
+  if (!e.ran) return { ...e, informational: [] };
+  const report = extractReport(logText);
+  const info = new Set((report.checks ?? []).filter((c) => c && c.informational === true).map((c) => String(c.name)));
+  const checks = e.checks.map((c) => (info.has(c.name) ? { ...c, informational: true } : c));
+  const counted = checks.filter((c) => !c.informational);
+  return {
+    ...e,
+    checks,
+    passed: counted.filter((c) => c.status === "pass").length,
+    total: counted.length,
+    failedChecks: counted.filter((c) => c.status === "fail").map((c) => c.name),
+    informational: checks.filter((c) => c.informational).map((c) => ({ name: c.name, status: c.status })),
+  };
+}
+
+/**
  * @param {{ entries: object[], cliVersion: string|null, now?: Date, source?: object }} p
  * Totals count only targets that ran; a target that could not run is listed with its error and `ran: false`.
  */
-export function buildSimulationRecord({ entries, cliVersion, now = new Date(), source }) {
+export function buildSimulationRecord({ entries, cliVersion, now = new Date(), source, records }) {
   const ran = entries.filter((e) => e.ran);
   const severity = entries.reduce((w, e) => (RANK[e.severity] > RANK[w] ? e.severity : w), "ok");
   return {
@@ -97,6 +125,8 @@ export function buildSimulationRecord({ entries, cliVersion, now = new Date(), s
     targetsRan: ran.length,
     targetsTotal: entries.length,
     targets: entries,
+    // New, optional: extra per-target records keyed by target name (e.g. "sepolia-v2-settings"). Absent when not asked for.
+    ...(records && Object.keys(records).length ? { records } : {}),
   };
 }
 
@@ -137,6 +167,7 @@ export function validateSimulationRecord(raw, { nowMs = Date.now() } = {}) {
       failedChecks: Array.isArray(t.failedChecks) ? t.failedChecks.filter((n) => typeof n === "string").slice(0, 10).map((n) => n.slice(0, 80)) : [],
     });
   }
+  const records = validateExtraRecords(raw.records);
   const passed = targets.filter((t) => t.ran).reduce((n, t) => n + t.passed, 0);
   const total = targets.filter((t) => t.ran).reduce((n, t) => n + t.total, 0);
   return {
@@ -149,5 +180,34 @@ export function validateSimulationRecord(raw, { nowMs = Date.now() } = {}) {
     targetsRan: targets.filter((t) => t.ran).length,
     targetsTotal: targets.length,
     severity: targets.reduce((w, t) => (RANK[t.severity] > RANK[w] ? t.severity : w), "ok"),
+    ...(records ? { records } : {}),
   };
+}
+
+/**
+ * Optional `records` map: target name -> one target entry, same shape as an item of `targets` plus `informational`.
+ * A malformed map or entry is dropped (never makes the whole record invalid, so old data stays valid).
+ */
+function validateExtraRecords(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out = {};
+  for (const [key, t] of Object.entries(raw).slice(0, 8)) {
+    if (!/^[a-z0-9-]{1,40}$/.test(key) || !t || typeof t !== "object" || t.target !== key || typeof t.ran !== "boolean") continue;
+    if (!SEVERITIES.has(t.severity) || !isInt(t.passed, 500) || !isInt(t.total, 500) || t.passed > t.total) continue;
+    out[key] = {
+      target: key,
+      label: str(t.label, 60) || key,
+      ran: t.ran,
+      severity: t.severity,
+      passed: t.passed,
+      total: t.total,
+      reads: isInt(t.reads, 1000) ? t.reads : null,
+      failedChecks: Array.isArray(t.failedChecks) ? t.failedChecks.filter((n) => typeof n === "string").slice(0, 10).map((n) => n.slice(0, 80)) : [],
+      informational: Array.isArray(t.informational)
+        ? t.informational.filter((c) => c && typeof c.name === "string").slice(0, 10).map((c) => ({ name: c.name.slice(0, 80), status: c.status === "pass" ? "pass" : "fail" }))
+        : [],
+      ...(t.ran === false && typeof t.error === "string" ? { error: t.error.slice(0, 160) } : {}),
+    };
+  }
+  return Object.keys(out).length ? out : null;
 }

@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useReadContracts } from "wagmi";
 import { BASE_SEPOLIA_CHAIN_ID, testnetVaultGate } from "../_lib/vaultActions";
+import { subscribeVaultReads } from "../_lib/vaultReads";
 import {
   accountingContracts,
   formatAccountingReads,
@@ -21,10 +22,15 @@ export function useVaultAccounting(chainId) {
     () => (enabled ? accountingContracts(gate.vault, BASE_SEPOLIA_CHAIN_ID) : []),
     [enabled, gate.vault],
   );
-  const { data, isError, isPlaceholderData } = useReadContracts({
+  const { data, isError, isPlaceholderData, refetch } = useReadContracts({
     contracts,
     query: { enabled, refetchInterval: REFETCH_MS },
   });
+
+  useEffect(() => subscribeVaultReads(() => {
+    if (!enabled) return;
+    void refetch();
+  }), [enabled, refetch]);
   const pending = enabled && (Boolean(isPlaceholderData) || !Array.isArray(data));
   const failed = enabled && Boolean(isError) && !Array.isArray(data) && !isPlaceholderData;
 

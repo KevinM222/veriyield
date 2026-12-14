@@ -49,6 +49,19 @@ export function depositLimitText(entry, { pending = false, failed = false } = {}
   });
 }
 
+/**
+ * Withdraw and redeem limits. A successful zero is an empty position.
+ * A failed or unfinished read stays Unavailable or loading.
+ */
+export function actionLimitText(entry, unit, { pending = false, failed = false } = {}) {
+  return bigintReadLabel(pending ? undefined : entry, {
+    queryError: failed,
+    hasData: !pending,
+    format: formatUsdcAmount,
+    unit,
+  });
+}
+
 export function classifyContractRead(entry, { pending = false, failed = false } = {}) {
   if (failed) return { state: "failed" };
   if (pending) return { state: "loading" };
