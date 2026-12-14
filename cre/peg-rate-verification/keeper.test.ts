@@ -36,7 +36,11 @@ const strategySol = text("../../contracts/src/testnet/TestnetDirectAaveStrategy.
 const keeperSol = text("../../contracts/src/testnet/TestnetKeeper.sol");
 const constantsSol = text("../../contracts/src/libraries/BaseConstants.sol");
 const rolesSol = text("../../contracts/src/libraries/VaultRoles.sol");
-const ozGuardSol = text("../../contracts/lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol");
+// OpenZeppelin's ReentrancyGuard lives in a git submodule that the CI unit-test job does not check out, so its error is
+// checked against the committed compiled ABI of a contract that inherits it (contracts/abi/GuardianModule.json).
+const guardianAbi = JSON.parse(text("../../contracts/abi/GuardianModule.json")) as unknown;
+const abiEntries = (Array.isArray(guardianAbi) ? guardianAbi : (guardianAbi as { abi: unknown[] }).abi) as { type: string; name?: string; inputs?: { type: string }[] }[];
+const abiErrorSigs = abiEntries.filter((e) => e.type === "error").map((e) => `error ${e.name}(${(e.inputs ?? []).map((i) => i.type).join(",")})`);
 const manifestV2 = JSON.parse(text("../../contracts/deployments/base-sepolia.v2.json"));
 const manifestV1 = JSON.parse(text("../../contracts/deployments/base-sepolia.json"));
 
@@ -105,8 +109,14 @@ describe("keeper: Reporter ABI, errors and policy checked against the Solidity a
   });
 
   it("every decoded custom error exists in its source", () => {
-    const src: Record<string, string> = { Reporter: reporterSol, TestnetVault: vaultSol, ReentrancyGuard: ozGuardSol };
-    for (const [name, sigs] of Object.entries(KEEPER_ERRORS)) for (const s of sigs) expect(src[name]).toContain(s.replace(/ next\)/, " next)") + ";");
+    const src: Record<string, string> = { Reporter: reporterSol, TestnetVault: vaultSol };
+    for (const [name, sigs] of Object.entries(KEEPER_ERRORS)) {
+      if (name === "ReentrancyGuard") {
+        for (const sig of sigs) expect(abiErrorSigs).toContain(sig);
+        continue;
+      }
+      for (const s of sigs) expect(src[name]).toContain(s.replace(/ next\)/, " next)") + ";");
+    }
   });
 
   it("policy constants match BaseConstants, VaultRoles, Reporter._impaired and the v2 manifest", () => {
