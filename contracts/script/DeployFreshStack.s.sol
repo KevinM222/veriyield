@@ -269,7 +269,8 @@ contract DeployFreshStack is Script, TestnetDeployer {
                     chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                     workflowId: PLACEHOLDER_WORKFLOW_ID,
                     workflowName: PLACEHOLDER_WORKFLOW_NAME,
-                    workflowOwner: PLACEHOLDER_A
+                    workflowOwner: PLACEHOLDER_A,
+                    wired: true
                 }),
                 forwarders
             )

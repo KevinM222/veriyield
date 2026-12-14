@@ -107,7 +107,8 @@ contract CreReceiverTest is Test {
                 chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                 workflowId: WORKFLOW_ID,
                 workflowName: "my_workflow",
-                workflowOwner: owner
+                workflowOwner: owner,
+                wired: true
             }),
             forwarders
         );
@@ -284,6 +285,7 @@ contract CreReceiverTest is Test {
         vm.prank(forwarder);
         receiver.onReport(_meta(), _report(1, type(uint64).max, trade));
         assertEq(receiver.lastNonce(), 0);
+        assertEq(receiver.highestSeenNonce(), 0);
         assertEq(book.trades(), 0);
 
         vm.prank(forwarder);
@@ -303,20 +305,23 @@ contract CreReceiverTest is Test {
 
         vm.prank(makeAddr("stranger"));
         vm.expectRevert(VeriYieldCreReceiver.NotGovernor.selector);
-        receiver.resetNonce(5);
+        receiver.resetNonce(uint64(gap + gap + 1));
         vm.prank(guardian);
         vm.expectRevert(VeriYieldCreReceiver.NotGovernor.selector);
-        receiver.resetNonce(5);
-        vm.prank(forwarder);
-        vm.expectRevert(VeriYieldCreReceiver.NotGovernor.selector);
+        receiver.resetNonce(uint64(gap + gap + 1));
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.ResetNotForward.selector);
+        receiver.resetNonce(uint64(gap + gap));
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.ResetNotForward.selector);
         receiver.resetNonce(5);
         vm.prank(timelock);
-        receiver.resetNonce(5);
-        assertEq(receiver.lastNonce(), 5);
+        receiver.resetNonce(uint64(gap + gap + 1));
+        assertEq(receiver.lastNonce(), uint64(gap + gap + 1));
 
         vm.prank(forwarder);
-        receiver.onReport(_meta(), _report(1, 6, trade));
-        assertEq(receiver.lastNonce(), 6);
+        receiver.onReport(_meta(), _report(1, uint64(gap + gap + 2), trade));
+        assertEq(receiver.lastNonce(), uint64(gap + gap + 2));
         assertEq(book.trades(), 3);
 
         vm.prank(makeAddr("stranger"));
@@ -328,6 +333,83 @@ contract CreReceiverTest is Test {
         vm.prank(timelock);
         vm.expectRevert(VeriYieldCreReceiver.TwoKeyRequired.selector);
         receiver.setMaxNonceGap(1000);
+    }
+
+    function test_discardedAuthenticatedReportsDoNotLockTheReceiver() public {
+        bytes memory trade = _trade(bytes32("seen"), 1);
+        vm.prank(forwarder);
+        receiver.onReport(_metaWith(keccak256("nope"), name, owner), _report(1, 50, trade));
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert(VeriYieldCreReceiver.NotForwarder.selector);
+        receiver.onReport(_meta(), _report(1, 50, trade));
+        assertEq(receiver.highestSeenNonce(), 0);
+        assertEq(receiver.lastNonce(), 0);
+
+        book.setFail(true);
+        for (uint256 i = 1; i <= 1500; ++i) {
+            vm.prank(forwarder);
+            receiver.onReport(_meta(), _report(1, uint64(i), trade));
+        }
+        assertEq(receiver.lastNonce(), 0);
+        assertEq(receiver.highestSeenNonce(), 1500);
+        assertEq(book.trades(), 0);
+
+        book.setFail(false);
+        vm.prank(forwarder);
+        receiver.onReport(_meta(), _report(1, 1501, trade));
+        assertEq(receiver.lastNonce(), 1501);
+        assertEq(book.trades(), 1);
+        assertEq(receiver.highestSeenNonce(), 1501);
+    }
+
+    function test_expiredWorkflowTupleIsDiscardedDuringRollover() public {
+        bytes32 nextId = keccak256("rollover");
+        module.setTwoKey(true);
+        vm.prank(timelock);
+        receiver.setWorkflow(nextId, "my_workflow", owner, true, 0);
+        uint64 exp = uint64(block.timestamp + 1 hours);
+        vm.prank(timelock);
+        receiver.setWorkflow(WORKFLOW_ID, "my_workflow", owner, true, exp);
+        assertEq(receiver.workflowExpiry(receiver.workflowKey(WORKFLOW_ID, name, owner)), exp);
+
+        vm.warp(uint256(exp) + 1);
+        vm.prank(forwarder);
+        receiver.onReport(_meta(), _report(1, 1, _trade(bytes32("old"), 1)));
+        assertEq(receiver.lastNonce(), 0);
+        assertEq(receiver.highestSeenNonce(), 0);
+        assertEq(book.trades(), 0);
+
+        vm.prank(forwarder);
+        receiver.onReport(_metaWith(nextId, name, owner), _report(1, 1, _trade(bytes32("new"), 1)));
+        assertEq(receiver.lastNonce(), 1);
+        assertEq(book.trades(), 1);
+    }
+
+    function test_wiredReceiverRejectsTheSimForwarder() public {
+        address sim = TestnetConstants.CRE_SIM_FORWARDER;
+        address[] memory fw = new address[](1);
+        fw[0] = sim;
+        vm.expectRevert(VeriYieldCreReceiver.SimForwarder.selector);
+        new VeriYieldCreReceiver(
+            VeriYieldCreReceiver.Init({
+                strategy: address(book),
+                guard: address(guard),
+                guardianModule: address(module),
+                timelock: timelock,
+                chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
+                workflowId: WORKFLOW_ID,
+                workflowName: "my_workflow",
+                workflowOwner: owner,
+                wired: true
+            }),
+            fw
+        );
+        module.setTwoKey(true);
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.SimForwarder.selector);
+        receiver.setForwarder(sim, true);
+        assertFalse(receiver.isForwarder(sim));
+        assertTrue(receiver.WIRED());
     }
 
     function test_wrongChainAndWrongReceiverAreDiscarded() public {
@@ -362,10 +444,10 @@ contract CreReceiverTest is Test {
         bytes32 nextId = keccak256("next-workflow");
         vm.prank(timelock);
         vm.expectRevert(VeriYieldCreReceiver.TwoKeyRequired.selector);
-        receiver.setWorkflow(nextId, "my_workflow", owner, true);
+        receiver.setWorkflow(nextId, "my_workflow", owner, true, 0);
         module.setTwoKey(true);
         vm.prank(timelock);
-        receiver.setWorkflow(nextId, "my_workflow", owner, true);
+        receiver.setWorkflow(nextId, "my_workflow", owner, true, 0);
         assertTrue(receiver.allowedWorkflows(receiver.workflowKey(WORKFLOW_ID, name, owner)));
         assertTrue(receiver.allowedWorkflows(receiver.workflowKey(nextId, name, owner)));
 
@@ -378,7 +460,7 @@ contract CreReceiverTest is Test {
         assertEq(book.trades(), 1);
 
         vm.prank(timelock);
-        receiver.setWorkflow(WORKFLOW_ID, "my_workflow", owner, false);
+        receiver.setWorkflow(WORKFLOW_ID, "my_workflow", owner, false, 0);
         assertFalse(receiver.allowedWorkflows(receiver.workflowKey(WORKFLOW_ID, name, owner)));
         assertTrue(receiver.allowedWorkflows(receiver.workflowKey(nextId, name, owner)));
     }
@@ -419,7 +501,8 @@ contract CreReceiverTest is Test {
                 chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                 workflowId: WORKFLOW_ID,
                 workflowName: "my_workflow",
-                workflowOwner: owner
+                workflowOwner: owner,
+                wired: true
             }),
             forwarders
         );

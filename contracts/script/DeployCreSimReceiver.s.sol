@@ -48,7 +48,8 @@ contract DeployCreSimReceiver is Script {
                     chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                     workflowId: SIM_WORKFLOW_ID,
                     workflowName: SIM_WORKFLOW_NAME,
-                    workflowOwner: address(0x5)
+                    workflowOwner: address(0x5),
+                    wired: false
                 }),
                 forwarders
             )

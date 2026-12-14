@@ -38,7 +38,8 @@ contract CreMainnetForkTest is BaseMainnetFork {
                 chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                 workflowId: WORKFLOW_ID,
                 workflowName: "veriyield",
-                workflowOwner: owner
+                workflowOwner: owner,
+                wired: true
             }),
             forwarders
         );

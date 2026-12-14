@@ -69,18 +69,27 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
     /// @dev `keccak256(abi.encode(workflowId, encodedName, owner))`. More than one
     /// tuple may be set during a workflow rollover.
     mapping(bytes32 => bool) public allowedWorkflows;
+    /// @dev Unix expiry for a tuple. Zero means the tuple does not expire.
+    mapping(bytes32 => uint64) public workflowExpiry;
 
-    /// @dev Last accepted nonce. The next report must be strictly greater,
-    /// and no further above this than {maxNonceGap}.
+    /// @dev Last nonce that executed. The next execution must be strictly greater.
     uint64 public lastNonce;
+    /// @dev Highest nonce on an authenticated report, including ones that were
+    /// discarded after the tuple check. The gap is measured from this, not only
+    /// from {lastNonce}, so a run of discards cannot lock the receiver.
+    uint64 public highestSeenNonce;
     bool public paused;
     uint256 public minGas;
     uint64 public maxNonceGap;
+    /// @dev True on the receiver that can trade. That receiver cannot allow-list
+    /// the Base Sepolia simulation forwarder. The throwaway simulator receiver
+    /// is constructed with this false.
+    bool public immutable WIRED;
 
     event ReportAccepted(bytes32 indexed workflowId, uint64 indexed nonce, uint8 action, address indexed forwarder);
     event ReportRejected(bytes32 indexed workflowId, uint64 indexed nonce, uint8 action, bytes4 reason);
     event ForwarderUpdated(address indexed forwarder, bool ok);
-    event WorkflowUpdated(bytes32 indexed id, bytes10 name, address indexed owner, bool ok);
+    event WorkflowUpdated(bytes32 indexed id, bytes10 name, address indexed owner, bool ok, uint64 expiry);
     event MinGasUpdated(uint256 floor);
     event NonceGapUpdated(uint64 gap);
     event NonceReset(uint64 nonce);
@@ -90,8 +99,11 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
     error NotForwarder();
     error BadMetadata();
     error WorkflowNotAllowed();
+    error WorkflowExpired();
     error StaleNonce();
     error NonceGap();
+    error ResetNotForward();
+    error SimForwarder();
     error Expired();
     error WrongChain();
     error WrongReceiver();
@@ -114,6 +126,7 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
         bytes32 workflowId;
         string workflowName;
         address workflowOwner;
+        bool wired;
     }
 
     constructor(Init memory init, address[] memory forwarders) {
@@ -127,17 +140,19 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
         GUARDIAN_MODULE = init.guardianModule;
         TIMELOCK = init.timelock;
         CHAIN_SELECTOR = init.chainSelector;
+        WIRED = init.wired;
         minGas = DEFAULT_MIN_GAS;
         maxNonceGap = DEFAULT_MAX_NONCE_GAP;
         bytes10 encoded = encodeWorkflowName(init.workflowName);
         bytes32 key = workflowKey(init.workflowId, encoded, init.workflowOwner);
         allowedWorkflows[key] = true;
-        emit WorkflowUpdated(init.workflowId, encoded, init.workflowOwner, true);
+        emit WorkflowUpdated(init.workflowId, encoded, init.workflowOwner, true, 0);
         emit MinGasUpdated(DEFAULT_MIN_GAS);
         emit NonceGapUpdated(DEFAULT_MAX_NONCE_GAP);
         uint256 n = forwarders.length;
         for (uint256 i = 0; i < n; ++i) {
             if (forwarders[i] == address(0)) revert BadParams();
+            if (init.wired && forwarders[i] == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();
             isForwarder[forwarders[i]] = true;
             emit ForwarderUpdated(forwarders[i], true);
         }
@@ -191,12 +206,24 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
             return;
         }
         (bytes32 workflowId, bytes10 workflowName, address workflowOwner) = _decodeMetadata(metadata);
-        if (!allowedWorkflows[workflowKey(workflowId, workflowName, workflowOwner)]) {
+        bytes32 key = workflowKey(workflowId, workflowName, workflowOwner);
+        if (!allowedWorkflows[key]) {
             emit ReportRejected(workflowId, 0, 0, WorkflowNotAllowed.selector);
+            return;
+        }
+        uint64 tupleExpiry = workflowExpiry[key];
+        if (tupleExpiry != 0 && block.timestamp > tupleExpiry) {
+            emit ReportRejected(workflowId, 0, 0, WorkflowExpired.selector);
             return;
         }
         (uint8 action, uint64 nonce, uint64 expiry, uint64 chainSelector, address receiver, bytes memory payload) =
             abi.decode(report, (uint8, uint64, uint64, uint64, address, bytes));
+        uint64 anchor = lastNonce > highestSeenNonce ? lastNonce : highestSeenNonce;
+        if (uint256(nonce) > uint256(anchor) + uint256(maxNonceGap)) {
+            emit ReportRejected(workflowId, nonce, action, NonceGap.selector);
+            return;
+        }
+        if (nonce > highestSeenNonce) highestSeenNonce = nonce;
         if (chainSelector != CHAIN_SELECTOR) {
             emit ReportRejected(workflowId, nonce, action, WrongChain.selector);
             return;
@@ -211,10 +238,6 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
         }
         if (nonce <= lastNonce) {
             emit ReportRejected(workflowId, nonce, action, StaleNonce.selector);
-            return;
-        }
-        if (uint256(nonce) > uint256(lastNonce) + uint256(maxNonceGap)) {
-            emit ReportRejected(workflowId, nonce, action, NonceGap.selector);
             return;
         }
         if (block.timestamp > uint256(expiry)) {
@@ -246,6 +269,7 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
 
     function setForwarder(address forwarder, bool ok) external {
         if (msg.sender != TIMELOCK) revert NotGovernor();
+        if (WIRED && ok && forwarder == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();
         if (forwarder == address(0)) revert BadParams();
         if (ok && !isForwarder[forwarder]) _requireTwoKey(keccak256(abi.encode("forwarder", forwarder, ok)));
         isForwarder[forwarder] = ok;
@@ -253,16 +277,25 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
     }
 
     /// @notice Allow or remove one `(id, name, owner)` tuple. `name` is the
-    /// plaintext workflow name. Adding a tuple needs the guardian two-key switch.
-    /// An old tuple can stay allowed while the new one is added.
-    function setWorkflow(bytes32 id, string calldata name, address workflowOwner, bool ok) external {
+    /// plaintext workflow name. `expiry` is a unix time on an allowed tuple, or
+    /// zero for no expiry. Adding a tuple needs the guardian two-key switch.
+    /// Pushing an existing expiry later, or clearing it, needs two-key too.
+    /// An old tuple can stay allowed, with an expiry, while the new one is added.
+    function setWorkflow(bytes32 id, string calldata name, address workflowOwner, bool ok, uint64 expiry) external {
         if (msg.sender != TIMELOCK) revert NotGovernor();
         if (id == bytes32(0) || workflowOwner == address(0) || bytes(name).length == 0) revert BadParams();
         bytes10 encoded = encodeWorkflowName(name);
         bytes32 key = workflowKey(id, encoded, workflowOwner);
         if (ok && !allowedWorkflows[key]) _requireTwoKey(keccak256(abi.encode("workflow", key, ok)));
+        if (ok && allowedWorkflows[key]) {
+            uint64 prev = workflowExpiry[key];
+            if ((expiry == 0 && prev != 0) || (prev != 0 && expiry > prev)) {
+                _requireTwoKey(keccak256(abi.encode("workflowExpiry", key, expiry)));
+            }
+        }
         allowedWorkflows[key] = ok;
-        emit WorkflowUpdated(id, encoded, workflowOwner, ok);
+        workflowExpiry[key] = ok ? expiry : 0;
+        emit WorkflowUpdated(id, encoded, workflowOwner, ok, ok ? expiry : 0);
     }
 
     /// @notice Set how far above {lastNonce} the next nonce may sit. Zero is
@@ -275,11 +308,14 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
         emit NonceGapUpdated(gap);
     }
 
-    /// @notice Set {lastNonce} directly. Only TL72. Used when a workflow must
-    /// continue from a chosen nonce after a gap was discarded.
+    /// @notice Move {lastNonce} forward. Only TL72. A backwards value would
+    /// let an unexpired report execute again, so `nonce` must be greater than
+    /// the current {lastNonce}.
     function resetNonce(uint64 nonce) external {
         if (msg.sender != TIMELOCK) revert NotGovernor();
+        if (nonce <= lastNonce) revert ResetNotForward();
         lastNonce = nonce;
+        if (nonce > highestSeenNonce) highestSeenNonce = nonce;
         emit NonceReset(nonce);
     }
 

@@ -40,33 +40,48 @@ contract CreGasGrief is CreForwarderFixture {
                 chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                 workflowId: WF_ID,
                 workflowName: "veriyield",
-                workflowOwner: WF_OWNER
+                workflowOwner: WF_OWNER,
+                wired: true
             }),
             fw
         );
         bytes memory ctx = abi.encodePacked(bytes32(uint256(1)), bytes32(uint256(2)), bytes32(0));
+        bytes memory meta = abi.encodePacked(WF_ID, _name("veriyield"), WF_OWNER, bytes2(uint16(1)));
+        bytes memory direct = _body(address(r), 1, 1, _trade(bytes32("a")));
         uint256 lost;
-        uint256 reverted;
-        uint256 ok;
-        for (uint256 g = 360_000; g <= 420_000; g += 10_000) {
+        for (uint256 g = 250_000; g <= 700_000; g += 50_000) {
             uint256 snap = vm.snapshotState();
+            vm.prank(PROD);
+            try r.onReport{gas: g}(meta, direct) {
+                assertEq(r.lastNonce(), 1);
+                assertEq(b.trades(), 1);
+            } catch (bytes memory err) {
+                assertEq(bytes4(err), VeriYieldCreReceiver.InsufficientGas.selector);
+                assertEq(r.lastNonce(), 0);
+                assertEq(b.trades(), 0);
+            }
+            vm.revertToState(snap);
+
             bytes32 ex = keccak256(abi.encode("ex", g));
-            bytes memory raw = _raw(ex, WF_ID, _name("veriyield"), WF_OWNER, 0x0001, _body(address(r), 1, 1, _trade(bytes32("a"))));
+            bytes memory raw = _raw(ex, WF_ID, _name("veriyield"), WF_OWNER, 0x0001, direct);
             try IFwd(PROD).report{gas: g}(address(r), raw, ctx, _sigs(raw, ctx)) {
                 IFwd.TI memory ti = IFwd(PROD).getTransmissionInfo(address(r), ex, 0x0001);
                 if (ti.success && r.lastNonce() == 0) lost++;
-                else if (ti.success && b.trades() > 0) ok++;
-                else reverted++;
+                if (ti.success) {
+                    assertEq(r.lastNonce(), 1);
+                    assertEq(b.trades(), 1);
+                } else {
+                    assertEq(r.lastNonce(), 0);
+                    assertEq(b.trades(), 0);
+                }
             } catch {
-                reverted++;
+                assertEq(r.lastNonce(), 0);
+                assertEq(b.trades(), 0);
             }
             vm.revertToState(snap);
         }
-        console2.log("ok", ok);
         console2.log("silent loss", lost);
-        console2.log("failed/retriable", reverted);
         assertEq(lost, 0, "short stipend must not be marked success with nothing executed");
-        assertGt(reverted, 0, "the grief window reverts");
 
         bytes32 exOk = keccak256("full");
         bytes memory rawOk =
