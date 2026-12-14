@@ -17,6 +17,7 @@ import {
   portfolioHeadlineChoices,
   portfolioStatusLine,
   portfolioVisibleHoldings,
+  showNativeNotional,
 } from './statusCopy';
 
 const readyZero = { ok: true, raw: 0n, display: '0', decimals: 18 };
@@ -103,6 +104,25 @@ describe('portfolio balance labels', () => {
       headline: '0 POL',
       held: [],
     })).toEqual({ showNative: false, tokens: [] });
+
+    expect(showNativeNotional({
+      connected: true,
+      supported: true,
+      quoteLive: true,
+      nativeIsZero: false,
+    })).toBe(true);
+    expect(showNativeNotional({
+      connected: true,
+      supported: true,
+      quoteLive: true,
+      nativeIsZero: true,
+    })).toBe(false);
+    expect(showNativeNotional({
+      connected: false,
+      supported: true,
+      quoteLive: true,
+      nativeIsZero: false,
+    })).toBe(false);
   });
 
   it('keeps a real zero in the amount line and the asset menu', () => {
