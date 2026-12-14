@@ -2,18 +2,21 @@
 
 `VeriYieldCreReceiver` is the Chainlink CRE consumer for the bounded trading strategy. A workflow does not call the strategy. The Keystone forwarder calls `onReport`. The receiver holds no USDC, WETH, or ETH, and it has no sweep. Every trade still goes through the strategy's own size, oracle, cooldown, exposure, and drawdown checks. Every allocation still goes through `AllocatorGuard.setTargetDebt`.
 
-Nothing here is a broadcast. The fresh-stack dry-run allow-lists a placeholder workflow id. Replace that id with the one `cre workflow deploy` prints before any production report.
+Nothing here is a broadcast. The fresh-stack dry-run allow-lists one placeholder workflow tuple. Replace that tuple with the one `cre workflow deploy` prints before any production report.
 
 ## Who may call
 
-Only an allow-listed forwarder. On Base Sepolia those start as:
+Only an allow-listed forwarder. A receiver that can trade or allocate allow-lists one forwarder:
 
 | | |
 | --- | --- |
 | Production KeystoneForwarder | `0xF8344CFd5c43616a4366C34E3EEE75af79a74482` |
-| Simulation forwarder | `0x82300bd7c3958625581cc2F77bC6464dcEcDF3e5` |
 
-Both had code on `https://sepolia.base.org` when this was written. The TL72 timelock adds or removes forwarders. Adding one needs the guardian two-key switch. Removing one does not.
+The simulation forwarder `0x82300bd7c3958625581cc2F77bC6464dcEcDF3e5` (`MockKeystoneForwarder.report`) is permissionless. It does not check signatures or the DON config. It must not be allow-listed on a receiver that holds the trader or allocator role, or any balance. Both contracts had code on `https://sepolia.base.org` when this was written.
+
+`cre workflow simulate --broadcast` sends through that simulation forwarder. Point it at a separate throwaway receiver. `forge script script/DeployCreSimReceiver.s.sol` deploys one. The script does not broadcast, does not grant roles, and does not send tokens. The throwaway's strategy, guard, module, and timelock are placeholder addresses.
+
+The TL72 timelock adds or removes forwarders. Adding one needs the guardian two-key switch. Removing one does not. Do not add the simulation forwarder to the wired receiver.
 
 The guardian, or the guardian module, can `pause()`. A paused receiver discards reports. The timelock can `unpause()` as well.
 
@@ -23,37 +26,56 @@ Swapping the receiver is `setTrader` and `setAllocator` on TL72. Adding the new 
 
 `onReport(bytes metadata, bytes report)`.
 
-The identity is packed, not ABI-encoded:
+Both the production forwarder and the simulation forwarder deliver 64 bytes. 62 bytes is never what they send, and the receiver discards any other length. The layout is packed, not ABI-encoded:
 
 ```text
-abi.encodePacked(bytes32 workflowId, bytes10 workflowName, address workflowOwner)
+abi.encodePacked(bytes32 workflowId, bytes10 workflowName, address workflowOwner, bytes2 reportId)
 ```
 
-That is 62 bytes. Production `KeystoneForwarder` sends 64 bytes: those 62, then a `bytes2` report id. The receiver accepts both lengths and ignores the report id. Any other length is discarded.
+The first 62 bytes are the identity. The last two are the report id. The id is not an allow-list field.
 
-All three fields must be allow-listed. The workflow name in metadata is not the plaintext name. It is:
+The allow-list is one tuple, not three independent sets. The key is
 
-1. SHA-256 of the name string.
+```text
+keccak256(abi.encode(workflowId, encodedName, workflowOwner))
+```
+
+`encodedName` is the `bytes10` in the metadata, not the plaintext. A report whose id, name, and owner are not that exact tuple is discarded.
+
+The workflow name in metadata is:
+
+1. SHA-256 of the plaintext workflow-name.
 2. The first 10 hex characters of that hash, lowercase.
 3. Those 10 ASCII characters, as `bytes10`.
 
-`encodeWorkflowName` on the contract does this. `"my_workflow"` is `0x62373666336165316465`. The fresh deploy allow-lists the plaintext name `veriyield`, which is `0x30316434663137356333`.
+`encodeWorkflowName` on the contract does this. `"my_workflow"` is `0x62373666336165316465`. The fresh deploy's placeholder plaintext is `veriyield`, which is `0x30316434663137356333`. That string is not the trading workflow's name. The live name is the exact `workflow-name` of the workflow `cre workflow deploy` created. TL72 sets it.
 
 The fresh deploy's workflow id is the placeholder
 
 `0x500458b7d0296adb61feb026e083bcaf242063d3621c1b9d7966cc978f7f3c01`
 
-(`keccak256("veriyield.cre.workflow.placeholder")`). The owner is the placeholder proposer `0x278153327E62d01aa0702a1941b58942ABf08f2F`. After the real workflow exists, TL72 calls `setWorkflowId(realId, true)` and `setWorkflowId(placeholder, false)`. The simulation forwarder on some networks still omits metadata. A report with no metadata is discarded. Production delivery has to send the 64-byte header.
+(`keccak256("veriyield.cre.workflow.placeholder")`). The owner placeholder is `0x278153327E62d01aa0702a1941b58942ABf08f2F`. The real owner is the address from the CRE login, which is not known until that login exists.
+
+TL72 calls `setWorkflow(id, plaintextName, owner, true)` to add a tuple and `setWorkflow(..., false)` to remove one. Adding needs two-key. The old tuple can stay allowed while the new one is added, so a redeploy does not drop reports that are already in flight. The name and the owner move only as part of that tuple.
 
 ## Report body
 
 Data Feeds only. There is no Data Streams blob and no Automation upkeep.
 
 ```solidity
-abi.encode(uint8 action, uint64 nonce, uint64 expiry, bytes payload)
+abi.encode(
+    uint8 action,
+    uint64 nonce,
+    uint64 expiry,
+    uint64 chainSelector,
+    address receiver,
+    bytes payload
+)
 ```
 
-`expiry` is a unix timestamp. `block.timestamp > expiry` is discarded. Nonces start at 1. Each accepted report must use a nonce strictly greater than the last accepted one. An equal or lower nonce is discarded and can be retried only if it was never accepted. A gap is allowed.
+`expiry` is a unix timestamp. `block.timestamp > expiry` is discarded. Nonces start at 1. Each accepted report must use a nonce strictly greater than the last accepted one. An equal or lower nonce is discarded. A gap is allowed.
+
+`chainSelector` must equal the selector stored at construction. On Base Sepolia that is `10344971235874465080`. `receiver` must equal this contract. Either mismatch is discarded and emitted (`WrongChain` or `WrongReceiver`). The call does not revert, so the forwarder will not retry a report that can never succeed here, and the nonce does not move.
 
 | Action | Value | Payload |
 | --- | --- | --- |
@@ -65,6 +87,18 @@ Any other action reverts. A payload of the wrong length reverts. The receiver do
 
 `tokenIn` and `tokenOut` are still only faucet USDC and WETH, and `poolFee` still has to be a fee the strategy has enabled. `minAmountOut` of 0 lets the strategy's Chainlink floor be the minimum. Passing a higher `minAmountOut` only tightens that floor.
 
+## Gas
+
+Before the strategy or guard call, `gasleft()` must be at least `minGas`. The default is 500_000, which covers `executeTrade` at about 472_000 gas after the EIP-150 63/64 stipend. The timelock may raise the floor. It cannot set the floor under 500_000. Lowering it back toward that default needs two-key.
+
+If the call still runs out of gas, the receiver reverts `InsufficientGas` and does not consume the nonce. The forwarder records the transmission as failed, which is retryable. A short stipend used to be caught as a normal strategy failure: the forwarder stored success and the report was gone. That window sat near a `report` gas limit of 382_000 to 400_000.
+
+Set the workflow `gasLimit` around 900_000 to 1_000_000. `onReport` for `executeTrade` is about 472_000 gas, `flattenToUSDC` about 285_000, and the forwarder adds about 190_000 before `onReport`.
+
+## Fork tests
+
+`BASE_MAINNET_RPC_URL`, when set, is the archive endpoint for the Base mainnet swap forks. `BASE_SEPOLIA_RPC_URL`, when set, is the endpoint for the Sepolia forwarder forks. Neither URL is logged. The mainnet tests pin block 70_472_711 when that endpoint can serve it, and otherwise use the head the endpoint will serve. If the fork cannot be created, the test calls `vm.skip` and does not fail.
+
 ## Fresh stack
 
-`bash script/dry-run-fresh-stack.sh` deploys the receiver after the Safe turns on two-key, then TL72 grants it trader on the strategy and allocator on the guard. The placeholder trader stays. Shutdown still runs at the end of that rehearsal, so the new vault is closed on the fork. The script does not broadcast.
+`bash script/dry-run-fresh-stack.sh` deploys the receiver after the Safe turns on two-key, then TL72 grants it trader on the strategy and allocator on the guard. The allow-list is the production forwarder only. The placeholder trader stays. Shutdown still runs at the end of that rehearsal, so the new vault is closed on the fork. The script does not broadcast.

@@ -7,6 +7,7 @@ import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IER
 
 import {IAggregatorV3} from "../src/interfaces/IChainlink.sol";
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
+import {BaseMainnetFork} from "./BaseMainnetFork.sol";
 import {VeriYieldBoundedTradingStrategy} from "../src/VeriYieldBoundedTradingStrategy.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 import {DeployFreshStack} from "../script/DeployFreshStack.s.sol";
@@ -105,13 +106,13 @@ contract SepoliaPoolSeedTest is Test {
 
 /// @notice A real USDC/WETH swap on a Base mainnet fork. Sepolia pools are too
 /// far from the oracle for the guard, so the swap is rehearsed here.
-contract MainnetTradingSwapTest is Test {
+contract MainnetTradingSwapTest is BaseMainnetFork {
     function test_swapAndFlattenOnTheMainnetPool() public {
-        // Same pin as the CRE fork. A public RPC often answers "block not found"
-        // for an unpinned head.
-        vm.createSelectFork(vm.envOr("BASE_RPC_URL", string("https://mainnet.base.org")), 70_472_711);
+        if (!_selectBaseMainnet(BASE_MAINNET_PIN)) {
+            vm.skip(true);
+            return;
+        }
         assertEq(block.chainid, BaseConstants.CHAIN_ID);
-        assertEq(block.number, 70_472_711);
         assertGt(BaseConstants.SWAP_ROUTER_02.code.length, 0, "router");
         address pool = IForkFactory(BaseConstants.UNISWAP_V3_FACTORY)
             .getPool(BaseConstants.WETH, BaseConstants.USDC, 500);

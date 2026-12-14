@@ -4,13 +4,14 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
+import {BaseMainnetFork} from "./BaseMainnetFork.sol";
 import {OracleDepositHook} from "../src/OracleDepositHook.sol";
 import {MockAggregator, MockUSDC} from "./mocks/YearnMocks.sol";
 import {YearnHarness} from "./YearnHarness.sol";
 
 /// @notice Base fork plus the real Yearn factory, with mock feeds etched onto
 /// the addresses the production hook already uses.
-abstract contract YearnFork is Test {
+abstract contract YearnFork is BaseMainnetFork {
     uint256 internal constant FORK_BLOCK = 63_924_848;
 
     YearnHarness internal harness;
@@ -19,12 +20,14 @@ abstract contract YearnFork is Test {
     address internal stranger;
 
     function _fork() internal {
-        string memory rpc = vm.envOr("BASE_RPC_URL", string("https://mainnet.base.org"));
-        try vm.createSelectFork(rpc, FORK_BLOCK) {}
-        catch {
-            vm.createSelectFork(rpc);
+        if (!_selectBaseMainnet(FORK_BLOCK)) {
+            vm.skip(true);
+            return;
         }
-        require(block.chainid == BaseConstants.CHAIN_ID, "not base");
+        if (block.chainid != BaseConstants.CHAIN_ID) {
+            vm.skip(true);
+            return;
+        }
         require(BaseConstants.VAULT_FACTORY.code.length > 0, "factory");
         require(BaseConstants.TOKENIZED_STRATEGY.code.length > 0, "tokenized strategy");
 

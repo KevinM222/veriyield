@@ -82,8 +82,13 @@ contract DeployFreshStack is Script, TestnetDeployer {
     address public constant SAFE_FALLBACK = 0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99;
 
     /// @dev Placeholder until `cre workflow deploy` prints the real workflow id.
-    /// Replace it with setWorkflowId through TL72. Do not treat this hash as the live id.
+    /// Replace the whole tuple with `setWorkflow` through TL72. The name and the
+    /// owner below are placeholders too. Do not treat this hash as the live id.
     bytes32 public constant PLACEHOLDER_WORKFLOW_ID = keccak256("veriyield.cre.workflow.placeholder");
+    /// @dev Plaintext placeholder. The live value is the trading workflow's exact
+    /// workflow-name. TL72 replaces the tuple. `"veriyield"` encodes as
+    /// `0x30316434663137356333`.
+    string public constant PLACEHOLDER_WORKFLOW_NAME = "veriyield";
 
     uint256 internal constant TRADING_CAP_ABS = 200_000e6;
     uint256 internal constant TRADING_CAP_BPS = 1_500;
@@ -244,13 +249,16 @@ contract DeployFreshStack is Script, TestnetDeployer {
         _grantReceiver();
         receiverIsTrader = VeriYieldBoundedTradingStrategy(system.tradingStrategy).isTrader(creReceiver);
         receiverIsAllocator = AllocatorGuard(system.allocatorGuard).allocators(creReceiver);
+        VeriYieldCreReceiver wired = VeriYieldCreReceiver(payable(creReceiver));
         if (!receiverIsTrader || !receiverIsAllocator) revert NotWired();
+        if (!wired.isForwarder(TestnetConstants.CRE_FORWARDER)) revert NotWired();
+        if (wired.isForwarder(TestnetConstants.CRE_SIM_FORWARDER)) revert NotWired();
+        if (wired.CHAIN_SELECTOR() != TestnetConstants.CRE_CHAIN_SELECTOR) revert NotWired();
     }
 
     function _newReceiver() internal returns (address) {
-        address[] memory forwarders = new address[](2);
+        address[] memory forwarders = new address[](1);
         forwarders[0] = TestnetConstants.CRE_FORWARDER;
-        forwarders[1] = TestnetConstants.CRE_SIM_FORWARDER;
         return address(
             new VeriYieldCreReceiver(
                 VeriYieldCreReceiver.Init({
@@ -258,8 +266,9 @@ contract DeployFreshStack is Script, TestnetDeployer {
                     guard: system.allocatorGuard,
                     guardianModule: system.guardianModule,
                     timelock: system.timelock72,
+                    chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                     workflowId: PLACEHOLDER_WORKFLOW_ID,
-                    workflowName: "veriyield",
+                    workflowName: PLACEHOLDER_WORKFLOW_NAME,
                     workflowOwner: PLACEHOLDER_A
                 }),
                 forwarders

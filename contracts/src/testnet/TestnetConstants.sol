@@ -27,9 +27,16 @@ library TestnetConstants {
     address internal constant UNISWAP_POSITION_MANAGER = 0x27F971cb582BF9E50F397e4d29a5C7A34f11faA2;
 
     /// @dev Chainlink CRE KeystoneForwarder. Production delivery on Base Sepolia.
+    /// This is the only forwarder a funded receiver may allow-list.
     address internal constant CRE_FORWARDER = 0xF8344CFd5c43616a4366C34E3EEE75af79a74482;
-    /// @dev Chainlink CRE simulation forwarder on Base Sepolia.
+    /// @dev Simulation forwarder on Base Sepolia. `report` is permissionless.
+    /// A receiver that can trade must not allow-list it. `DeployCreSimReceiver`
+    /// deploys a separate receiver, with no roles and no funds, for
+    /// `cre workflow simulate --broadcast`.
     address internal constant CRE_SIM_FORWARDER = 0x82300bd7c3958625581cc2F77bC6464dcEcDF3e5;
+    /// @dev Chainlink chain selector for Base Sepolia. Reports must carry this
+    /// value or the receiver discards them.
+    uint64 internal constant CRE_CHAIN_SELECTOR = 10_344_971_235_874_465_080;
 
     /// @dev Chainlink ETH/USD proxy. description "ETH / USD", decimals 8.
     address internal constant ETH_USD_FEED = 0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1;

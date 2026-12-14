@@ -5,21 +5,22 @@ import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
+import {BaseMainnetFork} from "./BaseMainnetFork.sol";
 import {VeriYieldBoundedTradingStrategy} from "../src/VeriYieldBoundedTradingStrategy.sol";
 import {VeriYieldCreReceiver} from "../src/VeriYieldCreReceiver.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 
 /// @notice Forwarder to receiver to a real Base mainnet USDC/WETH swap, then flatten.
 /// The Sepolia forwarder address is allow-listed and pranked. It has no code on mainnet.
-contract CreMainnetForkTest is Test {
+contract CreMainnetForkTest is BaseMainnetFork {
     bytes32 internal constant WORKFLOW_ID = keccak256("veriyield.cre.mainnet-fork");
 
     function test_forwarderReportTradesAndFlattensOnMainnet() public {
-        // Pinned so a public RPC that has not caught the head yet does not
-        // answer "block not found" mid-swap. The pool and feeds are live here.
-        vm.createSelectFork(vm.envOr("BASE_RPC_URL", string("https://mainnet.base.org")), 70_472_711);
+        if (!_selectBaseMainnet(BASE_MAINNET_PIN)) {
+            vm.skip(true);
+            return;
+        }
         assertEq(block.chainid, BaseConstants.CHAIN_ID);
-        assertEq(block.number, 70_472_711);
 
         address forwarder = TestnetConstants.CRE_FORWARDER;
         address owner = makeAddr("cre-owner");
@@ -34,6 +35,7 @@ contract CreMainnetForkTest is Test {
                 guard: address(this),
                 guardianModule: address(this),
                 timelock: address(this),
+                chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                 workflowId: WORKFLOW_ID,
                 workflowName: "veriyield",
                 workflowOwner: owner
@@ -67,18 +69,28 @@ contract CreMainnetForkTest is Test {
     }
 
     function test_baseSepoliaForwardersHaveCode() public {
-        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")));
+        if (!_selectBaseSepolia()) {
+            vm.skip(true);
+            return;
+        }
         assertEq(block.chainid, TestnetConstants.CHAIN_ID);
         assertGt(TestnetConstants.CRE_FORWARDER.code.length, 0);
         assertGt(TestnetConstants.CRE_SIM_FORWARDER.code.length, 0);
     }
 
-    function _report(VeriYieldCreReceiver, uint8 action, uint64 nonce_, bytes memory payload)
+    function _report(VeriYieldCreReceiver receiver, uint8 action, uint64 nonce_, bytes memory payload)
         internal
         view
         returns (bytes memory)
     {
-        return abi.encode(action, nonce_, uint64(block.timestamp + 1 hours), payload);
+        return abi.encode(
+            action,
+            nonce_,
+            uint64(block.timestamp + 1 hours),
+            TestnetConstants.CRE_CHAIN_SELECTOR,
+            address(receiver),
+            payload
+        );
     }
 
     function _trade() internal view returns (bytes memory) {

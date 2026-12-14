@@ -6,6 +6,8 @@ import {Test} from "forge-std/Test.sol";
 import {VeriYieldCreReceiver} from "../src/VeriYieldCreReceiver.sol";
 import {IReceiver} from "../src/interfaces/IReceiver.sol";
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
+import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
+import {DeployCreSimReceiver} from "../script/DeployCreSimReceiver.s.sol";
 
 contract MockCreBook {
     uint256 public trades;
@@ -102,6 +104,7 @@ contract CreReceiverTest is Test {
                 guard: address(guard),
                 guardianModule: address(module),
                 timelock: timelock,
+                chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                 workflowId: WORKFLOW_ID,
                 workflowName: "my_workflow",
                 workflowOwner: owner
@@ -121,18 +124,18 @@ contract CreReceiverTest is Test {
     function test_tradeFlattenAndAllocationUseTheLockedCalls() public {
         bytes32 intent = keccak256("intent");
         vm.prank(forwarder);
-        receiver.onReport(_meta(false), _report(1, 1, _trade(intent, 1_000e6)));
+        receiver.onReport(_meta(), _report(1, 1, _trade(intent, 1_000e6)));
         assertEq(receiver.lastNonce(), 1);
         assertEq(book.trades(), 1);
         assertEq(book.lastIntent(), intent);
 
         vm.prank(forwarder);
-        receiver.onReport(_meta(true), _report(2, 2, _flatten(intent)));
+        receiver.onReport(_meta(), _report(2, 2, _flatten(intent)));
         assertEq(receiver.lastNonce(), 2);
         assertEq(book.flats(), 1);
 
         vm.prank(forwarder);
-        receiver.onReport(_meta(false), _report(3, 3, abi.encode(address(book), uint256(50e6), uint256(10))));
+        receiver.onReport(_meta(), _report(3, 3, abi.encode(address(book), uint256(50e6), uint256(10))));
         assertEq(guard.target(), 50e6);
         assertEq(guard.loss(), 10);
         assertEq(guard.strategy(), address(book));
@@ -142,7 +145,7 @@ contract CreReceiverTest is Test {
     function test_wrongForwarderReverts() public {
         vm.prank(makeAddr("stranger"));
         vm.expectRevert(VeriYieldCreReceiver.NotForwarder.selector);
-        receiver.onReport(_meta(false), _report(1, 1, _trade(bytes32("a"), 1)));
+        receiver.onReport(_meta(), _report(1, 1, _trade(bytes32("a"), 1)));
     }
 
     function test_badMetadataWorkflowReplayExpiryAndUnknownAction() public {
@@ -151,35 +154,56 @@ contract CreReceiverTest is Test {
         assertEq(receiver.lastNonce(), 0);
 
         vm.prank(forwarder);
-        receiver.onReport(_metaWith(keccak256("other"), name, owner, false), _report(1, 1, _trade(bytes32("a"), 1)));
+        receiver.onReport(_metaWith(keccak256("other"), name, owner), _report(1, 1, _trade(bytes32("a"), 1)));
         assertEq(receiver.lastNonce(), 0);
 
         vm.prank(forwarder);
-        receiver.onReport(_meta(false), _report(1, 1, _trade(bytes32("a"), 1)));
+        receiver.onReport(abi.encodePacked(WORKFLOW_ID, name, owner), _report(1, 1, _trade(bytes32("a"), 1)));
+        assertEq(receiver.lastNonce(), 0);
+
         vm.prank(forwarder);
-        receiver.onReport(_meta(false), _report(1, 1, _trade(bytes32("b"), 1)));
+        receiver.onReport(_meta(), _report(1, 1, _trade(bytes32("a"), 1)));
+        vm.prank(forwarder);
+        receiver.onReport(_meta(), _report(1, 1, _trade(bytes32("b"), 1)));
         assertEq(receiver.lastNonce(), 1);
 
-        bytes memory soon = abi.encode(uint8(1), uint64(5), uint64(block.timestamp + 30 minutes), _trade(bytes32("d"), 1));
+        bytes memory soon = abi.encode(
+            uint8(1),
+            uint64(5),
+            uint64(block.timestamp + 30 minutes),
+            TestnetConstants.CRE_CHAIN_SELECTOR,
+            address(receiver),
+            _trade(bytes32("d"), 1)
+        );
         vm.warp(block.timestamp + 2 hours);
         vm.prank(forwarder);
-        receiver.onReport(_meta(false), soon);
+        receiver.onReport(_meta(), soon);
         assertEq(receiver.lastNonce(), 1);
 
         vm.warp(1_700_000_000);
         vm.prank(forwarder);
         vm.expectRevert(VeriYieldCreReceiver.UnknownAction.selector);
-        receiver.onReport(_meta(false), abi.encode(uint8(9), uint64(5), uint64(block.timestamp + 1 hours), bytes("")));
+        receiver.onReport(
+            _meta(),
+            abi.encode(
+                uint8(9),
+                uint64(5),
+                uint64(block.timestamp + 1 hours),
+                TestnetConstants.CRE_CHAIN_SELECTOR,
+                address(receiver),
+                bytes("")
+            )
+        );
     }
 
     function test_strategyRevertDoesNotConsumeTheNonce() public {
         book.setFail(true);
         vm.prank(forwarder);
-        receiver.onReport(_meta(false), _report(1, 1, _trade(bytes32("a"), 1)));
+        receiver.onReport(_meta(), _report(1, 1, _trade(bytes32("a"), 1)));
         assertEq(receiver.lastNonce(), 0);
         book.setFail(false);
         vm.prank(forwarder);
-        receiver.onReport(_meta(false), _report(1, 1, _trade(bytes32("a"), 1)));
+        receiver.onReport(_meta(), _report(1, 1, _trade(bytes32("a"), 1)));
         assertEq(receiver.lastNonce(), 1);
     }
 
@@ -187,7 +211,7 @@ contract CreReceiverTest is Test {
         vm.prank(guardian);
         receiver.pause();
         vm.prank(forwarder);
-        receiver.onReport(_meta(false), _report(1, 1, _trade(bytes32("a"), 1)));
+        receiver.onReport(_meta(), _report(1, 1, _trade(bytes32("a"), 1)));
         assertEq(receiver.lastNonce(), 0);
         vm.prank(timelock);
         receiver.unpause();
@@ -220,7 +244,7 @@ contract CreReceiverTest is Test {
 
     function testFuzz_wrongLengthMetadataDoesNotAdvance(uint16 lenSeed) public {
         uint256 len = bound(lenSeed, 0, 300);
-        vm.assume(len != 62 && len != 64);
+        vm.assume(len != 64);
         vm.prank(forwarder);
         receiver.onReport(new bytes(len), _report(1, 1, _trade(bytes32("a"), 1)));
         assertEq(receiver.lastNonce(), 0);
@@ -231,13 +255,16 @@ contract CreReceiverTest is Test {
         expiry = uint64(bound(expiry, 0, uint64(block.timestamp - 1)));
         action = uint8(bound(action, 1, 3));
         vm.prank(forwarder);
-        receiver.onReport(_meta(false), abi.encode(action, nonce, expiry, _payload(action)));
+        receiver.onReport(
+            _meta(),
+            abi.encode(action, nonce, expiry, TestnetConstants.CRE_CHAIN_SELECTOR, address(receiver), _payload(action))
+        );
         assertEq(receiver.lastNonce(), 0);
     }
 
     function testFuzz_garbageReportRevertsOrStaysAtZero(bytes calldata report) public {
         vm.prank(forwarder);
-        try receiver.onReport(_meta(false), report) {
+        try receiver.onReport(_meta(), report) {
             assertEq(receiver.lastNonce(), 0);
         } catch {
             assertEq(receiver.lastNonce(), 0);
@@ -245,8 +272,136 @@ contract CreReceiverTest is Test {
         assertEq(address(receiver).balance, 0);
     }
 
+    function test_wrongChainAndWrongReceiverAreDiscarded() public {
+        bytes memory trade = _trade(bytes32("a"), 1);
+        vm.prank(forwarder);
+        receiver.onReport(
+            _meta(),
+            abi.encode(uint8(1), uint64(4), uint64(block.timestamp + 1 hours), uint64(1), address(receiver), trade)
+        );
+        vm.prank(forwarder);
+        receiver.onReport(
+            _meta(),
+            abi.encode(
+                uint8(1),
+                uint64(4),
+                uint64(block.timestamp + 1 hours),
+                TestnetConstants.CRE_CHAIN_SELECTOR,
+                makeAddr("other-receiver"),
+                trade
+            )
+        );
+        assertEq(receiver.lastNonce(), 0);
+        assertEq(book.trades(), 0);
+        vm.prank(forwarder);
+        receiver.onReport(_meta(), _report(1, 4, trade));
+        assertEq(receiver.lastNonce(), 4);
+        assertEq(book.trades(), 1);
+    }
+
+    function test_workflowTupleRollover() public {
+        assertTrue(receiver.allowedWorkflows(receiver.workflowKey(WORKFLOW_ID, name, owner)));
+        bytes32 nextId = keccak256("next-workflow");
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.TwoKeyRequired.selector);
+        receiver.setWorkflow(nextId, "my_workflow", owner, true);
+        module.setTwoKey(true);
+        vm.prank(timelock);
+        receiver.setWorkflow(nextId, "my_workflow", owner, true);
+        assertTrue(receiver.allowedWorkflows(receiver.workflowKey(WORKFLOW_ID, name, owner)));
+        assertTrue(receiver.allowedWorkflows(receiver.workflowKey(nextId, name, owner)));
+
+        vm.prank(forwarder);
+        receiver.onReport(_metaWith(nextId, name, owner), _report(1, 1, _trade(bytes32("a"), 1)));
+        assertEq(book.trades(), 1);
+
+        vm.prank(forwarder);
+        receiver.onReport(_metaWith(WORKFLOW_ID, name, makeAddr("other-owner")), _report(1, 2, _trade(bytes32("b"), 1)));
+        assertEq(book.trades(), 1);
+
+        vm.prank(timelock);
+        receiver.setWorkflow(WORKFLOW_ID, "my_workflow", owner, false);
+        assertFalse(receiver.allowedWorkflows(receiver.workflowKey(WORKFLOW_ID, name, owner)));
+        assertTrue(receiver.allowedWorkflows(receiver.workflowKey(nextId, name, owner)));
+    }
+
+    function test_gasFloorRevertsAndAStarvedCallDoesNotStick() public {
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert(VeriYieldCreReceiver.NotGovernor.selector);
+        receiver.setMinGas(600_000);
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.BadParams.selector);
+        receiver.setMinGas(499_999);
+        vm.prank(timelock);
+        receiver.setMinGas(800_000);
+        assertEq(receiver.minGas(), 800_000);
+        uint256 floor = receiver.DEFAULT_MIN_GAS();
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.TwoKeyRequired.selector);
+        receiver.setMinGas(floor);
+        module.setTwoKey(true);
+        vm.prank(timelock);
+        receiver.setMinGas(floor);
+
+        vm.prank(forwarder);
+        vm.expectRevert(VeriYieldCreReceiver.InsufficientGas.selector);
+        receiver.onReport{gas: 400_000}(_meta(), _report(1, 1, _trade(bytes32("a"), 1)));
+        assertEq(receiver.lastNonce(), 0);
+        assertEq(book.trades(), 0);
+
+        CreGasHog hog = new CreGasHog();
+        address[] memory forwarders = new address[](1);
+        forwarders[0] = forwarder;
+        VeriYieldCreReceiver hungry = new VeriYieldCreReceiver(
+            VeriYieldCreReceiver.Init({
+                strategy: address(hog),
+                guard: address(guard),
+                guardianModule: address(module),
+                timelock: timelock,
+                chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
+                workflowId: WORKFLOW_ID,
+                workflowName: "my_workflow",
+                workflowOwner: owner
+            }),
+            forwarders
+        );
+        bytes memory meta = abi.encodePacked(WORKFLOW_ID, name, owner, bytes2(uint16(1)));
+        bytes memory report = abi.encode(
+            uint8(1),
+            uint64(1),
+            uint64(block.timestamp + 1 hours),
+            TestnetConstants.CRE_CHAIN_SELECTOR,
+            address(hungry),
+            _trade(bytes32("g"), 1)
+        );
+        vm.prank(forwarder);
+        vm.expectRevert(VeriYieldCreReceiver.InsufficientGas.selector);
+        hungry.onReport{gas: 800_000}(meta, report);
+        assertEq(hungry.lastNonce(), 0);
+        vm.prank(forwarder);
+        hungry.onReport(meta, report);
+        assertEq(hungry.lastNonce(), 1);
+    }
+
+    function test_simReceiverIsUnwired() public {
+        DeployCreSimReceiver script = new DeployCreSimReceiver();
+        VeriYieldCreReceiver sim = VeriYieldCreReceiver(payable(script.deploy()));
+        assertTrue(sim.isForwarder(TestnetConstants.CRE_SIM_FORWARDER));
+        assertFalse(sim.isForwarder(TestnetConstants.CRE_FORWARDER));
+        assertEq(sim.STRATEGY(), address(0x1));
+        assertEq(address(sim).balance, 0);
+        assertFalse(sim.isForwarder(forwarder));
+    }
+
     function _report(uint8 action, uint64 nonce, bytes memory payload) internal view returns (bytes memory) {
-        return abi.encode(action, nonce, uint64(block.timestamp + 1 hours), payload);
+        return abi.encode(
+            action,
+            nonce,
+            uint64(block.timestamp + 1 hours),
+            TestnetConstants.CRE_CHAIN_SELECTOR,
+            address(receiver),
+            payload
+        );
     }
 
     function _trade(bytes32 intentId, uint256 amount) internal view returns (bytes memory) {
@@ -263,16 +418,27 @@ contract CreReceiverTest is Test {
         return abi.encode(address(book), uint256(1), uint256(1));
     }
 
-    function _meta(bool withId) internal view returns (bytes memory) {
-        return _metaWith(WORKFLOW_ID, name, owner, withId);
+    function _meta() internal view returns (bytes memory) {
+        return _metaWith(WORKFLOW_ID, name, owner);
     }
 
-    function _metaWith(bytes32 id, bytes10 workflowName, address workflowOwner, bool withId)
-        internal
-        pure
-        returns (bytes memory)
-    {
-        if (withId) return abi.encodePacked(id, workflowName, workflowOwner, bytes2(uint16(7)));
-        return abi.encodePacked(id, workflowName, workflowOwner);
+    function _metaWith(bytes32 id, bytes10 workflowName, address workflowOwner) internal pure returns (bytes memory) {
+        return abi.encodePacked(id, workflowName, workflowOwner, bytes2(uint16(7)));
+    }
+}
+
+/// @dev Enough cold stores that an 800k `onReport` stipend dies inside the call.
+contract CreGasHog {
+    uint256[80] internal slots;
+
+    function executeTrade(bytes32, address, address, uint256, uint256, uint24, uint256) external returns (uint256) {
+        for (uint256 i; i < 60; ++i) {
+            slots[i] = i + 1;
+        }
+        return 1;
+    }
+
+    function flattenToUSDC(bytes32, address, uint256, uint24, uint256) external pure returns (uint256) {
+        return 0;
     }
 }
