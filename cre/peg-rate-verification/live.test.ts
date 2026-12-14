@@ -30,9 +30,10 @@ describe("runLive on the fake chain", () => {
     expect(env.profiles.solana!.checks).toHaveLength(5);
     expect(env.profiles.sepoliaV2!.checks).toHaveLength(33);
     expect(env.profiles.sepoliaV2!.summary).toContain("(+2 informational: v2-timelock-min-delay, v2-temp-signers)");
-    // mainnet: six chains read at finalized; sepolia: three multicalls for v1 plus ONE for v2, at the configured "latest"
+    // mainnet: six chains read at finalized; sepolia: three multicalls for v1 plus ONE check read and ONE Agent 2 keeper
+    // read for v2, at the configured "latest"
     const sepoliaReads = f.seen.filter((s) => s.chain === "ethereum-testnet-sepolia-base-1");
-    expect(sepoliaReads).toHaveLength(4);
+    expect(sepoliaReads).toHaveLength(5);
     expect(sepoliaReads.every((s) => s.block === "latest")).toBe(true);
     expect(f.seen.filter((s) => s.chain === "ethereum-mainnet-base-1").every((s) => s.block === "finalized")).toBe(true);
     for (const p of PROFILES) expect(env.profiles[p]!.alertDelivery).toEqual({ status: "disabled", detail: "alerting is disabled in config" });
@@ -610,9 +611,12 @@ describe("sepoliaV2 profile in the live harness and CLI", () => {
     expect(p.checks.filter((c) => c.status === "fail").map((c) => c.name)).toEqual(["v2-timelock-min-delay", "v2-temp-signers"]);
     expect(p.failedChecks).toEqual([]);
     expect(toMarkdown(env)).toContain("[informational] TL48 minDelay is 60s on-chain");
-    // exactly one read for the whole v2 profile, at the configured block tag
-    expect(f.seen).toHaveLength(1);
+    // one read for the v2 checks plus one isolated Agent 2 keeper read (16 sub-calls), both at the configured block tag
+    expect(f.seen).toHaveLength(2);
     expect(f.seen[0]).toMatchObject({ chain: "ethereum-testnet-sepolia-base-1", block: "latest" });
+    expect(f.seen[1]).toMatchObject({ chain: "ethereum-testnet-sepolia-base-1", block: "latest", subcalls: 16 });
+    // the live 9 Dec state: nothing due (no debt to book, TestnetVault rejects reportVaultIdle, no tendTrigger)
+    expect((p as { keeper?: { summary: string } }).keeper?.summary).toBe("keeper v2: nothing due, 3 skipped (reportStrategy NOTHING_TO_BOOK, reportVaultIdle NOTHING_TO_BOOK, tend TEND_UNSUPPORTED)");
   });
 
   it("a stale feed (hook cutoff passed) is critical, exit 2, and names the check", async () => {

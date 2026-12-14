@@ -76,6 +76,19 @@ function statusFixture() {
   };
 }
 
+// Shape of /api/chainlink-status when the RPC data looked stale (dataQuality.status 'degraded', rpc-data-sanity per profile).
+function degradedStatusFixture() {
+  const sanity = (profile) => ({ profile, name: 'rpc-data-sanity', severity: 'warning' });
+  return {
+    ...statusFixture(),
+    summary: 'DEGRADED: 63/66 checks passed (stale RPC data on base, sepolia, sepoliaV2: unverified, not critical)',
+    passed: 63,
+    total: 66,
+    failedChecks: [sanity('base'), sanity('sepolia'), sanity('sepoliaV2')],
+    dataQuality: { status: 'degraded', readBlock: 'latest', degradedProfiles: ['base', 'sepolia', 'sepoliaV2'], sanityFlaggedProfiles: ['base', 'sepolia', 'sepoliaV2'], laggingEndpoints: [], chains: [] },
+  };
+}
+
 async function openSession() {
   const scenario = createScenario();
   scenario.account = ADDRESS.toLowerCase();
@@ -94,7 +107,7 @@ async function openSession() {
       request.respond({
         status: failing ? 503 : 200,
         contentType: 'application/json',
-        body: JSON.stringify(failing ? { ok: false, error: 'unavailable' } : statusFixture()),
+        body: JSON.stringify(failing ? { ok: false, error: 'unavailable' } : scenario.statusMode === 'degraded' ? degradedStatusFixture() : statusFixture()),
       }).catch(() => {});
       return;
     }
@@ -354,6 +367,21 @@ test('dashboard checklist starts disconnected and does not request a wallet', { 
     if (early.includes('EVM Chains')) throw new Error('dashboard introduced EVM Chains wording');
     const calls = await session.page.evaluate(() => (window.__veriyieldMock?.calls || []).map((call) => call.method));
     if (calls.includes('eth_requestAccounts')) throw new Error('dashboard requested accounts before Connect');
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('SI Agent panel says Degraded, not a normal pass, when the status route reports degraded data', { timeout: 60000 }, async () => {
+  const session = await openSession();
+  session.scenario.statusMode = 'degraded';
+  try {
+    await goto(session.page, '/dashboard');
+    await expectText(session.page, 'Degraded: 63/66 pass · rpc-data-sanity ×3');
+    await expectText(session.page, 'unverified, not a confirmed failure');
+    await expectText(session.page, '"Chainlink Secured" is preview only');
+    await assertAbsent(session.page, 'Chainlink checks: 63/66');
     await assertNeverSigned(session);
   } finally {
     await session.close();

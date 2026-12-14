@@ -10,6 +10,7 @@ import { decodeSepolia, sepoliaCalls } from '../../../../cre/peg-rate-verificati
 import simulation from '../../../../cre/peg-rate-verification/config.simulation.json';
 import sepoliaConfig from '../../../../cre/peg-rate-verification/config.sepolia.json';
 import sepoliaV2Config from '../../../../cre/peg-rate-verification/config.sepolia-v2.json';
+import { degradeView, endpointReasons, factsReadLag, factsReadLagSeconds, probeChain, probeEndpoints } from './rpcSanity';
 
 export const SCHEMA = 'veriyield.chainlink-status/v1';
 export const TTL_SECONDS = 120;
@@ -25,6 +26,10 @@ export const RUNNER = Object.freeze({
 });
 
 const RANK = { ok: 0, warning: 1, critical: 2 };
+
+// The dashboard route always reads at `latest` (never `finalized`, never a pinned block): the head-block sanity check
+// (rpcSanity.js) then confirms the RPC head is current before any failure is reported as critical.
+export const READ_BLOCK = 'latest';
 
 // Base mainnet only: the USDC/USD and ETH/USD feeds, the sequencer uptime feed and the Aave USDC rate.
 function baseConfig() {
@@ -42,8 +47,10 @@ function sepoliaOnly() {
 }
 
 // The v2 vault profile (VC-4): the same v2 checks the CRE `sepolia-v2-settings` target runs, in one multicall.
+// The Agent 2 keeper block is left out: the panel does not show keeper decisions, so it makes no keeper read.
 function sepoliaV2Only() {
-  return { cronSchedule: simulation.cronSchedule, alerting: simulation.alerting, sepoliaV2: sepoliaV2Config.sepoliaV2 };
+  const { keeper: _keeper, ...checksOnly } = sepoliaV2Config.sepoliaV2;
+  return { cronSchedule: simulation.cronSchedule, alerting: simulation.alerting, sepoliaV2: checksOnly };
 }
 
 // Remember the raw multicall answers so round timestamps can be decoded with the shared decoders,
@@ -52,7 +59,8 @@ function recording(inner) {
   const seen = new Map();
   const transport = {
     ...inner,
-    async evmCall(chainName, to, data, block) {
+    async evmCall(chainName, to, data, _block) {
+      const block = READ_BLOCK;
       const out = await inner.evmCall(chainName, to, data, block);
       if (!seen.has(chainName)) seen.set(chainName, { block, out });
       // Base Sepolia carries two profiles (v1 vault, v2 vault) on one chain, so also key by the exact request.
@@ -150,6 +158,24 @@ function view(label, network, chainId, readBlock, report, rounds, extra = {}) {
   };
 }
 
+// The endpoints are probed in parallel with the reads, so which endpoint served the reads is only known afterwards.
+function resolveUsed(inner, chainName, eps) {
+  const used = typeof inner.usedEndpoint === 'function' ? inner.usedEndpoint(chainName) : null;
+  return { ...eps, endpoints: eps.endpoints.map((e) => ({ ...e, used: e.endpoint === used })), usedEndpointLagging: eps.endpoints.some((e) => e.status === 'lagging' && e.endpoint === used) };
+}
+
+const BASE_BLOCK_SECONDS = 2;
+function maxLag(...xs) {
+  const known = xs.filter((x) => typeof x === 'number');
+  return known.length ? Math.max(0, ...known) : null;
+}
+/** null = the lag could not be measured. */
+function chainLag(probe, eps) {
+  if (probe.status !== 'skipped' && typeof probe.headLagSeconds !== 'number') return null;
+  const used = eps.endpoints.find((x) => x.used && x.status === 'lagging');
+  return maxLag(probe.headLagSeconds, typeof probe.readBlocksBehind === 'number' ? probe.readBlocksBehind * BASE_BLOCK_SECONDS : null, used ? used.lagSeconds : null) ?? 0;
+}
+
 /**
  * Run the profiles once (Base mainnet, Base Sepolia v1 vault, Base Sepolia v2 vault). `transport` and `nowSeconds` are injectable for tests; the route passes the real
  * public-RPC transport. Never throws for a chain problem: a failed read becomes a failed check.
@@ -158,22 +184,52 @@ export async function collectStatus({ transport, nowSeconds = Math.floor(Date.no
   const inner = transport ?? httpTransport({ timeoutMs: 6000, attemptsPerUrl: 1 });
   const { transport: rec, seen } = recording(inner);
   const opts = { now: () => nowSeconds };
-  const [base, sepolia, sepoliaV2] = await Promise.all([
+  const baseChain = baseConfig().monitor.chains[0];
+  const sep = sepoliaConfig.sepolia;
+  // The head probes use the raw transport so they never become the "first seen" read the round decoders use.
+  const [base, sepolia, sepoliaV2, baseProbe, sepoliaProbe, baseEps, sepoliaEps] = await Promise.all([
     runProfile('monitor', baseConfig(), rec, opts),
     runProfile('sepolia', sepoliaOnly(), rec, opts),
     runProfile('sepoliaV2', sepoliaV2Only(), rec, opts),
+    probeChain(inner, baseChain.chainName, baseChain.multicall3, nowSeconds),
+    probeChain(inner, sep.chainName, sep.multicall3, nowSeconds),
+    // Cross-RPC: the latest head of every endpoint already configured for the chain. Judged after the reads, once the
+    // endpoint that served them is known.
+    probeEndpoints(inner, baseChain.chainName, null),
+    probeEndpoints(inner, sep.chainName, null),
   ]);
+  const baseEndpoints = resolveUsed(inner, baseChain.chainName, baseEps);
+  const sepoliaEndpoints = resolveUsed(inner, sep.chainName, sepoliaEps);
+  const baseReasons = [...baseProbe.reasons, ...endpointReasons(baseChain.chainName, baseEndpoints)];
+  const sepoliaReasons = [...sepoliaProbe.reasons, ...endpointReasons(sep.chainName, sepoliaEndpoints)];
   const v2 = sepoliaV2Config.sepoliaV2;
-  const profiles = {
-    base: view('Base mainnet', 'base', 8453, 'finalized', base.report, baseRounds(seen, nowSeconds)),
-    sepolia: view('Base Sepolia vault', 'base-sepolia', 84532, sepoliaConfig.sepolia.readBlock ?? 'finalized', sepolia.report, sepoliaRounds(seen, nowSeconds)),
-    sepoliaV2: view('Base Sepolia v2 vault', 'base-sepolia', 84532, v2.readBlock ?? 'finalized', sepoliaV2.report, sepoliaV2Rounds(sepoliaV2.report), {
+  const rawProfiles = {
+    base: view('Base mainnet', 'base', 8453, READ_BLOCK, base.report, baseRounds(seen, nowSeconds)),
+    sepolia: view('Base Sepolia vault', 'base-sepolia', 84532, READ_BLOCK, sepolia.report, sepoliaRounds(seen, nowSeconds)),
+    sepoliaV2: view('Base Sepolia v2 vault', 'base-sepolia', 84532, READ_BLOCK, sepoliaV2.report, sepoliaV2Rounds(sepoliaV2.report), {
       // v2 facts straight from the report (feed, sequencer, hook verdict, timelocks, reporter, vault) and the contracts watched.
       facts: sepoliaV2.report.facts ?? null,
       vault: sepoliaV2.report.vault ?? null,
       contracts: { vault: v2.vault.vault, hook: v2.vault.hook, timelock48: v2.governance.timelock48, timelock72: v2.governance.timelock72, usdcUsdFeed: v2.usdcUsdFeed },
     }),
   };
+  // Head-block sanity: a read that may be stale marks only the freshness failures that lag could explain as
+  // unverified. Price, depeg and other failures keep their severity, so a sanity problem never hides a real critical.
+  // Measured lag per chain = the largest of: head behind the wall clock, the eth_call read behind the head (Base blocks
+  // are 2 s), and the used endpoint behind the freshest endpoint. Unknown when the head probe could not run.
+  const probes = [
+    { ...baseProbe, rpcEndpoints: baseEndpoints },
+    { ...sepoliaProbe, rpcEndpoints: sepoliaEndpoints },
+  ];
+  const profiles = {
+    base: degradeView(rawProfiles.base, baseReasons, chainLag(baseProbe, baseEndpoints)),
+    sepolia: degradeView(rawProfiles.sepolia, sepoliaReasons, chainLag(sepoliaProbe, sepoliaEndpoints)),
+    sepoliaV2: degradeView(rawProfiles.sepoliaV2, [...sepoliaReasons, ...factsReadLag(sepoliaV2.report.facts, nowSeconds)], maxLag(chainLag(sepoliaProbe, sepoliaEndpoints), factsReadLagSeconds(sepoliaV2.report.facts, nowSeconds))),
+  };
+  const degraded = Object.entries(profiles).filter(([, p]) => p.status === 'degraded').map(([id]) => id);
+  const sanityFlagged = Object.entries(profiles).filter(([, p]) => p.degraded).map(([id]) => id);
+  const laggingEndpoints = probes.flatMap((p) => p.rpcEndpoints.laggingEndpoints.map((e) => `${p.chainName}: ${e}`));
+  const dataQuality = { status: degraded.length || sanityFlagged.length ? 'degraded' : 'ok', readBlock: READ_BLOCK, degradedProfiles: degraded, sanityFlaggedProfiles: sanityFlagged, laggingEndpoints, chains: probes };
   const severity = Object.values(profiles).reduce((worst, p) => (RANK[p.severity] > RANK[worst] ? p.severity : worst), 'ok');
   const passed = Object.values(profiles).reduce((n, p) => n + p.passed, 0);
   const total = Object.values(profiles).reduce((n, p) => n + p.total, 0);
@@ -184,14 +240,15 @@ export async function collectStatus({ transport, nowSeconds = Math.floor(Date.no
     schema: SCHEMA,
     runner: RUNNER,
     severity,
-    summary: `${severity === 'ok' ? 'PASS' : 'FAIL'}: ${passed}/${total} checks passed`,
+    summary: `${severity === 'ok' ? 'PASS' : severity === 'warning' && degraded.length ? 'DEGRADED' : 'FAIL'}: ${passed}/${total} checks passed${degraded.length ? ` (stale RPC data on ${degraded.join(', ')}: unverified, not critical)` : ''}`,
     passed,
     total,
     failedChecks,
     informational,
     checkedAt: new Date(nowSeconds * 1000).toISOString(),
     checkedAtUnix: nowSeconds,
-    cacheTtlSeconds: severity === 'critical' ? ERROR_TTL_SECONDS : TTL_SECONDS,
+    cacheTtlSeconds: severity === 'critical' || degraded.length ? ERROR_TTL_SECONDS : TTL_SECONDS,
+    dataQuality,
     profiles,
   };
 }

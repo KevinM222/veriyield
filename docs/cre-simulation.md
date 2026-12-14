@@ -27,7 +27,7 @@ From `cre workflow simulate --help`, `cre login --help` and the CRE docs (docs.c
 
 Add a repository secret named **`CRE_API_KEY`** (Settings, Secrets and variables, Actions). Nothing else is needed.
 
-- **Secret not set:** the workflow skips cleanly. It stays green, prints a notice and a job summary ("CRE simulation skipped"), runs no CLI and publishes nothing. The site keeps showing its last published simulation (marked stale after 13 hours) or none.
+- **Secret not set:** the workflow skips cleanly. It stays green, prints a `::warning::` annotation ("CRE simulation SKIPPED") and a job summary headed "CRE simulation SKIPPED", runs no CLI and publishes nothing. The site keeps showing its last published simulation (marked stale after 13 hours) or none.
 - The secret is only referenced by the `simulate` job, which has `contents: read`. The `publish` job has `contents: write` and never sees it. Pull-request runs use no secret at all.
 
 ## Moving parts
@@ -67,7 +67,7 @@ With `--with-v2`, `cre-sim-record.mjs` also runs `cre workflow simulate ... --ta
 }
 ```
 
-The v2 target makes one Multicall3 read. Its two **informational** checks (60 s timelock delays, temporary signers on testnet) are listed under `informational` and are not counted in `passed`/`total`/`failedChecks`, the same rule the v2 monitor and the live status use. If the v2 target cannot run, its record says `ran: false` with an error and the v1 record is still written and published. A malformed `records` map in the published file is dropped by the site; it never makes the v1 record invalid.
+The v2 target makes two Multicall3 reads: the checks read plus the Agent 2 keeper's separate read (its result is logged as a "keeper v2:" line and is not counted in the checks). Its two **informational** checks (60 s timelock delays, temporary signers on testnet) are listed under `informational` and are not counted in `passed`/`total`/`failedChecks`, the same rule the v2 monitor and the live status use. If the v2 target cannot run, its record says `ran: false` with an error and the v1 record is still written and published. A malformed `records` map in the published file is dropped by the site; it never makes the v1 record invalid.
 
 ## Run it by hand
 

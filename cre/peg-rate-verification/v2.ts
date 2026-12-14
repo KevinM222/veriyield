@@ -25,6 +25,8 @@ import { type Call, type CallResult, aggregatorV3Abi, errorText } from "./multic
 import { type CheckEntry, rollup, toMarkdown } from "./report";
 import { decodeSepolia, sepoliaCalls, sepoliaInputs } from "./sepolia";
 import { buildVaultReport } from "./vaultReport";
+import type { KeeperReport } from "./keeperRead";
+import { type SentinelPolicy, type SentinelResult, type SentinelSnapshot, evaluateSentinel, sentinelMarkdown } from "./sentinel";
 
 // ---------------------------------------------------------------- ABIs (each function exists in contracts/src)
 
@@ -35,6 +37,8 @@ const hookAbi = parseAbi([
   "function pauseUsed() view returns (uint256)",
 ]);
 const seqAbi = parseAbi(["function isTestnetSequencerBypass() view returns (bool)"]);
+// IStrategyControl (contracts/src/interfaces/IStrategyControl.sol), implemented by testnet/TestnetDirectAaveStrategy.sol.
+const strategyControlAbi = parseAbi(["function isShutdown() view returns (bool)", "function emergencyAdmin() view returns (address)"]);
 const roleManagerAbi = parseAbi([
   "function OWNER() view returns (address)",
   "function TIMELOCK_48() view returns (address)",
@@ -97,6 +101,9 @@ const FIXED: Spec[] = [
   { key: "rmClosed", target: (c) => hx(c.cfg.governance!.roleManager), abi: roleManagerAbi, fn: "closed" },
   { key: "reporterLastReport", target: (c) => hx(c.cfg.governance!.reporter), abi: reporterAbi, fn: "lastReport", args: (c) => [c.cfg.vault.strategy] },
   { key: "reporterLastVaultReport", target: (c) => hx(c.cfg.governance!.reporter), abi: reporterAbi, fn: "lastVaultReport" },
+  // Sentinel (Agent 1): strategy shutdown state and who may shut it down (GuardianModule.shutdownStrategy needs it).
+  { key: "strategyIsShutdown", target: (c) => hx(c.cfg.vault.strategy!), abi: strategyControlAbi, fn: "isShutdown" },
+  { key: "strategyEmergencyAdmin", target: (c) => hx(c.cfg.vault.strategy!), abi: strategyControlAbi, fn: "emergencyAdmin" },
 ];
 
 const delayKey = (id: TimelockId) => `${id}MinDelay`;
@@ -511,6 +518,10 @@ export type V2Report = ReturnType<typeof rollup> & {
   markdown: string;
   facts: Record<string, unknown>;
   vault: Record<string, unknown>;
+  /** Agent 1 (Risk & Depeg Sentinel) verdict, when the config has a "sentinel" block. Never changes ok/severity. */
+  sentinel?: SentinelResult & { markdown: string };
+  /** Agent 2 (Keeper / Reporter) decision, when the config has a "keeper" block (second read; main.ts / live.ts). Never changes ok/severity. */
+  keeper?: KeeperReport;
 };
 
 /**
@@ -538,7 +549,7 @@ export function buildV2Report(cfg: SepoliaV2Config, results: CallResult[] | null
   const info = checks.filter((c) => c.informational && c.status === "fail");
   const base0 = rollup(counted);
   const r = info.length ? { ...base0, summary: `${base0.summary} (+${info.length} informational: ${info.map((c) => c.name).join(", ")})` } : base0;
-  return {
+  const out: V2Report = {
     ...r,
     checks,
     informational: info.map((c) => ({ name: c.name, detail: c.detail })),
@@ -546,4 +557,100 @@ export function buildV2Report(cfg: SepoliaV2Config, results: CallResult[] | null
     facts: own.facts,
     vault: { totalAssets: base.vault.totals.totalAssets, totalSupply: base.vault.totals.totalSupply, sharePrice: base.vault.totals.sharePrice, isShutdown: base.vault.isShutdown },
   };
+  if (cfg.sentinel) {
+    const verdict = evaluateSentinel(sentinelSnapshotV2(cfg, { decoded, gov, flow, extra }, results ? undefined : (error ?? "multicall failed"), nowSeconds), sentinelPolicyV2(cfg));
+    out.sentinel = { ...verdict, markdown: sentinelMarkdown(verdict) };
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- Agent 1: sentinel adapter
+
+/** The sentinel policy for this profile: the "sentinel" block plus the feed timing the hook itself uses. */
+export function sentinelPolicyV2(cfg: SepoliaV2Config): SentinelPolicy {
+  if (!cfg.sentinel) throw new Error("config has no sentinel block");
+  return {
+    ...cfg.sentinel,
+    feed: {
+      heartbeatSeconds: cfg.feedHeartbeatSeconds,
+      stalenessMarginSeconds: cfg.stalenessMarginSeconds,
+      lateGraceSeconds: cfg.hook.feedLateGraceSeconds,
+      criticalHeadroomSeconds: cfg.feedCriticalHeadroomSeconds ?? 900,
+      hookDepegMin: BigInt(cfg.hook.depegMin),
+      hookDepegMax: BigInt(cfg.hook.depegMax),
+    },
+    sequencerGraceSeconds: cfg.hook.sequencerGraceSeconds,
+  };
+}
+
+type Reads = { values: Record<string, unknown>; errors: Record<string, string | undefined> };
+export type V2Decoded = { decoded: ReturnType<typeof decodeSepolia>; gov: Reads; flow: { values: Record<string, unknown> }; extra: Reads };
+
+/** Map the one v2 multicall onto the sentinel's snapshot. Unreadable values become null plus an entry in "errors". */
+export function sentinelSnapshotV2(cfg: SepoliaV2Config, d: V2Decoded, readError: string | undefined, nowSeconds: number): SentinelSnapshot {
+  const errors: Record<string, string> = {};
+  const pick = <T>(path: string, src: Reads, key: string, guard: (v: unknown) => v is T): T | null => {
+    const e = src.errors[key];
+    if (e) {
+      if (!readError) errors[path] = e;
+      return null;
+    }
+    const v = src.values[key];
+    if (v === undefined) return null;
+    if (!guard(v)) {
+      errors[path] = "unexpected value";
+      return null;
+    }
+    return v;
+  };
+  const isBig = (v: unknown): v is bigint => typeof v === "bigint";
+  const isBool = (v: unknown): v is boolean => typeof v === "boolean";
+  const isStr = (v: unknown): v is string => typeof v === "string";
+  const isArr = (v: unknown): v is readonly unknown[] => Array.isArray(v);
+  const sep: Reads = { values: d.decoded.values as Record<string, unknown>, errors: d.decoded.errors as Record<string, string | undefined> };
+  const round = (key: string, path: string) => {
+    const v = pick(path, d.extra, key, isArr) as readonly bigint[] | null;
+    return v ? { roundId: v[0]!, answer: v[1]!, startedAt: v[2]!, updatedAt: v[3]!, answeredInRound: v[4]! } : null;
+  };
+  const { ts, source } = blockTime(d.flow, nowSeconds);
+  const strat = pick("strategy.params", d.gov, "vaultStrategy", isArr) as readonly bigint[] | null;
+  const agCfg = pick("allocator.configs", d.gov, "agConfig", isArr) as readonly [boolean, bigint, bigint] | null;
+  const g = cfg.governance!;
+  const snap: SentinelSnapshot = {
+    readAt: Number(ts),
+    readAtSource: source,
+    blockNumber: d.flow.values.blockNumber == null ? null : String(d.flow.values.blockNumber),
+    addresses: { guardianModule: g.guardianModule, vault: cfg.vault.vault, strategy: cfg.vault.strategy!, hook: cfg.vault.hook!, feed: cfg.hook.priceFeed, sequencerFeed: cfg.hook.sequencerFeed },
+    guardian: pick("guardianModule.guardian", d.gov, "gmGuardian", isStr),
+    feed: { round: round("feedRound", "feed.round"), decimals: d.decoded.feed.decimals },
+    sequencer: { round: round("seqRound", "sequencer.round"), testnetBypass: pick("sequencer.testnetBypass", d.extra, "seqBypass", isBool) },
+    vault: {
+      totalAssets: pick("vault.totalAssets", sep, "totalAssets", isBig),
+      totalIdle: pick("vault.totalIdle", d.gov, "vaultTotalIdle", isBig),
+      isShutdown: pick("vault.isShutdown", sep, "isShutdown", isBool),
+    },
+    strategy: {
+      currentDebt: strat ? strat[2]! : null,
+      maxDebt: strat ? strat[3]! : null,
+      lastReport: strat ? strat[1]! : null,
+      totalAssets: pick("strategy.totalAssets", sep, "strategyAssets", isBig),
+      isShutdown: pick("strategy.isShutdown", d.extra, "strategyIsShutdown", isBool),
+      emergencyAdmin: pick("strategy.emergencyAdmin", d.extra, "strategyEmergencyAdmin", isStr),
+    },
+    hook: {
+      cap: pick("hook.cap", d.gov, "hookCap", isBig),
+      launchUnpaused: pick("hook.launchUnpaused", d.gov, "hookLaunchUnpaused", isBool),
+      pausedUntil: pick("hook.pausedUntil", d.gov, "hookPausedUntil", isBig),
+      pauseUsed: pick("hook.pauseUsed", d.extra, "hookPauseUsed", isBig),
+    },
+    allocator: {
+      minIdleBps: pick("allocator.minIdleBps", d.gov, "agMinIdleBps", isBig),
+      capAbs: agCfg ? agCfg[1] : null,
+      capBps: agCfg ? agCfg[2] : null,
+    },
+    errors,
+  };
+  if (readError) snap.readError = readError;
+  else if (snap.feed.round && d.decoded.feed.decimals == null) errors["feed.decimals"] = d.decoded.feed.error ?? "unreadable";
+  return snap;
 }
