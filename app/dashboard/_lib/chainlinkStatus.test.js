@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PREVIEW_NOTE, RUNNER_NOTE, STATUS_STALE_MS, ageLabel, normalizeStatus, statusView } from './chainlinkStatus';
+import { PREVIEW_NOTE, RUNNER_NOTE, STATUS_STALE_MS, ageLabel, normalizeStatus, qualityOf, statusView } from './chainlinkStatus';
 
 const NOW = Date.UTC(2026, 11, 5, 23, 0, 0);
 const ok = (over = {}) => ({
@@ -78,5 +78,94 @@ describe('statusView', () => {
       .join(' ');
     expect(all).not.toMatch(/CRE Verified|DON run(?!\W)/);
     expect(all).toContain('not a CRE DON run');
+  });
+});
+
+// Shapes below follow /api/chainlink-status after #131 (dataQuality, profiles[*].degraded, rpc-data-sanity checks).
+const sanity = (profile) => ({ profile, name: 'rpc-data-sanity', severity: 'warning' });
+const degraded = (over = {}) => ok({
+  severity: 'warning',
+  passed: 63,
+  total: 66,
+  summary: 'DEGRADED: 63/66 checks passed (stale RPC data on base, sepolia, sepoliaV2: unverified, not critical)',
+  failedChecks: [sanity('base'), sanity('sepolia'), sanity('sepoliaV2')],
+  dataQuality: { status: 'degraded', readBlock: 'latest', degradedProfiles: ['base', 'sepolia', 'sepoliaV2'], sanityFlaggedProfiles: ['base', 'sepolia', 'sepoliaV2'], laggingEndpoints: [], chains: [] },
+  profiles: { base: { degraded: { reasons: ['ethereum-mainnet-base-1: RPC head is 900s behind'], lagSeconds: 900, unverifiedChecks: 1 } } },
+  ...over,
+});
+
+describe('statusView data quality', () => {
+  it('healthy: a dataQuality ok answer reads exactly as before', () => {
+    const plain = statusView({ state: 'ready', data: ok(), nowMs: NOW });
+    const withQuality = statusView({ state: 'ready', data: ok({ dataQuality: { status: 'ok', readBlock: 'latest', degradedProfiles: [], sanityFlaggedProfiles: [], chains: [{ chainName: 'x', status: 'ok' }] } }), nowMs: NOW });
+    expect(withQuality.headline).toBe('Chainlink checks: 31/32 pass');
+    expect(withQuality.detail).toBe(plain.detail);
+    expect(withQuality.tone).toBe('normal');
+    const clear = statusView({ state: 'ready', data: ok({ severity: 'ok', passed: 32, failedChecks: [], dataQuality: { status: 'ok', degradedProfiles: [] } }), nowMs: NOW });
+    expect(clear.headline).toBe('Chainlink checks: 32/32 pass');
+    expect(clear.detail.startsWith('all checks pass · checked 2 min ago')).toBe(true);
+  });
+
+  it('degraded: says Degraded with the counts and the rpc-data-sanity count, and explains it is unverified', () => {
+    const v = statusView({ state: 'ready', data: degraded(), nowMs: NOW });
+    expect(v.state).toBe('ready');
+    expect(v.tone).toBe('warning');
+    expect(v.headline).toBe('Degraded: 63/66 pass · rpc-data-sanity ×3');
+    expect(v.headline).not.toMatch(/^Chainlink checks/);
+    expect(v.detail).toContain('stale or lagging RPC data on base, sepolia, sepoliaV2');
+    expect(v.detail).toContain('unverified, not a confirmed failure');
+    expect(v.detail).toContain('RPC head is 900s behind');
+    expect(v.detail).toContain('1 freshness check unverified');
+    expect(v.detail).toContain(RUNNER_NOTE);
+    expect(v.detail).toContain(PREVIEW_NOTE);
+    expect(v.detail).not.toContain('see details');
+  });
+
+  it('degraded: real failures that are not rpc-data-sanity are still listed', () => {
+    const v = statusView({ state: 'ready', data: degraded({ failedChecks: [sanity('base'), { profile: 'sepolia', name: 'reporter-freshness', severity: 'warning' }] }), nowMs: NOW });
+    expect(v.headline).toBe('Degraded: 63/66 pass · rpc-data-sanity ×1');
+    expect(v.detail).toContain('warning: reporter-freshness');
+  });
+
+  it('degraded is recognised from the summary alone', () => {
+    const v = statusView({ state: 'ready', data: ok({ summary: 'DEGRADED: 30/32 checks passed', passed: 30, total: 32, failedChecks: [] }), nowMs: NOW });
+    expect(v.headline).toBe('Degraded: 30/32 pass');
+  });
+
+  it('unverified: a dataQuality that is neither ok nor degraded is called Unverified', () => {
+    const v = statusView({ state: 'ready', data: ok({ dataQuality: { status: 'unknown', chains: [] } }), nowMs: NOW });
+    expect(v.headline).toBe('Unverified: 31/32 pass');
+    expect(v.tone).toBe('warning');
+    expect(v.detail).toContain('RPC data was not confirmed');
+    expect(v.detail).toContain('warning: reporter-freshness');
+  });
+
+  it('unverified: no chain could confirm the RPC head', () => {
+    const v = statusView({ state: 'ready', data: ok({ severity: 'ok', passed: 32, failedChecks: [], dataQuality: { status: 'ok', chains: [{ chainName: 'a', status: 'skipped' }, { chainName: 'b', status: 'skipped' }] } }), nowMs: NOW });
+    expect(v.headline).toBe('Unverified: 32/32 pass');
+  });
+
+  it('a degraded answer that is also stale says so', () => {
+    const v = statusView({ state: 'ready', data: degraded({ stale: true }), nowMs: NOW });
+    expect(v.headline).toContain('Degraded');
+    expect(v.detail).toContain('(stale)');
+  });
+
+  it('never claims CRE Verified, even when degraded', () => {
+    const v = statusView({ state: 'ready', data: degraded(), nowMs: NOW });
+    expect(`${v.headline} ${v.detail}`).not.toMatch(/CRE Verified/);
+  });
+});
+
+describe('qualityOf', () => {
+  it('is ok for old answers without dataQuality and ignores junk', () => {
+    expect(qualityOf(ok()).status).toBe('ok');
+    expect(qualityOf(null).status).toBe('ok');
+    expect(qualityOf({ dataQuality: 'bad', profiles: 5 }).status).toBe('ok');
+  });
+  it('collects profiles, the first reason and the unverified count', () => {
+    const q = qualityOf(degraded());
+    expect(q).toMatchObject({ status: 'degraded', profiles: ['base', 'sepolia', 'sepoliaV2'], unverifiedChecks: 1 });
+    expect(q.reason).toContain('900s behind');
   });
 });
