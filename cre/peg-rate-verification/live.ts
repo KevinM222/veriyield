@@ -27,9 +27,12 @@ import defaultRpcs from "./live.rpcs.json";
 export type Block = "finalized" | "latest";
 
 /** The only I/O the runner does. Real: JSON-RPC over HTTPS. Tests: an in-memory fake chain. */
+export type BlockHeader = { number: bigint; timestamp: number };
 export type Transport = {
   evmCall(chainName: string, to: string, data: Hex, block: Block): Promise<Hex>;
   solanaAccounts(chainName: string, addresses: string[], commitment: "finalized" | "confirmed"): Promise<SolanaAccountReading[]>;
+  /** Optional: the RPC's block header at a tag (eth_getBlockByNumber), used by the dashboard route's head-block sanity check. */
+  blockHeader?(chainName: string, tag: Block): Promise<BlockHeader>;
 };
 
 export type ProfileName = "monitor" | "sepolia" | "sepoliaV2" | "solana";
@@ -100,7 +103,10 @@ export function httpTransport(opts: HttpOptions = {}): Transport {
           const timer = setTimeout(() => ctl.abort(), timeoutMs);
           let res: Response;
           try {
-            res = await doFetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: ctl.signal });
+            // cache: "no-store": JSON-RPC answers must never be cached. Next.js 14 patches fetch and, in a GET route handler,
+            // stores POST responses in its Data Cache by default (revalidate = 1 year), which served 8-9 day old eth_call
+            // results on /api/chainlink-status (14 Dec 2026). Plain Node and bun ignore the flag for caching purposes.
+            res = await doFetch(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: ctl.signal });
           } finally {
             clearTimeout(timer);
           }
@@ -134,6 +140,11 @@ export function httpTransport(opts: HttpOptions = {}): Transport {
       const r = await rpc(chainName, "eth_call", [{ to, data }, block]);
       if (typeof r !== "string" || !r.startsWith("0x")) throw new Error(`eth_call returned a non-hex result on ${chainName}`);
       return r as Hex;
+    },
+    async blockHeader(chainName, tag) {
+      const r = (await rpc(chainName, "eth_getBlockByNumber", [tag, false])) as { number?: string; timestamp?: string } | null;
+      if (!r || typeof r.number !== "string" || typeof r.timestamp !== "string") throw new Error(`eth_getBlockByNumber(${tag}) returned no block on ${chainName}`);
+      return { number: BigInt(r.number), timestamp: Number(BigInt(r.timestamp)) };
     },
     async solanaAccounts(chainName, addresses, commitment) {
       const r = (await rpc(chainName, "getMultipleAccounts", [addresses, { encoding: "base64", commitment }])) as {
