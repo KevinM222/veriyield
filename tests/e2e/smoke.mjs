@@ -1024,6 +1024,7 @@ test('the dashboard header scrolls away on a phone', { timeout: 60000 }, async (
     await goto(session.page, '/dashboard');
     await expectText(session.page, 'Connect a wallet');
     await expectText(session.page, 'Solana Dashboard');
+    await session.page.waitForSelector('[data-testid="rk-connect-button"]', { visible: true, timeout: 20000 });
     const connectButtons = await session.page.$$('[data-testid="rk-connect-button"]');
     if (connectButtons.length !== 1) throw new Error(`expected one connect button, saw ${connectButtons.length}`);
     await session.page.evaluate(() => window.scrollTo(0, 700));
