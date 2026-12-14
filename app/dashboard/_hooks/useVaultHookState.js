@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { zeroAddress } from "viem";
 import { useReadContracts } from "wagmi";
 import { oracleDepositHookAbi, vaultStatusForChain } from "../_lib/vaultDeployments";
+import { subscribeVaultReads } from "../_lib/vaultReads";
 
 const REFETCH_MS = 30_000;
 
@@ -26,13 +27,19 @@ export function useVaultHookState(chainId) {
     ];
   }, [hookAddress, chainId]);
 
-  const { data, isError, isPlaceholderData } = useReadContracts({
+  const enabled = Boolean(hookAddress && contracts.length > 0);
+  const { data, isError, isPlaceholderData, refetch } = useReadContracts({
     contracts,
     query: {
-      enabled: Boolean(hookAddress && contracts.length > 0),
+      enabled,
       refetchInterval: REFETCH_MS,
     },
   });
+
+  useEffect(() => subscribeVaultReads(() => {
+    if (!enabled) return;
+    void refetch();
+  }), [enabled, refetch]);
 
   return useMemo(() => {
     if (deployment.status !== "configured" || !hookAddress) {

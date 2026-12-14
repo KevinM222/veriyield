@@ -2,7 +2,8 @@
  * Allowance reads live in two queries (the vault panel and the checklist).
  * TanStack Query refetches on document visibility, not on window focus, so a
  * wallet popup can return without either query noticing. The panel also
- * refetches after approve and deposit; the checklist listens for that.
+ * refetches after approve and deposit. The checklist, the portfolio, and the
+ * other vault balance lines listen for that.
  */
 
 const listeners = new Set();
