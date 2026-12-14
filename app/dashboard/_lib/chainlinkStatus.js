@@ -21,7 +21,37 @@ export function normalizeStatus(data) {
   const failed = Array.isArray(data.failedChecks)
     ? data.failedChecks.filter((c) => c && typeof c.name === 'string').map((c) => ({ name: c.name, severity: SEVERITIES.has(c.severity) ? c.severity : data.severity }))
     : [];
-  return { severity: data.severity, passed: data.passed, total: data.total, failed, checkedAtMs, stale: data.stale === true };
+  return { severity: data.severity, passed: data.passed, total: data.total, failed, checkedAtMs, stale: data.stale === true, quality: qualityOf(data) };
+}
+
+const SANITY_CHECK = 'rpc-data-sanity';
+
+/**
+ * How far the answer can be trusted, from the route's dataQuality block (PR #131). 'ok' covers a route that
+ * has no dataQuality at all (older answers), so the healthy text never changes.
+ *  - 'degraded': dataQuality.status is 'degraded' (stale or lagging RPC data), or the summary says DEGRADED.
+ *  - 'unverified': dataQuality is present but is neither 'ok' nor 'degraded', or the RPC head was not checked on any chain.
+ */
+export function qualityOf(data) {
+  const dq = data && typeof data.dataQuality === 'object' && data.dataQuality ? data.dataQuality : null;
+  const summaryDegraded = typeof data?.summary === 'string' && /^DEGRADED\b/.test(data.summary);
+  const profiles = data && typeof data.profiles === 'object' && data.profiles ? Object.values(data.profiles) : [];
+  const reasons = profiles.flatMap((p) => (Array.isArray(p?.degraded?.reasons) ? p.degraded.reasons : [])).filter((r) => typeof r === 'string');
+  const unverifiedChecks = profiles.reduce((n, p) => n + (Number.isInteger(p?.degraded?.unverifiedChecks) ? p.degraded.unverifiedChecks : 0), 0);
+  const names = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []);
+  const degradedProfiles = names(dq?.degradedProfiles);
+  const flaggedProfiles = names(dq?.sanityFlaggedProfiles);
+  const chains = Array.isArray(dq?.chains) ? dq.chains : [];
+  let status = 'ok';
+  if (dq && typeof dq.status === 'string' && dq.status !== 'ok' && dq.status !== 'degraded') status = 'unverified';
+  else if (dq && chains.length > 0 && chains.every((c) => c?.status === 'skipped')) status = 'unverified';
+  if (dq?.status === 'degraded' || summaryDegraded || degradedProfiles.length > 0 || flaggedProfiles.length > 0) status = 'degraded';
+  return {
+    status,
+    profiles: [...new Set([...degradedProfiles, ...flaggedProfiles])],
+    reason: reasons.length ? reasons[0].slice(0, 160) : null,
+    unverifiedChecks,
+  };
 }
 
 export function ageLabel(thenMs, nowMs) {
@@ -58,11 +88,35 @@ export function statusView({ state, data, nowMs }) {
   }
   const age = ageLabel(status.checkedAtMs, nowMs);
   const stale = status.stale || nowMs - status.checkedAtMs > STATUS_STALE_MS;
-  const parts = [
-    failureText(status) ?? 'all checks pass',
-    stale ? `last checked ${age} (stale)` : `checked ${age}`,
-    RUNNER_NOTE,
-    PREVIEW_NOTE,
-  ];
-  return { state: 'ready', headline: `Chainlink checks: ${status.passed}/${status.total} pass`, detail: parts.join(' · ') };
+  const tail = [stale ? `last checked ${age} (stale)` : `checked ${age}`, RUNNER_NOTE, PREVIEW_NOTE];
+  const quality = status.quality?.status ?? 'ok';
+  if (quality === 'degraded' || quality === 'unverified') return qualityView(status, quality, tail);
+  const parts = [failureText(status) ?? 'all checks pass', ...tail];
+  return { state: 'ready', tone: 'normal', headline: `Chainlink checks: ${status.passed}/${status.total} pass`, detail: parts.join(' · ') };
+}
+
+/** Degraded or unverified data must not read like a normal pass, so the headline says so and the detail says why. */
+function qualityView(status, quality, tail) {
+  const sanity = status.failed.filter((c) => c.name === SANITY_CHECK).length;
+  const others = { ...status, failed: status.failed.filter((c) => c.name !== SANITY_CHECK) };
+  const counts = `${status.passed}/${status.total} pass`;
+  const where = status.quality.profiles.length ? ` on ${status.quality.profiles.join(', ')}` : '';
+  const unverified = status.quality.unverifiedChecks;
+  const why = [];
+  if (quality === 'degraded') {
+    why.push(`stale or lagging RPC data${where}: results are unverified, not a confirmed failure`);
+    if (status.quality.reason) why.push(status.quality.reason);
+    if (unverified > 0) why.push(`${unverified} freshness check${unverified === 1 ? '' : 's'} unverified`);
+  } else {
+    why.push('RPC data was not confirmed, so these results are unverified');
+  }
+  if (others.failed.length > 0) why.push(failureText(others));
+  return {
+    state: 'ready',
+    tone: 'warning',
+    headline: quality === 'degraded'
+      ? `Degraded: ${counts}${sanity > 0 ? ` · ${SANITY_CHECK} ×${sanity}` : ''}`
+      : `Unverified: ${counts}`,
+    detail: [...why, ...tail].join(' · '),
+  };
 }

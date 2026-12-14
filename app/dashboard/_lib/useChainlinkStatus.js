@@ -42,7 +42,7 @@ export function ChainlinkStatusLines() {
   const view = useChainlinkStatus();
   return (
     <>
-      <p className="text-2xl font-semibold text-cyan-300">{view.headline}</p>
+      <p className={`text-2xl font-semibold ${view.tone === 'warning' ? 'text-amber-200' : 'text-cyan-300'}`}>{view.headline}</p>
       <p className="text-sm text-gray-300 mt-2" role="status" aria-live="polite">{view.detail}</p>
     </>
   );
