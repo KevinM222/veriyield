@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useSelectedWalletAccount } from '@solana/react';
 import { useDisconnect } from '@wallet-standard/react';
 import { shortenAddress } from '../_lib/format';
-import { findPinnedWallet, pickMainnetAccount, preferredPinKey, SOLANA_WALLET_STORAGE_KEY, suppressWalletReconnect } from '../_lib/mobileWallet';
+import { restoreWalletAccount, SOLANA_WALLET_STORAGE_KEY, suppressWalletReconnect } from '../_lib/mobileWallet';
 import { CopyAddressButton } from './CopyAddressButton';
 import { SolanaWalletAutoConnect, SolanaWalletPicker } from './SolanaWalletPicker';
 
@@ -48,12 +48,22 @@ export function SolanaConnectButton() {
     } catch {
       saved = null;
     }
-    const pin = preferredPinKey(saved);
-    const named = pin ? findPinnedWallet(wallets, pin) : null;
-    const pool = named?.accounts || [];
-    if (pool.some((entry) => entry.address === selectedAccount.address)) return undefined;
-    const next = pickMainnetAccount(pool);
-    if (next?.address && next.address !== selectedAccount.address) setSelectedAccount(next);
+    const next = restoreWalletAccount({
+      selectedAddress: selectedAccount.address,
+      savedKey: saved,
+      wallets,
+    });
+    if (next.storage != null) {
+      try {
+        if (next.storage) window.localStorage.setItem(SOLANA_WALLET_STORAGE_KEY, next.storage);
+        else window.localStorage.removeItem(SOLANA_WALLET_STORAGE_KEY);
+      } catch {
+        // The selection still updates if storage is blocked.
+      }
+    }
+    if (next.account?.address && next.account.address !== selectedAccount.address) {
+      setSelectedAccount(next.account);
+    }
     return undefined;
   }, [mounted, selectedAccount, setSelectedAccount, wallets]);
 
