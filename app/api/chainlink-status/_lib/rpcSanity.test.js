@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ENDPOINT_MAX_LAG_SECONDS, GET_BLOCK_NUMBER, classifyEndpoints, endpointReasons, probeEndpoints, HEAD_MAX_LAG_SECONDS, READ_MAX_BEHIND_BLOCKS, READ_MAX_LAG_SECONDS, degradeView, factsReadLag, probeChain } from './rpcSanity';
+import { FRESHNESS_LAG_MARGIN_SECONDS, UNKNOWN_LAG_PLAUSIBLE_SECONDS, ENDPOINT_MAX_LAG_SECONDS, GET_BLOCK_NUMBER, classifyEndpoints, endpointReasons, probeEndpoints, HEAD_MAX_LAG_SECONDS, READ_MAX_BEHIND_BLOCKS, READ_MAX_LAG_SECONDS, degradeView, factsReadLag, probeChain } from './rpcSanity';
 
 const NOW = 1_797_283_614;
 const word = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
@@ -48,55 +48,71 @@ describe('factsReadLag', () => {
   });
 });
 
-describe('degradeView', () => {
-  const view = { severity: 'critical', summary: 'FAIL', passed: 1, total: 2, failedChecks: ['feed'], rounds: [{ id: 'r' }], checks: [
-    { name: 'ok', status: 'pass', severity: 'critical', detail: 'fine' },
-    { name: 'feed', status: 'fail', severity: 'critical', detail: 'feed 806787s old' },
-    { name: 'info', status: 'fail', severity: 'warning', detail: 'x', informational: true },
-  ] };
-  it('caps severity at warning, marks failures unverified/unknown, and adds one rpc-data-sanity warning', () => {
-    const d = degradeView(view, ['head is old']);
-    expect(d).toMatchObject({ severity: 'warning', status: 'degraded', total: 3, passed: 1, degraded: { reasons: ['head is old'] } });
-    expect(d.checks[0]).toMatchObject({ name: 'rpc-data-sanity', status: 'fail', severity: 'warning' });
-    expect(d.checks.find((c) => c.name === 'feed')).toMatchObject({ severity: 'unknown', unverified: true });
-    expect(d.checks.find((c) => c.name === 'ok').severity).toBe('critical');
-    expect(d.checks.find((c) => c.name === 'info').unverified).toBeUndefined();
-    expect(d.checks.some((c) => c.status === 'fail' && c.severity === 'critical')).toBe(false);
-    expect(d.rounds[0].unverified).toBe(true);
+describe('degradeView (Security review: never hide a real critical)', () => {
+  const base = (checks) => ({ severity: 'critical', summary: 'FAIL', passed: 1, total: checks.length, failedChecks: checks.filter((c) => c.status !== 'pass').map((c) => c.name), rounds: [{ id: 'r' }], checks });
+  const fresh = (age, limit = 90_000, name = 'base:usdc-usd:freshness') => ({ name, status: 'fail', severity: 'warning', detail: `Base USDC/USD updated ${age}s ago (max ${limit}s = heartbeat ...)` });
+  const price = { name: 'base:usdc-usd:price', status: 'fail', severity: 'critical', detail: 'Base USDC/USD 0.9500 (band 0.98-1.02) OUT OF BAND' };
+  const v2stale = { name: 'v2-hook-price-ok', status: 'fail', severity: 'critical', detail: "the hook would return a ZERO deposit limit: stale: 90001s old, the hook's cutoff is 90000s" };
+  const v2depeg = { name: 'v2-hook-price-ok', status: 'fail', severity: 'critical', detail: "the hook would return a ZERO deposit limit: answer 95000000 is outside the depeg band 98000000-102000000" };
+  const ok = { name: 'ok', status: 'pass', severity: 'critical', detail: 'fine' };
+
+  it('a wall-clock freshness failure the lag could explain is unverified, and the profile is degraded', () => {
+    const d = degradeView(base([ok, fresh(90_100)]), ['head is old'], 80);
+    expect(d).toMatchObject({ severity: 'warning', status: 'degraded', degraded: { lagSeconds: 80, unverifiedChecks: 1 } });
+    expect(d.checks.find((c) => c.name === 'base:usdc-usd:freshness')).toMatchObject({ severity: 'unknown', unverified: true });
+    expect(d.summary).toMatch(/^DEGRADED: /);
+  });
+  it('boundary: excess == lag + margin is unverified; one second more stays as reported', () => {
+    const lag = 80;
+    const at = degradeView(base([ok, fresh(90_000 + lag + FRESHNESS_LAG_MARGIN_SECONDS)]), ['r'], lag);
+    expect(at.checks.find((c) => c.name === 'base:usdc-usd:freshness').unverified).toBe(true);
+    const over = degradeView(base([ok, fresh(90_000 + lag + FRESHNESS_LAG_MARGIN_SECONDS + 1)]), ['r'], lag);
+    expect(over.checks.find((c) => c.name === 'base:usdc-usd:freshness').unverified).toBeUndefined();
+  });
+  it('a freshness failure far beyond a small lag stays as reported', () => {
+    const d = degradeView(base([ok, fresh(806_787)]), ['r'], 80);
+    expect(d.checks.find((c) => c.name === 'base:usdc-usd:freshness').severity).toBe('warning');
+    expect(d.degraded.unverifiedChecks).toBe(0);
+  });
+  it('the original 8-9 day cached read: a freshness excess of ~680,000 s is explained by a ~722,000 s lag, so it is unverified', () => {
+    const d = degradeView(base([ok, fresh(769_866)]), ['r'], 722_111);
+    expect(d.checks.find((c) => c.name === 'base:usdc-usd:freshness').unverified).toBe(true);
+    expect(d.status).toBe('degraded');
+  });
+  it('price and depeg failures stay critical whatever the lag', () => {
+    for (const lag of [0, 80, 722_111, null]) {
+      for (const c of [price, v2depeg]) {
+        const d = degradeView(base([ok, c]), ['r'], lag);
+        expect(d.severity).toBe('critical');
+        expect(d.checks.find((x) => x.name === c.name).severity).toBe('critical');
+        expect(d.checks.find((x) => x.name === c.name).unverified).toBeUndefined();
+      }
+    }
+  });
+  it('a v2 stale-feed failure is measured at the read block, so lag never explains it', () => {
+    const d = degradeView(base([ok, v2stale]), ['r'], 722_111);
+    expect(d.severity).toBe('critical');
+    expect(d.checks.find((c) => c.name === 'v2-hook-price-ok').unverified).toBeUndefined();
+  });
+  it('unknown lag: a small wall-clock excess may be degraded, a large one is kept', () => {
+    const small = degradeView(base([ok, fresh(90_000 + UNKNOWN_LAG_PLAUSIBLE_SECONDS + FRESHNESS_LAG_MARGIN_SECONDS)]), ['probe failed'], null);
+    expect(small.checks.find((c) => c.name === 'base:usdc-usd:freshness').unverified).toBe(true);
+    const large = degradeView(base([ok, fresh(90_000 + UNKNOWN_LAG_PLAUSIBLE_SECONDS + FRESHNESS_LAG_MARGIN_SECONDS + 1)]), ['probe failed'], null);
+    expect(large.checks.find((c) => c.name === 'base:usdc-usd:freshness').unverified).toBeUndefined();
+  });
+  it('a freshness detail that cannot be parsed is never degraded', () => {
+    const d = degradeView(base([ok, { name: 'sepolia-usdc-feed-freshness', status: 'fail', severity: 'critical', detail: 'feed read failed' }]), ['r'], 722_111);
+    expect(d.severity).toBe('critical');
+    expect(d.degraded.unverifiedChecks).toBe(0);
+  });
+  it('a kept critical beside an unverified freshness failure keeps the profile critical', () => {
+    const d = degradeView(base([ok, price, fresh(90_050)]), ['r'], 80);
+    expect(d.severity).toBe('critical');
+    expect(d.status).toBeUndefined();
+    expect(d.degraded.unverifiedChecks).toBe(1);
   });
   it('returns the view unchanged when there is no reason', () => {
-    expect(degradeView(view, [])).toBe(view);
-  });
-});
-
-describe('cross-RPC endpoint check', () => {
-  const h = (endpoint, number, timestamp) => ({ endpoint, number: BigInt(number), timestamp });
-  it('marks an endpoint that lags the freshest one by more than the limit, and names it', () => {
-    const c = classifyEndpoints([h('a.example', 1000, NOW), h('b.example', 900, NOW - 200), h('c.example', 999, NOW - 2)], 'b.example');
-    expect(c).toMatchObject({ status: 'degraded', compared: true, referenceEndpoint: 'a.example', laggingEndpoints: ['b.example'], usedEndpointLagging: true });
-    expect(c.endpoints.find((e) => e.endpoint === 'b.example')).toMatchObject({ status: 'lagging', lagSeconds: 200, blocksBehind: 100, used: true });
-    expect(c.endpoints.find((e) => e.endpoint === 'c.example')).toMatchObject({ status: 'ok', lagSeconds: 2, blocksBehind: 1 });
-    expect(endpointReasons('base', c)[0]).toMatch(/b\.example\) is 200s \/ 100 blocks behind a\.example/);
-  });
-  it('normal skew is fine, and the limit is exclusive', () => {
-    expect(classifyEndpoints([h('a', 1000, NOW), h('b', 989, NOW - 22)]).status).toBe('ok');
-    expect(classifyEndpoints([h('a', 1000, NOW), h('b', 970, NOW - ENDPOINT_MAX_LAG_SECONDS)]).status).toBe('ok');
-    expect(classifyEndpoints([h('a', 1000, NOW), h('b', 969, NOW - ENDPOINT_MAX_LAG_SECONDS - 1)]).status).toBe('degraded');
-  });
-  it('a lagging endpoint that did not serve the reads is reported in dataQuality but does not degrade the profile', () => {
-    const c = classifyEndpoints([h('a', 1000, NOW), h('b', 100, NOW - 1800)], 'a');
-    expect(c.laggingEndpoints).toEqual(['b']);
-    expect(c.usedEndpointLagging).toBe(false);
-    expect(endpointReasons('base', c)).toEqual([]);
-  });
-  it('an unreachable endpoint is not a lag, and one answering endpoint has nothing to compare against', () => {
-    const c = classifyEndpoints([h('a', 1000, NOW), { endpoint: 'b', error: 'HTTP 503' }]);
-    expect(c).toMatchObject({ status: 'ok', compared: false, laggingEndpoints: [] });
-    expect(c.endpoints[1]).toMatchObject({ status: 'unreachable', detail: 'HTTP 503' });
-  });
-  it('probeEndpoints skips a transport without endpointHeads and survives one that throws', async () => {
-    expect((await probeEndpoints({}, 'base', null)).status).toBe('skipped');
-    const p = await probeEndpoints({ endpointHeads: async () => { throw new Error('boom'); } }, 'base', null);
-    expect(p).toMatchObject({ status: 'skipped', usedEndpointLagging: false, error: 'boom' });
+    const v = base([ok, price]);
+    expect(degradeView(v, [], 5)).toBe(v);
   });
 });

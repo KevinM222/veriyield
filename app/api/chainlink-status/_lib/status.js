@@ -10,7 +10,7 @@ import { decodeSepolia, sepoliaCalls } from '../../../../cre/peg-rate-verificati
 import simulation from '../../../../cre/peg-rate-verification/config.simulation.json';
 import sepoliaConfig from '../../../../cre/peg-rate-verification/config.sepolia.json';
 import sepoliaV2Config from '../../../../cre/peg-rate-verification/config.sepolia-v2.json';
-import { degradeView, endpointReasons, factsReadLag, probeChain, probeEndpoints } from './rpcSanity';
+import { degradeView, endpointReasons, factsReadLag, factsReadLagSeconds, probeChain, probeEndpoints } from './rpcSanity';
 
 export const SCHEMA = 'veriyield.chainlink-status/v1';
 export const TTL_SECONDS = 120;
@@ -164,6 +164,18 @@ function resolveUsed(inner, chainName, eps) {
   return { ...eps, endpoints: eps.endpoints.map((e) => ({ ...e, used: e.endpoint === used })), usedEndpointLagging: eps.endpoints.some((e) => e.status === 'lagging' && e.endpoint === used) };
 }
 
+const BASE_BLOCK_SECONDS = 2;
+function maxLag(...xs) {
+  const known = xs.filter((x) => typeof x === 'number');
+  return known.length ? Math.max(0, ...known) : null;
+}
+/** null = the lag could not be measured. */
+function chainLag(probe, eps) {
+  if (probe.status !== 'skipped' && typeof probe.headLagSeconds !== 'number') return null;
+  const used = eps.endpoints.find((x) => x.used && x.status === 'lagging');
+  return maxLag(probe.headLagSeconds, typeof probe.readBlocksBehind === 'number' ? probe.readBlocksBehind * BASE_BLOCK_SECONDS : null, used ? used.lagSeconds : null) ?? 0;
+}
+
 /**
  * Run the profiles once (Base mainnet, Base Sepolia v1 vault, Base Sepolia v2 vault). `transport` and `nowSeconds` are injectable for tests; the route passes the real
  * public-RPC transport. Never throws for a chain problem: a failed read becomes a failed check.
@@ -201,19 +213,23 @@ export async function collectStatus({ transport, nowSeconds = Math.floor(Date.no
       contracts: { vault: v2.vault.vault, hook: v2.vault.hook, timelock48: v2.governance.timelock48, timelock72: v2.governance.timelock72, usdcUsdFeed: v2.usdcUsdFeed },
     }),
   };
-  // Head-block sanity: stale chain data makes a profile "degraded" (warning, unverified), never critical.
+  // Head-block sanity: a read that may be stale marks only the freshness failures that lag could explain as
+  // unverified. Price, depeg and other failures keep their severity, so a sanity problem never hides a real critical.
+  // Measured lag per chain = the largest of: head behind the wall clock, the eth_call read behind the head (Base blocks
+  // are 2 s), and the used endpoint behind the freshest endpoint. Unknown when the head probe could not run.
   const probes = [
     { ...baseProbe, rpcEndpoints: baseEndpoints },
     { ...sepoliaProbe, rpcEndpoints: sepoliaEndpoints },
   ];
   const profiles = {
-    base: degradeView(rawProfiles.base, baseReasons),
-    sepolia: degradeView(rawProfiles.sepolia, sepoliaReasons),
-    sepoliaV2: degradeView(rawProfiles.sepoliaV2, [...sepoliaReasons, ...factsReadLag(sepoliaV2.report.facts, nowSeconds)]),
+    base: degradeView(rawProfiles.base, baseReasons, chainLag(baseProbe, baseEndpoints)),
+    sepolia: degradeView(rawProfiles.sepolia, sepoliaReasons, chainLag(sepoliaProbe, sepoliaEndpoints)),
+    sepoliaV2: degradeView(rawProfiles.sepoliaV2, [...sepoliaReasons, ...factsReadLag(sepoliaV2.report.facts, nowSeconds)], maxLag(chainLag(sepoliaProbe, sepoliaEndpoints), factsReadLagSeconds(sepoliaV2.report.facts, nowSeconds))),
   };
   const degraded = Object.entries(profiles).filter(([, p]) => p.status === 'degraded').map(([id]) => id);
+  const sanityFlagged = Object.entries(profiles).filter(([, p]) => p.degraded).map(([id]) => id);
   const laggingEndpoints = probes.flatMap((p) => p.rpcEndpoints.laggingEndpoints.map((e) => `${p.chainName}: ${e}`));
-  const dataQuality = { status: degraded.length ? 'degraded' : 'ok', readBlock: READ_BLOCK, degradedProfiles: degraded, laggingEndpoints, chains: probes };
+  const dataQuality = { status: degraded.length || sanityFlagged.length ? 'degraded' : 'ok', readBlock: READ_BLOCK, degradedProfiles: degraded, sanityFlaggedProfiles: sanityFlagged, laggingEndpoints, chains: probes };
   const severity = Object.values(profiles).reduce((worst, p) => (RANK[p.severity] > RANK[worst] ? p.severity : worst), 'ok');
   const passed = Object.values(profiles).reduce((n, p) => n + p.passed, 0);
   const total = Object.values(profiles).reduce((n, p) => n + p.total, 0);

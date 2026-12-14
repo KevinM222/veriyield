@@ -307,7 +307,11 @@ describe("cre-simulate.yml", () => {
   it("runs the simulation only when CRE_API_KEY is set (skip cleanly otherwise)", () => {
     const sim = jobBlocks(workflowYaml).simulate;
     expect(sim).toContain("secrets.CRE_API_KEY != ''");
-    expect(sim).toContain("CRE simulation skipped");
+    expect(sim).toContain("CRE simulation SKIPPED");
+    // the skip is visible: a warning annotation and a SKIPPED summary line, and the run still does not fail
+    expect(sim).toContain("::warning title=CRE simulation SKIPPED::");
+    expect(sim).not.toContain("::notice title=CRE simulation skipped::");
+    expect(sim).toContain("### CRE simulation SKIPPED: CRE_API_KEY is not set");
     // every step after the check, and every step that runs the CLI, is gated on the check
     const afterCheck = sim.split("name: Check for the CRE_API_KEY secret")[1].split(/\n      - /).slice(1);
     for (const step of afterCheck) expect(step).toMatch(/steps\.key\.outputs\.present == 'true'|steps\.record\.outputs\.ran == 'true'/);

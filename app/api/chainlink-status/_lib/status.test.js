@@ -226,18 +226,16 @@ describe('GET /api/chainlink-status', () => {
     expect((await res.json()).runner.creDonRun).toBe(false);
   });
 
-  it('keeps answering when every public RPC is down: degraded (unverified, not a false critical), not a 500', async () => {
+  it('keeps answering when every public RPC is down: still critical (nothing read is not "verified stale"), not a 500', async () => {
     globalThis.fetch.mockImplementation(async () => new Response('down', { status: 503 }));
     const res = await GET(req());
     expect(res.status).toBe(200);
     const body = await res.json();
-    // Nothing could be read, so nothing is verified: the head probe fails and every profile is degraded, never critical.
-    expect(body.severity).toBe('warning');
+    // The sanity call failed, so the lag is unknown; read failures are not freshness failures, so they are not hidden.
+    expect(body.severity).toBe('critical');
     expect(body.dataQuality.status).toBe('degraded');
-    expect(body.dataQuality.degradedProfiles).toEqual(['base', 'sepolia', 'sepoliaV2']);
-    expect(body.failedChecks.some((c) => c.severity === 'critical')).toBe(false);
-    expect(body.failedChecks.filter((c) => c.name === 'rpc-data-sanity')).toHaveLength(3);
-    expect(body.failedChecks.some((c) => c.severity === 'unknown')).toBe(true);
+    expect(body.failedChecks.some((c) => c.name === 'rpc-data-sanity')).toBe(true);
+    expect(body.failedChecks.some((c) => c.severity === 'unknown')).toBe(false);
     expect(body.cacheTtlSeconds).toBe(30);
     expect(res.headers.get('cache-control')).toBe('no-store, max-age=0');
   });
@@ -275,23 +273,18 @@ describe('collectStatus head-block sanity (stale RPC data is degraded, never cri
     expect(body.dataQuality.chains.every((c) => c.status === 'ok' && c.readBlocksBehind === 0 && c.headLagSeconds === 0)).toBe(true);
   });
 
-  it('a stale v2 feed seen through a head that lags the wall clock is DEGRADED (warning), not CRITICAL', async () => {
+  it('Security repro: a stale v2 feed (90,001 s) stays CRITICAL even when the head lags the wall clock', async () => {
     const { withV2, liveV2State } = await import('../../../../cre/peg-rate-verification/fixtures.v2');
     const fake = fakeChain({ now: NOW, v2: withV2({ feed: { ageSeconds: 90_001 } }, liveV2State(NOW)) });
     const body = await collectStatus({ transport: withHead(fake, { headTs: NOW - 722_111 }), nowSeconds: NOW });
-    expect(body.severity).toBe('warning');
-    expect(body.summary).toMatch(/^DEGRADED: /);
-    expect(body.dataQuality.status).toBe('degraded');
-    expect(body.dataQuality.degradedProfiles).toEqual(['base', 'sepolia', 'sepoliaV2']);
-    expect(body.failedChecks.some((c) => c.severity === 'critical')).toBe(false);
-    expect(body.failedChecks).toContainEqual({ profile: 'sepoliaV2', name: 'v2-hook-price-ok', severity: 'unknown' });
-    expect(body.failedChecks).toContainEqual({ profile: 'sepoliaV2', name: 'rpc-data-sanity', severity: 'warning' });
+    expect(body.severity).toBe('critical');
+    expect(body.failedChecks).toContainEqual({ profile: 'sepoliaV2', name: 'v2-hook-price-ok', severity: 'critical' });
     const v2 = body.profiles.sepoliaV2;
-    expect(v2).toMatchObject({ severity: 'warning', status: 'degraded' });
-    expect(v2.checks.find((c) => c.name === 'v2-hook-price-ok')).toMatchObject({ unverified: true, severity: 'unknown' });
-    expect(v2.rounds.every((r) => r.unverified === true)).toBe(true);
-    expect(v2.checks[0].detail).toContain('behind the wall clock');
-    expect(body.cacheTtlSeconds).toBe(30);
+    expect(v2.severity).toBe('critical');
+    expect(v2.status).toBeUndefined();
+    expect(v2.degraded.unverifiedChecks).toBe(0);
+    expect(v2.checks.find((c) => c.name === 'v2-hook-price-ok').unverified).toBeUndefined();
+    expect(v2.checks[0]).toMatchObject({ name: 'rpc-data-sanity', severity: 'warning' });
   });
 
   it('an eth_call read far behind the head (cached answer) degrades only the chain it came from', async () => {
@@ -374,5 +367,59 @@ describe('collectStatus cross-RPC check', () => {
     await t.endpointHeads('ethereum-testnet-sepolia-base-1');
     expect(seenHosts.size).toBeGreaterThan(1);
     for (const h of seenHosts) expect(allowed.has(h)).toBe(true);
+  });
+});
+
+describe('Security review of PR #131: a lagging read never hides a real critical', () => {
+  const NB = 0x4400000n;
+  const lagging = (fake, lagSec) => ({
+    ...fake.transport,
+    async evmCall(chain, to, data, block) {
+      if (data === GET_BLOCK_NUMBER) return '0x' + NB.toString(16).padStart(64, '0');
+      return fake.transport.evmCall(chain, to, data, block);
+    },
+    async blockHeader() { return { number: NB, timestamp: NOW }; },
+    async endpointHeads() { return [{ endpoint: 'rpc-a.example', number: NB, timestamp: NOW }, { endpoint: 'rpc-b.example', number: NB - BigInt(lagSec / 2), timestamp: NOW - lagSec }]; },
+    usedEndpoint() { return 'rpc-b.example'; },
+  });
+  const v2 = async (over) => {
+    const { withV2, liveV2State } = await import('../../../../cre/peg-rate-verification/fixtures.v2');
+    return fakeChain({ now: NOW, v2: withV2(over, liveV2State(NOW)) });
+  };
+
+  it('stale v2 feed (90,001 s) with the used endpoint 80 s behind the freshest one stays CRITICAL', async () => {
+    const body = await collectStatus({ transport: lagging(await v2({ feed: { ageSeconds: 90_001 } }), 80), nowSeconds: NOW });
+    expect(body.severity).toBe('critical');
+    expect(body.failedChecks).toContainEqual({ profile: 'sepoliaV2', name: 'v2-hook-price-ok', severity: 'critical' });
+    expect(body.profiles.sepoliaV2.status).toBeUndefined();
+    expect(body.dataQuality.laggingEndpoints.length).toBe(2);
+    expect(body.profiles.sepoliaV2.degraded.lagSeconds).toBe(80);
+  });
+
+  it('a depeg on Base with the used endpoint lagging stays CRITICAL', async () => {
+    const body = await collectStatus({ transport: lagging(fakeChain({ now: NOW, prices: { base: { 'USDC/USD': 0.9 } } }), 100), nowSeconds: NOW });
+    expect(body.severity).toBe('critical');
+    expect(body.failedChecks).toContainEqual({ profile: 'base', name: 'base:usdc-usd:price', severity: 'critical' });
+    expect(body.failedChecks.some((c) => c.severity === 'unknown')).toBe(false);
+  });
+
+  it('a depeg on the v2 hook with the used endpoint lagging stays CRITICAL', async () => {
+    const body = await collectStatus({ transport: lagging(await v2({ feed: { answer: 90_000_000n } }), 100), nowSeconds: NOW });
+    expect(body.severity).toBe('critical');
+    const c = body.profiles.sepoliaV2.checks.find((x) => x.name === 'v2-hook-price-ok');
+    expect(c.detail).toContain('outside the depeg band');
+    expect(c.severity).toBe('critical');
+    expect(c.unverified).toBeUndefined();
+  });
+
+  it('a truly unverifiable read: a wall-clock freshness failure whose excess is within the measured lag is degraded', async () => {
+    const { degradeView } = await import('./rpcSanity');
+    const view = { severity: 'warning', summary: 'FAIL', passed: 0, total: 1, failedChecks: ['sepolia-usdc-feed-freshness'], rounds: [], checks: [{ name: 'sepolia-usdc-feed-freshness', status: 'fail', severity: 'critical', detail: 'Sepolia USDC/USD feed updated 90500s ago (max 90000s); heartbeat 86400s' }] };
+    const d = degradeView(view, ['read behind head'], 700);
+    expect(d).toMatchObject({ severity: 'warning', status: 'degraded' });
+    expect(d.checks.find((c) => c.name === 'sepolia-usdc-feed-freshness')).toMatchObject({ severity: 'unknown', unverified: true });
+    const real = degradeView(view, ['read behind head'], 80);
+    expect(real.severity).toBe('critical');
+    expect(real.checks.find((c) => c.name === 'sepolia-usdc-feed-freshness').severity).toBe('critical');
   });
 });

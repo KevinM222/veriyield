@@ -10,7 +10,7 @@ name: cre-simulate
 #
 # Needs ONE repository secret, CRE_API_KEY. `cre workflow simulate` refuses to run without a signed-in CLI, and
 # `cre login` needs a browser, so CI can only use an API key (cre login --help). Without the secret this workflow
-# skips cleanly (green, with a notice) and publishes nothing.
+# skips cleanly (green, with a ::warning:: annotation and a SKIPPED job summary) and publishes nothing.
 #
 # Least privilege: the job that holds the secret (simulate) has contents: read. The job that can push (publish) has
 # contents: write and never sees the secret. The data lives on the orphan branch cre-sim-data (one commit per run,
@@ -85,9 +85,11 @@ jobs:
         run: |
           echo "present=$HAS_KEY" >> "$GITHUB_OUTPUT"
           if [ "$HAS_KEY" != "true" ]; then
-            echo "::notice title=CRE simulation skipped::The CRE_API_KEY repository secret is not set. cre workflow simulate needs a signed-in CLI and CI can only sign in with an API key, so nothing ran and nothing was published. See docs/cre-simulation.md."
+            echo "::warning title=CRE simulation SKIPPED::The CRE_API_KEY repository secret is not set. cre workflow simulate needs a signed-in CLI and CI can only sign in with an API key, so nothing ran and nothing was published. See docs/cre-simulation.md."
             {
-              echo "### CRE simulation skipped"
+              echo "### CRE simulation SKIPPED: CRE_API_KEY is not set"
+              echo
+              echo "**SKIPPED**: no simulation ran and nothing was published. This run is green only because a missing secret is not treated as a failure."
               echo
               echo "The \`CRE_API_KEY\` repository secret is not set, so \`cre workflow simulate\` was not run and nothing was published."
               echo "The site keeps showing its last published CRE simulation (marked stale after 13 hours), or none."

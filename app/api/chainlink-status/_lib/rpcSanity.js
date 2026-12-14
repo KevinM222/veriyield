@@ -34,38 +34,102 @@ export async function probeChain(transport, chainName, multicall3, nowSeconds) {
 }
 
 /** A profile whose own read reports its block time (v2: Multicall3 getCurrentBlockTimestamp in the same call). */
+export function factsReadLagSeconds(facts, nowSeconds) {
+  if (!facts || facts.readBlockTimestampSource !== 'block' || typeof facts.readBlockTimestamp !== 'number') return null;
+  return nowSeconds - facts.readBlockTimestamp;
+}
+
 export function factsReadLag(facts, nowSeconds) {
   if (!facts || facts.readBlockTimestampSource !== 'block' || typeof facts.readBlockTimestamp !== 'number') return [];
   const lag = nowSeconds - facts.readBlockTimestamp;
   return lag > READ_MAX_LAG_SECONDS ? [`the read block${facts.blockNumber ? ` ${facts.blockNumber}` : ''} is ${lag}s old (max ${READ_MAX_LAG_SECONDS}s)`] : [];
 }
 
+// ---- Which failures may be marked unverified (Security review of PR #131, 14 Dec 2026) --------------------
+// A lagging or unconfirmed RPC read must never hide a real CRITICAL. Rules:
+//  - Price, depeg and every other non-freshness check keep their own severity, whatever the lag.
+//  - A freshness check measured against the wall clock (Base / Sepolia v1 "updated Ns ago") can be inflated by a read
+//    that is L seconds old (age_reported <= true age + L). It is unverified only if the excess over its limit could be
+//    explained by that lag: (age - limit) <= L + margin. Otherwise it stays as reported.
+//  - A freshness check measured against the read block's own time (v2 hook) cannot be inflated by lag: a stale verdict
+//    there was stale at that block and is still stale now. Never degraded.
+//  - Lag unknown (the sanity call failed): a wall-clock freshness failure is degraded only if its excess is within
+//    UNKNOWN_LAG_PLAUSIBLE_SECONDS + margin. Anything older is kept as reported.
+// Margin 60 s = the cross-RPC endpoint lag limit: it covers block-time granularity (2 s), the time between the head
+// probe and the checks within one run, and small clock skew, and it is far below every freshness limit (>= 4800 s).
+export const FRESHNESS_LAG_MARGIN_SECONDS = 60;
+// Unknown lag: 900 s (15 min) is 3x the 300 s read-lag limit and 7.5x the 120 s head-lag limit, so any lag those checks
+// would have caught is covered; a freshness excess beyond it is kept as reported.
+export const UNKNOWN_LAG_PLAUSIBLE_SECONDS = 900;
+
+const RANK = { ok: 0, unknown: 1, warning: 1, critical: 2 };
+
+/** 'block' = age measured against the read block time; 'wall' = against the wall clock; null = not a freshness check. */
+export function freshnessBasis(check) {
+  const n = String(check.name ?? '');
+  const d = String(check.detail ?? '');
+  if (n === 'v2-hook-price-ok') return /: stale: \d+s old/.test(d) ? 'block' : null; // otherwise a price/depeg/format failure
+  if (n === 'v2-hook-feed-late') return 'block';
+  if (/freshness$/.test(n) || /(^|-)read-lag$/.test(n)) return 'wall';
+  return null;
+}
+
+/** { age, limit } parsed from a freshness detail, or null when it cannot be read (then the check is never degraded). */
+export function parseFreshness(check) {
+  const d = String(check.detail ?? '');
+  const m = /updated (\d+)s ago \(max (\d+)s/.exec(d) ?? /last reported (\d+)s ago \(max (\d+)s/.exec(d) ?? /(\d+)s old \(max (\d+)s\)/.exec(d);
+  if (m) return { age: Number(m[1]), limit: Number(m[2]) };
+  return null;
+}
+
+/** True when this failing check is a wall-clock freshness failure that the measured (or unknown) lag could explain. */
+export function lagCanExplain(check, lagSeconds) {
+  if (freshnessBasis(check) !== 'wall') return false;
+  const f = parseFreshness(check);
+  if (!f) return false;
+  const excess = f.age - f.limit;
+  const lag = lagSeconds == null ? UNKNOWN_LAG_PLAUSIBLE_SECONDS : Math.max(0, lagSeconds);
+  return excess <= lag + FRESHNESS_LAG_MARGIN_SECONDS;
+}
+
 /**
- * Mark a profile view as degraded: severity is capped at warning, failing checks become severity "unknown" and
- * unverified, rounds are flagged unverified, and one `rpc-data-sanity` check (warning) says why.
+ * Apply the sanity result to a profile view.
+ * reasons: why the read may be stale. lagSeconds: measured lag in seconds, or null when unknown.
+ * Adds one rpc-data-sanity warning when there are reasons. Only freshness failures the lag could explain become
+ * severity "unknown" / unverified; everything else keeps its severity. The profile is "degraded" only when no
+ * failure keeps a critical or warning severity of its own.
  */
-export function degradeView(view, reasons) {
+export function degradeView(view, reasons, lagSeconds = null) {
   if (!reasons.length) return view;
-  const checks = view.checks.map((c) =>
-    c.status !== 'pass' && !c.informational ? { ...c, severity: 'unknown', unverified: true, detail: `[unverified: stale RPC data] ${c.detail}` } : c,
-  );
+  let unverifiedCount = 0;
+  const checks = view.checks.map((c) => {
+    if (c.status === 'pass' || c.informational || !lagCanExplain(c, lagSeconds)) return c;
+    unverifiedCount++;
+    return { ...c, severity: 'unknown', unverified: true, detail: `[unverified: RPC read may be stale] ${c.detail}` };
+  });
+  const kept = checks.filter((c) => c.status !== 'pass' && !c.informational && !c.unverified);
+  const keptSeverity = kept.reduce((w, c) => (RANK[c.severity] > RANK[w] ? c.severity : w), 'ok');
   const sanity = {
     name: 'rpc-data-sanity',
     status: 'fail',
     severity: 'warning',
-    detail: `${reasons.join('; ')}. This read is unverified, so its failures are not reported as critical.`,
+    detail: `${reasons.join('; ')}. Measured lag: ${lagSeconds == null ? 'unknown' : `${lagSeconds}s`}. Only freshness failures this lag could explain are marked unverified; price, depeg and other failures keep their severity.`,
   };
+  const failed = checks.filter((c) => c.status !== 'pass' && !c.informational);
+  const severity = RANK[keptSeverity] >= RANK.warning ? keptSeverity : 'warning';
+  const degraded = keptSeverity === 'ok';
+  const counted = checks.filter((c) => !c.informational);
   return {
     ...view,
-    severity: 'warning',
-    status: 'degraded',
-    degraded: { reasons },
-    summary: `DEGRADED: ${reasons[0]}`,
-    passed: view.passed,
-    total: view.total + 1,
-    failedChecks: ['rpc-data-sanity', ...view.failedChecks],
+    severity,
+    ...(degraded ? { status: 'degraded' } : {}),
+    degraded: { reasons, lagSeconds, unverifiedChecks: unverifiedCount },
+    summary: degraded ? `DEGRADED: ${reasons[0]}` : view.summary,
+    passed: counted.filter((c) => c.status === 'pass').length,
+    total: counted.length + 1,
+    failedChecks: ['rpc-data-sanity', ...failed.map((c) => c.name)],
     checks: [sanity, ...checks],
-    rounds: view.rounds.map((r) => ({ ...r, unverified: true })),
+    rounds: view.rounds,
   };
 }
 

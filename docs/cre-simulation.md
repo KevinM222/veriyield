@@ -27,7 +27,7 @@ From `cre workflow simulate --help`, `cre login --help` and the CRE docs (docs.c
 
 Add a repository secret named **`CRE_API_KEY`** (Settings, Secrets and variables, Actions). Nothing else is needed.
 
-- **Secret not set:** the workflow skips cleanly. It stays green, prints a notice and a job summary ("CRE simulation skipped"), runs no CLI and publishes nothing. The site keeps showing its last published simulation (marked stale after 13 hours) or none.
+- **Secret not set:** the workflow skips cleanly. It stays green, prints a `::warning::` annotation ("CRE simulation SKIPPED") and a job summary headed "CRE simulation SKIPPED", runs no CLI and publishes nothing. The site keeps showing its last published simulation (marked stale after 13 hours) or none.
 - The secret is only referenced by the `simulate` job, which has `contents: read`. The `publish` job has `contents: write` and never sees it. Pull-request runs use no secret at all.
 
 ## Moving parts
