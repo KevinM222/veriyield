@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_DEPOSIT_TOKENS, SOME_BALANCES_UNAVAILABLE } from "./statusCopy";
+import { actionError, EMPTY_DEPOSIT_TOKENS, SOME_BALANCES_UNAVAILABLE } from "./statusCopy";
 import {
   balanceEntriesFromReads,
+  formatBalance,
   holdingsStatusMessage,
   portfolioListedHoldings,
   portfolioNativeSymbol,
@@ -82,6 +83,35 @@ describe("portfolio balance rows", () => {
     expect(portfolioNativeSymbol("AVAX", "AVAX")).toBe("AVAX");
     expect(portfolioNativeSymbol("", "ETH")).toBe("ETH");
     expect(portfolioNativeSymbol(undefined, undefined)).toBe("ETH");
+  });
+
+  it("floors a balance so the amount on screen can be confirmed", () => {
+    expect(formatBalance(999_960n, 6)).toBe("0.9999");
+    expect(formatBalance(1_000_050n, 6)).toBe("1.0000");
+    expect(formatBalance(1_234_560_000_000_000_000n, 18)).toBe("1.2345");
+    expect(formatBalance(99n, 6)).toBe("<0.0001");
+    expect(formatBalance(100n, 6)).toBe("0.0001");
+    expect(formatBalance(1n, 18)).toBe("<0.0001");
+    expect(formatBalance(0n, 18)).toBe("0");
+    expect(formatBalance(9_007_199_254_740_993n * 1_000_000n, 6)).toBe("9007199254740993.0000");
+    expect(formatBalance(-1n, 6)).toBe(null);
+
+    for (const [raw, decimals] of [
+      [999_960n, 6],
+      [1_000_050n, 6],
+      [1_234_560_000_000_000_000n, 18],
+      [100n, 6],
+    ]) {
+      const display = formatBalance(raw, decimals);
+      expect(actionError({
+        kind: "deposit",
+        connected: true,
+        supported: true,
+        amount: display,
+        loading: false,
+        balance: { ok: true, raw, decimals, display },
+      })).toBe("");
+    }
   });
 
   it("can price the Base Sepolia list, including WBTC and LINK", () => {
