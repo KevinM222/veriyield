@@ -17,7 +17,9 @@ import {TestnetDeployment, TestnetDeployer} from "../src/testnet/TestnetDeployer
 import {TestnetKeeper} from "../src/testnet/TestnetKeeper.sol";
 import {TestnetVault} from "../src/testnet/TestnetVault.sol";
 import {DeployTestnet} from "../script/DeployTestnet.s.sol";
+import {DeployVaultLens} from "../script/DeployVaultLens.s.sol";
 import {EnableTestnetKeeper} from "../script/EnableTestnetKeeper.s.sol";
+import {PrepareV2Keeper} from "../script/PrepareV2Keeper.s.sol";
 import {RestoreSepoliaV1} from "../script/RestoreSepoliaV1.s.sol";
 import {VerifyKeeperAndV2} from "../script/VerifyKeeperAndV2.s.sol";
 import {VerifyLiveSepolia} from "../script/VerifyLiveSepolia.s.sol";
@@ -56,18 +58,38 @@ contract GoAheadGuardTest is Test {
     }
 
     function test_broadcastKeyIgnoresAGenericPrivateKey() public {
+        // One writer for this name. `vm.setEnv` is process-wide, so parallel
+        // copies of this check race. `PRIVATE_KEY` is set and must not count.
         vm.setEnv("PRIVATE_KEY", "0x2");
-        vm.setEnv("VERIYIELD_TESTNET_PRIVATE_KEY", "0x1");
-        new DeployTestnet().requireBroadcastKey();
-        new EnableTestnetKeeper().requireBroadcastKey();
         vm.setEnv("VERIYIELD_TESTNET_PRIVATE_KEY", "0");
         DeployTestnet deploy = new DeployTestnet();
         EnableTestnetKeeper enabler = new EnableTestnetKeeper();
+        PrepareV2Keeper keeper = new PrepareV2Keeper();
+        DeployVaultLens lens = new DeployVaultLens();
         vm.expectRevert(DeployTestnet.TestnetKeyRequired.selector);
         deploy.requireBroadcastKey();
         vm.expectRevert(EnableTestnetKeeper.TestnetKeyRequired.selector);
         enabler.requireBroadcastKey();
+        vm.expectRevert(PrepareV2Keeper.TestnetKeyRequired.selector);
+        keeper.requireBroadcastKey();
+        vm.expectRevert(DeployVaultLens.TestnetKeyRequired.selector);
+        lens.requireBroadcastKey();
+
         vm.setEnv("VERIYIELD_TESTNET_PRIVATE_KEY", "0x1");
+        deploy.requireBroadcastKey();
+        enabler.requireBroadcastKey();
+        keeper.requireBroadcastKey();
+        lens.requireBroadcastKey();
+
+        vm.setEnv("VERIYIELD_TESTNET_PRIVATE_KEY", "0");
+        vm.expectRevert(DeployTestnet.TestnetKeyRequired.selector);
+        deploy.requireBroadcastKey();
+        vm.expectRevert(EnableTestnetKeeper.TestnetKeyRequired.selector);
+        enabler.requireBroadcastKey();
+        vm.expectRevert(PrepareV2Keeper.TestnetKeyRequired.selector);
+        keeper.requireBroadcastKey();
+        vm.expectRevert(DeployVaultLens.TestnetKeyRequired.selector);
+        lens.requireBroadcastKey();
     }
 
     function test_namedTl72MaskIs7303AndTheGrantDropsDebtPurchaser() public pure {

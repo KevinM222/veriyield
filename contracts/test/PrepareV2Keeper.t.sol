@@ -77,20 +77,6 @@ contract PrepareV2KeeperGuardTest is Test {
         vm.expectRevert(abi.encodeWithSelector(PrepareV2Keeper.WrongBinding.selector, address(keeper)));
         script.requireV2Keeper(address(keeper));
     }
-
-    function test_broadcastKeyIgnoresAGenericPrivateKey() public {
-        vm.setEnv("PRIVATE_KEY", "0x2");
-        PrepareV2Keeper script = new PrepareV2Keeper();
-        vm.expectRevert(PrepareV2Keeper.TestnetKeyRequired.selector);
-        script.requireBroadcastKey();
-
-        vm.setEnv("VERIYIELD_TESTNET_PRIVATE_KEY", "0x1");
-        script.requireBroadcastKey();
-
-        vm.setEnv("VERIYIELD_TESTNET_PRIVATE_KEY", "0");
-        vm.expectRevert(PrepareV2Keeper.TestnetKeyRequired.selector);
-        script.requireBroadcastKey();
-    }
 }
 
 /// @notice Full dry-run against current Base Sepolia. No broadcast.
