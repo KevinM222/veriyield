@@ -55,12 +55,18 @@ export function factsReadLag(facts, nowSeconds) {
 //    there was stale at that block and is still stale now. Never degraded.
 //  - Lag unknown (the sanity call failed): a wall-clock freshness failure is degraded only if its excess is within
 //    UNKNOWN_LAG_PLAUSIBLE_SECONDS + margin. Anything older is kept as reported.
+//  - Lag known: it is capped at MAX_TRUSTED_LAG_SECONDS (900 s), because it is reported by the RPC being judged.
 // Margin 60 s = the cross-RPC endpoint lag limit: it covers block-time granularity (2 s), the time between the head
 // probe and the checks within one run, and small clock skew, and it is far below every freshness limit (>= 4800 s).
 export const FRESHNESS_LAG_MARGIN_SECONDS = 60;
 // Unknown lag: 900 s (15 min) is 3x the 300 s read-lag limit and 7.5x the 120 s head-lag limit, so any lag those checks
 // would have caught is covered; a freshness excess beyond it is kept as reported.
 export const UNKNOWN_LAG_PLAUSIBLE_SECONDS = 900;
+// The measured lag comes from the very RPC that may be broken: a lying endpoint can report an old head timestamp and
+// inflate it. So the lag used in the degrade decision is capped at the same 900 s as the unknown-lag case, which makes
+// the largest explainable freshness excess 900 + 60 = 960 s whatever the RPC claims. A real lag beyond 15 minutes is
+// still reported in dataQuality / the rpc-data-sanity warning, but it can no longer turn a stale feed into "unverified".
+export const MAX_TRUSTED_LAG_SECONDS = UNKNOWN_LAG_PLAUSIBLE_SECONDS;
 
 const RANK = { ok: 0, unknown: 1, warning: 1, critical: 2 };
 
@@ -88,7 +94,7 @@ export function lagCanExplain(check, lagSeconds) {
   const f = parseFreshness(check);
   if (!f) return false;
   const excess = f.age - f.limit;
-  const lag = lagSeconds == null ? UNKNOWN_LAG_PLAUSIBLE_SECONDS : Math.max(0, lagSeconds);
+  const lag = lagSeconds == null ? UNKNOWN_LAG_PLAUSIBLE_SECONDS : Math.min(Math.max(0, lagSeconds), MAX_TRUSTED_LAG_SECONDS);
   return excess <= lag + FRESHNESS_LAG_MARGIN_SECONDS;
 }
 

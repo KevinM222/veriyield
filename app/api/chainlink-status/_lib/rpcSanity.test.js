@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FRESHNESS_LAG_MARGIN_SECONDS, UNKNOWN_LAG_PLAUSIBLE_SECONDS, ENDPOINT_MAX_LAG_SECONDS, GET_BLOCK_NUMBER, classifyEndpoints, endpointReasons, probeEndpoints, HEAD_MAX_LAG_SECONDS, READ_MAX_BEHIND_BLOCKS, READ_MAX_LAG_SECONDS, degradeView, factsReadLag, probeChain } from './rpcSanity';
+import { MAX_TRUSTED_LAG_SECONDS, FRESHNESS_LAG_MARGIN_SECONDS, UNKNOWN_LAG_PLAUSIBLE_SECONDS, ENDPOINT_MAX_LAG_SECONDS, GET_BLOCK_NUMBER, classifyEndpoints, endpointReasons, probeEndpoints, HEAD_MAX_LAG_SECONDS, READ_MAX_BEHIND_BLOCKS, READ_MAX_LAG_SECONDS, degradeView, factsReadLag, probeChain } from './rpcSanity';
 
 const NOW = 1_797_283_614;
 const word = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
@@ -74,10 +74,30 @@ describe('degradeView (Security review: never hide a real critical)', () => {
     expect(d.checks.find((c) => c.name === 'base:usdc-usd:freshness').severity).toBe('warning');
     expect(d.degraded.unverifiedChecks).toBe(0);
   });
-  it('the original 8-9 day cached read: a freshness excess of ~680,000 s is explained by a ~722,000 s lag, so it is unverified', () => {
-    const d = degradeView(base([ok, fresh(769_866)]), ['r'], 722_111);
-    expect(d.checks.find((c) => c.name === 'base:usdc-usd:freshness').unverified).toBe(true);
-    expect(d.status).toBe('degraded');
+  it('Security: age 200,000 s, limit 90,000 s, reported lag 760,000 s stays CRITICAL (a lying RPC cannot inflate the lag)', () => {
+    const d = degradeView(base([ok, fresh(200_000, 90_000)]), ['head 760000s behind'], 760_000);
+    expect(d.severity).toBe('warning'); // the check's own severity, not "unknown"
+    const c = d.checks.find((x) => x.name === 'base:usdc-usd:freshness');
+    expect(c.severity).toBe('warning');
+    expect(c.unverified).toBeUndefined();
+    expect(d.degraded.unverifiedChecks).toBe(0);
+    expect(d.status).toBeUndefined();
+    // the same with a critical-severity freshness check (Sepolia v1 hook-cutoff check)
+    const crit = degradeView(base([ok, { name: 'sepolia-usdc-feed-freshness', status: 'fail', severity: 'critical', detail: 'Sepolia USDC/USD feed updated 200000s ago (max 90000s); heartbeat 86400s' }]), ['x'], 760_000);
+    expect(crit.severity).toBe('critical');
+    expect(crit.checks.find((x) => x.name === 'sepolia-usdc-feed-freshness').unverified).toBeUndefined();
+  });
+  it('the lag is capped at MAX_TRUSTED_LAG_SECONDS: excess 960 is unverified for any larger lag, 961 is not', () => {
+    expect(MAX_TRUSTED_LAG_SECONDS + FRESHNESS_LAG_MARGIN_SECONDS).toBe(960);
+    for (const lag of [900, 901, 5000, 760_000]) {
+      const at = degradeView(base([ok, fresh(90_000 + 960)]), ['r'], lag);
+      expect(at.checks.find((c) => c.name === 'base:usdc-usd:freshness').unverified).toBe(true);
+      const over = degradeView(base([ok, fresh(90_000 + 961)]), ['r'], lag);
+      expect(over.checks.find((c) => c.name === 'base:usdc-usd:freshness').unverified).toBeUndefined();
+    }
+    // below the cap the measured lag still decides
+    expect(degradeView(base([ok, fresh(90_000 + 500 + 60)]), ['r'], 500).checks.find((c) => c.name === 'base:usdc-usd:freshness').unverified).toBe(true);
+    expect(degradeView(base([ok, fresh(90_000 + 500 + 61)]), ['r'], 500).checks.find((c) => c.name === 'base:usdc-usd:freshness').unverified).toBeUndefined();
   });
   it('price and depeg failures stay critical whatever the lag', () => {
     for (const lag of [0, 80, 722_111, null]) {

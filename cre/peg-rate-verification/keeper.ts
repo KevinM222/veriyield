@@ -6,8 +6,13 @@
  *   - reportStrategy(strategy): due when the 12h pace allows (block.timestamp >= lastReport + REPORT_INTERVAL) and
  *     there is something to book, or IMMEDIATELY when the strategy is impaired (booked debt more than 1 unit above
  *     strategy.estimatedAssets(), the same test as Reporter._impaired / TestnetKeeper._impaired).
- *   - reportVaultIdle(): due when its own pace allows and the vault holds more asset than it has booked as idle.
- *   - tend(strategy): due when strategy.tendTrigger() returns true. Reporter does not pace tend.
+ *   - reportVaultIdle(): due when its own pace allows and the vault's asset balance differs from its booked idle
+ *     (above: profit sent straight to the vault; below: a loss). Supported by TestnetVault since #133
+ *     (process_report(vault) books idle from the token balance, like Yearn); a vault deployed before #133 reverts
+ *     BadAmount() and the preflight catches that.
+ *   - tend(strategy): due ONLY when strategy.tendTrigger() returns true. Since #133 Reporter.tend RETURNS (it does not
+ *     revert) when the trigger is false, so a successful eth_call proves nothing about work: tendTrigger is the gate.
+ *     A strategy without tendTrigger (deployed before #133) makes Reporter.tend revert: TEND_UNSUPPORTED.
  * plus the vault / strategy shutdown state, the reporter's REPORTING_MANAGER role on the vault and the Agent 1
  * sentinel tier. Reports only re-book accounting (callers cannot choose amounts or recipients), so they stay
  * allowed at every sentinel tier, CRITICAL included: an impaired strategy SHOULD book its loss at once so share
@@ -15,7 +20,8 @@
  *
  * When the read also simulated each Reporter call (an eth_call "preflight", see keeperRead.ts), a call the engine
  * thinks is due but whose simulation reverted is moved to "skipped" with the decoded revert (for example
- * TestnetVault.BadAmount() for reportVaultIdle, because TestnetVault.process_report only accepts its strategy).
+ * TestnetVault.BadAmount() for reportVaultIdle on a vault deployed before #133). A simulation that does NOT revert is
+ * only "would not revert": for tend it never proves work was done.
  *
  * Output: due actions with exact Reporter calldata (signatures copied from Reporter.sol and drift-tested), the
  * reason, when it became due and when it is next due, and an UNSIGNED transaction object (broadcast: false) that a
@@ -47,20 +53,27 @@ export const reporterSelector = (a: KeeperAction) => toFunctionSelector(REPORTER
  * ReentrancyGuard (contracts/lib/openzeppelin-contracts). Drift-tested against the sources.
  */
 export const KEEPER_ERRORS = {
-  Reporter: ["error TooSoon(uint256 next)", "error Inactive()", "error TendNotReady()"],
+  Reporter: ["error TooSoon(uint256 next)", "error Inactive()"],
   TestnetVault: ["error NotAllowed()", "error BadAmount()", "error Closed()", "error TooMuchLoss()"],
   ReentrancyGuard: ["error ReentrancyGuardReentrantCall()"],
 } as const;
-const errorsAbi = parseAbi([...KEEPER_ERRORS.Reporter, ...KEEPER_ERRORS.TestnetVault, ...KEEPER_ERRORS.ReentrancyGuard]);
-const ERROR_SOURCE: Record<string, string> = Object.fromEntries(
-  Object.entries(KEEPER_ERRORS).flatMap(([src, sigs]) => sigs.map((s) => [/error (\w+)\(/.exec(s)![1]!, src])),
-);
+/**
+ * Errors only a Reporter deployed BEFORE #133 returns. The deployed v1/v2 Reporters are still those builds, so a
+ * preflight against them can return TendNotReady(); the current Reporter.sol no longer has it (tend returns instead).
+ * keeper.test.ts asserts these are absent from the current source so they can never be mistaken for current behavior.
+ */
+export const LEGACY_REPORTER_ERRORS = ["error TendNotReady()"] as const;
+const errorsAbi = parseAbi([...KEEPER_ERRORS.Reporter, ...LEGACY_REPORTER_ERRORS, ...KEEPER_ERRORS.TestnetVault, ...KEEPER_ERRORS.ReentrancyGuard]);
+const ERROR_SOURCE: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(KEEPER_ERRORS).flatMap(([src, sigs]) => sigs.map((s) => [/error (\w+)\(/.exec(s)![1]!, src]))),
+  ...Object.fromEntries(LEGACY_REPORTER_ERRORS.map((s) => [/error (\w+)\(/.exec(s)![1]!, "Reporter (pre-#133)"])),
+};
 
 export type DecodedRevert = { name: string; source: string; args: string[]; text: string; data: Hex };
 
 /** Turn the revert data of a failed preflight into a readable reason. Never throws. */
 export function decodeRevert(data: Hex): DecodedRevert {
-  if (!data || data === "0x") return { name: "EmptyRevert", source: "unknown", args: [], text: "reverted without data (a called function is missing, e.g. strategy.tendTrigger())", data: "0x" };
+  if (!data || data === "0x") return { name: "EmptyRevert", source: "unknown", args: [], text: "reverted without data (a called function is missing, e.g. strategy.tendTrigger() on a strategy deployed before #133)", data: "0x" };
   try {
     const d = decodeErrorResult({ abi: errorsAbi, data });
     const args = (d.args ?? []).map((a) => String(a));
@@ -160,7 +173,7 @@ export type SkipCode =
   | "VAULT_SHUTDOWN"
   | "SENTINEL_HOLD"
   | "PREFLIGHT_REVERTED";
-export type DueCode = "IMPAIRED" | "PACE_ELAPSED" | "IDLE_UNBOOKED" | "TEND_TRIGGER";
+export type DueCode = "IMPAIRED" | "PACE_ELAPSED" | "IDLE_UNBOOKED" | "IDLE_SHORTFALL" | "TEND_TRIGGER";
 
 /** The unsigned transaction a human or an approved signer would send. Never signed or sent here. */
 export type UnsignedKeeperTx = {
@@ -253,7 +266,7 @@ export function evaluateKeeper(s: KeeperSnapshot, p: KeeperPolicy): KeeperResult
   const skip = (action: KeeperAction, code: SkipCode, detail: string, nextDueAt: number | null = null) => {
     const pf = s.preflight[action];
     const e: SkippedAction = { action, code, detail, nextDueAt };
-    if (pf) e.preflight = pf.ok ? "ok (the call would not revert)" : "reverted: " + pf.revert.text;
+    if (pf) e.preflight = pf.ok ? (action === "tend" ? "ok (would not revert; Reporter.tend returns without effect when tendTrigger is false, so this proves no work)" : "ok (the call would not revert)") : "reverted: " + pf.revert.text;
     skipped.push(e);
   };
   const propose = (action: KeeperAction, code: DueCode, detail: string, dueSince: number, nextDueAfterCall: number | null, accountingOnly: boolean) => {
@@ -325,16 +338,17 @@ export function evaluateKeeper(s: KeeperSnapshot, p: KeeperPolicy): KeeperResult
     }
   }
 
-  // ---- reportVaultIdle
+  // ---- reportVaultIdle (supported by TestnetVault since #133: process_report(vault) books idle from the token balance)
   if (s.lastVaultReport == null) skip("reportVaultIdle", "DATA_UNAVAILABLE", "Reporter.lastVaultReport() unreadable: " + (s.errors["lastVaultReport"] ?? "unknown"));
   else {
     const paceAt = Number(s.lastVaultReport + interval);
     const unbooked = s.vaultCash != null && s.vaultIdle != null ? s.vaultCash - s.vaultIdle : null;
     if (now < paceAt) skip("reportVaultIdle", "TOO_SOON", "Reporter pace: next vault report at " + iso(paceAt) + " (" + (paceAt - now) + " s)", paceAt);
     else if (unbooked == null) skip("reportVaultIdle", "DATA_UNAVAILABLE", "vault.totalIdle() or asset.balanceOf(vault) unreadable");
-    else if (unbooked <= 0n) skip("reportVaultIdle", "NOTHING_TO_BOOK", "vault asset balance " + units6(s.vaultCash!) + " is not above booked idle " + units6(s.vaultIdle!) + ": nothing to book");
+    else if (unbooked === 0n) skip("reportVaultIdle", "NOTHING_TO_BOOK", "vault asset balance " + units6(s.vaultCash!) + " equals booked idle " + units6(s.vaultIdle!) + ": nothing to book");
     else if (lacksRole) skip("reportVaultIdle", "REPORTER_LACKS_ROLE", "the reporter lacks the vault's REPORTING_MANAGER role: process_report would revert NotAllowed()");
-    else propose("reportVaultIdle", "IDLE_UNBOOKED", units6(unbooked) + " USDC in the vault above booked idle" + critNote, s.lastVaultReport === 0n ? now : paceAt, now + p.reportIntervalSeconds, true);
+    else if (unbooked > 0n) propose("reportVaultIdle", "IDLE_UNBOOKED", units6(unbooked) + " USDC in the vault above booked idle (books profit)" + critNote, s.lastVaultReport === 0n ? now : paceAt, now + p.reportIntervalSeconds, true);
+    else propose("reportVaultIdle", "IDLE_SHORTFALL", units6(-unbooked) + " USDC LESS in the vault than booked idle (books a loss, so share price stops overstating it; the monitor's vault-idle-cash-shortfall check flags the same gap)" + critNote, s.lastVaultReport === 0n ? now : paceAt, now + p.reportIntervalSeconds, true);
   }
 
   // ---- tend (moves funds: held by shutdown, sentinel and readiness)
@@ -342,18 +356,19 @@ export function evaluateKeeper(s: KeeperSnapshot, p: KeeperPolicy): KeeperResult
   if (!st) skip("tend", "DATA_UNAVAILABLE", "vault.strategies() unreadable");
   else if (!active) skip("tend", "INACTIVE", "strategy is not active in the vault: Reporter reverts Inactive()");
   else if (!tt) skip("tend", "DATA_UNAVAILABLE", "strategy.tendTrigger() unreadable");
-  else if (!tt.supported) skip("tend", "TEND_UNSUPPORTED", "the strategy has no working tendTrigger() (" + tt.error + "): Reporter.tend would revert");
+  else if (!tt.supported) skip("tend", "TEND_UNSUPPORTED", "the strategy has no working tendTrigger() (" + tt.error + "; strategies deployed before #133 have none): Reporter.tend would revert");
   else if (s.strategyIsShutdown) skip("tend", "STRATEGY_SHUTDOWN", "strategy is shut down: no tend");
   else if (s.vaultIsShutdown) skip("tend", "VAULT_SHUTDOWN", "vault is shut down: no tend");
-  else if (!tt.ready) skip("tend", "TEND_NOT_READY", "strategy.tendTrigger() is false: Reporter reverts TendNotReady()");
+  else if (!tt.ready) skip("tend", "TEND_NOT_READY", "strategy.tendTrigger() is false: Reporter.tend would return without calling tend (a no-op, not a revert; a Reporter deployed before #133 reverts TendNotReady() instead)");
   else if (tierHeld) skip("tend", "SENTINEL_HOLD", "sentinel tier " + s.sentinelTier + " holds tend (moves funds) from " + p.tendBlockedFromTier + " upward");
-  else propose("tend", "TEND_TRIGGER", "strategy.tendTrigger() is true", now, null, false);
+  else propose("tend", "TEND_TRIGGER", "strategy.tendTrigger() is true (the gate: a simulation that does not revert is not proof of work)", now, null, false);
 
   return finish(s, p, due, skipped, facts);
 }
 
 function revertHint(action: KeeperAction, r: DecodedRevert): string {
-  if (action === "reportVaultIdle" && r.name === "BadAmount") return " (TestnetVault.process_report accepts only its single strategy, so reportVaultIdle cannot run on this vault)";
+  if (action === "reportVaultIdle" && r.name === "BadAmount") return " (this TestnetVault was deployed before #133, when process_report accepted only its single strategy; #133+ vaults book idle, so reportVaultIdle works after a redeploy)";
+  if (action === "tend" && r.name === "TendNotReady") return " (a Reporter deployed before #133; the current Reporter returns instead of reverting)";
   if (r.name === "NotAllowed") return " (the reporter lacks the vault role)";
   if (r.name === "TooSoon") return " (Reporter pace; the read and the chain disagree on time)";
   return "";
@@ -389,7 +404,7 @@ function finish(s: KeeperSnapshot, p: KeeperPolicy, due: DueAction[], skipped: S
 
 export function keeperMarkdown(r: KeeperResult): string {
   const lines = ["### Agent 2 keeper (" + r.label + "): " + (r.due.length ? r.due.length + " due" : "nothing due"), ""];
-  lines.push("Read at " + iso(r.readAt) + " (" + r.readAtSource + (r.blockNumber ? ", block " + r.blockNumber : "") + "), sentinel tier " + (r.sentinelTier ?? "n/a") + ".", "");
+  lines.push("Read at " + iso(r.readAt) + " (" + (r.readAtSource === "block" && r.blockNumber ? "block " + r.blockNumber : r.readAtSource + (r.blockNumber ? ", block " + r.blockNumber : "")) + "), sentinel tier " + (r.sentinelTier ?? "n/a") + ".", "");
   if (r.due.length) {
     lines.push("| Due | Reason | To | Calldata |", "| --- | --- | --- | --- |");
     for (const d of r.due) lines.push("| " + d.action + " | " + d.code + ": " + d.detail.replace(/\|/g, "/") + " | " + d.to + " | " + d.calldata + " |");

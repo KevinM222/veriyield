@@ -23,6 +23,8 @@ export type V2State = {
   blockNumber: bigint;
   feed: { answer: bigint; ageSeconds: number; roundId: bigint; answeredInRound: bigint; decimals: number };
   seq: { answer: bigint; startedAgoSeconds: number; updatedAgoSeconds: number; bypass: boolean };
+  /** Agent 2 tests: model the contracts as built by #133 (Reporter.tend returns when not ready, TestnetVault books idle on process_report(vault)). Default: the contracts deployed on 9 Dec. */
+  post133?: boolean;
   vault: {
     totalAssets: bigint;
     totalSupply: bigint;
@@ -38,7 +40,7 @@ export type V2State = {
     asset: string;
     roles: Record<string, bigint>;
   };
-  strategy: { totalAssets: bigint; activationAgoSeconds: number; lastReportAgoSeconds: number; currentDebt: bigint; maxDebt: bigint; aToken: string; vault: string; aTokenBalance: bigint; shutdown: boolean; emergencyAdmin: string; /** Agent 2 tests: not an active vault strategy (activation 0). */ inactive?: boolean; /** Agent 2 tests: give the strategy a tendTrigger() returning this (the live TestnetDirectAaveStrategy has none). */ tendReady?: boolean };
+  strategy: { totalAssets: bigint; activationAgoSeconds: number; lastReportAgoSeconds: number; currentDebt: bigint; maxDebt: bigint; aToken: string; vault: string; aTokenBalance: bigint; shutdown: boolean; emergencyAdmin: string; /** Agent 2 tests: not an active vault strategy (activation 0). */ inactive?: boolean; /** Agent 2 tests: give the strategy a tendTrigger() returning this. Undefined = the strategy deployed on 9 Dec (before #133), which has none. */ tendReady?: boolean };
   hook: { vault: string; guardianModule: string; timelock: string; priceFeed: string; sequencerFeed: string; testnetProfile: boolean; cap: bigint; launchUnpaused: boolean; pausedUntil: bigint; pauseUsed: bigint; limitOverride?: bigint };
   guardianModule: { vault: string; tl48: string; tl72: string; guardian: string; hook: string; hookSet: boolean; closed: boolean; twoKey: boolean; shutdownAt: bigint; shutdownConfirmed: boolean };
   allocatorGuard: { vault: string; guardianModule: string; timelock: string; allocatorEnabled: boolean; approved: boolean; capAbs: bigint; capBps: bigint; epochMoveBps: bigint; cooldown: bigint; minIdleBps: bigint };
@@ -207,13 +209,16 @@ function reporterSim(fn: string, a: readonly unknown[], st: V2State): unknown {
   }
   if (fn === "reportVaultIdle") {
     if (now < st.reporter.lastVaultReport + REPORT_INTERVAL) return rev("TooSoon", [st.reporter.lastVaultReport + REPORT_INTERVAL]);
-    // TestnetVault.process_report: _onlyManager(32) first, then "strategy_ != strategy" reverts BadAmount for the vault itself.
-    return hasRole ? rev("BadAmount") : rev("NotAllowed");
+    // TestnetVault.process_report: _onlyManager(32) first. A vault from before #133 then reverts BadAmount for the vault itself
+    // ("strategy_ != strategy"); #133+ books idle from the token balance and does not revert.
+    if (!hasRole) return rev("NotAllowed");
+    return st.post133 ? undefined : rev("BadAmount");
   }
   // tend
   if (!isStrategy(a[0])) return rev("Inactive");
   if (st.strategy.tendReady === undefined) return new RevertWith("0x"); // no tendTrigger(): the call reverts without data
-  if (!st.strategy.tendReady) return rev("TendNotReady");
+  // Reporter from #133: a false trigger RETURNS (a no-op). A Reporter from before #133 reverts TendNotReady().
+  if (!st.strategy.tendReady && !st.post133) return rev("TendNotReady");
   return undefined;
 }
 const rmAbi = parseAbi([

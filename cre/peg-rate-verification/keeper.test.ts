@@ -21,6 +21,7 @@ import {
   planExecution,
   reporterAbi,
   reporterSelector,
+  LEGACY_REPORTER_ERRORS,
 } from "./keeper";
 import { KEEPER_READS, buildKeeperReport, decodeKeeper, keeperCallCount, keeperCalls, keeperTargetV1, keeperTargetV2 } from "./keeperRead";
 import { KEEPER_SCENARIOS, parseKeeperArgs, runKeeperCli } from "./keeperCli";
@@ -34,6 +35,7 @@ const reporterSol = text("../../contracts/src/Reporter.sol");
 const vaultSol = text("../../contracts/src/testnet/TestnetVault.sol");
 const strategySol = text("../../contracts/src/testnet/TestnetDirectAaveStrategy.sol");
 const keeperSol = text("../../contracts/src/testnet/TestnetKeeper.sol");
+const tradingSol = text("../../contracts/src/VeriYieldBoundedTradingStrategy.sol");
 const constantsSol = text("../../contracts/src/libraries/BaseConstants.sol");
 const rolesSol = text("../../contracts/src/libraries/VaultRoles.sol");
 // OpenZeppelin's ReentrancyGuard lives in a git submodule that the CI unit-test job does not check out, so its error is
@@ -138,9 +140,24 @@ describe("keeper: Reporter ABI, errors and policy checked against the Solidity a
     expect(t1.label).toBe("v1");
   });
 
-  it("the TestnetDirectAaveStrategy really has no tendTrigger (why tend is TEND_UNSUPPORTED live)", () => {
-    expect(strategySol).not.toContain("tendTrigger");
-    expect(vaultSol).toMatch(/function process_report\(address strategy_\)[\s\S]*?if \(strategy_ != strategy\) revert BadAmount\(\);/);
+  it("#133 behavior in the sources: tend returns on a false trigger, TendNotReady is gone, strategies have a tendTrigger, the vault books idle", () => {
+    // Reporter.tend: a false tendTrigger returns (no revert); TendNotReady no longer exists in the current source
+    expect(reporterSol).not.toContain("TendNotReady");
+    expect(reporterSol).toMatch(/\(bool ready,\) = IStrategyControl\(strategy\)\.tendTrigger\(\);\s*if \(!ready\) return;/);
+    for (const e of LEGACY_REPORTER_ERRORS) expect(reporterSol).not.toContain(e + ";");
+    // TestnetDirectAaveStrategy now has tendTrigger() (false) and an empty tend()
+    expect(strategySol).toMatch(/function tendTrigger\(\) external pure returns \(bool, bytes memory\) \{\s*return \(false, ""\);/);
+    expect(strategySol).toMatch(/function tend\(\) external pure \{\}/);
+    // TestnetVault.process_report(vault) books idle from the token balance; unknown strategies still revert BadAmount
+    expect(vaultSol).toMatch(/function process_report\(address strategy_\)[\s\S]*?if \(strategy_ == address\(this\)\) \{[\s\S]*?idle = actual;[\s\S]*?return \(profit, loss\);/);
+    expect(vaultSol).toMatch(/if \(sp\.activation == 0\) revert BadAmount\(\);\s*uint256 live = ITestnetStrategy\(strategy_\)\.estimatedAssets\(\);/);
+    // the bounded trading strategy has no tend work either
+    expect(tradingSol).toMatch(/function tendTrigger\(\) external pure returns \(bool, bytes memory\) \{\s*return \(false, ""\);/);
+  });
+
+  it("the pre-#133 TendNotReady error is still decoded (the deployed Reporters are old builds) and says so", () => {
+    const d = decodeRevert(("0x" + keccak256(toHex("TendNotReady()")).slice(2, 10)) as Hex);
+    expect(d).toMatchObject({ name: "TendNotReady", source: "Reporter (pre-#133)" });
   });
 
   it("the config schema rejects bad keeper blocks", () => {
@@ -266,14 +283,23 @@ describe("keeper: reportVaultIdle", () => {
     expect(codeOf(run((s) => { cash(1n)(s); s.lastVaultReport = BigInt(NOW - INTERVAL); }), "reportVaultIdle")).toBe("IDLE_UNBOOKED");
     expect(skipOf(run((s) => { cash(1n)(s); s.lastVaultReport = BigInt(NOW - INTERVAL + 1); }), "reportVaultIdle")).toMatchObject({ code: "TOO_SOON", nextDueAt: NOW + 1 });
   });
-  it("nothing above booked idle: NOTHING_TO_BOOK", () => {
+  it("cash equal to booked idle: NOTHING_TO_BOOK", () => {
     expect(codeOf(run(), "reportVaultIdle")).toBe("NOTHING_TO_BOOK");
   });
-  it("TestnetVault rejects the vault self-report: PREFLIGHT_REVERTED with BadAmount and the reason", () => {
+  it("#133: cash BELOW booked idle is due too (books a loss), accounting only, allowed at every tier", () => {
+    const r = run((s) => { s.vaultCash = s.vaultIdle! - 1n; s.sentinelTier = "CRITICAL"; });
+    expect(dueOf(r, "reportVaultIdle")).toMatchObject({ code: "IDLE_SHORTFALL", accountingOnly: true });
+    expect(dueOf(r, "reportVaultIdle")!.detail).toContain("books a loss");
+  });
+  it("#133: a simulation that does not revert lets reportVaultIdle through (supported now)", () => {
+    const r = run((s) => { cash(1n)(s); s.preflight.reportVaultIdle = { ok: true }; });
+    expect(dueOf(r, "reportVaultIdle")).toMatchObject({ code: "IDLE_UNBOOKED", preflight: "ok" });
+  });
+  it("a vault deployed before #133 rejects the vault self-report: PREFLIGHT_REVERTED with BadAmount and the reason", () => {
     const r = run((s) => { cash(1n)(s); s.preflight.reportVaultIdle = { ok: false, revert: decodeRevert("0x" + keccak256(toHex("BadAmount()")).slice(2, 10) as Hex) }; });
     expect(skipOf(r, "reportVaultIdle")!.code).toBe("PREFLIGHT_REVERTED");
     expect(skipOf(r, "reportVaultIdle")!.detail).toContain("TestnetVault.BadAmount()");
-    expect(skipOf(r, "reportVaultIdle")!.detail).toContain("accepts only its single strategy");
+    expect(skipOf(r, "reportVaultIdle")!.detail).toContain("deployed before #133");
   });
   it("unreadable cash or idle, or lastVaultReport: DATA_UNAVAILABLE", () => {
     expect(codeOf(run((s) => (s.vaultCash = null)), "reportVaultIdle")).toBe("DATA_UNAVAILABLE");
@@ -288,7 +314,25 @@ describe("keeper: reportVaultIdle", () => {
 
 describe("keeper: tend (moves funds) needs tendTrigger, no shutdown and a calm sentinel", () => {
   it("no tendTrigger on the strategy: TEND_UNSUPPORTED", () => expect(codeOf(run(), "tend")).toBe("TEND_UNSUPPORTED"));
-  it("tendTrigger false: TEND_NOT_READY", () => expect(codeOf(run(tendable(false)), "tend")).toBe("TEND_NOT_READY"));
+  it("tendTrigger false: TEND_NOT_READY, even when the simulation succeeds (Reporter.tend returns, so it proves no work)", () => {
+    const r = run((s) => { tendable(false)(s); s.preflight.tend = { ok: true }; });
+    expect(skipOf(r, "tend")).toMatchObject({ code: "TEND_NOT_READY" });
+    expect(skipOf(r, "tend")!.detail).toContain("return without calling tend");
+    expect(skipOf(r, "tend")!.detail).toContain("not a revert");
+    expect(skipOf(r, "tend")!.preflight).toContain("proves no work");
+    expect(r.due.some((d) => d.action === "tend")).toBe(false);
+  });
+  it("a successful tend simulation alone never makes tend due: the gate is tendTrigger", () => {
+    // no tendTrigger (pre-#133 strategy) or false trigger, simulation ok: never due
+    expect(codeOf(run((s) => { s.preflight.tend = { ok: true }; }), "tend")).toBe("TEND_UNSUPPORTED");
+    expect(codeOf(run((s) => { tendable(false)(s); s.preflight.tend = { ok: true }; }), "tend")).toBe("TEND_NOT_READY");
+    expect(codeOf(run((s) => { tendable(true)(s); s.preflight.tend = { ok: true }; }), "tend")).toBe("TEND_TRIGGER");
+  });
+  it("a Reporter deployed before #133 reverts TendNotReady on a ready=false preflight: still skipped as TEND_NOT_READY by the gate", () => {
+    const r = run((s) => { tendable(false)(s); s.preflight.tend = { ok: false, revert: decodeRevert(("0x" + keccak256(toHex("TendNotReady()")).slice(2, 10)) as Hex) }; });
+    expect(codeOf(r, "tend")).toBe("TEND_NOT_READY");
+    expect(skipOf(r, "tend")!.preflight).toContain("Reporter (pre-#133).TendNotReady()");
+  });
   it("tendTrigger true: due, not paced, not accounting-only", () => {
     expect(dueOf(run(tendable()), "tend")).toMatchObject({ code: "TEND_TRIGGER", nextDueAfterCall: null, accountingOnly: false, calldata: encodeReporterCall("tend", STRAT) });
   });
@@ -416,6 +460,20 @@ describe("keeper read: layout and decoding against the ABI-driven v2 fake", () =
     expect(s.preflight.reportVaultIdle).toMatchObject({ ok: false, revert: { name: "BadAmount", source: "TestnetVault" } });
     expect(s.preflight.tend).toMatchObject({ ok: false, revert: { name: "EmptyRevert" } });
   });
+  it("the same state as built by #133: tendTrigger readable and false, reportVaultIdle and tend simulations do not revert (tend returns)", () => {
+    const calls = keeperCalls(t, policy);
+    const s = decodeKeeper(t, policy, answerV2(calls, withV2({ post133: true, strategy: { tendReady: false } }, liveV2State())), undefined, 0, "NORMAL");
+    expect(s.tendTrigger).toEqual({ supported: true, ready: false });
+    expect(s.preflight.reportVaultIdle).toEqual({ ok: true });
+    expect(s.preflight.tend).toEqual({ ok: true });
+    const r = evaluateKeeper(s, policy);
+    expect(skipOf(r, "tend")).toMatchObject({ code: "TEND_NOT_READY" });
+    expect(r.due).toEqual([]);
+  });
+  it("a Reporter from before #133 returns TendNotReady() for a not-ready strategy; the fixture keeps that behavior", () => {
+    const s = decodeKeeper(t, policy, answerV2(keeperCalls(t, policy), withV2({ strategy: { tendReady: false } }, liveV2State())), undefined, 0, "NORMAL");
+    expect(s.preflight.tend).toMatchObject({ ok: false, revert: { name: "TendNotReady", source: "Reporter (pre-#133)" } });
+  });
   it("the fake's TooSoon carries the exact next time, and the engine agrees with it", () => {
     const st = withV2({ strategy: { currentDebt: 5n * U, totalAssets: 5n * U }, reporter: { lastReportAgoSeconds: 100 } }, liveV2State());
     const s = decodeKeeper(t, policy, answerV2(keeperCalls(t, policy), st), undefined, 0, "NORMAL");
@@ -484,6 +542,9 @@ describe("keeper:run CLI", () => {
     impaired: "keeper v2: 1 due (reportStrategy), 2 skipped (reportVaultIdle NOTHING_TO_BOOK, tend TEND_UNSUPPORTED)",
     "depeg-critical": "keeper v2: 1 due (reportStrategy), 2 skipped (reportVaultIdle NOTHING_TO_BOOK, tend TEND_UNSUPPORTED)",
     "tend-ready": "keeper v2: 1 due (tend), 2 skipped (reportStrategy TOO_SOON, reportVaultIdle NOTHING_TO_BOOK)",
+    "post133-live": "keeper v2: nothing due, 3 skipped (reportStrategy TOO_SOON, reportVaultIdle NOTHING_TO_BOOK, tend TEND_NOT_READY)",
+    "post133-idle-unbooked": "keeper v2: 1 due (reportVaultIdle), 2 skipped (reportStrategy TOO_SOON, tend TEND_NOT_READY)",
+    "post133-idle-shortfall": "keeper v2: 1 due (reportVaultIdle), 2 skipped (reportStrategy TOO_SOON, tend TEND_NOT_READY)",
     "tend-held": "keeper v2: nothing due, 3 skipped (reportStrategy TOO_SOON, reportVaultIdle NOTHING_TO_BOOK, tend SENTINEL_HOLD)",
     "strategy-shutdown": "keeper v2: 1 due (reportStrategy), 2 skipped (reportVaultIdle NOTHING_TO_BOOK, tend STRATEGY_SHUTDOWN)",
     "vault-idle-unbooked": "keeper v2: nothing due, 3 skipped (reportStrategy TOO_SOON, reportVaultIdle PREFLIGHT_REVERTED, tend TEND_UNSUPPORTED)",
