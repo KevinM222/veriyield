@@ -13,6 +13,7 @@
     "solana:live": "bun ../scripts/solana-live-check.ts",
     "monitor:live": "bun ../scripts/monitor-live.ts",
     "sentinel:run": "bun ../scripts/sentinel-run.ts",
+    "keeper:run": "bun ../scripts/keeper-run.ts",
     "probe:rpcs": "node ../scripts/probe-rpcs.mjs"
   },
   "dependencies": {

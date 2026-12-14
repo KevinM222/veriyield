@@ -172,6 +172,7 @@ npm test        # vitest: pure unit tests (report, monitor, cross-checks, vault,
 npm run test:handler     # bun: runs the real handler on the CRE SDK test runtime (EvmMock + SolanaMock + HttpActionsMock)
 npm run monitor:live     # bun: all profiles against public RPCs (no CRE); --help for flags
 npm run sentinel:run     # bun: Agent 1 Risk & Depeg Sentinel (v2 vault); unsigned guardian proposals, never sends
+npm run keeper:run       # bun: Agent 2 Keeper / Reporter (v2 + v1 vaults); dry run, unsigned Reporter calls, never sends
 npm run probe:rpcs       # node: read-only health check of the public RPC fallback list (live.rpcs.json)
 npm run solana:live      # bun: live read-only Solana run of the same pure code (CRE cannot simulate Solana without a funded key)
 npm run verify:sources   # optional, needs network: re-checks every address against its source
@@ -210,6 +211,7 @@ Install the CLI with `curl -sSL https://app.chain.link/cre/install.sh | bash` (d
 - `peg-rate-verification/solana.ts`: pure Solana feed decoder (port of `read_feed_v2`), checks, cross-check and report; `fixtures.solana.ts`, `fixtures/real-solana.json`, `solana.test.ts`
 - `peg-rate-verification/live.ts`, `liveCli.ts`, `issues.ts`, `live.rpcs.json`, `fakeChain.ts`, `live.test.ts`; `scripts/monitor-live.ts`: `npm run monitor:live` (all profiles, public RPCs, issue dedupe logic); `.github/workflows/cre-live-monitor.yml`
 - `peg-rate-verification/sentinel.ts`, `sentinelCli.ts`, `sentinel.test.ts`; `scripts/sentinel-run.ts`: Agent 1, the Risk & Depeg Sentinel (tiers, alerts and UNSIGNED GuardianModule proposals on the `sepolia-v2-settings` report). See [docs/agent-1-sentinel.md](../docs/agent-1-sentinel.md).
+- `peg-rate-verification/keeper.ts`, `keeperRead.ts`, `keeperCli.ts`, `keeper.test.ts`; `scripts/keeper-run.ts`: Agent 2, the Keeper / Reporter (which Reporter calls are due, exact calldata and UNSIGNED transactions; a second isolated read on the `sepolia-v2-settings` report adds a `keeper` key). See [docs/agent-2-keeper.md](../docs/agent-2-keeper.md).
 - `scripts/solana-live-check.ts`: `npm run solana:live`, live read-only harness for the Solana profile
 - `peg-rate-verification/alerting.ts`: alert decision, payload, dedupe key and HTTP request (pure)
 - `peg-rate-verification/governance.ts`: the governance multicall (31 reads), isolated decoding and the 11 governance checks

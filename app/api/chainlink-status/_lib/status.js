@@ -42,8 +42,10 @@ function sepoliaOnly() {
 }
 
 // The v2 vault profile (VC-4): the same v2 checks the CRE `sepolia-v2-settings` target runs, in one multicall.
+// The Agent 2 keeper block is left out: the panel does not show keeper decisions, so it makes no keeper read.
 function sepoliaV2Only() {
-  return { cronSchedule: simulation.cronSchedule, alerting: simulation.alerting, sepoliaV2: sepoliaV2Config.sepoliaV2 };
+  const { keeper: _keeper, ...checksOnly } = sepoliaV2Config.sepoliaV2;
+  return { cronSchedule: simulation.cronSchedule, alerting: simulation.alerting, sepoliaV2: checksOnly };
 }
 
 // Remember the raw multicall answers so round timestamps can be decoded with the shared decoders,

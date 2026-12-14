@@ -25,6 +25,7 @@ import { type Call, type CallResult, aggregatorV3Abi, errorText } from "./multic
 import { type CheckEntry, rollup, toMarkdown } from "./report";
 import { decodeSepolia, sepoliaCalls, sepoliaInputs } from "./sepolia";
 import { buildVaultReport } from "./vaultReport";
+import type { KeeperReport } from "./keeperRead";
 import { type SentinelPolicy, type SentinelResult, type SentinelSnapshot, evaluateSentinel, sentinelMarkdown } from "./sentinel";
 
 // ---------------------------------------------------------------- ABIs (each function exists in contracts/src)
@@ -519,6 +520,8 @@ export type V2Report = ReturnType<typeof rollup> & {
   vault: Record<string, unknown>;
   /** Agent 1 (Risk & Depeg Sentinel) verdict, when the config has a "sentinel" block. Never changes ok/severity. */
   sentinel?: SentinelResult & { markdown: string };
+  /** Agent 2 (Keeper / Reporter) decision, when the config has a "keeper" block (second read; main.ts / live.ts). Never changes ok/severity. */
+  keeper?: KeeperReport;
 };
 
 /**

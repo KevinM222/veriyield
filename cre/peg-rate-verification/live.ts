@@ -20,6 +20,7 @@ import type { CheckEntry } from "./report";
 import { decodeSepolia, sepoliaCalls, sepoliaInputs } from "./sepolia";
 import { base58ToBytes, buildSolanaReport, type EvmCrossReading, type SolanaAccountReading, type SolanaReads } from "./solana";
 import { buildV2Report, v2Calls } from "./v2";
+import { buildKeeperReport, keeperCalls, keeperTargetV2 } from "./keeperRead";
 import { buildVaultReport } from "./vaultReport";
 import defaultRpcs from "./live.rpcs.json";
 
@@ -265,6 +266,19 @@ export async function runSepoliaV2Live(config: Config, t: Transport, nowSeconds:
     error = errText(e);
   }
   const report = buildV2Report(cfg, results, error, nowSeconds);
+  if (cfg.keeper) {
+    // Agent 2 keeper: the same second, isolated read main.ts makes (handler_spec.ts parity-tests the two).
+    const target = keeperTargetV2(cfg);
+    const kCalls = keeperCalls(target, cfg.keeper);
+    let kResults: ReturnType<typeof decodeAggregate3> | null = null;
+    let kError: string | undefined;
+    try {
+      kResults = decodeAggregate3(await t.evmCall(cfg.chainName, cfg.multicall3, encodeAggregate3(kCalls), cfg.readBlock ?? "finalized"), kCalls.length);
+    } catch (e) {
+      kError = errText(e);
+    }
+    report.keeper = buildKeeperReport(target, cfg.keeper, kResults, kError, nowSeconds, report.sentinel?.tier ?? null);
+  }
   return withDelivery(config, "sepoliaV2", report, nowSeconds) as unknown as ProfileReport;
 }
 

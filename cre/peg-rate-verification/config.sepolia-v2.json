@@ -1,5 +1,5 @@
 {
-  "_note": "Base Sepolia (84532) read-only monitor for the v2 vault (target sepolia-v2-settings). Addresses are copied from contracts/deployments/base-sepolia.v2.json (the Vault bot's v2 broadcast, re-verified on-chain 9 Dec 2026); config.test.ts and the predeploy static gate fail if they drift. The v2 contracts have the same ABI as v1 (TestnetVault, OracleDepositHook, GuardianModule, AllocatorGuard, Reporter, VeriYieldRoleManager, VeriYieldTimelock), so the vault, strategy, governance and flow checks are the v1 ones pointed at v2, plus the v2-only checks: the feed as the deposit hook sees it (same cutoff as BaseConstants.STALENESS = heartbeat + margin), timelock minDelay and role holders, vault role masks, and a debt-aware reporter check. The whole run is ONE Multicall3 read (1 of CRE's 15). readBlock is latest because Base Sepolia finalized blocks trail the head by ~23 min. The timelocks currently have a 60 s delay on-chain (testnet profile); the 48h/72h names are reported as a warning that is informational on testnet. holders.tempSigners are temporary testnet keys (see REVOKE_TEMP_SIGNERS_RUNBOOK) and are reported, not alarmed.",
+  "_note": "Base Sepolia (84532) read-only monitor for the v2 vault (target sepolia-v2-settings). Addresses are copied from contracts/deployments/base-sepolia.v2.json (the Vault bot's v2 broadcast, re-verified on-chain 9 Dec 2026); config.test.ts and the predeploy static gate fail if they drift. The v2 contracts have the same ABI as v1 (TestnetVault, OracleDepositHook, GuardianModule, AllocatorGuard, Reporter, VeriYieldRoleManager, VeriYieldTimelock), so the vault, strategy, governance and flow checks are the v1 ones pointed at v2, plus the v2-only checks: the feed as the deposit hook sees it (same cutoff as BaseConstants.STALENESS = heartbeat + margin), timelock minDelay and role holders, vault role masks, and a debt-aware reporter check. The checks are ONE Multicall3 read (1 of CRE's 15); the Agent 2 keeper block adds a second, isolated read (2 of 15). readBlock is latest because Base Sepolia finalized blocks trail the head by ~23 min. The timelocks currently have a 60 s delay on-chain (testnet profile); the 48h/72h names are reported as a warning that is informational on testnet. holders.tempSigners are temporary testnet keys (see REVOKE_TEMP_SIGNERS_RUNBOOK) and are reported, not alarmed.",
   "cronSchedule": "0 */15 * * * *",
   "alerting": {
     "enabled": false,
@@ -53,6 +53,15 @@
       "strategyLoss": { "warningBps": 10, "criticalBps": 100 },
       "deallocateMaxLossBps": 10,
       "pauseMaxSeconds": 1209600
+    },
+    "keeper": {
+      "_note": "Agent 2 (Keeper / Reporter, keeper.ts + keeperRead.ts): one extra Multicall3 read (2 of CRE's 15) that reads Reporter / vault / strategy and SIMULATES Reporter.tend, reportVaultIdle and reportStrategy with eth_call, then proposes UNSIGNED Reporter calls (broadcast false). reportIntervalSeconds = BaseConstants.REPORT_INTERVAL, impairedDustUnits = Reporter._impaired's 1-unit dust, reportingManagerRole = VaultRoles REPORTING_MANAGER (32); keeper.test.ts drift-tests all three and chainId against the manifest. Reports are accounting-only and allowed at every sentinel tier; tend (moves funds) is held from tendBlockedFromTier upward.",
+      "chainId": 84532,
+      "reportIntervalSeconds": 43200,
+      "impairedDustUnits": 1,
+      "reportingManagerRole": 32,
+      "tendBlockedFromTier": "WARNING",
+      "preflight": true
     },
     "usdcUsdFeed": "0xd30e2101a97dcbaebcbc04f14c3f624e67a35165",
     "pegMin": 0.98,

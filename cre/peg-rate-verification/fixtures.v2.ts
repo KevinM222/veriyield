@@ -4,7 +4,7 @@
  * return type in v2.ts fails a test) and ENCODING the reply from a state object. Defaults are the live v2 state read
  * on 9 Dec 2026 (block 69,505,230), retimed to `now`. No network, no CRE SDK.
  */
-import { decodeFunctionData, encodeFunctionResult, parseAbi, type Abi, type Hex } from "viem";
+import { decodeFunctionData, encodeErrorResult, encodeFunctionResult, parseAbi, type Abi, type Hex } from "viem";
 import { configSchema } from "./config";
 import sepoliaV2Json from "./config.sepolia-v2.json";
 import { aggregate3Reply } from "./fixtures.sepolia";
@@ -38,7 +38,7 @@ export type V2State = {
     asset: string;
     roles: Record<string, bigint>;
   };
-  strategy: { totalAssets: bigint; activationAgoSeconds: number; lastReportAgoSeconds: number; currentDebt: bigint; maxDebt: bigint; aToken: string; vault: string; aTokenBalance: bigint; shutdown: boolean; emergencyAdmin: string };
+  strategy: { totalAssets: bigint; activationAgoSeconds: number; lastReportAgoSeconds: number; currentDebt: bigint; maxDebt: bigint; aToken: string; vault: string; aTokenBalance: bigint; shutdown: boolean; emergencyAdmin: string; /** Agent 2 tests: not an active vault strategy (activation 0). */ inactive?: boolean; /** Agent 2 tests: give the strategy a tendTrigger() returning this (the live TestnetDirectAaveStrategy has none). */ tendReady?: boolean };
   hook: { vault: string; guardianModule: string; timelock: string; priceFeed: string; sequencerFeed: string; testnetProfile: boolean; cap: bigint; launchUnpaused: boolean; pausedUntil: bigint; pauseUsed: bigint; limitOverride?: bigint };
   guardianModule: { vault: string; tl48: string; tl72: string; guardian: string; hook: string; hookSet: boolean; closed: boolean; twoKey: boolean; shutdownAt: bigint; shutdownConfirmed: boolean };
   allocatorGuard: { vault: string; guardianModule: string; timelock: string; allocatorEnabled: boolean; approved: boolean; capAbs: bigint; capBps: bigint; epochMoveBps: bigint; cooldown: bigint; minIdleBps: bigint };
@@ -135,6 +135,8 @@ const strategyAbi = parseAbi([
   "function vault() view returns (address)",
   "function isShutdown() view returns (bool)",
   "function emergencyAdmin() view returns (address)",
+  "function estimatedAssets() view returns (uint256)",
+  "function tendTrigger() view returns (bool, bytes)",
 ]);
 const hookAbi = parseAbi([
   "function VAULT() view returns (address)",
@@ -171,7 +173,49 @@ const agAbi = parseAbi([
   "function cooldown() view returns (uint256)",
   "function minIdleBps() view returns (uint256)",
 ]);
-const repAbi = parseAbi(["function VAULT() view returns (address)", "function lastReport(address) view returns (uint256)", "function lastVaultReport() view returns (uint256)"]);
+const repAbi = parseAbi([
+  "function VAULT() view returns (address)",
+  "function lastReport(address) view returns (uint256)",
+  "function lastVaultReport() view returns (uint256)",
+  // Agent 2 keeper preflights (eth_call simulations). Semantics re-written from Reporter.sol + TestnetVault.sol below.
+  "function reportStrategy(address strategy)",
+  "function reportVaultIdle()",
+  "function tend(address strategy)",
+]);
+const repErrors = parseAbi(["error TooSoon(uint256 next)", "error Inactive()", "error TendNotReady()", "error NotAllowed()", "error BadAmount()"]);
+
+/** A sub-call that reverts with this data (custom error), instead of returning a value. */
+export class RevertWith {
+  constructor(readonly data: Hex) {}
+}
+const rev = (errorName: "TooSoon" | "Inactive" | "TendNotReady" | "NotAllowed" | "BadAmount", args?: readonly unknown[]) =>
+  new RevertWith(encodeErrorResult({ abi: repErrors, errorName, args } as never));
+const REPORT_INTERVAL = 43_200n; // BaseConstants.REPORT_INTERVAL
+
+/** What the real Reporter does when called (no state change is kept: these answer eth_call preflights). */
+function reporterSim(fn: string, a: readonly unknown[], st: V2State): unknown {
+  const now = BigInt(st.now);
+  const isStrategy = (x: unknown) => lc(x as string) === lc(V.strategy!) && !st.strategy.inactive;
+  const hasRole = ((st.vault.roles[lc(G.reporter)] ?? 0n) & 32n) !== 0n;
+  if (fn === "reportStrategy") {
+    if (!isStrategy(a[0])) return rev("Inactive");
+    const impaired = st.strategy.currentDebt > st.strategy.totalAssets && st.strategy.currentDebt - st.strategy.totalAssets > 1n;
+    const last = st.reporter.lastReportAgoSeconds == null ? 0n : now - BigInt(st.reporter.lastReportAgoSeconds);
+    if (!impaired && now < last + REPORT_INTERVAL) return rev("TooSoon", [last + REPORT_INTERVAL]);
+    if (!hasRole) return rev("NotAllowed");
+    return undefined;
+  }
+  if (fn === "reportVaultIdle") {
+    if (now < st.reporter.lastVaultReport + REPORT_INTERVAL) return rev("TooSoon", [st.reporter.lastVaultReport + REPORT_INTERVAL]);
+    // TestnetVault.process_report: _onlyManager(32) first, then "strategy_ != strategy" reverts BadAmount for the vault itself.
+    return hasRole ? rev("BadAmount") : rev("NotAllowed");
+  }
+  // tend
+  if (!isStrategy(a[0])) return rev("Inactive");
+  if (st.strategy.tendReady === undefined) return new RevertWith("0x"); // no tendTrigger(): the call reverts without data
+  if (!st.strategy.tendReady) return rev("TendNotReady");
+  return undefined;
+}
 const rmAbi = parseAbi([
   "function OWNER() view returns (address)",
   "function TIMELOCK_48() view returns (address)",
@@ -226,7 +270,7 @@ function contracts(s: V2State): Map<string, Handler> {
         case "strategy": return v.strategy;
         case "totalIdle": return v.idle;
         case "totalDebt": return v.debt;
-        case "strategies": return [BigInt(st.now - st.strategy.activationAgoSeconds), BigInt(st.now - st.strategy.lastReportAgoSeconds), st.strategy.currentDebt, st.strategy.maxDebt];
+        case "strategies": return st.strategy.inactive ? [0n, 0n, 0n, 0n] : [BigInt(st.now - st.strategy.activationAgoSeconds), BigInt(st.now - st.strategy.lastReportAgoSeconds), st.strategy.currentDebt, st.strategy.maxDebt];
         case "deposit_hook": return v.depositHook;
         case "role_manager": return v.roleManager;
         case "pricePerShare": return v.pricePerShare;
@@ -244,7 +288,10 @@ function contracts(s: V2State): Map<string, Handler> {
   add(V.strategy!, {
     key: "strategy",
     abi: strategyAbi,
-    answer: (fn, _a, st) => ({ totalAssets: st.strategy.totalAssets, aToken: st.strategy.aToken, vault: st.strategy.vault, isShutdown: st.strategy.shutdown, emergencyAdmin: st.strategy.emergencyAdmin } as Record<string, unknown>)[fn],
+    answer: (fn, _a, st) => {
+      if (fn === "tendTrigger") return st.strategy.tendReady === undefined ? new RevertWith("0x") : [st.strategy.tendReady, "0x"];
+      return ({ totalAssets: st.strategy.totalAssets, estimatedAssets: st.strategy.totalAssets, aToken: st.strategy.aToken, vault: st.strategy.vault, isShutdown: st.strategy.shutdown, emergencyAdmin: st.strategy.emergencyAdmin } as Record<string, unknown>)[fn];
+    },
   });
   add(V.hook!, {
     key: "hook",
@@ -305,7 +352,10 @@ function contracts(s: V2State): Map<string, Handler> {
   add(G.reporter, {
     key: "reporter",
     abi: repAbi,
-    answer: (fn, _a, st) => (fn === "VAULT" ? st.reporter.vault : fn === "lastVaultReport" ? st.reporter.lastVaultReport : st.reporter.lastReportAgoSeconds == null ? 0n : BigInt(st.now - st.reporter.lastReportAgoSeconds)),
+    answer: (fn, a, st) => {
+      if (fn === "reportStrategy" || fn === "reportVaultIdle" || fn === "tend") return reporterSim(fn, a, st);
+      return fn === "VAULT" ? st.reporter.vault : fn === "lastVaultReport" ? st.reporter.lastVaultReport : st.reporter.lastReportAgoSeconds == null ? 0n : BigInt(st.now - st.reporter.lastReportAgoSeconds);
+    },
   });
   add(G.roleManager, {
     key: "rm",
@@ -351,6 +401,7 @@ export function answerV2(calls: readonly Call[], state: V2State): CallResult[] {
     }
     if (state.revert.includes(`${h.key}.${fn}`)) return { success: false, returnData: "0x" };
     const value = h.answer(fn, args, state);
+    if (value instanceof RevertWith) return { success: false, returnData: value.data };
     return { success: true, returnData: encodeFunctionResult({ abi: h.abi, functionName: fn, result: value } as never) };
   });
 }
