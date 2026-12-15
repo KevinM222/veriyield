@@ -9,6 +9,14 @@ import {CreSimThrowaway} from "../src/CreSimThrowaway.sol";
 import {VeriYieldBoundedTradingStrategy} from "../src/VeriYieldBoundedTradingStrategy.sol";
 import {CreSimGuard} from "../src/libraries/CreSimGuard.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
+import {
+    FallbackOnlySimProbe,
+    FalseSimProbe,
+    LongSimProbe,
+    RevertingSimProbe,
+    ShortSimProbe,
+    TrueSimProbe
+} from "./mocks/SimProbes.sol";
 import {TestnetVault} from "../src/testnet/TestnetVault.sol";
 
 contract TradeToken {
@@ -366,6 +374,27 @@ contract TradingStrategyTest is Test {
         vm.expectRevert(CreSimGuard.SimForwarder.selector);
         strategy.setTrader(address(sim), true);
         assertFalse(strategy.isTrader(address(sim)));
+
+        address[] memory refused = new address[](5);
+        refused[0] = address(new RevertingSimProbe());
+        refused[1] = address(new ShortSimProbe());
+        refused[2] = address(new LongSimProbe());
+        refused[3] = address(new FallbackOnlySimProbe());
+        refused[4] = address(new TrueSimProbe());
+        for (uint256 i = 0; i < refused.length; ++i) {
+            vm.prank(timelock);
+            vm.expectRevert(CreSimGuard.SimForwarder.selector);
+            strategy.setTrader(refused[i], true);
+            assertFalse(strategy.isTrader(refused[i]));
+        }
+        address honest = address(new FalseSimProbe());
+        vm.prank(timelock);
+        strategy.setTrader(honest, true);
+        assertTrue(strategy.isTrader(honest));
+        address keeper = makeAddr("keeper-eoa");
+        vm.prank(timelock);
+        strategy.setTrader(keeper, true);
+        assertTrue(strategy.isTrader(keeper));
 
         vm.prank(timelock);
         strategy.setTrader(makeAddr("new"), false);

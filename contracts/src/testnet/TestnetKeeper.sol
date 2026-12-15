@@ -32,6 +32,12 @@ contract TestnetKeeper {
     bytes32 public constant SKIP_NO_ROOM = "NO_ROOM";
     bytes32 public constant SKIP_NOT_ALLOCATOR = "NOT_ALLOCATOR";
 
+    /// @dev This keeper does not allow-list the simulation forwarder.
+    /// `setAllocator` refuses a contract that does not return false here.
+    function isForwarder(address) external pure returns (bool) {
+        return false;
+    }
+
     TestnetVault public immutable vault;
     TestnetDirectAaveStrategy public immutable strategy;
     Reporter public immutable reporter;

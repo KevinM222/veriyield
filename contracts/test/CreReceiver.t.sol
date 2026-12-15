@@ -94,6 +94,7 @@ contract CreReceiverTest is Test {
 
     function setUp() public {
         vm.warp(1_700_000_000);
+        vm.etch(timelock, hex"fe");
         book = new MockCreBook();
         guard = new MockCreGuard();
         module = new CreGuardianStub(guardian);
@@ -559,6 +560,34 @@ contract CreReceiverTest is Test {
             }),
             fw
         );
+        vm.expectRevert(VeriYieldCreReceiver.BadParams.selector);
+        new VeriYieldCreReceiver(
+            VeriYieldCreReceiver.Init({
+                strategy: address(book),
+                guard: address(guard),
+                guardianModule: address(0x3),
+                timelock: timelock,
+                chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
+                workflowId: WORKFLOW_ID,
+                workflowName: "my_workflow",
+                workflowOwner: owner
+            }),
+            fw
+        );
+        vm.expectRevert(VeriYieldCreReceiver.BadParams.selector);
+        new VeriYieldCreReceiver(
+            VeriYieldCreReceiver.Init({
+                strategy: address(book),
+                guard: address(guard),
+                guardianModule: address(module),
+                timelock: address(0x4),
+                chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
+                workflowId: WORKFLOW_ID,
+                workflowName: "my_workflow",
+                workflowOwner: owner
+            }),
+            fw
+        );
     }
 
     function test_workflowAddConfirmationIsBoundAndConsumed() public {
@@ -580,14 +609,14 @@ contract CreReceiverTest is Test {
             fw
         );
         bytes32 id = keccak256("confirm-me");
-        bytes32 wrong = keccak256(abi.encode("workflow", id, "my_workflow", owner, uint64(50), uint64(0)));
-        gate.confirm(wrong);
+        vm.prank(guardian);
+        gated.confirmWorkflowAdd(id, "my_workflow", owner, 50);
         vm.prank(timelock);
         vm.expectRevert(VeriYieldCreReceiver.TwoKeyRequired.selector);
         gated.setWorkflow(id, "my_workflow", owner, true, 0);
 
-        bytes32 op0 = keccak256(abi.encode("workflow", id, "my_workflow", owner, uint64(0), uint64(0)));
-        gate.confirm(op0);
+        vm.prank(guardian);
+        gated.confirmWorkflowAdd(id, "my_workflow", owner, 0);
         vm.prank(timelock);
         gated.setWorkflow(id, "my_workflow", owner, true, 0);
         assertTrue(gated.allowedWorkflows(gated.workflowKey(id, name, owner)));
@@ -598,11 +627,89 @@ contract CreReceiverTest is Test {
         vm.expectRevert(VeriYieldCreReceiver.TwoKeyRequired.selector);
         gated.setWorkflow(id, "my_workflow", owner, true, 0);
 
-        bytes32 op1 = keccak256(abi.encode("workflow", id, "my_workflow", owner, uint64(0), uint64(1)));
-        gate.confirm(op1);
+        vm.prank(guardian);
+        gated.confirmWorkflowAdd(id, "my_workflow", owner, 0);
         vm.prank(timelock);
         gated.setWorkflow(id, "my_workflow", owner, true, 0);
         assertTrue(gated.allowedWorkflows(gated.workflowKey(id, name, owner)));
+    }
+
+    function test_eachLooseningConfirmationIsSpent() public {
+        ConfirmingGuardian gate = new ConfirmingGuardian(guardian);
+        gate.setTwoKey(true);
+        address[] memory fw = new address[](1);
+        fw[0] = forwarder;
+        VeriYieldCreReceiver gated = new VeriYieldCreReceiver(
+            VeriYieldCreReceiver.Init({
+                strategy: address(book),
+                guard: address(guard),
+                guardianModule: address(gate),
+                timelock: timelock,
+                chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
+                workflowId: WORKFLOW_ID,
+                workflowName: "my_workflow",
+                workflowOwner: owner
+            }),
+            fw
+        );
+        bytes32 id = keccak256("expiry-tuple");
+        uint64 far = uint64(block.timestamp + 10 days);
+        vm.prank(guardian);
+        gated.confirmWorkflowAdd(id, "my_workflow", owner, far);
+        vm.prank(timelock);
+        gated.setWorkflow(id, "my_workflow", owner, true, far);
+
+        vm.prank(guardian);
+        gated.confirmWorkflowExpiry(id, "my_workflow", owner, 0);
+        vm.prank(timelock);
+        gated.setWorkflow(id, "my_workflow", owner, true, 0);
+        uint64 near = uint64(block.timestamp + 1 hours);
+        vm.prank(timelock);
+        gated.setWorkflow(id, "my_workflow", owner, true, near);
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.TwoKeyRequired.selector);
+        gated.setWorkflow(id, "my_workflow", owner, true, 0);
+        vm.prank(guardian);
+        gated.confirmWorkflowExpiry(id, "my_workflow", owner, 0);
+        vm.prank(timelock);
+        gated.setWorkflow(id, "my_workflow", owner, true, 0);
+
+        address next = makeAddr("next-forwarder");
+        vm.prank(guardian);
+        gated.confirmForwarder(next);
+        vm.prank(timelock);
+        gated.setForwarder(next, true);
+        vm.prank(timelock);
+        gated.setForwarder(next, false);
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.TwoKeyRequired.selector);
+        gated.setForwarder(next, true);
+
+        vm.prank(guardian);
+        gated.confirmMaxNonceGap(2_000);
+        vm.prank(timelock);
+        gated.setMaxNonceGap(2_000);
+        vm.prank(timelock);
+        gated.setMaxNonceGap(1_000);
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.TwoKeyRequired.selector);
+        gated.setMaxNonceGap(2_000);
+
+        vm.prank(timelock);
+        gated.setMinGas(800_000);
+        vm.prank(guardian);
+        gated.confirmMinGas(500_000);
+        vm.prank(timelock);
+        gated.setMinGas(500_000);
+        vm.prank(timelock);
+        gated.setMinGas(800_000);
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.TwoKeyRequired.selector);
+        gated.setMinGas(500_000);
+
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert(VeriYieldCreReceiver.NotGuardian.selector);
+        gated.confirmForwarder(next);
     }
 
     function _report(uint8 action, uint64 nonce, bytes memory payload) internal view returns (bytes memory) {
