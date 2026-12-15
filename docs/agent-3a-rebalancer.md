@@ -114,6 +114,7 @@ There is no `eth_call` preflight of `setTargetDebt`. Multicall3 cannot call as t
 | `flatten.slippageBps` / `poolFee` | 100 / 500 | 1% under the feed (and never looser than the strategy); the enabled fee tier |
 | `receiver` / `tradingStrategy` | null | neither is deployed for v2 |
 | `ethUsdFeed` | `0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1` | `TestnetConstants.ETH_USD_FEED`; `description()` is "ETH / USD", `decimals()` is 8 (read 14 Dec 2026) |
+| `weth` | `0x4200000000000000000000000000000000000006` | `TestnetConstants.WETH`, the only `tokenIn` `flattenToUSDC` accepts; read from config (drift-tested), not hardcoded |
 
 The policy holds without a sentinel verdict, holds an impaired strategy until the loss is reported, and holds on any shutdown.
 
@@ -154,7 +155,7 @@ The CRE workflow itself is unchanged. It does not read the `rebalancer` block an
 
 1. **Target policy.** Is 50% of assets in the Aave strategy (with 5% idle above the guard floor) the intended target? The plan docs in this repo do not describe Agent 3A, so the defaults above are conservative choices.
 2. **De-risking at WARNING.** The rule "no proposals at WARNING" also blocks an `OVER_CAP` decrease and a breaker flatten, and Agent 1 raises WARNING for exactly the over-cap case. Should de-risking proposals be allowed at WARNING, as reports are for the keeper?
-3. **Decision log.** The repo has no decision-log format yet. I used a JSON Lines `veriyield.agent-decision/v1` that follows the agent-activity/v1 conventions. Should it be the agent-activity/v1 entry itself?
+3. **Decision log.** `veriyield.agent-decision/v1` is the producer-side JSON Lines format (`decisionLog.ts`). Agent 5 serves the same decisions as `veriyield.agent-activity/v1` entries (see `docs/agent-5-activity-api.md`); each entry's `decision` object carries these fields.
 4. **Receiver and trading strategy.** Neither is deployed for v2. Agent 3B needs Vault's fresh stack (or a v2 receiver) and the CRE deploy decision.
 
 ## Files
@@ -164,6 +165,7 @@ The CRE workflow itself is unchanged. It does not read the `rebalancer` block an
 - `creReport.test.ts`
 - `rebalancer.ts`: the engine
 - `rebalancerRead.ts`: the multicall layout and decoding
+- `decisionLog.ts`: the decision-log line, shared with the Agent 5 API
 - `rebalancerCli.ts` and `cre/scripts/rebalancer-propose.ts`: the runner
 - `rebalancer.test.ts`
 - `config.ts` and `config.sepolia-v2.json`: the `rebalancer` block

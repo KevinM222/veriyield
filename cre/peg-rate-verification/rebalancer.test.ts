@@ -71,6 +71,7 @@ describe("Agent 3A config drift (every sourced value)", () => {
     const base = text("../../contracts/src/libraries/BaseConstants.sol");
     expect(BigInt(P.chainSelector)).toBe(BigInt(consts.match(/CRE_CHAIN_SELECTOR = ([\d_]+);/)![1]!.replace(/_/g, "")));
     expect(P.ethUsdFeed.toLowerCase()).toBe(consts.match(/ETH_USD_FEED = (0x[0-9a-fA-F]{40});/)![1]!.toLowerCase());
+    expect(P.weth.toLowerCase()).toBe(consts.match(/WETH = (0x[0-9a-fA-F]{40});/)![1]!.toLowerCase());
     expect(P.legacyGuardMaxLossBps).toBe(Number(base.match(/MAX_LOSS_BPS = (\d+);/)![1]));
     expect(base).toContain("uint256 internal constant EPOCH = 1 days;");
     expect(P.epochSeconds).toBe(86_400);
