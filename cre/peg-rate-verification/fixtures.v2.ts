@@ -4,7 +4,7 @@
  * return type in v2.ts fails a test) and ENCODING the reply from a state object. Defaults are the live v2 state read
  * on 9 Dec 2026 (block 69,505,230), retimed to `now`. No network, no CRE SDK.
  */
-import { decodeFunctionData, encodeErrorResult, encodeFunctionResult, parseAbi, type Abi, type Hex } from "viem";
+import { decodeFunctionData, encodeAbiParameters, encodeErrorResult, encodeFunctionResult, parseAbi, type Abi, type Hex } from "viem";
 import { configSchema } from "./config";
 import sepoliaV2Json from "./config.sepolia-v2.json";
 import { aggregate3Reply } from "./fixtures.sepolia";
@@ -43,7 +43,23 @@ export type V2State = {
   strategy: { totalAssets: bigint; activationAgoSeconds: number; lastReportAgoSeconds: number; currentDebt: bigint; maxDebt: bigint; aToken: string; vault: string; aTokenBalance: bigint; shutdown: boolean; emergencyAdmin: string; /** Agent 2 tests: not an active vault strategy (activation 0). */ inactive?: boolean; /** Agent 2 tests: give the strategy a tendTrigger() returning this. Undefined = the strategy deployed on 9 Dec (before #133), which has none. */ tendReady?: boolean };
   hook: { vault: string; guardianModule: string; timelock: string; priceFeed: string; sequencerFeed: string; testnetProfile: boolean; cap: bigint; launchUnpaused: boolean; pausedUntil: bigint; pauseUsed: bigint; limitOverride?: bigint };
   guardianModule: { vault: string; tl48: string; tl72: string; guardian: string; hook: string; hookSet: boolean; closed: boolean; twoKey: boolean; shutdownAt: bigint; shutdownConfirmed: boolean };
-  allocatorGuard: { vault: string; guardianModule: string; timelock: string; allocatorEnabled: boolean; approved: boolean; capAbs: bigint; capBps: bigint; epochMoveBps: bigint; cooldown: bigint; minIdleBps: bigint };
+  allocatorGuard: {
+    vault: string; guardianModule: string; timelock: string; allocatorEnabled: boolean; approved: boolean; capAbs: bigint; capBps: bigint; epochMoveBps: bigint; cooldown: bigint; minIdleBps: bigint;
+    /** Agent 3A reads. Defaults: nothing moved, epoch started 1h ago, never moved. maxLossBps set = a guard built by #133 (configs() returns 4 words). */
+    movedThisEpoch?: bigint; epochStartAgoSeconds?: number; lastMoveAgoSeconds?: number | null; maxLossBps?: bigint;
+    /** allocators(x) for addresses other than the configured allocator (Agent 3A: the CRE receiver). */
+    extraAllocators?: string[];
+  };
+  /** Agent 3A: a VeriYieldCreReceiver at a TEST-ONLY address (none is deployed). */
+  creReceiver?: { address: string; lastNonce: bigint; highestSeenNonce: bigint; maxNonceGap: bigint; paused: boolean; chainSelector: bigint; strategy: string; guard: string };
+  /** Agent 3A: a bounded trading strategy at a TEST-ONLY address (none is deployed). */
+  trading?: {
+    address: string; shutdown: boolean; traders: string[];
+    position: { idleUsdc: bigint; heldWeth: bigint; oracleNav: bigint; remainingTurnover: bigint; nextTradeTime: bigint; highWaterMark: bigint; breakerTripped: boolean };
+    limits: { maxTradeAbs: bigint; turnoverAbs: bigint; maxExposureBps: bigint; cooldown: bigint; maxSlippageBps: bigint; maxDrawdownBps: bigint; ethStaleAfter: bigint; usdcStaleAfter: bigint };
+  };
+  /** Agent 3A: Chainlink ETH/USD on Base Sepolia (TestnetConstants.ETH_USD_FEED). */
+  ethFeed?: { answer: bigint; ageSeconds: number; decimals: number };
   reporter: { vault: string; lastReportAgoSeconds: number | null; lastVaultReport: bigint };
   roleManager: { owner: string; tl48: string; guardianModule: string; allocatorGuard: string; reporter: string; vault: string; accepted: boolean; launchRolesSet: boolean; closed: boolean };
   timelocks: Record<TimelockId, { minDelay: bigint; floor: bigint; roles: string[] }>;
@@ -174,7 +190,30 @@ const agAbi = parseAbi([
   "function epochMoveBps() view returns (uint256)",
   "function cooldown() view returns (uint256)",
   "function minIdleBps() view returns (uint256)",
+  "function movedThisEpoch() view returns (uint256)",
+  "function epochStart() view returns (uint256)",
+  "function lastMove(address) view returns (uint256)",
 ]);
+/** VeriYieldCreReceiver views Agent 3A reads. */
+const receiverAbi = parseAbi([
+  "function lastNonce() view returns (uint64)",
+  "function highestSeenNonce() view returns (uint64)",
+  "function maxNonceGap() view returns (uint64)",
+  "function paused() view returns (bool)",
+  "function CHAIN_SELECTOR() view returns (uint64)",
+  "function STRATEGY() view returns (address)",
+  "function GUARD() view returns (address)",
+]);
+/** VeriYieldBoundedTradingStrategy views Agent 3A reads. */
+const tradingAbi = parseAbi([
+  "struct PositionState { uint256 idleUsdc; uint256 heldWeth; uint256 oracleNav; uint256 remainingTurnover; uint256 nextTradeTime; uint256 highWaterMark; bool breakerTripped; }",
+  "function getPositionState() view returns (PositionState)",
+  "function limits() view returns (uint256 maxTradeAbs, uint256 turnoverAbs, uint256 maxExposureBps, uint256 cooldown, uint256 maxSlippageBps, uint256 maxDrawdownBps, uint256 ethStaleAfter, uint256 usdcStaleAfter)",
+  "function isShutdown() view returns (bool)",
+  "function isTrader(address) view returns (bool)",
+]);
+/** TestnetConstants.ETH_USD_FEED. */
+export const ETH_USD_FEED_BASE_SEPOLIA = "0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1";
 const repAbi = parseAbi([
   "function VAULT() view returns (address)",
   "function lastReport(address) view returns (uint256)",
@@ -188,6 +227,10 @@ const repErrors = parseAbi(["error TooSoon(uint256 next)", "error Inactive()", "
 
 /** A sub-call that reverts with this data (custom error), instead of returning a value. */
 export class RevertWith {
+  constructor(readonly data: Hex) {}
+}
+/** A sub-call that returns these exact bytes (e.g. a 4-word configs() from a guard built by #133). */
+export class RawReturn {
   constructor(readonly data: Hex) {}
 }
 const rev = (errorName: "TooSoon" | "Inactive" | "TendNotReady" | "NotAllowed" | "BadAmount", args?: readonly unknown[]) =>
@@ -340,8 +383,14 @@ function contracts(s: V2State): Map<string, Handler> {
   add(G.allocatorGuard, {
     key: "ag",
     abi: agAbi,
-    answer: (fn, _a, st) => {
+    answer: (fn, a, st) => {
       const g = st.allocatorGuard;
+      if (fn === "configs" && g.maxLossBps !== undefined) return new RawReturn(encodeAbiParameters([{ type: "bool" }, { type: "uint256" }, { type: "uint256" }, { type: "uint256" }], [g.approved, g.capAbs, g.capBps, g.maxLossBps]));
+      if (fn === "allocators" && (g.extraAllocators ?? []).map(lc).includes(lc(a[0] as string))) return true;
+      if (fn === "allocators" && lc(a[0] as string) !== lc(G.allocator)) return false;
+      if (fn === "movedThisEpoch") return g.movedThisEpoch ?? 0n;
+      if (fn === "epochStart") return BigInt(st.now - (g.epochStartAgoSeconds ?? 3_600));
+      if (fn === "lastMove") return g.lastMoveAgoSeconds == null ? 0n : BigInt(st.now - g.lastMoveAgoSeconds);
       return ({
         VAULT: g.vault,
         GUARDIAN_MODULE: g.guardianModule,
@@ -384,6 +433,27 @@ function contracts(s: V2State): Map<string, Handler> {
       },
     });
   }
+  if (s.creReceiver) {
+    const r = s.creReceiver;
+    add(r.address, { key: "receiver", abi: receiverAbi, answer: (fn) => ({ lastNonce: r.lastNonce, highestSeenNonce: r.highestSeenNonce, maxNonceGap: r.maxNonceGap, paused: r.paused, CHAIN_SELECTOR: r.chainSelector, STRATEGY: r.strategy, GUARD: r.guard } as Record<string, unknown>)[fn] });
+  }
+  if (s.trading) {
+    const t = s.trading;
+    add(t.address, {
+      key: "trading",
+      abi: tradingAbi,
+      answer: (fn, a) => {
+        if (fn === "getPositionState") return t.position;
+        if (fn === "limits") return [t.limits.maxTradeAbs, t.limits.turnoverAbs, t.limits.maxExposureBps, t.limits.cooldown, t.limits.maxSlippageBps, t.limits.maxDrawdownBps, t.limits.ethStaleAfter, t.limits.usdcStaleAfter];
+        if (fn === "isShutdown") return t.shutdown;
+        return t.traders.map(lc).includes(lc(a[0] as string));
+      },
+    });
+  }
+  if (s.ethFeed) {
+    const f = s.ethFeed;
+    add(ETH_USD_FEED_BASE_SEPOLIA, { key: "ethFeed", abi: aggregatorV3Abi as Abi, answer: (fn, _a, st) => (fn === "decimals" ? f.decimals : [7n, f.answer, BigInt(st.now - f.ageSeconds), BigInt(st.now - f.ageSeconds), 7n]) });
+  }
   add(v2Cfg.multicall3, { key: "multicall", abi: mcAbi, answer: (fn, _a, st) => (fn === "getBlockNumber" ? st.blockNumber : BigInt(st.now)) });
   return m;
 }
@@ -407,6 +477,7 @@ export function answerV2(calls: readonly Call[], state: V2State): CallResult[] {
     if (state.revert.includes(`${h.key}.${fn}`)) return { success: false, returnData: "0x" };
     const value = h.answer(fn, args, state);
     if (value instanceof RevertWith) return { success: false, returnData: value.data };
+    if (value instanceof RawReturn) return { success: true, returnData: value.data };
     return { success: true, returnData: encodeFunctionResult({ abi: h.abi, functionName: fn, result: value } as never) };
   });
 }

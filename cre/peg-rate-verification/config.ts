@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 import { keeperConfigSchema } from "./keeper";
+import { rebalancerConfigSchema } from "./rebalancer";
 import { sentinelConfigSchema } from "./sentinel";
 
 const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/, "must be a 20-byte hex address");
@@ -237,6 +238,8 @@ export const sepoliaV2Schema = sepoliaSchema
     sentinel: sentinelConfigSchema.optional(),
     /** Agent 2 (Keeper / Reporter) policy. Absent: the report carries no keeper block and no keeper read (keeper.ts). */
     keeper: keeperConfigSchema.optional(),
+    /** Agent 3A (Rebalancer, propose-only) policy. Read only by rebalancer:propose; the CRE workflow ignores it (rebalancer.ts). */
+    rebalancer: rebalancerConfigSchema.optional(),
   })
   .refine((c) => c.hook.priceFeed.toLowerCase() === c.usdcUsdFeed.toLowerCase(), { message: "hook.priceFeed must equal usdcUsdFeed" })
   .refine((c) => c.hook.depegMin < c.hook.depegMax, { message: "hook.depegMin must be below depegMax" });
