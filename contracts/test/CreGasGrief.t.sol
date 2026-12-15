@@ -31,17 +31,18 @@ contract CreGasGrief is CreForwarderFixture {
         Burner b = new Burner();
         address[] memory fw = new address[](1);
         fw[0] = PROD;
+        address tl = makeAddr("tl2");
+        vm.etch(tl, hex"fe");
         VeriYieldCreReceiver r = new VeriYieldCreReceiver(
             VeriYieldCreReceiver.Init({
                 strategy: address(b),
                 guard: address(guard),
                 guardianModule: address(module),
-                timelock: makeAddr("tl2"),
+                timelock: tl,
                 chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                 workflowId: WF_ID,
                 workflowName: "veriyield",
-                workflowOwner: WF_OWNER,
-                wired: true
+                workflowOwner: WF_OWNER
             }),
             fw
         );

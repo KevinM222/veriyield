@@ -4,7 +4,18 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 
 import {AllocatorGuard} from "../src/AllocatorGuard.sol";
+import {CreSimThrowaway} from "../src/CreSimThrowaway.sol";
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
+import {CreSimGuard} from "../src/libraries/CreSimGuard.sol";
+import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
+import {
+    FallbackOnlySimProbe,
+    FalseSimProbe,
+    LongSimProbe,
+    RevertingSimProbe,
+    ShortSimProbe,
+    TrueSimProbe
+} from "./mocks/SimProbes.sol";
 
 contract MockVault {
     uint256 public totalAssets;
@@ -49,6 +60,39 @@ contract AllocatorGuardTest is Test {
         vault = new MockVault();
         twoKey = new MockTwoKey();
         guard = new AllocatorGuard(address(vault), address(twoKey), timelock, allocator, strategy);
+    }
+
+    function test_setAllocatorRejectsASimForwarder() public {
+        CreSimThrowaway sim = new CreSimThrowaway(TestnetConstants.CRE_SIM_FORWARDER);
+        vm.prank(timelock);
+        vm.expectRevert(CreSimGuard.SimForwarder.selector);
+        guard.setAllocator(address(sim), true);
+        assertFalse(guard.allocators(address(sim)));
+    }
+
+    function test_setAllocatorIsFailClosedOnContractsAndAllowsEoas() public {
+        address[] memory refused = new address[](5);
+        refused[0] = address(new RevertingSimProbe());
+        refused[1] = address(new ShortSimProbe());
+        refused[2] = address(new LongSimProbe());
+        refused[3] = address(new FallbackOnlySimProbe());
+        refused[4] = address(new TrueSimProbe());
+        for (uint256 i = 0; i < refused.length; ++i) {
+            vm.prank(timelock);
+            vm.expectRevert(CreSimGuard.SimForwarder.selector);
+            guard.setAllocator(refused[i], true);
+            assertFalse(guard.allocators(refused[i]));
+        }
+
+        address honest = address(new FalseSimProbe());
+        vm.prank(timelock);
+        guard.setAllocator(honest, true);
+        assertTrue(guard.allocators(honest));
+
+        address keeper = makeAddr("keeper-eoa");
+        vm.prank(timelock);
+        guard.setAllocator(keeper, true);
+        assertTrue(guard.allocators(keeper));
     }
 
     function testFuzz_setTargetDebt(uint128 assets, uint128 current, uint128 target, uint16 loss) public {
