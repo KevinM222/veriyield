@@ -4,7 +4,10 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 
 import {AllocatorGuard} from "../src/AllocatorGuard.sol";
+import {CreSimThrowaway} from "../src/CreSimThrowaway.sol";
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
+import {CreSimGuard} from "../src/libraries/CreSimGuard.sol";
+import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 
 contract MockVault {
     uint256 public totalAssets;
@@ -49,6 +52,14 @@ contract AllocatorGuardTest is Test {
         vault = new MockVault();
         twoKey = new MockTwoKey();
         guard = new AllocatorGuard(address(vault), address(twoKey), timelock, allocator, strategy);
+    }
+
+    function test_setAllocatorRejectsASimForwarder() public {
+        CreSimThrowaway sim = new CreSimThrowaway(TestnetConstants.CRE_SIM_FORWARDER);
+        vm.prank(timelock);
+        vm.expectRevert(CreSimGuard.SimForwarder.selector);
+        guard.setAllocator(address(sim), true);
+        assertFalse(guard.allocators(address(sim)));
     }
 
     function testFuzz_setTargetDebt(uint128 assets, uint128 current, uint128 target, uint16 loss) public {

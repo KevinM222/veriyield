@@ -90,8 +90,7 @@ abstract contract CreForwarderFixture is BaseMainnetFork {
                 chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                 workflowId: WF_ID,
                 workflowName: "veriyield",
-                workflowOwner: WF_OWNER,
-                wired: true
+                workflowOwner: WF_OWNER
             }),
             fw
         );

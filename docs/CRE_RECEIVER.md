@@ -12,7 +12,7 @@ Only an allow-listed forwarder. A receiver that can trade or allocate allow-list
 | --- | --- |
 | Production KeystoneForwarder | `0xF8344CFd5c43616a4366C34E3EEE75af79a74482` |
 
-The simulation forwarder `0x82300bd7c3958625581cc2F77bC6464dcEcDF3e5` (`MockKeystoneForwarder.report`) is permissionless. It does not check signatures or the DON config. A wired receiver reverts in the constructor and in `setForwarder` if that address is allow-listed. Both contracts had code on `https://sepolia.base.org` when this was written.
+The simulation forwarder `0x82300bd7c3958625581cc2F77bC6464dcEcDF3e5` (`MockKeystoneForwarder.report`) is permissionless. It does not check signatures or the DON config. `VeriYieldCreReceiver` reverts in the constructor and in `setForwarder` if that address is passed, whether or not the receiver is later granted a role. `script/DeployCreSimReceiver.s.sol` deploys a different contract, `CreSimThrowaway`, for simulation. `setTrader` and `setAllocator` refuse any contract whose `isForwarder` returns true for that address. Both forwarders had code on `https://sepolia.base.org` when this was written.
 
 `cre workflow simulate --broadcast` sends through that simulation forwarder. Point it at a separate throwaway receiver. `forge script script/DeployCreSimReceiver.s.sol` deploys one. The script does not broadcast, does not grant roles, and does not send tokens. The throwaway's strategy, guard, module, and timelock are placeholder addresses.
 
@@ -56,7 +56,9 @@ The fresh deploy's workflow id is the placeholder
 
 (`keccak256("veriyield.cre.workflow.placeholder")`). The owner placeholder is `0x278153327E62d01aa0702a1941b58942ABf08f2F`. The real owner is the address from the CRE login, which is not known until that login exists.
 
-TL72 calls `setWorkflow(id, plaintextName, owner, true, expiry)` to add a tuple and `setWorkflow(..., false, 0)` to remove one. `expiry` is a unix timestamp. Zero means the tuple does not expire. Adding needs two-key. An old tuple can stay allowed while the new one is added, and TL72 can set an expiry on the old one in the same rollover. A report for an expired tuple is discarded with `ReportRejected` (`WorkflowExpired`) and does not move the nonce. Pushing an existing expiry later, or clearing it, needs two-key. The name and the owner move only as part of that tuple.
+TL72 calls `setWorkflow(id, plaintextName, owner, true, expiry)` to add a tuple and `setWorkflow(..., false, 0)` to remove one. `expiry` is a unix timestamp. Zero means the tuple does not expire. Adding needs two-key. The confirmation hash is `keccak256(abi.encode("workflow", id, plaintextName, owner, expiry, generation))`. `generation` starts at 0 and increments each time that tuple is added. The receiver consumes the confirmation, so removing the tuple and adding it again needs a new hash. A confirmation for a different expiry does not authorize this one. An old tuple can stay allowed while the new one is added, and TL72 can set an expiry on the old one in the same rollover. A report for an expired tuple is discarded with `ReportRejected` (`WorkflowExpired`) and does not move the nonce. Pushing an existing expiry later, or clearing it, needs two-key. The name and the owner move only as part of that tuple.
+
+The constructor stores the strategy and the guard only when both addresses have code. There is no setter that replaces them.
 
 ## Report body
 
@@ -73,7 +75,7 @@ abi.encode(
 )
 ```
 
-`expiry` is a unix timestamp. `block.timestamp > expiry` is discarded. Nonces start at 1. A report executes only when `nonce > lastNonce`. The gap is measured from the highest nonce already seen on an authenticated report, which is a report from an allow-listed forwarder with an allow-listed tuple that has not expired. That high-water mark is `highestSeenNonce`. It moves even when the report is later discarded, so a run of discards cannot leave `lastNonce` behind and lock the receiver. The rule is `nonce <= max(lastNonce, highestSeenNonce) + maxNonceGap`. `maxNonceGap` starts at 1000. TL72 sets it with `setMaxNonceGap`. Raising it needs the guardian two-key switch. A nonce above that window is discarded as `NonceGap` and does not move `highestSeenNonce`, so `2^64-1` cannot brick the receiver. A nonce at or below `lastNonce` is discarded as `StaleNonce`. An unauthenticated report does not move `highestSeenNonce`. TL72 can call `resetNonce(uint64)` only with a value strictly greater than `lastNonce`. A backwards reset would reopen an unexpired older report. The guardian and the forwarder cannot reset.
+`expiry` is a unix timestamp. `block.timestamp > expiry` is discarded. Nonces start at 1 and are a small increasing counter. A unix timestamp used as the nonce is above the gap and is discarded. A report executes only when `nonce > lastNonce`. The gap is `nonce <= max(lastNonce, highestSeenNonce) + maxNonceGap`. `highestSeenNonce` advances only after the report has passed the forwarder, the workflow tuple, the chain selector, and this receiver. A wrong chain or a wrong receiver does not move it. A later discard, such as a strategy revert, does, so a run of those discards cannot lock the receiver. `maxNonceGap` starts at 1000. TL72 sets it with `setMaxNonceGap`. Raising it needs the guardian two-key switch. It cannot be set above 1_000_000. A nonce above that window is discarded as `NonceGap` and does not move `highestSeenNonce`. A nonce at or below `lastNonce` is discarded as `StaleNonce`. An unauthenticated report does not move `highestSeenNonce`. TL72 can call `resetNonce(uint64)` only with a value strictly greater than `lastNonce` and no further than `max(lastNonce, highestSeenNonce) + maxNonceGap`. A jump to `2^64-1` reverts. A backwards reset would reopen an unexpired older report. The guardian and the forwarder cannot reset.
 
 A discarded report returns from `onReport` without reverting. The Keystone forwarder stores that as a successful transmission and will not deliver it again. The workflow has to monitor `ReportRejected`. `NotForwarder`, `UnknownAction`, `BadPayload`, and `InsufficientGas` revert, which is the path the forwarder can retry.
 
@@ -91,7 +93,7 @@ Any other action reverts. A payload of the wrong length reverts. The receiver do
 
 ## Gas
 
-Before the strategy or guard call, `gasleft()` must be at least `minGas`. The default is 500_000, which covers `executeTrade` at about 472_000 gas after the EIP-150 63/64 stipend. The timelock may raise the floor. It cannot set the floor under 500_000. Lowering it back toward that default needs two-key. If the strategy's `executeTrade` grows past that, raise `minGas` to about 600_000 before the default is no longer enough.
+Before the strategy or guard call, `gasleft()` must be at least `minGas`. The default is 500_000, which covers `executeTrade` at about 472_000 gas after the EIP-150 63/64 stipend. The timelock may raise the floor. It cannot set the floor under 500_000 or above 2_000_000. Lowering it back toward that default needs two-key. If the strategy's `executeTrade` grows past about 472_000 gas, raise `minGas` toward 600_000. It still cannot pass 2_000_000.
 
 If the call still runs out of gas, the receiver reverts `InsufficientGas` and does not consume the nonce. The forwarder records the transmission as failed, which is retryable. A short stipend used to be caught as a normal strategy failure: the forwarder stored success and the report was gone. That window sat near a `report` gas limit of 382_000 to 400_000.
 

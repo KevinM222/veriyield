@@ -5,7 +5,10 @@ import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {ISwapRouter02} from "../src/interfaces/ISwapRouter02.sol";
+import {CreSimThrowaway} from "../src/CreSimThrowaway.sol";
 import {VeriYieldBoundedTradingStrategy} from "../src/VeriYieldBoundedTradingStrategy.sol";
+import {CreSimGuard} from "../src/libraries/CreSimGuard.sol";
+import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 import {TestnetVault} from "../src/testnet/TestnetVault.sol";
 
 contract TradeToken {
@@ -358,6 +361,11 @@ contract TradingStrategyTest is Test {
         vm.prank(timelock);
         strategy.setTrader(makeAddr("new"), true);
         assertTrue(strategy.isTrader(makeAddr("new")));
+        CreSimThrowaway sim = new CreSimThrowaway(TestnetConstants.CRE_SIM_FORWARDER);
+        vm.prank(timelock);
+        vm.expectRevert(CreSimGuard.SimForwarder.selector);
+        strategy.setTrader(address(sim), true);
+        assertFalse(strategy.isTrader(address(sim)));
 
         vm.prank(timelock);
         strategy.setTrader(makeAddr("new"), false);

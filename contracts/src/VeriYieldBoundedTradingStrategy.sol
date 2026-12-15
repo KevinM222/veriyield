@@ -8,6 +8,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 
 import {IAggregatorV3} from "./interfaces/IChainlink.sol";
 import {ISwapRouter02} from "./interfaces/ISwapRouter02.sol";
+import {CreSimGuard} from "./libraries/CreSimGuard.sol";
 
 /// @title VeriYieldBoundedTradingStrategy
 /// @notice Vault strategy that holds USDC and at most one risk asset, WETH.
@@ -344,6 +345,7 @@ contract VeriYieldBoundedTradingStrategy is ReentrancyGuard {
     function setTrader(address who, bool ok) external {
         if (msg.sender != TIMELOCK) revert NotTimelock();
         if (who == address(0)) revert BadParams();
+        if (ok) CreSimGuard.rejectSimReceiver(who);
         if (ok && !isTrader[who]) _requireTwoKey(keccak256(abi.encode("trader", who, ok)));
         isTrader[who] = ok;
         emit TraderUpdated(who, ok);

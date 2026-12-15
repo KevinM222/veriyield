@@ -21,7 +21,11 @@ jobs:
         env:
           BASE_RPC_URL: https://mainnet.base.org
           BASE_SEPOLIA_RPC_URL: https://sepolia.base.org
-        run: forge test -vv
+          # Empty when the secret is unset. The test helper ignores an empty
+          # value and never logs the URL. A skipped fork test still fails the job.
+          BASE_MAINNET_RPC_URL: ${{ secrets.BASE_MAINNET_RPC_URL }}
+          VERIYIELD_FORBID_SKIP: "1"
+        run: bash script/forge-test-ci.sh
       # Same RPC as the fork tests above. No --broadcast. A dead RPC fails this step
       # the same way `forge test` fails; there is no separate skip.
       - name: Dry-run go-ahead scripts (no broadcast)

@@ -7,6 +7,7 @@ import {VeriYieldCreReceiver} from "../src/VeriYieldCreReceiver.sol";
 import {IReceiver} from "../src/interfaces/IReceiver.sol";
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
+import {CreSimThrowaway} from "../src/CreSimThrowaway.sol";
 import {DeployCreSimReceiver} from "../script/DeployCreSimReceiver.s.sol";
 
 contract MockCreBook {
@@ -72,7 +73,7 @@ contract CreGuardianStub {
         twoKeyShutdown = value;
     }
 
-    function requiresLooseningConfirm() external pure returns (bool) {
+    function requiresLooseningConfirm() external pure virtual returns (bool) {
         return false;
     }
 }
@@ -107,8 +108,7 @@ contract CreReceiverTest is Test {
                 chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                 workflowId: WORKFLOW_ID,
                 workflowName: "my_workflow",
-                workflowOwner: owner,
-                wired: true
+                workflowOwner: owner
             }),
             forwarders
         );
@@ -316,6 +316,9 @@ contract CreReceiverTest is Test {
         vm.expectRevert(VeriYieldCreReceiver.ResetNotForward.selector);
         receiver.resetNonce(5);
         vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.NonceGap.selector);
+        receiver.resetNonce(type(uint64).max);
+        vm.prank(timelock);
         receiver.resetNonce(uint64(gap + gap + 1));
         assertEq(receiver.lastNonce(), uint64(gap + gap + 1));
 
@@ -333,6 +336,10 @@ contract CreReceiverTest is Test {
         vm.prank(timelock);
         vm.expectRevert(VeriYieldCreReceiver.TwoKeyRequired.selector);
         receiver.setMaxNonceGap(1000);
+        module.setTwoKey(true);
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.BadParams.selector);
+        receiver.setMaxNonceGap(1_000_001);
     }
 
     function test_discardedAuthenticatedReportsDoNotLockTheReceiver() public {
@@ -399,8 +406,7 @@ contract CreReceiverTest is Test {
                 chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                 workflowId: WORKFLOW_ID,
                 workflowName: "my_workflow",
-                workflowOwner: owner,
-                wired: true
+                workflowOwner: owner
             }),
             fw
         );
@@ -409,7 +415,6 @@ contract CreReceiverTest is Test {
         vm.expectRevert(VeriYieldCreReceiver.SimForwarder.selector);
         receiver.setForwarder(sim, true);
         assertFalse(receiver.isForwarder(sim));
-        assertTrue(receiver.WIRED());
     }
 
     function test_wrongChainAndWrongReceiverAreDiscarded() public {
@@ -432,9 +437,11 @@ contract CreReceiverTest is Test {
             )
         );
         assertEq(receiver.lastNonce(), 0);
+        assertEq(receiver.highestSeenNonce(), 0);
         assertEq(book.trades(), 0);
         vm.prank(forwarder);
         receiver.onReport(_meta(), _report(1, 4, trade));
+        assertEq(receiver.highestSeenNonce(), 4);
         assertEq(receiver.lastNonce(), 4);
         assertEq(book.trades(), 1);
     }
@@ -471,6 +478,9 @@ contract CreReceiverTest is Test {
         receiver.setMinGas(600_000);
         vm.prank(timelock);
         vm.expectRevert(VeriYieldCreReceiver.BadParams.selector);
+        receiver.setMinGas(2_000_001);
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.BadParams.selector);
         receiver.setMinGas(499_999);
         vm.prank(timelock);
         receiver.setMinGas(800_000);
@@ -501,8 +511,7 @@ contract CreReceiverTest is Test {
                 chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                 workflowId: WORKFLOW_ID,
                 workflowName: "my_workflow",
-                workflowOwner: owner,
-                wired: true
+                workflowOwner: owner
             }),
             forwarders
         );
@@ -526,12 +535,74 @@ contract CreReceiverTest is Test {
 
     function test_simReceiverIsUnwired() public {
         DeployCreSimReceiver script = new DeployCreSimReceiver();
-        VeriYieldCreReceiver sim = VeriYieldCreReceiver(payable(script.deploy()));
+        CreSimThrowaway sim = CreSimThrowaway(payable(script.deploy()));
         assertTrue(sim.isForwarder(TestnetConstants.CRE_SIM_FORWARDER));
         assertFalse(sim.isForwarder(TestnetConstants.CRE_FORWARDER));
-        assertEq(sim.STRATEGY(), address(0x1));
         assertEq(address(sim).balance, 0);
         assertFalse(sim.isForwarder(forwarder));
+    }
+
+    function test_constructorRejectsACodelessStrategy() public {
+        address[] memory fw = new address[](1);
+        fw[0] = forwarder;
+        vm.expectRevert(VeriYieldCreReceiver.BadParams.selector);
+        new VeriYieldCreReceiver(
+            VeriYieldCreReceiver.Init({
+                strategy: address(0x1),
+                guard: address(guard),
+                guardianModule: address(module),
+                timelock: timelock,
+                chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
+                workflowId: WORKFLOW_ID,
+                workflowName: "my_workflow",
+                workflowOwner: owner
+            }),
+            fw
+        );
+    }
+
+    function test_workflowAddConfirmationIsBoundAndConsumed() public {
+        ConfirmingGuardian gate = new ConfirmingGuardian(guardian);
+        gate.setTwoKey(true);
+        address[] memory fw = new address[](1);
+        fw[0] = forwarder;
+        VeriYieldCreReceiver gated = new VeriYieldCreReceiver(
+            VeriYieldCreReceiver.Init({
+                strategy: address(book),
+                guard: address(guard),
+                guardianModule: address(gate),
+                timelock: timelock,
+                chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
+                workflowId: WORKFLOW_ID,
+                workflowName: "my_workflow",
+                workflowOwner: owner
+            }),
+            fw
+        );
+        bytes32 id = keccak256("confirm-me");
+        bytes32 wrong = keccak256(abi.encode("workflow", id, "my_workflow", owner, uint64(50), uint64(0)));
+        gate.confirm(wrong);
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.TwoKeyRequired.selector);
+        gated.setWorkflow(id, "my_workflow", owner, true, 0);
+
+        bytes32 op0 = keccak256(abi.encode("workflow", id, "my_workflow", owner, uint64(0), uint64(0)));
+        gate.confirm(op0);
+        vm.prank(timelock);
+        gated.setWorkflow(id, "my_workflow", owner, true, 0);
+        assertTrue(gated.allowedWorkflows(gated.workflowKey(id, name, owner)));
+
+        vm.prank(timelock);
+        gated.setWorkflow(id, "my_workflow", owner, false, 0);
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.TwoKeyRequired.selector);
+        gated.setWorkflow(id, "my_workflow", owner, true, 0);
+
+        bytes32 op1 = keccak256(abi.encode("workflow", id, "my_workflow", owner, uint64(0), uint64(1)));
+        gate.confirm(op1);
+        vm.prank(timelock);
+        gated.setWorkflow(id, "my_workflow", owner, true, 0);
+        assertTrue(gated.allowedWorkflows(gated.workflowKey(id, name, owner)));
     }
 
     function _report(uint8 action, uint64 nonce, bytes memory payload) internal view returns (bytes memory) {
@@ -569,6 +640,20 @@ contract CreReceiverTest is Test {
 }
 
 /// @dev Enough cold stores that an 800k `onReport` stipend dies inside the call.
+contract ConfirmingGuardian is CreGuardianStub {
+    mapping(bytes32 => bool) public operationConfirmed;
+
+    constructor(address guardian_) CreGuardianStub(guardian_) {}
+
+    function requiresLooseningConfirm() external pure override returns (bool) {
+        return true;
+    }
+
+    function confirm(bytes32 op) external {
+        operationConfirmed[op] = true;
+    }
+}
+
 contract CreGasHog {
     uint256[80] internal slots;
 
