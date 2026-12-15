@@ -5,6 +5,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 
 import {IYearnVault} from "./interfaces/IYearnVault.sol";
 import {BaseConstants} from "./libraries/BaseConstants.sol";
+import {CreSimGuard} from "./libraries/CreSimGuard.sol";
 
 interface ITwoKey {
     function twoKeyShutdown() external view returns (bool);
@@ -172,6 +173,7 @@ contract AllocatorGuard is ReentrancyGuard {
     function setAllocator(address who, bool ok) external {
         if (msg.sender != TIMELOCK) revert NotTimelock();
         if (who == address(0)) revert BadParams();
+        if (ok) CreSimGuard.rejectSimReceiver(who);
         allocators[who] = ok;
         emit AllocatorSet(who, ok);
     }

@@ -53,9 +53,14 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
     /// `executeTrade` (about 472k) after the EIP-150 63/64 stipend. The timelock
     /// may raise it. It cannot be set lower.
     uint256 public constant DEFAULT_MIN_GAS = 500_000;
+    /// @dev Timelock cannot raise the floor above this. A higher floor would
+    /// revert every report before the strategy call.
+    uint256 public constant MAX_MIN_GAS = 2_000_000;
     /// @dev Largest accepted jump above {lastNonce}. A valid report cannot
     /// set the nonce to `type(uint64).max` and brick later reports.
     uint64 public constant DEFAULT_MAX_NONCE_GAP = 1000;
+    /// @dev Hard cap on {maxNonceGap}, including a two-key raise.
+    uint64 public constant MAX_NONCE_GAP = 1_000_000;
 
     address public immutable STRATEGY;
     address public immutable GUARD;
@@ -74,17 +79,22 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
 
     /// @dev Last nonce that executed. The next execution must be strictly greater.
     uint64 public lastNonce;
-    /// @dev Highest nonce on an authenticated report, including ones that were
-    /// discarded after the tuple check. The gap is measured from this, not only
-    /// from {lastNonce}, so a run of discards cannot lock the receiver.
+    /// @dev Highest nonce on a report that passed the forwarder, the workflow
+    /// tuple, the chain selector, and the receiver check. A wrong chain or a
+    /// wrong receiver does not move it. Discards after that still do, so a run
+    /// of real discards cannot lock the receiver.
     uint64 public highestSeenNonce;
     bool public paused;
     uint256 public minGas;
     uint64 public maxNonceGap;
-    /// @dev True on the receiver that can trade. That receiver cannot allow-list
-    /// the Base Sepolia simulation forwarder. The throwaway simulator receiver
-    /// is constructed with this false.
-    bool public immutable WIRED;
+    /// @dev Bumps after each add so a removed tuple needs a new confirmation.
+    mapping(bytes32 => uint64) public workflowAddGeneration;
+    mapping(bytes32 => uint64) public workflowExpiryGeneration;
+    mapping(address => uint64) public forwarderGeneration;
+    uint64 public nonceGapGeneration;
+    uint64 public minGasGeneration;
+    /// @dev Armed only for the generation that is current when the guardian confirms.
+    mapping(bytes32 => bool) internal looseningReady;
 
     event ReportAccepted(bytes32 indexed workflowId, uint64 indexed nonce, uint8 action, address indexed forwarder);
     event ReportRejected(bytes32 indexed workflowId, uint64 indexed nonce, uint8 action, bytes4 reason);
@@ -126,7 +136,6 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
         bytes32 workflowId;
         string workflowName;
         address workflowOwner;
-        bool wired;
     }
 
     constructor(Init memory init, address[] memory forwarders) {
@@ -134,13 +143,14 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
             init.strategy == address(0) || init.guard == address(0) || init.guardianModule == address(0)
                 || init.timelock == address(0) || init.chainSelector == 0 || init.workflowId == bytes32(0)
                 || init.workflowOwner == address(0) || bytes(init.workflowName).length == 0
+                || init.strategy.code.length == 0 || init.guard.code.length == 0
+                || init.guardianModule.code.length == 0 || init.timelock.code.length == 0
         ) revert BadParams();
         STRATEGY = init.strategy;
         GUARD = init.guard;
         GUARDIAN_MODULE = init.guardianModule;
         TIMELOCK = init.timelock;
         CHAIN_SELECTOR = init.chainSelector;
-        WIRED = init.wired;
         minGas = DEFAULT_MIN_GAS;
         maxNonceGap = DEFAULT_MAX_NONCE_GAP;
         bytes10 encoded = encodeWorkflowName(init.workflowName);
@@ -152,7 +162,7 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
         uint256 n = forwarders.length;
         for (uint256 i = 0; i < n; ++i) {
             if (forwarders[i] == address(0)) revert BadParams();
-            if (init.wired && forwarders[i] == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();
+            if (forwarders[i] == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();
             isForwarder[forwarders[i]] = true;
             emit ForwarderUpdated(forwarders[i], true);
         }
@@ -223,7 +233,6 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
             emit ReportRejected(workflowId, nonce, action, NonceGap.selector);
             return;
         }
-        if (nonce > highestSeenNonce) highestSeenNonce = nonce;
         if (chainSelector != CHAIN_SELECTOR) {
             emit ReportRejected(workflowId, nonce, action, WrongChain.selector);
             return;
@@ -232,6 +241,7 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
             emit ReportRejected(workflowId, nonce, action, WrongReceiver.selector);
             return;
         }
+        if (nonce > highestSeenNonce) highestSeenNonce = nonce;
         if (paused) {
             emit ReportRejected(workflowId, nonce, action, ReportPaused.selector);
             return;
@@ -269,9 +279,13 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
 
     function setForwarder(address forwarder, bool ok) external {
         if (msg.sender != TIMELOCK) revert NotGovernor();
-        if (WIRED && ok && forwarder == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();
+        if (ok && forwarder == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();
         if (forwarder == address(0)) revert BadParams();
-        if (ok && !isForwarder[forwarder]) _requireTwoKey(keccak256(abi.encode("forwarder", forwarder, ok)));
+        if (ok && !isForwarder[forwarder]) {
+            bytes32 op = keccak256(abi.encode("forwarder", forwarder, forwarderGeneration[forwarder]));
+            _consumeTwoKey(op);
+            forwarderGeneration[forwarder] += 1;
+        }
         isForwarder[forwarder] = ok;
         emit ForwarderUpdated(forwarder, ok);
     }
@@ -286,11 +300,21 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
         if (id == bytes32(0) || workflowOwner == address(0) || bytes(name).length == 0) revert BadParams();
         bytes10 encoded = encodeWorkflowName(name);
         bytes32 key = workflowKey(id, encoded, workflowOwner);
-        if (ok && !allowedWorkflows[key]) _requireTwoKey(keccak256(abi.encode("workflow", key, ok)));
+        if (ok && !allowedWorkflows[key]) {
+            bytes32 op = keccak256(
+                abi.encode("workflow", id, name, workflowOwner, expiry, workflowAddGeneration[key])
+            );
+            _consumeTwoKey(op);
+            workflowAddGeneration[key] += 1;
+        }
         if (ok && allowedWorkflows[key]) {
             uint64 prev = workflowExpiry[key];
             if ((expiry == 0 && prev != 0) || (prev != 0 && expiry > prev)) {
-                _requireTwoKey(keccak256(abi.encode("workflowExpiry", key, expiry)));
+                bytes32 op = keccak256(
+                    abi.encode("workflowExpiry", id, name, workflowOwner, expiry, workflowExpiryGeneration[key])
+                );
+                _consumeTwoKey(op);
+                workflowExpiryGeneration[key] += 1;
             }
         }
         allowedWorkflows[key] = ok;
@@ -302,8 +326,12 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
     /// rejected. Raising the gap needs the guardian two-key switch.
     function setMaxNonceGap(uint64 gap) external {
         if (msg.sender != TIMELOCK) revert NotGovernor();
-        if (gap == 0) revert BadParams();
-        if (gap > maxNonceGap) _requireTwoKey(keccak256(abi.encode("nonceGap", gap)));
+        if (gap == 0 || gap > MAX_NONCE_GAP) revert BadParams();
+        if (gap > maxNonceGap) {
+            bytes32 op = keccak256(abi.encode("nonceGap", gap, nonceGapGeneration));
+            _consumeTwoKey(op);
+            nonceGapGeneration += 1;
+        }
         maxNonceGap = gap;
         emit NonceGapUpdated(gap);
     }
@@ -314,6 +342,8 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
     function resetNonce(uint64 nonce) external {
         if (msg.sender != TIMELOCK) revert NotGovernor();
         if (nonce <= lastNonce) revert ResetNotForward();
+        uint64 anchor = lastNonce > highestSeenNonce ? lastNonce : highestSeenNonce;
+        if (uint256(nonce) > uint256(anchor) + uint256(maxNonceGap)) revert NonceGap();
         lastNonce = nonce;
         if (nonce > highestSeenNonce) highestSeenNonce = nonce;
         emit NonceReset(nonce);
@@ -324,8 +354,12 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
     /// needs the guardian two-key switch.
     function setMinGas(uint256 floor) external {
         if (msg.sender != TIMELOCK) revert NotGovernor();
-        if (floor < DEFAULT_MIN_GAS) revert BadParams();
-        if (floor < minGas) _requireTwoKey(keccak256(abi.encode("minGas", floor)));
+        if (floor < DEFAULT_MIN_GAS || floor > MAX_MIN_GAS) revert BadParams();
+        if (floor < minGas) {
+            bytes32 op = keccak256(abi.encode("minGas", floor, minGasGeneration));
+            _consumeTwoKey(op);
+            minGasGeneration += 1;
+        }
         minGas = floor;
         emit MinGasUpdated(floor);
     }
@@ -395,12 +429,51 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
         return ok && data.length >= 32 && abi.decode(data, (address)) == who;
     }
 
-    function _requireTwoKey(bytes32 op) internal view {
+    /// @notice Guardian arms the current add of this exact tuple. There is no
+    /// argument for a later generation, so a future add cannot be pre-confirmed.
+    function confirmWorkflowAdd(bytes32 id, string calldata name, address workflowOwner, uint64 expiry) external {
+        bytes32 key = workflowKey(id, encodeWorkflowName(name), workflowOwner);
+        _arm(keccak256(abi.encode("workflow", id, name, workflowOwner, expiry, workflowAddGeneration[key])));
+    }
+
+    /// @notice Guardian arms clearing or extending this tuple to `expiry`.
+    function confirmWorkflowExpiry(bytes32 id, string calldata name, address workflowOwner, uint64 expiry) external {
+        bytes32 key = workflowKey(id, encodeWorkflowName(name), workflowOwner);
+        _arm(keccak256(abi.encode("workflowExpiry", id, name, workflowOwner, expiry, workflowExpiryGeneration[key])));
+    }
+
+    /// @notice Guardian arms adding this forwarder at the current generation.
+    function confirmForwarder(address forwarder) external {
+        if (forwarder == address(0) || forwarder == TestnetConstants.CRE_SIM_FORWARDER) revert BadParams();
+        _arm(keccak256(abi.encode("forwarder", forwarder, forwarderGeneration[forwarder])));
+    }
+
+    /// @notice Guardian arms raising the nonce gap to this exact value.
+    function confirmMaxNonceGap(uint64 gap) external {
+        if (gap == 0 || gap > MAX_NONCE_GAP) revert BadParams();
+        _arm(keccak256(abi.encode("nonceGap", gap, nonceGapGeneration)));
+    }
+
+    /// @notice Guardian arms lowering the gas floor to this exact value.
+    function confirmMinGas(uint256 floor) external {
+        if (floor < DEFAULT_MIN_GAS || floor > MAX_MIN_GAS) revert BadParams();
+        _arm(keccak256(abi.encode("minGas", floor, minGasGeneration)));
+    }
+
+    function _arm(bytes32 op) internal {
+        if (!_isGuardian(msg.sender)) revert NotGuardian();
+        looseningReady[op] = true;
+    }
+
+    /// @dev Two-key must be on. When the module requires a confirmation, only
+    /// the hash the guardian armed for the current generation is accepted, and
+    /// that arm is cleared.
+    function _consumeTwoKey(bytes32 op) internal {
         (bool ok, bytes memory data) = GUARDIAN_MODULE.staticcall(abi.encodeWithSignature("twoKeyShutdown()"));
         if (!ok || data.length < 32 || !abi.decode(data, (bool))) revert TwoKeyRequired();
         (ok, data) = GUARDIAN_MODULE.staticcall(abi.encodeWithSignature("requiresLooseningConfirm()"));
         if (!ok || data.length < 32 || !abi.decode(data, (bool))) return;
-        (ok, data) = GUARDIAN_MODULE.staticcall(abi.encodeWithSignature("operationConfirmed(bytes32)", op));
-        if (!ok || data.length < 32 || !abi.decode(data, (bool))) revert TwoKeyRequired();
+        if (!looseningReady[op]) revert TwoKeyRequired();
+        looseningReady[op] = false;
     }
 }

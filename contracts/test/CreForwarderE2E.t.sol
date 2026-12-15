@@ -81,17 +81,18 @@ abstract contract CreForwarderFixture is BaseMainnetFork {
         rec = new Recorder();
         address[] memory fw = new address[](1);
         fw[0] = PROD;
+        address tl = makeAddr("tl");
+        vm.etch(tl, hex"fe");
         receiver = new VeriYieldCreReceiver(
             VeriYieldCreReceiver.Init({
                 strategy: address(book),
                 guard: address(guard),
                 guardianModule: address(module),
-                timelock: makeAddr("tl"),
+                timelock: tl,
                 chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                 workflowId: WF_ID,
                 workflowName: "veriyield",
-                workflowOwner: WF_OWNER,
-                wired: true
+                workflowOwner: WF_OWNER
             }),
             fw
         );
