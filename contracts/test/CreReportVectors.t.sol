@@ -77,63 +77,6 @@ contract CreReportVectorsTest is Test {
     CreVectorStrategy internal strategy;
     CreVectorGuard internal guard;
 
-    struct ReceiverInit {
-        address strategy;
-        address guard;
-        address guardianModule;
-        address timelock;
-        uint64 chainSelector;
-        bytes32 workflowId;
-        string workflowName;
-        address workflowOwner;
-    }
-
-    struct ReceiverInitWired {
-        address strategy;
-        address guard;
-        address guardianModule;
-        address timelock;
-        uint64 chainSelector;
-        bytes32 workflowId;
-        string workflowName;
-        address workflowOwner;
-        bool wired;
-    }
-
-    function _withWired(ReceiverInit memory i) internal pure returns (ReceiverInitWired memory) {
-        return ReceiverInitWired(
-            i.strategy,
-            i.guard,
-            i.guardianModule,
-            i.timelock,
-            i.chainSelector,
-            i.workflowId,
-            i.workflowName,
-            i.workflowOwner,
-            true
-        );
-    }
-
-    /// @dev PR #136 requires code at every wired address, including the timelock.
-    function _withCode(address a) internal returns (address) {
-        vm.etch(a, hex"00");
-        return a;
-    }
-
-    /// @dev forge-std deployCodeTo without the hard failure: run the creation code at `where` (so the
-    /// constructor's storage lands there), then install the runtime code. False if the constructor reverts.
-    function _deployAt(bytes memory args, address where) internal returns (bool) {
-        bytes memory creation = abi.encodePacked(vm.getCode("VeriYieldCreReceiver.sol:VeriYieldCreReceiver"), args);
-        vm.etch(where, creation);
-        (bool ok, bytes memory runtime) = where.call("");
-        if (!ok || runtime.length == 0) {
-            vm.etch(where, "");
-            return false;
-        }
-        vm.etch(where, runtime);
-        return true;
-    }
-
     string[6] internal names = ["trade", "flatten", "setTargetDebt", "wrongChain", "tradeMax", "debtZero"];
 
     function setUp() public {
@@ -145,22 +88,27 @@ contract CreReportVectorsTest is Test {
         address[] memory forwarders = new address[](1);
         forwarders[0] = forwarder;
         address at = vm.parseJsonAddress(json, ".receiver");
-        // The constructor arguments are encoded from local structs so this test compiles and runs with the
-        // receiver on main (Init ends with a `wired` flag) and after PR #136 (no `wired`): the main layout is
-        // tried first, then the one without the flag.
-        ReceiverInit memory init = ReceiverInit({
-            strategy: address(strategy),
-            guard: address(guard),
-            guardianModule: address(module),
-            timelock: _withCode(makeAddr("vector-timelock")),
-            chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
-            workflowId: WORKFLOW_ID,
-            workflowName: "my_workflow",
-            workflowOwner: owner
-        });
-        bool deployed =
-            _deployAt(abi.encode(_withWired(init), forwarders), at) || _deployAt(abi.encode(init, forwarders), at);
-        assertTrue(deployed, "VeriYieldCreReceiver constructor rejected both Init layouts");
+        // The receiver requires code at the strategy, guard, module and timelock (PR #136), so the timelock
+        // gets a one-byte stub. deployCodeTo runs the constructor at the vectors' test-only receiver address.
+        address timelock = makeAddr("vector-timelock");
+        vm.etch(timelock, hex"00");
+        deployCodeTo(
+            "VeriYieldCreReceiver.sol:VeriYieldCreReceiver",
+            abi.encode(
+                VeriYieldCreReceiver.Init({
+                    strategy: address(strategy),
+                    guard: address(guard),
+                    guardianModule: address(module),
+                    timelock: timelock,
+                    chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
+                    workflowId: WORKFLOW_ID,
+                    workflowName: "my_workflow",
+                    workflowOwner: owner
+                }),
+                forwarders
+            ),
+            at
+        );
         receiver = VeriYieldCreReceiver(payable(at));
     }
 
