@@ -33,6 +33,8 @@ export const rebalancerConfigSchema = z.object({
   tradingStrategy: address.nullable(),
   /** Chainlink ETH/USD on Base Sepolia (TestnetConstants.ETH_USD_FEED); only read for the trading strategy. */
   ethUsdFeed: address,
+  /** WETH (TestnetConstants.WETH): the only tokenIn flattenToUSDC accepts. Drift-tested against the Solidity. */
+  weth: address,
   /** Debt target for the vault's strategy, as bps of totalAssets (before the guard's caps and the idle floor). */
   targetDebtBps: z.number().int().min(0).max(10_000),
   /** Extra idle kept above AllocatorGuard.minIdleBps, in bps of totalAssets. */
@@ -345,7 +347,7 @@ function tradingLane(s: RebalancerSnapshot, p: RebalancerPolicy, alloc: NonceAll
   const slip = minB(BigInt(p.flatten.slippageBps), t.limits.maxSlippageBps);
   const minUsdcOut = (value * (BPS - slip)) / BPS;
   const deadline = BigInt(s.readAt + p.reportExpirySeconds);
-  const weth = "0x4200000000000000000000000000000000000006"; // TestnetConstants.WETH: the only tokenIn flattenToUSDC accepts
+  const weth = p.weth; // TestnetConstants.WETH (config), the only tokenIn flattenToUSDC accepts
   const detail = (code === "BREAKER_FLATTEN" ? "the drawdown breaker is set" : "WETH exposure " + exposureBps + " bps is above the cap " + t.limits.maxExposureBps + " bps") +
     "; propose flattenToUSDC of " + t.position.heldWeth + " wei WETH (~" + usdc(value) + " USDC at Data Feeds), minUsdcOut " + usdc(minUsdcOut) + " (" + slip + " bps under the feed value)";
   const strategy = s.addresses.tradingStrategy;
