@@ -14,6 +14,7 @@
     "monitor:live": "bun ../scripts/monitor-live.ts",
     "sentinel:run": "bun ../scripts/sentinel-run.ts",
     "keeper:run": "bun ../scripts/keeper-run.ts",
+    "rebalancer:propose": "bun ../scripts/rebalancer-propose.ts",
     "probe:rpcs": "node ../scripts/probe-rpcs.mjs"
   },
   "dependencies": {
