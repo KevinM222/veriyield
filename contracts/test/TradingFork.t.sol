@@ -58,8 +58,11 @@ contract SepoliaTradingAddressTest is Test {
         uint256 oracle = _oracleUsdcPerEth();
         uint256 off500 = _off(500, oracle);
         uint256 off3000 = _off(3000, oracle);
+        // Both pools are outside the fresh-stack 100 bps slippage guard, so a
+        // trade would revert. The 0.05% pool is still more than 50% off the
+        // oracle. The 0.30% pool moved inside that 50% line on 16 Dec 2026.
         assertGt(off500, 5_000, "0.05% pool");
-        assertGt(off3000, 5_000, "0.30% pool");
+        assertGt(off3000, 100, "0.30% pool");
     }
 
     function _off(uint24 fee, uint256 oracle) internal view returns (uint256) {

@@ -23,7 +23,9 @@ The testnet deploy (`TestnetDeployer`) uses `testnetMode = true` and `enforceSaf
 
 `confirmShutdown` does not read `twoKeyShutdown`. A live proposal can be confirmed while the switch is still off. `M2_REPORT.md` records that. The switch's effect on shutdown is to make `shutdownVault` revert `TwoKeyOn`. Turning the switch on does not itself shut the vault, and it does not touch deposits until a shutdown call lands.
 
-The same switch gates loosening elsewhere. `OracleDepositHook.raiseCap` and a loosening `AllocatorGuard.setParams` revert until `twoKeyShutdown` is true. On the mainnet profile those calls also need `confirmOperation` of the exact hash from the guardian. On the testnet profile `requiresLooseningConfirm()` is false, so the timelock can loosen once the switch is on. Testnet timelocks use a 60-second delay.
+The same switch gates loosening elsewhere. `OracleDepositHook.raiseCap` and a loosening `AllocatorGuard.setParams` revert until `twoKeyShutdown` is true. On the mainnet profile those two calls also need `GuardianModule.confirmOperation` of the exact hash from the guardian. `requiresLooseningConfirm()` is that mainnet flag: `VeriYieldLaunch` sets it true, and `TestnetDeployer` leaves it false. The constructor rejects a module that is both testnet mode and threshold-enforcing. On the testnet profile the timelock can loosen those two calls once the switch is on. Testnet timelocks use a 60-second delay.
+
+CRE receiver and keeper-adapter loosenings do not use `confirmOperation`. The guardian calls `confirmWorkflowAdd`, `confirmWorkflowExpiry`, `confirmForwarder`, `confirmMaxNonceGap`, or `confirmMinGas` on that contract. A Safe guardian calls the contract directly. See [CRE_RECEIVER.md](CRE_RECEIVER.md) and [CRE_KEEPER_ADAPTER.md](CRE_KEEPER_ADAPTER.md).
 
 ## What a shutdown call does
 
@@ -101,7 +103,7 @@ The launch transaction is built to finish with the switch **off**. `PostDeployAs
 
 `OWNER_SAFE` has to be a Safe with `getThreshold() >= 2`. An EOA cannot pass `enableTwoKeyShutdown` on the mainnet profile. The Sepolia owners are EOAs (`0x4b7a…AbD2` on v2, `0x578e…13a5` on v1). Those addresses are the wrong shape for mainnet. The guardian should also be a key the Safe does not collapse into a single person who can both propose and confirm.
 
-Turning the switch on does not shut the vault. It removes the guardian-alone path, and it is also what later allows a timelock cap raise or a loosened allocator parameter. On mainnet those loosening calls still wait out TL48 or TL72 and need the guardian's `confirmOperation` on the exact hash.
+Turning the switch on does not shut the vault. It removes the guardian-alone path, and it is also what later allows a timelock cap raise or a loosened allocator parameter. On mainnet those hook and guard calls still wait out TL48 or TL72 and need the guardian's `confirmOperation` on the exact hash. A CRE receiver or keeper-adapter loosening is armed on that contract, not with `confirmOperation`. A Safe guardian calls the receiver or the adapter directly.
 
 Enabling two-key on the live Sepolia modules is a transaction from the owner EOA of that module. It needs Kevin's go-ahead. This change does not broadcast it, does not read a key, and does not modify the contracts.
 

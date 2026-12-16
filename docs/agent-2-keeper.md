@@ -140,28 +140,9 @@ Run on main after #133 merged. The deployed v1 and v2 contracts are still the pr
 
 The v1 row is the call that clears issue #80 (v1 `reporter-freshness`). Any EOA can send it, but sending is a transaction, and that is Kevin's call.
 
-## Chainlink Automation on Base Sepolia
+## Keeper trigger
 
-**Verified** from the official docs: [Supported Networks](https://docs.chain.link/chainlink-automation/overview/supported-networks) and the changelog entry ["Automation on Base Sepolia"](https://docs.chain.link/changelog/automation-on-base-sepolia) (Jun 28, 2024).
-
-| Item | Value |
-| --- | --- |
-| Registry | `0x91D4a4C3D448c7f3CB477332B1c7D420a5810aC3` |
-| Registrar | `0xf28D56F3A707E25B71Ce529a21AF388751E1CF2A` |
-| Payment premium | 50% |
-| Check gas limit | 10,000,000 |
-| Perform gas limit | 5,000,000 |
-| Max perform data size | 1,000 bytes |
-| Minimum upkeep spend | 0.1 LINK |
-
-A read-only `eth_call` on 14 Dec 2026 confirmed that both addresses have code. `typeAndVersion()` returns `AutomationRegistry 2.3.0` for the registry and `AutomationRegistrar 2.3.0` for the registrar.
-
-Using Automation would need more than these addresses:
-
-- **An upkeep contract.** Reporter doesn't implement `checkUpkeep` / `performUpkeep`. A small wrapper could mirror this engine on-chain, or a custom-logic upkeep could call `TestnetKeeper.poke()`. Either one is a Vault-bot contract change.
-- **LINK funding** for the upkeep, which means moving funds.
-
-Both need Kevin's approval. Until then, the M1 path is this CRE and off-chain dry run plus a human sending the unsigned tx.
+On 16 Dec 2026 Kevin decided to use CRE for the keeper instead of Chainlink Automation, and that the keeper trigger may report and allocate. The consumer is `VeriYieldCreKeeperAdapter`. Action 4 calls `TestnetKeeper.poke()` on an immutable keeper. It is not an action on `VeriYieldCreReceiver`, and there is no Automation upkeep. Registration waits for Kevin. The encoding, the nonce rules, and the gas measurement are in [CRE_KEEPER_ADAPTER.md](CRE_KEEPER_ADAPTER.md).
 
 ## Files
 

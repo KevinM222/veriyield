@@ -111,6 +111,7 @@ contract PostDeployAssertions {
         if (gm.twoKeyShutdown()) revert AssertionFailed("two key");
         if (gm.testnetMode()) revert AssertionFailed("testnet mode");
         if (!gm.enforceSafeThreshold()) revert AssertionFailed("safe threshold");
+        if (!gm.requiresLooseningConfirm()) revert AssertionFailed("loosening confirm");
         _eq(gm.OWNER_SAFE(), s.ownerSafe, "owner safe");
         _eq(gm.guardian(), s.guardian, "guardian");
         _eq(gm.VAULT(), s.vault, "gm vault");

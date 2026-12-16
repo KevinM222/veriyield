@@ -18,6 +18,7 @@ CRE hooks) is removed. It is not part of this design.
 | `src/AllocatorGuard.sol` | Debt moves inside caps, idle floor, epoch budget, cooldown |
 | `src/OracleDepositHook.sol` | Deposit cap, depeg, staleness, sequencer. Starts paused |
 | `src/Reporter.sol` | Permissionless 12h reports |
+| `src/VeriYieldCreKeeperAdapter.sol` | CRE consumer for `TestnetKeeper.poke`. Action 4 only. Not the trading receiver |
 | `src/lens/VaultLens.sol` | Read-only vault, feed, guard, and user view. No owner and no state changes |
 | `src/lens/PpsCheckpoint.sol` | Permissionless price-per-share checkpoints for realized APY |
 | `src/launch/VeriYieldLaunch.sol` | One-transaction fork deployment, then the post-deploy checks |

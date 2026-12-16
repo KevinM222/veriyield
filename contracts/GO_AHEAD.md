@@ -217,6 +217,16 @@ forge script script/EnableTestnetKeeper.s.sol --tc EnableTestnetKeeper \
 
 That calls `setAllocator(keeper, false)` through timelock 72. It does not touch USDC.
 
+## CRE keeper adapter (NOT YET RUN)
+
+Dry-run only. Forks Base Sepolia, deploys `VeriYieldCreKeeperAdapter` bound to the live v1 keeper `0x50fbcf3d2BF63C923b8f710A82AA919714B06513`, and allow-lists only the production forwarder. `--broadcast` reverts. No key is read. The manifest is not read or written. The workflow is not registered. That waits for Kevin. The encoding is in [../docs/CRE_KEEPER_ADAPTER.md](../docs/CRE_KEEPER_ADAPTER.md).
+
+Before any later grant of trader or allocator, that contract's `isForwarder` for the simulation forwarder returns an exact false inside the 50,000 gas probe. `setAllocator` still does not consult two-key. A Safe guardian arms receiver or adapter loosenings by calling that contract's `confirm*` functions directly. `GuardianModule.confirmOperation` does not arm them. The mainnet profile sets `requiresLooseningConfirm()` true. This testnet profile leaves it false.
+
+```bash
+forge script script/DeployCreKeeperAdapter.s.sol --tc DeployCreKeeperAdapter -vv
+```
+
 ## VaultLens (NOT YET RUN)
 
 Read-only. Deploys `PpsCheckpoint` and `VaultLens`. Does not write the manifest and does not read a private key. Chain 8453 reverts. `--broadcast` alone does not send: `VERIYIELD_DEPLOY_LENS` must be true, and the only key read is `VERIYIELD_TESTNET_PRIVATE_KEY`, which is never logged. Do not broadcast this until Kevin says to.

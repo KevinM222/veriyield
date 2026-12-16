@@ -34,6 +34,7 @@ contract LaunchTest is SystemTest {
         GuardianModule gm = GuardianModule(gmAddr);
         assertFalse(gm.testnetMode());
         assertTrue(gm.enforceSafeThreshold());
+        assertTrue(gm.requiresLooseningConfirm());
     }
 
     function test_eoaOwnerCannotEnableTwoKey() public {

@@ -191,14 +191,21 @@ contract GuardianModule is ReentrancyGuard {
         emit EmergencyWithdraw(strategy, amount);
     }
 
-    /// @notice Guardian pre-confirms one loosening hash. Required only when
-    /// {enforceSafeThreshold} is set. The hash is chosen by the caller of the
-    /// hook or the allocator guard.
+    /// @notice Guardian pre-confirms one loosening hash for the deposit hook or
+    /// the allocator guard. Required only when {enforceSafeThreshold} is set.
+    /// {VeriYieldCreReceiver} and {VeriYieldCreKeeperAdapter} do not read this
+    /// mapping. Their guardian calls `confirmWorkflowAdd`, `confirmWorkflowExpiry`,
+    /// `confirmForwarder`, `confirmMaxNonceGap`, or `confirmMinGas` on that
+    /// contract. A Safe guardian sends that call itself.
     function confirmOperation(bytes32 op) external onlyGuardian {
         operationConfirmed[op] = true;
         emit OperationConfirmed(op);
     }
 
+    /// @notice True on the mainnet profile, where {enforceSafeThreshold} is set.
+    /// The testnet profile leaves it false. The constructor rejects
+    /// `testnetMode` together with {enforceSafeThreshold}, so the two profiles
+    /// cannot be combined.
     function requiresLooseningConfirm() external view returns (bool) {
         return enforceSafeThreshold;
     }

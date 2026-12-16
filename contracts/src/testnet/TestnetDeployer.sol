@@ -257,6 +257,7 @@ abstract contract TestnetDeployer {
         internal
         returns (address)
     {
+        // Testnet profile: requiresLooseningConfirm() is false. The mainnet launch passes (false, true).
         return address(new GuardianModule(ownerSafe_, guardian_, vault_, tl48, tl72, actor, true, false));
     }
 
