@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_BODY_BYTES, MAX_REPORTS, blockedHost, contentTypeOf, documentPath, isAcceptedType, summarizeReports } from './report';
 import { GET, POST } from '../route';
+import { RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS, createRateLimiter, reportRateLimiter } from './rateLimit';
 
 const SECRET = 'https://user:hunter2@evil.example.com:8443/path/x?token=SECRET#frag';
 
@@ -91,5 +92,51 @@ describe('POST /api/csp-report', () => {
     const res = await GET();
     expect(res.status).toBe(405);
     expect(res.headers.get('allow')).toBe('POST');
+  });
+});
+
+describe('rate limit (Security Q-2)', () => {
+  const post = (body, type = 'application/csp-report') => new Request('https://veriyield.vercel.app/api/csp-report', { method: 'POST', headers: { 'content-type': type }, body });
+  const report = JSON.stringify({ 'csp-report': { 'document-uri': 'https://veriyield.vercel.app/dashboard', 'blocked-uri': 'https://evil.example.com/x', 'effective-directive': 'connect-src' } });
+
+  it('allows up to the maximum in a window, then blocks until the window rolls over', () => {
+    const limiter = createRateLimiter({ max: 3, windowMs: 1000 });
+    expect([limiter.allow(0), limiter.allow(1), limiter.allow(2), limiter.allow(3)]).toEqual([true, true, true, false]);
+    expect(limiter.allow(999)).toBe(false);
+    expect(limiter.allow(1000)).toBe(true);
+  });
+
+  it('over the limit the route still returns 204 no-store but logs nothing', async () => {
+    reportRateLimiter.reset();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (let i = 0; i < RATE_LIMIT_MAX; i += 1) expect((await POST(post(report))).status).toBe(204);
+    expect(warn).toHaveBeenCalledTimes(RATE_LIMIT_MAX);
+    const over = await POST(post(report));
+    expect(over.status).toBe(204);
+    expect(over.headers.get('cache-control')).toMatch(/no-store/);
+    expect(warn).toHaveBeenCalledTimes(RATE_LIMIT_MAX);
+    warn.mockRestore();
+    reportRateLimiter.reset();
+  });
+
+  it('rejected requests do not use up the allowance, and the other checks still apply while limited', async () => {
+    reportRateLimiter.reset();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (let i = 0; i < RATE_LIMIT_MAX + 5; i += 1) expect((await POST(post(report, 'application/json'))).status).toBe(415);
+    expect((await POST(post(report))).status).toBe(204);
+    expect(warn).toHaveBeenCalledTimes(1);
+    for (let i = 1; i < RATE_LIMIT_MAX; i += 1) await POST(post(report));
+    expect((await POST(post(report, 'application/json'))).status).toBe(415);
+    expect((await POST(post('{nope'))).status).toBe(400);
+    expect((await POST(post(report))).status).toBe(204);
+    expect((await GET()).status).toBe(405);
+    expect(warn).toHaveBeenCalledTimes(RATE_LIMIT_MAX);
+    warn.mockRestore();
+    reportRateLimiter.reset();
+  });
+
+  it('uses a one-minute window', () => {
+    expect(RATE_LIMIT_WINDOW_MS).toBe(60_000);
+    expect(RATE_LIMIT_MAX).toBeGreaterThan(0);
   });
 });

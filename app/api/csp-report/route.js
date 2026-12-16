@@ -1,4 +1,5 @@
 import { MAX_BODY_BYTES, isAcceptedType, summarizeReports } from './_lib/report';
+import { reportRateLimiter } from './_lib/rateLimit';
 
 // Receives report-only CSP violation reports from browsers. Public, write-only, no storage, no secrets and no
 // third-party service: each report is reduced to a sanitized summary and written with console.warn so it shows in
@@ -54,6 +55,8 @@ export async function POST(request) {
   } catch {
     return reply(400);
   }
+  // Over the per-instance limit: accept the report but do not log it, so browsers get a normal 204 and do not retry.
+  if (!reportRateLimiter.allow()) return reply(204);
   for (const summary of summarizeReports(payload)) {
     console.warn('[csp-report]', JSON.stringify(summary));
   }
