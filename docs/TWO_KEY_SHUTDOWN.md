@@ -15,7 +15,7 @@ After it lands:
 - `shutdownVault` from the guardian reverts `TwoKeyOn`. The guardian-alone path is gone.
 - Shutdown is `proposeShutdown` from the guardian, then `confirmShutdown` from `OWNER_SAFE`, inside 7 days (`BaseConstants.SHUTDOWN_TTL`). A timestamp equal to the expiry still confirms. One second later reverts `NoProposal`.
 - `confirmShutdown` shuts the vault. Deposits close. `withdraw` and `redeem` stay open, which is the holder exit.
-- `OracleDepositHook.raiseCap` and a loosening `AllocatorGuard.setParams` start succeeding. On this testnet profile `requiresLooseningConfirm()` is false, so the guardian does not pre-confirm the hash. The caller is the timelock. Both v2 timelocks have a 60 second delay. `OWNER_SAFE` and the temporary CL address hold `PROPOSER_ROLE` and `EXECUTOR_ROLE` on each. `EXECUTOR_ROLE` is not open.
+- `OracleDepositHook.raiseCap` and a loosening `AllocatorGuard.setParams` start succeeding. On this testnet profile `requiresLooseningConfirm()` is false, so the guardian does not pre-confirm the hash. The caller is the timelock. Both v2 timelocks have a 60 second delay. `OWNER_SAFE` and the temporary CL address hold `PROPOSER_ROLE` and `EXECUTOR_ROLE` on each. `EXECUTOR_ROLE` is not open. The mainnet profile sets `requiresLooseningConfirm()` true. CRE receiver and keeper-adapter loosenings are armed with that contract's `confirm*` functions, not with `GuardianModule.confirmOperation`. A Safe guardian calls the contract directly.
 
 The switch is one-way. The second `enableTwoKeyShutdown` reverts `TwoKeyOn`. No function sets `twoKeyShutdown` back to false. `M3_REPORT.md` records that as invariant I11.
 
@@ -143,7 +143,7 @@ The cap move is 1 USDC, from 1,000,000 USDC to 1,000,001 USDC. `minIdleBps` move
 
 `OWNER_SAFE` is the temporary Security EOA `0x4b7a2251F58d5f0472c144e6b4DdF6365000AbD2`. Code size 0. It lives on a shared box. Two-key on this module is two keys: that EOA and the guardian EOA `0xb1d573Af3cD813530858E675a977DC9D29E51d89`. There is no Safe, and the testnet profile does not check a threshold.
 
-The vault already holds 60 USDC (50 with the deployer, 10 at the burn address). Enabling the switch removes guardian-alone shutdown. The same switch is what makes loosening possible. On this deployment the timelock wait is 60 seconds, and the guardian's `confirmOperation` is not required. The temporary owner or CL can raise the deposit cap or lower the idle floor after that minute. That is a reason to wait until an owner Kevin controls exists, or to accept the loosening on testnet on purpose.
+The vault already holds 60 USDC (50 with the deployer, 10 at the burn address). Enabling the switch removes guardian-alone shutdown. The same switch is what makes loosening possible. On this deployment the timelock wait is 60 seconds, and the guardian's `confirmOperation` is not required for a cap raise or an allocator-parameter loosening. A CRE receiver or keeper-adapter loosening is armed on that contract. On the mainnet profile a Safe guardian calls `confirmWorkflowAdd`, `confirmWorkflowExpiry`, `confirmForwarder`, `confirmMaxNonceGap`, or `confirmMinGas` directly. `confirmOperation` does not arm those. The temporary owner or CL can raise the deposit cap or lower the idle floor after that minute. That is a reason to wait until an owner Kevin controls exists, or to accept the loosening on testnet on purpose.
 
 The v1 module uses a different owner, the deployer `0x578e…13a5`. Sending this calldata there would latch two-key on v1 under that deployer key. This rehearsal does not do that.
 

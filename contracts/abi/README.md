@@ -10,6 +10,7 @@ These files are plain JSON ABI arrays. Import them directly (`import vaultAbi fr
 | `GuardianModule.json` | `GuardianModule` | Full ABI. Same contract on both profiles. |
 | `VaultLens.json` | `VaultLens` | Read-only dashboard view. `snapshot`, `apy`, `userView`. No state-changing functions. Field notes are in `docs/VAULT_LENS.md`. |
 | `PpsCheckpoint.json` | `PpsCheckpoint` | Permissionless price-per-share history used by `VaultLens.apy`. `record` is the only write. |
+| `VeriYieldCreKeeperAdapter.json` | `VeriYieldCreKeeperAdapter` | CRE keeper consumer. `onReport` action 4 calls `TestnetKeeper.poke`. Field notes are in `docs/CRE_KEEPER_ADAPTER.md`. |
 
 ## Testnet vault vs the future mainnet Yearn vault
 

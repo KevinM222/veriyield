@@ -60,9 +60,15 @@ Deposits are open, up to a 1,000,000 USDC cap, until the feed is stale or the gu
 
 The allocator guard allows 25% of vault assets (`epochMoveBps` 2500) per 24-hour epoch, then reverts `EpochMoveExceeded`. Moves also wait out a one-hour cooldown and must leave 20% of assets idle.
 
-## Keeper (not yet run)
+## CRE keeper adapter (not registered)
 
-`TestnetKeeper` (`src/testnet/TestnetKeeper.sol`) is not deployed. This pull request does not broadcast it, does not call `setAllocator`, and does not change `deployments/base-sepolia.json`. The steps below are for Kevin to run later, with the owner key that already proposes on timelock 72 (`0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5`). Put that key in `VERIYIELD_TESTNET_PRIVATE_KEY` in the environment. Do not write it into the repo. The scripts do not read `PRIVATE_KEY`.
+The live v1 keeper is `0x50fbcf3d2BF63C923b8f710A82AA919714B06513`. It is already an allocator. Kevin decided on 16 Dec 2026 to trigger it with CRE, not Chainlink Automation, and that `poke()` may report and allocate. `VeriYieldCreKeeperAdapter` is a separate contract from `VeriYieldCreReceiver`. Action 4 calls `poke()` on that immutable keeper. `bash script/dry-run-go-ahead.sh` includes the deploy simulation. `--broadcast` reverts. Registration waits for Kevin. The ABI and the nonce rules are in [../docs/CRE_KEEPER_ADAPTER.md](../docs/CRE_KEEPER_ADAPTER.md).
+
+A Safe guardian arms adapter loosenings by calling `confirmWorkflowAdd`, `confirmWorkflowExpiry`, `confirmForwarder`, `confirmMaxNonceGap`, or `confirmMinGas` on the adapter. `GuardianModule.confirmOperation` does not arm it. Every contract later granted trader or allocator must return an exact false from `isForwarder` for the simulation forwarder, inside 50,000 gas. The mainnet profile sets `requiresLooseningConfirm()` true. This testnet profile leaves it false. `setAllocator` still does not consult two-key.
+
+## Keeper (grant procedure)
+
+The live v1 `TestnetKeeper` is `0x50fbcf3d2BF63C923b8f710A82AA919714B06513`. The steps below are the grant procedure that produced it. They do not broadcast from this repository, do not call `setAllocator` by themselves, and do not change `deployments/base-sepolia.json`. A repeat still needs Kevin, with the owner key that already proposes on timelock 72 (`0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5`). Put that key in `VERIYIELD_TESTNET_PRIVATE_KEY` in the environment. Do not write it into the repo. The scripts do not read `PRIVATE_KEY`.
 
 The keeper has no owner and does not custody tokens. It cannot grant roles. `report()` is usable as soon as the contract exists, because `Reporter.reportStrategy` is permissionless. `allocate()` reverts `NotAllocator` until the timelock step below. `poke()` reports when it can and skips allocation until that grant.
 

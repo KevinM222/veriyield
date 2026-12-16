@@ -10,7 +10,9 @@ import {TestnetConstants} from "../testnet/TestnetConstants.sol";
 /// legitimate allocator.
 library CreSimGuard {
     /// @dev Enough for a normal `isForwarder` view. A contract that burns more
-    /// than this fails the call and is refused.
+    /// than this fails the call and is refused. A proxy whose `isForwarder`
+    /// is a fallback plus a delegatecall often exceeds this stipend, so that
+    /// contract needs its own cheap `isForwarder` that returns false.
     uint256 internal constant PROBE_GAS = 50_000;
 
     error SimForwarder();

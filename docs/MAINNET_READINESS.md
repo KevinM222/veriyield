@@ -29,6 +29,8 @@ Values below were read from `https://sepolia.base.org` on 2026-12-09. Run the sc
 
 `OWNER_SAFE` cannot be pointed at a later Safe. A mainnet deployment has to be constructed with the Safe. Rotating timelock roles does not change the immutable.
 
+The mainnet profile sets `GuardianModule.requiresLooseningConfirm()` true. That is `enforceSafeThreshold` true and `testnetMode` false, which is how `VeriYieldLaunch` constructs the module. The testnet profile leaves `requiresLooseningConfirm()` false (`TestnetDeployer` passes `testnetMode` true and `enforceSafeThreshold` false). The constructor rejects both flags at once. `PostDeployAssertions` reverts a mainnet launch whose module does not report `requiresLooseningConfirm()`. Hook and guard loosenings on that profile use `confirmOperation`. CRE receiver and keeper-adapter loosenings use the `confirm*` functions on those contracts. A Safe guardian calls the contract directly. `confirmOperation` does not arm them.
+
 ## Script
 
 `contracts/script/check-mainnet-readiness.sh` is bash and cast. It does not send a transaction and it does not read a key. It takes the RPC and the addresses from the environment or from `VERIYIELD_MANIFEST`.

@@ -108,6 +108,10 @@ run_script RestoreSepoliaV1 script/RestoreSepoliaV1.s.sol --tc RestoreSepoliaV1
 # Read-only lens. No --broadcast. Does not write the live manifest.
 run_script DeployVaultLens script/DeployVaultLens.s.sol --tc DeployVaultLens
 
+# CRE keeper adapter. Forks Sepolia, deploys in the simulation, refuses --broadcast.
+# Does not register a workflow and does not write a manifest.
+run_script DeployCreKeeperAdapter script/DeployCreKeeperAdapter.s.sol --tc DeployCreKeeperAdapter
+
 after="$(cksum "$live")"
 next_after="$(cksum "$next")"
 if [[ "$before" != "$after" ]]; then
@@ -118,9 +122,9 @@ if [[ "$next_before" != "$next_after" ]]; then
   echo "candidate manifest changed during dry-run" >&2
   exit 1
 fi
-if [[ "$count" != "8" ]]; then
-  echo "expected 8 dry-runs, completed ${count}" >&2
+if [[ "$count" != "9" ]]; then
+  echo "expected 9 dry-runs, completed ${count}" >&2
   exit 1
 fi
-echo "${count}/8"
+echo "${count}/9"
 echo "live manifest unchanged"

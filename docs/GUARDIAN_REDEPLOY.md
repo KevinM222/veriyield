@@ -130,6 +130,8 @@ The Safe comes from the same v1.4.1 L2 factory and singleton as the rehearsal ab
 
 On the fork the Safe calls `enableTwoKeyShutdown` (one signature reverts `GS020`, two succeed). TL72 then grants `VeriYieldCreReceiver` trader on the trading strategy and allocator on the guard. The placeholder trader stays. The placeholder guardian calls `proposeShutdown`. The Safe calls `confirmShutdown`. The new vault shuts and `maxDeposit` is 0. The receiver's report encoding is in [CRE_RECEIVER.md](CRE_RECEIVER.md). One fork run on 14 Dec 2026 against `https://sepolia.base.org` did that. Foundry did not report an on-chain execution. The manifests were unchanged.
 
+A loosening of that receiver is not `GuardianModule.confirmOperation`. The guardian calls `confirmWorkflowAdd`, `confirmWorkflowExpiry`, `confirmForwarder`, `confirmMaxNonceGap`, or `confirmMinGas` on the receiver. When the guardian is a Safe, the Safe calls the receiver directly. The keeper adapter uses the same arms on its own contract ([CRE_KEEPER_ADAPTER.md](CRE_KEEPER_ADAPTER.md)). Every contract granted trader or allocator has to return an exact false from `isForwarder` for the simulation forwarder, inside the 50,000 gas probe.
+
 From `contracts/`:
 
 ```bash

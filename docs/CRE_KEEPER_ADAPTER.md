@@ -1,0 +1,149 @@
+# CRE keeper adapter
+
+`VeriYieldCreKeeperAdapter` is the Chainlink CRE consumer for `TestnetKeeper.poke()`. It is a separate contract from `VeriYieldCreReceiver`. The receiver's actions 1, 2, and 3 stay the trading and allocation reports. This adapter's only action is 4. Its nonce stream is its own, so a keeper report cannot move the trading receiver's nonce, and the other way around.
+
+Kevin's decision on 16 Dec 2026: use CRE for the keeper instead of Chainlink Automation, and the keeper trigger may report and allocate. `poke()` does both. There is no Automation upkeep in this repo.
+
+Nothing here is a broadcast, a workflow registration, or a role grant. `script/DeployCreKeeperAdapter.s.sol` forks Base Sepolia and deploys in the simulation. `--broadcast` reverts. Registration waits for Kevin's go-ahead. The keeper address is a constructor immutable. The dry-run binds the live v1 keeper `0x50fbcf3d2BF63C923b8f710A82AA919714B06513`, because no v2 keeper is set. A later v2 keeper is a new deployment of this same contract.
+
+The adapter holds no tokens and grants no roles. It does not need trader or allocator. `poke()` is permissionless. The keeper, not the adapter, is the allocator. `AllocatorGuard.setAllocator` is unchanged: it still does not consult the guardian two-key switch.
+
+The JSON ABI is [contracts/abi/VeriYieldCreKeeperAdapter.json](../contracts/abi/VeriYieldCreKeeperAdapter.json). The encoder should match that file and the layout below.
+
+## Who may call
+
+Only an allow-listed forwarder. The dry-run allow-lists one:
+
+| | |
+| --- | --- |
+| Production KeystoneForwarder | `0xF8344CFd5c43616a4366C34E3EEE75af79a74482` |
+
+The constructor and `setForwarder` revert `SimForwarder` for the simulation forwarder `0x82300bd7c3958625581cc2F77bC6464dcEcDF3e5`. Do not point `cre workflow simulate --broadcast` at this adapter. That path belongs on `CreSimThrowaway`.
+
+The TL72 timelock adds or removes forwarders and workflow tuples. Adding a forwarder, adding a tuple, clearing or extending a tuple expiry, raising `maxNonceGap`, and lowering `minGas` need the guardian two-key switch. On the mainnet profile they also need a one-shot arm. The guardian calls the adapter's own functions:
+
+| Arm | Hash armed for the current generation |
+| --- | --- |
+| `confirmWorkflowAdd(id, plaintextName, owner, expiry)` | `keccak256(abi.encode("workflow", id, name, owner, expiry, generation))` |
+| `confirmWorkflowExpiry(id, plaintextName, owner, expiry)` | `keccak256(abi.encode("workflowExpiry", id, name, owner, expiry, generation))` |
+| `confirmForwarder(forwarder)` | `keccak256(abi.encode("forwarder", forwarder, generation))` |
+| `confirmMaxNonceGap(gap)` | `keccak256(abi.encode("nonceGap", gap, generation))` |
+| `confirmMinGas(floor)` | `keccak256(abi.encode("minGas", floor, generation))` |
+
+`GuardianModule.confirmOperation` does not arm this contract. The adapter never reads that mapping. When the guardian is a Safe, the Safe calls `confirmWorkflowAdd`, `confirmWorkflowExpiry`, `confirmForwarder`, `confirmMaxNonceGap`, or `confirmMinGas` on the adapter directly. The module address can also call them, because the adapter treats the module as a guardian. There is no way to arm a later generation in advance. TL72 spends the arm. The same confirmation does not authorize the loosening again.
+
+The testnet profile leaves `requiresLooseningConfirm()` false, so once `twoKeyShutdown` is on, TL72 can loosen without that arm. The mainnet profile sets `requiresLooseningConfirm()` true (`enforceSafeThreshold` true, `testnetMode` false). The constructor rejects combining those two flags. `PostDeployAssertions` reverts a mainnet launch that does not report `requiresLooseningConfirm()`.
+
+The guardian, or the guardian module, can `pause()`. A paused adapter discards the report and does not call `poke`. The timelock can `unpause()` as well. Chain id 8453 reverts `MainnetBlocked` in the constructor and at the start of `onReport`.
+
+## Deploy checklist
+
+Before any contract is granted trader or allocator:
+
+- `isForwarder(0x82300bd7c3958625581cc2F77bC6464dcEcDF3e5)` must succeed, return exactly 32 bytes, and decode to false.
+- That call must finish inside the 50,000 gas `CreSimGuard` probe. A proxy whose `isForwarder` is a fallback plus a delegatecall is often refused, even when the answer would have been false. Give that contract its own cheap `isForwarder` that returns false.
+- A revert, a short or long return, or true is refused. An EOA is still allowed.
+
+`setAllocator` does not consult two-key. TL72 is the boundary. The probe is only a guardrail.
+
+The live v1 keeper was deployed before `isForwarder` existed. A call to `isForwarder` on `0x50fbcf3d2BF63C923b8f710A82AA919714B06513` hits the fallback and reverts `NoCustody` (`0x8ff99c6e`). A new `setAllocator(keeper, true)` would fail that probe. The keeper is already an allocator on the v1 guard, and this adapter does not grant the role again. A replacement keeper compiled from the current `TestnetKeeper` returns false from `isForwarder`.
+
+## Metadata
+
+Same 64-byte packed layout as the receiver:
+
+```text
+abi.encodePacked(bytes32 workflowId, bytes10 workflowName, address workflowOwner, bytes2 reportId)
+```
+
+Any other length is discarded (`BadMetadata`). The allow-list key is `keccak256(abi.encode(workflowId, encodedName, workflowOwner))`. `encodedName` is the `bytes10` in the metadata. `encodeWorkflowName` does the SHA-256 / first-10-hex-characters step. The dry-run placeholder plaintext is `veriyield-keeper`, which encodes as `0x30383835353361616138`. The placeholder id is
+
+`0x2388e24843619304ea20dd1173a5ff6847de77149d274e2035046dffb837fbd5`
+
+(`keccak256("veriyield.cre.keeper.placeholder")`). The placeholder owner is `0x278153327E62d01aa0702a1941b58942ABf08f2F`. Replace the tuple with the one `cre workflow deploy` prints. That deploy waits for Kevin.
+
+An expired tuple is discarded (`WorkflowExpired`) and does not move the nonce.
+
+## Report body
+
+```solidity
+abi.encode(
+    uint8 action,       // 4
+    uint64 nonce,
+    uint64 expiry,      // unix seconds
+    uint64 chainSelector, // 10344971235874465080 on Base Sepolia
+    address receiver,   // this adapter, not the keeper
+    bytes payload       // empty
+)
+```
+
+| Action | Value | Payload |
+| --- | --- | --- |
+| keeper poke | 4 | empty `bytes` (length 0) |
+
+Any other action, including 1, 2, and 3, reverts `UnknownAction`. A non-empty payload reverts `BadPayload`. Both reverts leave the nonce where it was, and the forwarder can retry.
+
+`chainSelector` must equal the value stored at construction. `receiver` must equal this adapter. Either mismatch is discarded (`WrongChain` or `WrongReceiver`) and does not move `highestSeenNonce`.
+
+## Nonce
+
+Nonces are a small increasing counter. A report runs only when `nonce > lastNonce` and `nonce <= max(lastNonce, highestSeenNonce) + maxNonceGap`. The gap starts at 1000 and cannot be set above 1,000,000. A nonce outside the gap is discarded as `NonceGap` and does not move `highestSeenNonce`.
+
+`highestSeenNonce` advances only after the forwarder, the workflow tuple, the chain selector, and this adapter have matched. A later discard, including a reverted `poke`, still counts, so a run of failures cannot push the next honest nonce outside the gap.
+
+A successful `poke` sets `lastNonce`. That includes a poke that returns `(false, false)`. A second delivery of that nonce is `StaleNonce` and does not call `poke` again.
+
+A reverted `poke` emits `ReportRejected` with `CallFailed`, leaves `lastNonce` unchanged, and returns without reverting. The forwarder stores that transmission as success and will not deliver those same bytes again. The workflow can submit the same nonce on a new transmission. `InsufficientGas` is the exception: it reverts the report, so the forwarder records a failure and can retry that transmission. The nonce is not consumed in either failure.
+
+TL72 can `resetNonce(uint64)` with no two-key confirmation. The new value must be greater than `lastNonce` and no further than `max(lastNonce, highestSeenNonce) + maxNonceGap`.
+
+## What poke does on the live keeper
+
+Read-only `eth_call` against `https://sepolia.base.org` at block 72,520,493, and a Base Sepolia fork at block 72,524,124 on 16 Dec 2026. No transaction was sent.
+
+`preview()` at the head: `canReport` false (`TOO_SOON`), `canAllocate` true, current debt 4,000,066, target debt 6,500,082. `poke()` returns `(false, true)` and does not revert. The report is skipped. The allocation runs. Measured gas for that direct call on the fork: 370,732.
+
+Warping the fork 12 hours, so a report is also due: `poke()` returns `(true, true)`. Measured gas: 416,798.
+
+When there is nothing to report and nothing to allocate, the keeper returns `(false, false)` and does not revert. The adapter treats that as success. It emits `KeeperPoked` with both flags false, emits `ReportAccepted`, consumes the nonce, and returns. The forwarder does not retry it. The idle delivery on the fork, the nonce after the heavy poke, used 237,222 gas through the production forwarder and did not revert. Replaying the heavy nonce after that did not call `poke` again.
+
+## Gas
+
+`minGas` starts at 500,000 and cannot be set under that or above 2,000,000. Lowering it needs the guardian arm on the mainnet profile. Before `poke`, `gasleft()` must be at least `minGas`. The call then gets the EIP-150 63/64 stipend, about 492,000 when the floor is 500,000. That covers the 416,798 heavy poke and a poke that burns about 423,000 (63/64 of 500,000 is the room; 423,000 needs about 430,000 at the check).
+
+Measured through the production forwarder `report()` on the same fork:
+
+| Path | Gas |
+| --- | ---: |
+| Live heavy poke (report and allocate) inside `onReport` | 540,681 |
+| Idle poke inside `onReport` | 237,222 |
+| `onReport` around a poke that burns 422,826 gas | 544,677 |
+| Forwarder `report()` around that same 422,826-gas poke | 615,436 |
+
+The workflow `gasLimit` to use is 950,000, inside the allowed 900,000 to 1,000,000 band. 615,436 fits under 950,000, with room of about 334,000. It also fits under 900,000. `minGas` stays 500,000.
+
+## Interface
+
+`onReport(bytes metadata, bytes report)` is the only CRE entry. `supportsInterface` accepts `IReceiver` (`0x805f2132` is not assumed here; use the JSON ABI) and ERC-165.
+
+State the encoder or a runbook reads:
+
+| | |
+| --- | --- |
+| `ACTION_POKE()` | `uint8` 4 |
+| `BASE_SEPOLIA_FORWARDER()` | production forwarder |
+| `KEEPER()` | immutable keeper |
+| `GUARDIAN_MODULE()` `TIMELOCK()` `CHAIN_SELECTOR()` | wiring |
+| `isForwarder(address)` | allow-list. False for the simulation forwarder |
+| `allowedWorkflows(bytes32)` `workflowExpiry(bytes32)` | tuple allow-list |
+| `lastNonce()` `highestSeenNonce()` `paused()` | delivery cursor |
+| `minGas()` `maxNonceGap()` | floors, with the generation getters beside them |
+| `encodeWorkflowName(string)` `workflowKey(bytes32,bytes10,address)` | tuple helpers |
+
+Admin, all timelock except pause and the `confirm*` arms: `pause()`, `unpause()`, `setForwarder(address,bool)`, `setWorkflow(bytes32,string,address,bool,uint64)`, `setMaxNonceGap(uint64)`, `resetNonce(uint64)`, `setMinGas(uint256)`, `confirmWorkflowAdd`, `confirmWorkflowExpiry`, `confirmForwarder`, `confirmMaxNonceGap`, `confirmMinGas`.
+
+Events: `ReportAccepted(bytes32,uint64,uint8,address)`, `ReportRejected(bytes32,uint64,uint8,bytes4)`, `KeeperPoked(bytes32,uint64,bool,bool)`, `ForwarderUpdated`, `WorkflowUpdated`, `MinGasUpdated`, `NonceGapUpdated`, `NonceReset`, `ReceiverPaused`, `ReceiverUnpaused`.
+
+Errors: `NotForwarder`, `BadMetadata`, `WorkflowNotAllowed`, `WorkflowExpired`, `StaleNonce`, `NonceGap`, `ResetNotForward`, `SimForwarder`, `Expired`, `WrongChain`, `WrongReceiver`, `UnknownAction`, `BadPayload`, `ReportPaused`, `NotGovernor`, `NotGuardian`, `TwoKeyRequired`, `BadParams`, `CallFailed`, `InsufficientGas`, `MainnetBlocked`, `WrongDeploymentChain(uint256)`, `NoCustody`.
+
+`receive()` reverts `NoCustody`. There is no sweep and no role setter.

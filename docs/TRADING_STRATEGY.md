@@ -76,7 +76,7 @@ Kevin's wallets in that script are placeholders, the same ones `dry-run-rotate-s
 | Guardian | `0xBfF6a0Aba2a3a09e3B20211D8F11f55c7D4b7FdD` |
 | Allocator | `0x6cD52D32Cb7102D8bed2303e11b8f12e8B5D7BFe` |
 
-The Safe is `OWNER_SAFE`. The rehearsal calls `enableTwoKeyShutdown` from the Safe (one signature reverts, two succeed), grants `VeriYieldCreReceiver` the trader and allocator roles through TL72, then `proposeShutdown` from the placeholder guardian and `confirmShutdown` from the Safe. The receiver's encoding is in [CRE_RECEIVER.md](CRE_RECEIVER.md). See [GUARDIAN_REDEPLOY.md](GUARDIAN_REDEPLOY.md).
+The Safe is `OWNER_SAFE`. The rehearsal calls `enableTwoKeyShutdown` from the Safe (one signature reverts, two succeed), grants `VeriYieldCreReceiver` the trader and allocator roles through TL72, then `proposeShutdown` from the placeholder guardian and `confirmShutdown` from the Safe. The receiver's encoding is in [CRE_RECEIVER.md](CRE_RECEIVER.md). See [GUARDIAN_REDEPLOY.md](GUARDIAN_REDEPLOY.md). Receiver loosenings are armed by the Safe calling the receiver's `confirm*` functions directly. `GuardianModule.confirmOperation` does not arm them. The keeper poke is a separate adapter, [CRE_KEEPER_ADAPTER.md](CRE_KEEPER_ADAPTER.md), and it is not an action on this receiver.
 
 From `contracts/`:
 

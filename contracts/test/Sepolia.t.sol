@@ -166,6 +166,7 @@ abstract contract TestnetChecks is Test, TestnetDeployer {
         assertTrue(gm.closed());
         assertTrue(gm.testnetMode());
         assertFalse(gm.enforceSafeThreshold());
+        assertFalse(gm.requiresLooseningConfirm());
 
         VeriYieldRoleManager rm = VeriYieldRoleManager(d.roleManager);
         assertTrue(rm.closed());
