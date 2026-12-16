@@ -144,11 +144,40 @@ The v1 row is the call that clears issue #80 (v1 `reporter-freshness`). Any EOA 
 
 On 16 Dec 2026 Kevin decided to use CRE for the keeper instead of Chainlink Automation, and that the keeper trigger may report and allocate. The consumer is `VeriYieldCreKeeperAdapter`. Action 4 calls `TestnetKeeper.poke()` on an immutable keeper. It is not an action on `VeriYieldCreReceiver`, and there is no Automation upkeep. Registration waits for Kevin. The encoding, the nonce rules, and the gas measurement are in [CRE_KEEPER_ADAPTER.md](CRE_KEEPER_ADAPTER.md).
 
+## CRE poke dry run
+
+From `cre/peg-rate-verification`:
+
+```bash
+npm run keeper:cre                                          # live: preview() on the v1 keeper; labeled preview until an adapter is set
+npm run keeper:cre -- --mode fixture --scenario report-due # no network: action-4 body, nonce 7, 224 bytes
+npm run keeper:cre -- --mode fixture --scenario unset-adapter
+npm run keeper:cre -- --adapter <adapter>                   # once VeriYieldCreKeeperAdapter is deployed
+npm run keeper:cre -- --help
+```
+
+`--dry-run` is the only mode. `--execute`, `--broadcast`, `--send`, `--sign`, and `--private-key` exit 3. Exit 0 means the run finished. Exit 3 means a bad flag or config. The command holds no key.
+
+The poke is due when `TestnetKeeper.preview()` on `0x50fbcf3d2BF63C923b8f710A82AA919714B06513` says `canReport` or `canAllocate`. `canReport` is the same gate `poke()` uses before `Reporter.reportStrategy` (active strategy, and impaired or the 12h pace). Agent 2 marks `reportStrategy` due for `IMPAIRED` or `PACE_ELAPSED` on that condition, and may still skip it for `NOTHING_TO_BOOK`, a missing role, or a reverted preflight. `poke()` does not apply those skips. `canAllocate` is the gate before `AllocatorGuard.setTargetDebt`. Agent 2 does not allocate. Both preview flags false means `poke()` would return `(false, false)` and a delivery would only consume a nonce, so the poke is not due.
+
+The report receiver is the adapter, never the keeper. The adapter is not deployed. With no `--adapter` and no `sepolia.creKeeper.adapter`, the output is a labeled preview and `report` is null. With an adapter address, the nonce is `max(lastNonce, highestSeenNonce) + 1` from that adapter (not from `VeriYieldCreReceiver`), expiry is the read time plus 900 seconds, and `gasLimit` is 950,000. The body is 224 bytes. The forwarder prepends the 64-byte metadata; the encoder leaves it off.
+
+`transmit` is true only when the poke is due and the adapter would accept the body. `broadcast` and `sent` stay false. `--result <file>` classifies `ReportRejected`, `KeeperPoked`, and `ReportAccepted` from a receipt or log list you already have. `CallFailed` does not move `lastNonce`; the same nonce may be retried in a new transmission. The encoded nonce is still the next counter. `StaleNonce` means that nonce is already spent.
+
+Fixture `report-due` (test adapter `0x00000000000000000000000000000000000a4a01`, lastNonce 4, highestSeenNonce 6):
+
+```text
+poke due (CAN_REPORT): action 4 report 224 bytes, nonce 7 (adapter), receiver 0x00000000000000000000000000000000000a4a01, gasLimit 950000, ready for a later transmission (dry run: nothing signed or sent)
+```
+
+`poke.report` is the 224-byte body. `poke.broadcast` is false.
+
 ## Files
 
 - `cre/peg-rate-verification/keeper.ts`: the engine, Reporter ABI and errors, unsigned tx, and execution interface
 - `cre/peg-rate-verification/keeperRead.ts`: the multicall layout and decoding, plus the v2 and v1 targets
 - `cre/peg-rate-verification/keeperCli.ts` and `cre/scripts/keeper-run.ts`: the runner
+- `cre/peg-rate-verification/creKeeperReport.ts`, `creKeeperRead.ts`, `creKeeperCli.ts`, `creKeeperReport.test.ts`, and `cre/scripts/keeper-cre.ts`: the action-4 dry run (`npm run keeper:cre`)
 - `cre/peg-rate-verification/keeper.test.ts`: tests for:
   - drift against the Solidity and manifests
   - every due/not-due boundary, the rate limits, tendTrigger, shutdown and the sentinel tiers

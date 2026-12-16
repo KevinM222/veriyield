@@ -5,6 +5,7 @@
  * - Base Sepolia vault check (`config.sepolia.json`): a `vault` block.
  */
 import { z } from "zod";
+import { creKeeperConfigSchema } from "./creKeeperReport";
 import { keeperConfigSchema } from "./keeper";
 import { rebalancerConfigSchema } from "./rebalancer";
 import { sentinelConfigSchema } from "./sentinel";
@@ -185,6 +186,11 @@ export const sepoliaSchema = z.object({
   /** Early warning: critical once the round is within this many seconds of the vault's cutoff (heartbeat + margin). */
   feedCriticalHeadroomSeconds: z.number().int().min(0).optional(),
   vault: vaultSchema,
+  /**
+   * CRE keeper adapter dry run (creKeeperReport.ts). Read only by keeper:cre. Absent, or adapter null:
+   * the live dry run is a labeled preview, because VeriYieldCreKeeperAdapter is not deployed.
+   */
+  creKeeper: creKeeperConfigSchema.optional(),
 });
 
 /**
