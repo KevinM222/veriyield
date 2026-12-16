@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { formatUsd } from "./validateRound";
 import { actionError, EMPTY_DEPOSIT_TOKENS, SOME_BALANCES_UNAVAILABLE } from "./statusCopy";
 import {
+  allListedBalancesZero,
   balanceEntriesFromReads,
   formatBalance,
   holdingsStatusMessage,
@@ -165,5 +167,32 @@ describe("portfolio balance rows", () => {
         args: ["0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
       }],
     }]).address).toBe("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+  });
+});
+
+describe("allListedBalancesZero", () => {
+  const tokens = [{ symbol: "ETH", address: null }, { symbol: "USDC", address: "0xusdc" }, { symbol: "WETH", address: "0xweth" }];
+  const ok = (raw) => ({ ok: true, raw, display: String(raw) });
+  const failed = { ok: false, raw: null, display: "Unavailable" };
+
+  it("is true only when every listed balance was read and is zero", () => {
+    expect(allListedBalancesZero(tokens, { ETH: ok(0n), USDC: ok(0n), WETH: ok(0n) }, true)).toBe(true);
+  });
+  it("is false when any balance is nonzero", () => {
+    expect(allListedBalancesZero(tokens, { ETH: ok(1n), USDC: ok(0n), WETH: ok(0n) }, true)).toBe(false);
+    expect(allListedBalancesZero(tokens, { ETH: ok(0n), USDC: ok(5n), WETH: ok(0n) }, true)).toBe(false);
+  });
+  it("is false when any read failed or is missing", () => {
+    expect(allListedBalancesZero(tokens, { ETH: failed, USDC: ok(0n), WETH: ok(0n) }, true)).toBe(false);
+    expect(allListedBalancesZero(tokens, { ETH: ok(0n), USDC: ok(0n) }, true)).toBe(false);
+    expect(allListedBalancesZero(tokens, { ETH: ok(0n), USDC: { ok: true, raw: null }, WETH: ok(0n) }, true)).toBe(false);
+  });
+  it("is false before balances are ready, or with no token list", () => {
+    expect(allListedBalancesZero(tokens, { ETH: ok(0n), USDC: ok(0n), WETH: ok(0n) }, false)).toBe(false);
+    expect(allListedBalancesZero([], {}, true)).toBe(false);
+    expect(allListedBalancesZero(tokens, undefined, true)).toBe(false);
+  });
+  it("formats a zero total as $0.00", () => {
+    expect(formatUsd(0)).toBe("$0.00");
   });
 });

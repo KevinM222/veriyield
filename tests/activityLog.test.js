@@ -296,7 +296,7 @@ test('activity-log import follows the data-feed imports and does not collide wit
     "import { portfolioTokensForChain } from './_lib/baseSepoliaPortfolio';",
     "import { withBaseSepoliaAaveTokens } from './_lib/baseSepoliaAaveTokens';",
     "import { BASE_SEPOLIA_CHAIN_ID } from './_lib/vaultDeployments';",
-    "import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings, portfolioNativeSymbol } from './_lib/portfolioBalances';",
+    "import { allListedBalancesZero, balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings, portfolioNativeSymbol } from './_lib/portfolioBalances';",
     "import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings, showNativeNotional } from './_lib/statusCopy';",
     "import { VaultAccounting } from './_components/VaultAccounting';",
     "import { subscribeVaultReads } from './_lib/vaultReads';",

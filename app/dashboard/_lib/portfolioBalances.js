@@ -122,3 +122,16 @@ export function portfolioSnapshotReady({
   const current = accountKey(address);
   return Boolean(shown) && shown === current;
 }
+
+/**
+ * True when the snapshot is ready and every listed balance, native included, was read successfully and is zero.
+ * A zero balance is worth $0.00 even when no price feed can value it (Base Sepolia has no ETH/USD feed).
+ * Any failed or missing read returns false, so the total stays Unavailable.
+ */
+export function allListedBalancesZero(tokens, bySymbol, balancesReady) {
+  if (!balancesReady || !Array.isArray(tokens) || tokens.length === 0 || !bySymbol) return false;
+  return tokens.every((token) => {
+    const entry = bySymbol[token.symbol];
+    return Boolean(entry) && entry.ok === true && typeof entry.raw === "bigint" && entry.raw === 0n;
+  });
+}

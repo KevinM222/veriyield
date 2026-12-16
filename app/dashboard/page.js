@@ -20,7 +20,7 @@ import { unsupportedNetworkCopy } from './_lib/vaultActions';
 import { portfolioTokensForChain } from './_lib/baseSepoliaPortfolio';
 import { withBaseSepoliaAaveTokens } from './_lib/baseSepoliaAaveTokens';
 import { BASE_SEPOLIA_CHAIN_ID } from './_lib/vaultDeployments';
-import { balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings, portfolioNativeSymbol } from './_lib/portfolioBalances';
+import { allListedBalancesZero, balanceEntriesFromReads, holdingsStatusMessage, portfolioListedHoldings, portfolioNativeSymbol } from './_lib/portfolioBalances';
 import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings, showNativeNotional } from './_lib/statusCopy';
 import { VaultAccounting } from './_components/VaultAccounting';
 import { subscribeVaultReads } from './_lib/vaultReads';
@@ -439,9 +439,10 @@ export default function Dashboard() {
     (nativeToken && nativeEntry?.ok && nativeQuote.status !== 'live')
     || heldQuotes.some((row) => row.quote.status !== 'live')
   ));
+  const zeroBalances = allListedBalancesZero(chainTokens, visibleBalances, balancesReady);
   const totalUsdDisplay = anyLiveUsd
     ? formatUsd(usdParts.reduce((sum, value) => sum + value, 0))
-    : null;
+    : zeroBalances ? formatUsd(0) : null;
   const nativeSymbol = portfolioNativeSymbol(nativeToken?.symbol, nativeBalance?.symbol);
   const nativeIsZero = Boolean(nativeEntry?.ok && nativeEntry.raw === 0n);
   const usdcEntry = visibleBalances.USDC;
@@ -563,7 +564,7 @@ export default function Dashboard() {
                 ) : null}
                 {totalUsdDisplay ? (
                   <p className="text-sm text-white mt-2">
-                    {anyMissingUsd ? 'Total USD (partial)' : 'Total USD'} {totalUsdDisplay}
+                    {anyMissingUsd && !zeroBalances ? 'Total USD (partial)' : 'Total USD'} {totalUsdDisplay}
                     {anyLiveUsd ? <>{' '}<LiveFeedLabel /></> : null}
                   </p>
                 ) : balancesReady && pricesLoading ? (

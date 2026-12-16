@@ -169,3 +169,69 @@ describe('qualityOf', () => {
     expect(q.reason).toContain('900s behind');
   });
 });
+
+describe('statusView critical severity with degraded or unverified data (Security Q-1)', () => {
+  const sanityOnly = [sanity('base'), sanity('sepolia'), sanity('sepoliaV2')];
+
+  it('critical + degraded + empty failedChecks still says critical and never "not a confirmed failure"', () => {
+    const v = statusView({ state: 'ready', data: degraded({ severity: 'critical', failedChecks: [] }), nowMs: NOW });
+    expect(v.headline).toBe('Critical · Degraded: 63/66 pass');
+    expect(v.tone).toBe('critical');
+    expect(v.detail).toContain('the status is critical');
+    expect(v.detail).toContain('critical: see details');
+    expect(v.detail).not.toContain('not a confirmed failure');
+  });
+
+  it('critical + degraded + only rpc-data-sanity still says critical', () => {
+    const v = statusView({ state: 'ready', data: degraded({ severity: 'critical', failedChecks: sanityOnly }), nowMs: NOW });
+    expect(v.headline).toBe('Critical · Degraded: 63/66 pass · rpc-data-sanity ×3');
+    expect(v.tone).toBe('critical');
+    expect(v.detail).toContain('critical: see details');
+    expect(v.detail).not.toContain('not a confirmed failure');
+  });
+
+  it('critical + unverified says critical in the headline and detail', () => {
+    const v = statusView({ state: 'ready', data: ok({ severity: 'critical', failedChecks: [], dataQuality: { status: 'unknown', chains: [] } }), nowMs: NOW });
+    expect(v.headline).toBe('Critical · Unverified: 31/32 pass');
+    expect(v.tone).toBe('critical');
+    expect(v.detail).toContain('the status is critical');
+  });
+
+  it('mixed severities: each listed failure carries its own severity', () => {
+    const v = statusView({ state: 'ready', data: degraded({
+      severity: 'critical',
+      failedChecks: [
+        sanity('base'),
+        { profile: 'sepoliaV2', name: 'v2-deposit-capacity', severity: 'warning' },
+        { profile: 'sepoliaV2', name: 'v2-hook-price-ok', severity: 'critical' },
+        { profile: 'sepoliaV2', name: 'v2-hook-feed-late', severity: 'warning' },
+      ],
+    }), nowMs: NOW });
+    expect(v.headline).toBe('Critical · Degraded: 63/66 pass · rpc-data-sanity ×1');
+    expect(v.detail).toContain('warning: v2-deposit-capacity, v2-hook-feed-late · critical: v2-hook-price-ok');
+    expect(v.detail).not.toContain('critical: v2-deposit-capacity');
+    expect(v.detail).not.toContain('see details');
+  });
+
+  it('an unverified check keeps its own "unverified" label', () => {
+    const v = statusView({ state: 'ready', data: degraded({
+      severity: 'warning',
+      failedChecks: [sanity('base'), { profile: 'sepolia', name: 'reporter-freshness', severity: 'unknown', unverified: true }],
+    }), nowMs: NOW });
+    expect(v.detail).toContain('unverified: reporter-freshness');
+  });
+
+  it('warning + degraded keeps the existing wording and tone', () => {
+    const v = statusView({ state: 'ready', data: degraded(), nowMs: NOW });
+    expect(v.headline).toBe('Degraded: 63/66 pass · rpc-data-sanity ×3');
+    expect(v.tone).toBe('warning');
+    expect(v.detail).toContain('results are unverified, not a confirmed failure');
+  });
+
+  it('healthy text is unchanged even when critical', () => {
+    const v = statusView({ state: 'ready', data: ok({ severity: 'critical', dataQuality: { status: 'ok', degradedProfiles: [] } }), nowMs: NOW });
+    expect(v.headline).toBe('Chainlink checks: 31/32 pass');
+    expect(v.tone).toBe('normal');
+    expect(v.detail.startsWith('critical: reporter-freshness · checked 2 min ago')).toBe(true);
+  });
+});

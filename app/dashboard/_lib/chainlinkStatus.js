@@ -19,7 +19,7 @@ export function normalizeStatus(data) {
   const checkedAtMs = Date.parse(data.checkedAt);
   if (!Number.isFinite(checkedAtMs)) return null;
   const failed = Array.isArray(data.failedChecks)
-    ? data.failedChecks.filter((c) => c && typeof c.name === 'string').map((c) => ({ name: c.name, severity: SEVERITIES.has(c.severity) ? c.severity : data.severity }))
+    ? data.failedChecks.filter((c) => c && typeof c.name === 'string').map((c) => ({ name: c.name, severity: SEVERITIES.has(c.severity) ? c.severity : data.severity, ...(c.severity === 'unknown' ? { unverified: true } : {}) }))
     : [];
   return { severity: data.severity, passed: data.passed, total: data.total, failed, checkedAtMs, stale: data.stale === true, quality: qualityOf(data) };
 }
@@ -95,28 +95,48 @@ export function statusView({ state, data, nowMs }) {
   return { state: 'ready', tone: 'normal', headline: `Chainlink checks: ${status.passed}/${status.total} pass`, detail: parts.join(' · ') };
 }
 
+/** Label each failed check with its own severity, grouping names that share one: "critical: a · warning: b, c". */
+function ownSeverityText(failed) {
+  const groups = new Map();
+  for (const c of failed.slice(0, 3)) {
+    const label = c.unverified ? 'unverified' : c.severity;
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(c.name);
+  }
+  const more = failed.length - Math.min(failed.length, 3);
+  const text = [...groups].map(([label, names]) => `${label}: ${names.join(', ')}`).join(' · ');
+  return more > 0 ? `${text} +${more} more` : text;
+}
+
 /** Degraded or unverified data must not read like a normal pass, so the headline says so and the detail says why. */
 function qualityView(status, quality, tail) {
   const sanity = status.failed.filter((c) => c.name === SANITY_CHECK).length;
-  const others = { ...status, failed: status.failed.filter((c) => c.name !== SANITY_CHECK) };
+  const others = status.failed.filter((c) => c.name !== SANITY_CHECK);
+  const critical = status.severity === 'critical';
   const counts = `${status.passed}/${status.total} pass`;
   const where = status.quality.profiles.length ? ` on ${status.quality.profiles.join(', ')}` : '';
   const unverified = status.quality.unverifiedChecks;
   const why = [];
   if (quality === 'degraded') {
-    why.push(`stale or lagging RPC data${where}: results are unverified, not a confirmed failure`);
+    why.push(critical
+      ? `stale or lagging RPC data${where}: some results are unverified, but the status is critical`
+      : `stale or lagging RPC data${where}: results are unverified, not a confirmed failure`);
     if (status.quality.reason) why.push(status.quality.reason);
     if (unverified > 0) why.push(`${unverified} freshness check${unverified === 1 ? '' : 's'} unverified`);
   } else {
-    why.push('RPC data was not confirmed, so these results are unverified');
+    why.push(critical
+      ? 'RPC data was not confirmed, so some results are unverified, but the status is critical'
+      : 'RPC data was not confirmed, so these results are unverified');
   }
-  if (others.failed.length > 0) why.push(failureText(others));
+  if (others.length > 0) why.push(ownSeverityText(others));
+  else if (critical) why.push('critical: see details');
+  const label = quality === 'degraded'
+    ? `Degraded: ${counts}${sanity > 0 ? ` · ${SANITY_CHECK} ×${sanity}` : ''}`
+    : `Unverified: ${counts}`;
   return {
     state: 'ready',
-    tone: 'warning',
-    headline: quality === 'degraded'
-      ? `Degraded: ${counts}${sanity > 0 ? ` · ${SANITY_CHECK} ×${sanity}` : ''}`
-      : `Unverified: ${counts}`,
+    tone: critical ? 'critical' : 'warning',
+    headline: critical ? `Critical · ${label}` : label,
     detail: [...why, ...tail].join(' · '),
   };
 }
