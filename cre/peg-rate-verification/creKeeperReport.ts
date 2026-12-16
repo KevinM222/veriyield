@@ -210,6 +210,13 @@ export const CALL_FAILED_RETRY =
 export const STALE_NONCE_NOTE =
   "ReportRejected(StaleNonce) means nonce <= lastNonce, so poke() was not called. Retrying this nonce is discarded again.";
 
+/**
+ * Preview runs have no adapter address. ReportRejected and ReportAccepted use the same signatures on
+ * VeriYieldCreReceiver, so a log cannot be attributed until the adapter address is known.
+ */
+export const UNSET_ADAPTER_EVENTS_NOTE =
+  "The adapter address is unset, so supplied logs are not classified. ReportRejected and ReportAccepted share their signatures with VeriYieldCreReceiver.";
+
 const EVENT_ABI = parseAbi([
   "event ReportRejected(bytes32 indexed workflowId, uint64 indexed nonce, uint8 action, bytes4 reason)",
   "event KeeperPoked(bytes32 indexed workflowId, uint64 indexed nonce, bool reported, bool allocated)",
@@ -245,12 +252,33 @@ function noteFor(event: ClassifiedKeeperLog["event"], reason: RejectReasonName |
   return "The adapter discarded the report and did not revert, so the forwarder will not retry this transmission.";
 }
 
-/** Decode ReportRejected, KeeperPoked, and ReportAccepted from logs. Other logs are counted and left out. */
-export function classifyKeeperLogs(logs: readonly SuppliedLog[]): { events: ClassifiedKeeperLog[]; unrecognized: number } {
+export type ClassifiedKeeperLogs = {
+  events: ClassifiedKeeperLog[];
+  unrecognized: number;
+  /** "adapter" counts only logs from that address. "unset" classifies nothing. */
+  scope: "adapter" | "unset";
+};
+
+function sameAddress(a: string, b: string): boolean {
+  try {
+    return getAddress(a).toLowerCase() === getAddress(b).toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Decode ReportRejected, KeeperPoked, and ReportAccepted.
+ * When `adapter` is set, only logs emitted by that address count. A same-signature log from
+ * VeriYieldCreReceiver, or a log with no address, is unrecognized.
+ * When `adapter` is null, every log stays unrecognized: the preview has no contract to attribute them to.
+ */
+export function classifyKeeperLogs(logs: readonly SuppliedLog[], adapter: string | null): ClassifiedKeeperLogs {
+  if (!adapter) return { events: [], unrecognized: logs.length, scope: "unset" };
   const events: ClassifiedKeeperLog[] = [];
   let unrecognized = 0;
   for (const log of logs) {
-    if (!log.topics?.length || typeof log.data !== "string") {
+    if (!log.address || !sameAddress(log.address, adapter) || !log.topics?.length || typeof log.data !== "string") {
       unrecognized += 1;
       continue;
     }
@@ -280,7 +308,7 @@ export function classifyKeeperLogs(logs: readonly SuppliedLog[]): { events: Clas
       unrecognized += 1;
     }
   }
-  return { events, unrecognized };
+  return { events, unrecognized, scope: "adapter" };
 }
 
 export type UndeliverableCode =
@@ -326,6 +354,8 @@ export type CreKeeperDecision = {
   metadataIncluded: false;
   events: ClassifiedKeeperLog[] | null;
   unrecognizedLogs: number | null;
+  /** Set on a preview: logs are not classified until an adapter address is configured. */
+  eventsNote: string | null;
   callFailedRetry: string | null;
   staleNonceNote: string | null;
   agent2: Agent2ReportView | null;
@@ -426,7 +456,7 @@ export function buildCreKeeperPoke(input: CreKeeperInput): CreKeeperDecision {
     }
   }
 
-  const classified = input.logs ? classifyKeeperLogs(input.logs) : null;
+  const classified = input.logs ? classifyKeeperLogs(input.logs, adapter) : null;
   const callFailed = classified?.events.some((e) => e.reasonName === "CallFailed") ?? false;
   const stale = classified?.events.some((e) => e.reasonName === "StaleNonce") ?? false;
   const deliverable = report != null && undeliverable.length === 0;
@@ -467,6 +497,7 @@ export function buildCreKeeperPoke(input: CreKeeperInput): CreKeeperDecision {
     metadataIncluded: false,
     events: classified ? classified.events : null,
     unrecognizedLogs: classified ? classified.unrecognized : null,
+    eventsNote: adapter ? null : UNSET_ADAPTER_EVENTS_NOTE,
     callFailedRetry: callFailed ? CALL_FAILED_RETRY : null,
     staleNonceNote: stale ? STALE_NONCE_NOTE : null,
     agent2: input.agent2 ?? null,

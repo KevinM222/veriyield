@@ -10,7 +10,7 @@ import { aggregate3Reply } from "./fixtures.sepolia";
 import {
   ACTION_POKE, CALL_FAILED_RETRY, CRE_KEEPER_GAS_LIMIT, CRE_KEEPER_GAS_LIMIT_RANGE, CRE_KEEPER_REPORT_EXPIRY_SECONDS,
   KEEPER_POKE_PAYLOAD, KEEPER_REPORT_BYTES, POKE_DUE_MAPPING, REJECT_SELECTORS, STALE_NONCE_NOTE, V1_TESTNET_KEEPER,
-  agent2ReportView, buildCreKeeperPoke, classifyKeeperLogs, classifyNonce, decodeKeeperPokeReport,
+  UNSET_ADAPTER_EVENTS_NOTE, agent2ReportView, buildCreKeeperPoke, classifyKeeperLogs, classifyNonce, decodeKeeperPokeReport,
   encodeKeeperPokeReport, pokeDue, selectKeeperNonce,
 } from "./creKeeperReport";
 import { BASE_SEPOLIA_CHAIN_SELECTOR, PAYLOAD_BYTES, encodeCreReport, encodeSetTargetDebtPayload } from "./creReport";
@@ -241,18 +241,24 @@ describe("event classification", () => {
     data: encodeAbiParameters([{ type: "bool" }, { type: "bool" }], [false, true]),
   };
 
-  it("names CallFailed and StaleNonce, and decodes KeeperPoked", () => {
+  const from = (address: string, log: { topics: Hex[]; data: Hex }) => ({ address, ...log });
+
+  it("names CallFailed and StaleNonce, and decodes KeeperPoked, only from the adapter address", () => {
     expect(REJECT_SELECTORS.CallFailed).toBe("0x3204506f");
     expect(REJECT_SELECTORS.StaleNonce).toBe("0xd8d01cf0");
     const callFailed = rejected(REJECT_SELECTORS.CallFailed);
     const stale = rejected(REJECT_SELECTORS.StaleNonce, 4n);
+    const receiver = "0x00000000000000000000000000000000000C4E01";
     const out = classifyKeeperLogs([
+      from(FIXTURE_ADAPTER, callFailed),
+      from(FIXTURE_ADAPTER, stale),
+      from(FIXTURE_ADAPTER, poked),
+      from(FIXTURE_ADAPTER, { topics: [("0x" + "11".repeat(32)) as Hex], data: "0x" }),
+      from(receiver, callFailed),
       { topics: callFailed.topics, data: callFailed.data },
-      { topics: stale.topics, data: stale.data },
-      { topics: poked.topics, data: poked.data },
-      { topics: [("0x" + "11".repeat(32)) as Hex], data: "0x" },
-    ]);
-    expect(out.unrecognized).toBe(1);
+    ], FIXTURE_ADAPTER);
+    expect(out.scope).toBe("adapter");
+    expect(out.unrecognized).toBe(3);
     expect(out.events.map((e) => e.event + (e.reasonName ? " " + e.reasonName : ""))).toEqual([
       "ReportRejected CallFailed", "ReportRejected StaleNonce", "KeeperPoked",
     ]);
@@ -262,10 +268,29 @@ describe("event classification", () => {
     expect(out.events[2]).toMatchObject({ reported: false, allocated: true, nonce: "5" });
     const withLogs = buildCreKeeperPoke({
       readAt: FIXTURE_NOW, keeper: V1_TESTNET_KEEPER, adapter: FIXTURE_ADAPTER, preview: null, adapterState: null,
-      logs: [{ topics: callFailed.topics, data: callFailed.data }],
+      logs: [from(FIXTURE_ADAPTER, callFailed), from(receiver, callFailed)],
     });
+    expect(withLogs.eventsNote).toBeNull();
     expect(withLogs.callFailedRetry).toBe(CALL_FAILED_RETRY);
     expect(withLogs.events).toHaveLength(1);
+    expect(withLogs.unrecognizedLogs).toBe(1);
+  });
+  it("a preview with no adapter address does not classify a same-signature log", () => {
+    const callFailed = rejected(REJECT_SELECTORS.CallFailed);
+    const receiver = "0x00000000000000000000000000000000000C4E01";
+    const bare = classifyKeeperLogs([from(receiver, callFailed), from(FIXTURE_ADAPTER, callFailed)], null);
+    expect(bare).toEqual({ events: [], unrecognized: 2, scope: "unset" });
+    const preview = buildCreKeeperPoke({
+      readAt: FIXTURE_NOW, keeper: V1_TESTNET_KEEPER, adapter: null, adapterState: null,
+      preview: { canReport: true, canAllocate: false, currentDebt: 1n, targetDebt: 1n, reportSkip: "", allocateSkip: "" },
+      logs: [from(receiver, callFailed)],
+    });
+    expect(preview.mode).toBe("preview");
+    expect(preview.events).toEqual([]);
+    expect(preview.unrecognizedLogs).toBe(1);
+    expect(preview.callFailedRetry).toBeNull();
+    expect(preview.eventsNote).toBe(UNSET_ADAPTER_EVENTS_NOTE);
+    expect(preview.eventsNote).toMatch(/VeriYieldCreReceiver/);
   });
   it("decodes a bytes32 skip word the way the keeper stores it", () => {
     expect(bytes32Text(stringToHex("TOO_SOON", { size: 32 }))).toBe("TOO_SOON");
@@ -372,6 +397,7 @@ describe("keeper:cre CLI", () => {
       if (name === "unset-adapter") {
         expect(rep.poke.previewLabel).toMatch(/not a report for a receiver/);
         expect(rep.poke.receiver).toBeNull();
+        expect(rep.poke.eventsNote).toMatch(/not classified/);
       }
       expect(rep.summary).toContain("dry run: nothing signed or sent");
     });
@@ -385,13 +411,17 @@ describe("keeper:cre CLI", () => {
         args: { workflowId, nonce: 5n },
       }).filter((t): t is Hex => typeof t === "string"),
       data: encodeAbiParameters([{ type: "uint8" }, { type: "bytes4" }], [4, REJECT_SELECTORS.CallFailed]),
+      address: FIXTURE_ADAPTER,
     };
-    const { io, d } = deps({ "/tmp/receipt.json": JSON.stringify({ logs: [log] }) });
-    expect(parseSuppliedLogs(d.readText("/tmp/receipt.json"))).toHaveLength(1);
+    const receiverLog = { ...log, address: "0x00000000000000000000000000000000000C4E01" };
+    const { io, d } = deps({ "/tmp/receipt.json": JSON.stringify({ logs: [log, receiverLog] }) });
+    expect(parseSuppliedLogs(d.readText("/tmp/receipt.json"))).toHaveLength(2);
     expect(await runCreKeeperCli(["--mode", "fixture", "--scenario", "report-due", "--result", "/tmp/receipt.json", "--out", "/tmp/poke.json"], d, BASE)).toBe(0);
     const rep = JSON.parse(io.out.join(""));
     expect(rep.poke.callFailedRetry).toMatch(/same nonce may be retried/);
+    expect(rep.poke.events).toHaveLength(1);
     expect(rep.poke.events[0].reasonName).toBe("CallFailed");
+    expect(rep.poke.unrecognizedLogs).toBe(1);
     expect(JSON.parse(io.files["/tmp/poke.json"]!).schema).toBe("veriyield.cre-keeper.run/v1");
   });
   it("live mode reads preview through multicall and does not send", async () => {
