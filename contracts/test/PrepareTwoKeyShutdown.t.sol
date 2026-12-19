@@ -10,6 +10,7 @@ import {OracleDepositHook} from "../src/OracleDepositHook.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 import {TestnetVault} from "../src/testnet/TestnetVault.sol";
 import {PrepareTwoKeyShutdown} from "../script/PrepareTwoKeyShutdown.s.sol";
+import {PRE_SHUTDOWN_FORK_BLOCK} from "./PreShutdownFork.sol";
 
 /// @notice Gates and the already-enabled return. No RPC.
 contract PrepareTwoKeyShutdownGuardTest is Test {
@@ -114,6 +115,7 @@ contract PrepareTwoKeyShutdownGuardTest is Test {
 /// @notice Full dry-run against current Base Sepolia. No broadcast.
 contract PrepareTwoKeyShutdownForkTest is Test {
     function test_forkDryRunEnablesTwoKeyAndShowsTheFollowUps() public {
+        _fork();
         PrepareTwoKeyShutdown script = new PrepareTwoKeyShutdown();
         assertTrue(script.run());
         assertTrue(script.didEnable());
@@ -204,6 +206,6 @@ contract PrepareTwoKeyShutdownForkTest is Test {
 
     function _fork() internal {
         string memory rpc = vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org"));
-        vm.createSelectFork(rpc);
+        vm.createSelectFork(rpc, PRE_SHUTDOWN_FORK_BLOCK);
     }
 }

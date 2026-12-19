@@ -2,6 +2,7 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 
@@ -70,7 +71,9 @@ contract SepoliaTradingAddressTest is Test {
             .getPool(TestnetConstants.WETH, TestnetConstants.USDC, fee);
         assertTrue(pool != address(0));
         (uint160 sqrtP,,,,,,) = IForkPool(pool).slot0();
-        uint256 quoted = uint256(sqrtP) * uint256(sqrtP) * 1e18 >> 192;
+        // Same quote as SeedSepoliaUniPool. mulDiv avoids a uint256 overflow
+        // when the live 0.05% pool sqrt price is above 2^128.
+        uint256 quoted = Math.mulDiv(uint256(sqrtP), uint256(sqrtP) * 1e18, uint256(1) << 192);
         uint256 gap = quoted > oracle ? quoted - oracle : oracle - quoted;
         return gap * 10_000 / oracle;
     }
@@ -101,7 +104,7 @@ contract SepoliaPoolSeedTest is Test {
         uint256 ethUsd = 1_421.54e8;
         uint256 usdcUsd = 0.9999e8;
         uint160 sqrtP = new SeedSepoliaUniPool().sqrtPriceX96(ethUsd, usdcUsd);
-        uint256 quoted = uint256(sqrtP) * uint256(sqrtP) * 1e18 >> 192;
+        uint256 quoted = Math.mulDiv(uint256(sqrtP), uint256(sqrtP) * 1e18, uint256(1) << 192);
         uint256 oracle = ethUsd * 1e6 / usdcUsd;
         uint256 gap = quoted > oracle ? quoted - oracle : oracle - quoted;
         assertLt(gap * 10_000 / oracle, 100);

@@ -3,6 +3,7 @@ pragma solidity 0.8.28;
 
 import {Script, console2} from "forge-std/Script.sol";
 import {Vm, VmSafe} from "forge-std/Vm.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import {IAggregatorV3} from "../src/interfaces/IChainlink.sol";
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
@@ -127,7 +128,9 @@ contract SeedSepoliaUniPool is Script {
 
     function _deviation(address pool_, uint256 oraclePerEth) internal view returns (uint256 poolPerEth, uint256 bps) {
         (uint160 sqrtP,,,,,,) = IUniPool(pool_).slot0();
-        poolPerEth = uint256(sqrtP) * uint256(sqrtP) * 1e18 >> 192;
+        // sqrtP can exceed 2^128, so the square does not fit in uint256.
+        // mulDiv keeps the same quote: sqrtP * sqrtP * 1e18 / 2^192.
+        poolPerEth = Math.mulDiv(uint256(sqrtP), uint256(sqrtP) * 1e18, uint256(1) << 192);
         if (oraclePerEth == 0) return (poolPerEth, BPS_MAX());
         uint256 gap = poolPerEth > oraclePerEth ? poolPerEth - oraclePerEth : oraclePerEth - poolPerEth;
         bps = gap * 10_000 / oraclePerEth;

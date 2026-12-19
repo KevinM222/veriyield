@@ -9,6 +9,7 @@ import {TestnetDirectAaveStrategy} from "../src/testnet/TestnetDirectAaveStrateg
 import {TestnetKeeper} from "../src/testnet/TestnetKeeper.sol";
 import {TestnetVault} from "../src/testnet/TestnetVault.sol";
 import {PrepareV2Keeper} from "../script/PrepareV2Keeper.s.sol";
+import {PRE_SHUTDOWN_FORK_BLOCK} from "./PreShutdownFork.sol";
 
 /// @notice Binding and broadcast gates. No RPC.
 contract PrepareV2KeeperGuardTest is Test {
@@ -82,6 +83,9 @@ contract PrepareV2KeeperGuardTest is Test {
 /// @notice Full dry-run against current Base Sepolia. No broadcast.
 contract PrepareV2KeeperForkTest is Test {
     function test_forkDryRunGrantsTheV2KeeperAndAllocatesIdle() public {
+        // The script forks the live tip only when the chain id is not Base Sepolia.
+        // Fork the pre-shutdown block first so that script keeps this state.
+        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")), PRE_SHUTDOWN_FORK_BLOCK);
         vm.setEnv("VERIYIELD_ENABLE_V2_KEEPER", "false");
         vm.setEnv("VERIYIELD_V2_KEEPER_PHASE", "all");
 

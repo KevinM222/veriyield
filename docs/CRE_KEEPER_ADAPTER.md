@@ -8,7 +8,7 @@ Nothing here is a broadcast, a workflow registration, or a role grant. `script/D
 
 The adapter holds no tokens and grants no roles. It does not need trader or allocator. `poke()` is permissionless. The keeper, not the adapter, is the allocator. `AllocatorGuard.setAllocator` is unchanged: it still does not consult the guardian two-key switch.
 
-The JSON ABI is [contracts/abi/VeriYieldCreKeeperAdapter.json](../contracts/abi/VeriYieldCreKeeperAdapter.json). The encoder should match that file and the layout below.
+The JSON ABI is [contracts/abi/VeriYieldCreKeeperAdapter.json](../contracts/abi/VeriYieldCreKeeperAdapter.json). The off-chain encoder is `cre/peg-rate-verification/creKeeperReport.ts` (`npm run keeper:cre` from that directory). It builds this body, reads `preview()` to decide if a poke is due, and prints what a workflow would transmit. It does not sign, broadcast, or deploy. The command and a sample are in [agent-2-keeper.md](agent-2-keeper.md). When the adapter address is unset, that command is a labeled preview and does not invent a receiver.
 
 ## Who may call
 
