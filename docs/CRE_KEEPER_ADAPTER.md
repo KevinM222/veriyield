@@ -48,6 +48,12 @@ Before any contract is granted trader or allocator:
 
 The live v1 keeper was deployed before `isForwarder` existed. A call to `isForwarder` on `0x50fbcf3d2BF63C923b8f710A82AA919714B06513` hits the fallback and reverts `NoCustody` (`0x8ff99c6e`). A new `setAllocator(keeper, true)` would fail that probe. The keeper is already an allocator on the v1 guard, and this adapter does not grant the role again. A replacement keeper compiled from the current `TestnetKeeper` returns false from `isForwarder`.
 
+## Security
+
+**K-1.** `contracts/script/DeployCreKeeperAdapter.s.sol` line 30 sets `WORKFLOW_ID` to the placeholder `keccak256("veriyield.cre.keeper.placeholder")`, with the placeholder name `veriyield-keeper` and owner `0x278153327E62d01aa0702a1941b58942ABf08f2F`. The constructor allow-lists that tuple. Adding the real workflow later with `setWorkflow` needs `twoKeyShutdown`. That flag is false on the live GuardianModule `0x1f4cA4499D382624F80C6CBb8670F9CeeE1B8B1C`, so the add reverts `TwoKeyRequired`.
+
+At the real deploy, pass the `(workflow owner, name, id)` tuple that `cre workflow deploy` prints into the adapter constructor. Turning two-key on first, then adding the tuple, needs Kevin's separate go-ahead.
+
 ## Metadata
 
 Same 64-byte packed layout as the receiver:
@@ -60,7 +66,7 @@ Any other length is discarded (`BadMetadata`). The allow-list key is `keccak256(
 
 `0x2388e24843619304ea20dd1173a5ff6847de77149d274e2035046dffb837fbd5`
 
-(`keccak256("veriyield.cre.keeper.placeholder")`). The placeholder owner is `0x278153327E62d01aa0702a1941b58942ABf08f2F`. Replace the tuple with the one `cre workflow deploy` prints. That deploy waits for Kevin.
+(`keccak256("veriyield.cre.keeper.placeholder")`). The placeholder owner is `0x278153327E62d01aa0702a1941b58942ABf08f2F`. Pass the tuple `cre workflow deploy` prints into the adapter constructor. See K-1. That deploy waits for Kevin.
 
 An expired tuple is discarded (`WorkflowExpired`) and does not move the nonce.
 
