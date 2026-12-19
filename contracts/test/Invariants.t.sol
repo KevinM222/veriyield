@@ -196,12 +196,67 @@ contract InvariantTest is SystemTest {
         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
     }
 
+    /// @dev Yearn `maxRedeem` is `min(convertToShares(maxWithdraw), balance)`.
+    /// `convertToShares` rounds down, so a 1-asset `maxWithdraw` can be 0 shares
+    /// and `maxRedeem` is 0 while that share is still withdrawable.
     function invariant_I1_idleIsRedeemable() public view {
         uint256 shares = vault().balanceOf(alice);
         if (shares == 0 || vault().isPaused()) return;
         uint256 assets = vault().convertToAssets(shares);
         if (assets == 0) return;
-        if (vault().totalIdle() >= assets) assertGt(vault().maxRedeem(alice), 0);
+        if (vault().totalIdle() < assets) return;
+        uint256 maxAssets = vault().maxWithdraw(alice);
+        assertGt(maxAssets, 0);
+        // convertToShares rounds down, so a 1-asset maxWithdraw is 0 shares.
+        if (vault().convertToShares(maxAssets) != 0) assertGt(vault().maxRedeem(alice), 0);
+    }
+
+    /// @dev Fork regression for the I1 counterexample: alice holds 1 share,
+    /// convertToAssets(1) is 1, idle covers it, and Yearn's rounded maxRedeem is 0.
+    function test_I1_oneShareDustIsWithdrawable() public {
+        _freshOracle();
+        uint256 amount = 100e6;
+        uint256 minted = deposit(alice, amount);
+        assertEq(minted, amount);
+
+        vm.prank(alice);
+        vault().redeem(minted - 1, alice, alice, 10_000);
+        assertEq(vault().balanceOf(alice), 1);
+
+        // One airdropped unit, booked by the reporter and then fully unlocked,
+        // pushes total assets one unit above the share supply.
+        mintUsdc(vaultAddr, 1);
+        Reporter(reporterAddr).reportVaultIdle();
+        vm.warp(block.timestamp + vault().profitMaxUnlockTime());
+
+        assertEq(vault().balanceOf(alice), 1);
+        assertEq(vault().convertToAssets(1), 1);
+        assertGe(vault().totalIdle(), vault().convertToAssets(1));
+        uint256 maxAssets = vault().maxWithdraw(alice);
+        assertGt(maxAssets, 0);
+        assertEq(vault().convertToShares(maxAssets), 0);
+        assertEq(vault().maxRedeem(alice), 0);
+
+        invariant_I1_idleIsRedeemable();
+
+        vm.prank(alice);
+        uint256 burned = vault().withdraw(maxAssets, alice, alice, 0);
+        assertEq(burned, 1);
+        assertEq(vault().balanceOf(alice), 0);
+    }
+
+    function _freshOracle() internal {
+        uint256 nowTs = block.timestamp;
+        vm.mockCall(
+            BaseConstants.USDC_USD_FEED,
+            abi.encodeWithSelector(IAggregatorV3.latestRoundData.selector),
+            abi.encode(uint80(1), int256(100_000_000), nowTs, nowTs, uint80(1))
+        );
+        vm.mockCall(
+            BaseConstants.SEQUENCER_FEED,
+            abi.encodeWithSelector(IAggregatorV3.latestRoundData.selector),
+            abi.encode(uint80(1), int256(0), nowTs - 2 hours, nowTs, uint80(1))
+        );
     }
 
     function invariant_I2_feesStayZero() public view {
