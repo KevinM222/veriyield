@@ -14,6 +14,7 @@ import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 import {TestnetDirectAaveStrategy} from "../src/testnet/TestnetDirectAaveStrategy.sol";
 import {TestnetVault} from "../src/testnet/TestnetVault.sol";
 import {RedeployGuardianModule} from "../script/RedeployGuardianModule.s.sol";
+import {PRE_SHUTDOWN_FORK_BLOCK} from "./PreShutdownFork.sol";
 
 contract ThresholdStub {
     uint256 internal immutable stored;
@@ -111,6 +112,9 @@ contract RedeployGuardianModuleGuardTest is Test {
 /// @notice Replacement module on a Base Sepolia fork. No broadcast.
 contract RedeployGuardianModuleForkTest is Test {
     function test_fork_roleManagerBlocksTheSwapAndTheSafeCanLatchTwoKey() public {
+        // The script forks the live tip only when the chain id is not Base Sepolia.
+        // Fork the pre-shutdown block first so that script keeps this state.
+        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")), PRE_SHUTDOWN_FORK_BLOCK);
         RedeployGuardianModule script = new RedeployGuardianModule();
         script.run();
 

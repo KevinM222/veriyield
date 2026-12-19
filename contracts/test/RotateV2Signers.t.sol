@@ -12,6 +12,7 @@ import {VeriYieldRoleManager} from "../src/VeriYieldRoleManager.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 import {TestnetVault} from "../src/testnet/TestnetVault.sol";
 import {RotateV2Signers} from "../script/RotateV2Signers.s.sol";
+import {PRE_SHUTDOWN_FORK_BLOCK} from "./PreShutdownFork.sol";
 
 /// @notice Signer-list gates. No RPC.
 contract RotateV2SignersGuardTest is Test {
@@ -121,6 +122,9 @@ contract RotateV2SignersForkTest is Test {
     address internal constant PLACEHOLDER_ALLOCATOR = 0x6cD52D32Cb7102D8bed2303e11b8f12e8B5D7BFe;
 
     function test_forkRotatesSignersAndGuardianShutdownStillWorks() public {
+        // The script forks the live tip only when the chain id is not Base Sepolia.
+        // Fork the pre-shutdown block first so that script keeps this state.
+        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")), PRE_SHUTDOWN_FORK_BLOCK);
         vm.setEnv(
             "NEW_PROPOSERS",
             string.concat(vm.toString(PLACEHOLDER_A), ",", vm.toString(PLACEHOLDER_B))

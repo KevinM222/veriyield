@@ -173,6 +173,7 @@ npm run test:handler     # bun: runs the real handler on the CRE SDK test runtim
 npm run monitor:live     # bun: all profiles against public RPCs (no CRE); --help for flags
 npm run sentinel:run     # bun: Agent 1 Risk & Depeg Sentinel (v2 vault); unsigned guardian proposals, never sends
 npm run keeper:run       # bun: Agent 2 Keeper / Reporter (v2 + v1 vaults); dry run, unsigned Reporter calls, never sends
+npm run keeper:cre       # bun: action-4 CRE keeper dry run (preview + encoded poke report; never sends)
 npm run probe:rpcs       # node: read-only health check of the public RPC fallback list (live.rpcs.json)
 npm run solana:live      # bun: live read-only Solana run of the same pure code (CRE cannot simulate Solana without a funded key)
 npm run verify:sources   # optional, needs network: re-checks every address against its source
