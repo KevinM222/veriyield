@@ -53,4 +53,4 @@ The table below is `forge coverage --report summary` with `test/LiveSepolia.t.so
 
 ## Suite
 
-`forge test` from `contracts/` with `BASE_SEPOLIA_RPC_URL=https://sepolia.base.org`: 379 passed, 0 failed, 0 skipped, 73 suites.
+`forge test` from `contracts/` with `BASE_SEPOLIA_RPC_URL=https://sepolia.base.org`: 382 passed, 0 failed, 0 skipped, 73 suites.

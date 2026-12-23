@@ -37,7 +37,19 @@ A last **user** can still be shorted in a different holder set: if idle is alrea
 
 While price per share is below 1, `convertToShares(1)` can return 1 share and `convertToAssets(1)` returns 0. The old redeem path reverted `BadAmount` because the asset amount was 0, so that share could not exit. After yield lifted price per share to 1.000010, a 1-share redeem paid 1 again, but any balance whose value still rounded to 0 stayed stuck.
 
-A deposit or mint that would issue shares worth 0 assets now reverts, and the caller keeps the USDC. A redeem of shares whose value is 0 burns those shares and pays 0. Withdraw stays asset-denominated and still rejects a 0-asset request. Evidence: `contracts/test/DustExit.t.sol`.
+A deposit or mint that would issue shares worth 0 assets now reverts, and the caller keeps the USDC. A redeem whose asset value is 0 burns shares and pays 0 only when it exits the owner's entire balance. A partial zero-value redeem reverts `BadAmount`, including a delegated redeem, so one share of a larger claim is not burned for 0. The check uses the owner's balance, not the spender's allowance. Withdraw stays asset-denominated and still rejects a 0-asset request. Evidence: `contracts/test/DustExit.t.sol`.
+
+## V2-4. `maxDeposit` can advertise a 1-unit deposit that reverts
+
+**Status:** Documented. No change to `maxDeposit`, `maxMint`, or `convertToShares`.
+
+ERC-4626 `maxDeposit` is a maximum, not a minimum. While price per share is below 1, `convertToShares(1)` can return 1 and `convertToAssets(1)` returns 0. `maxDeposit` can still be far above 1, and `deposit(1)` or `mint(1)` reverts `BadAmount` so the caller keeps the USDC. Returning 0 from `maxDeposit` would close deposits entirely, which is the wrong signal. Callers should treat a reverting dust deposit as expected and deposit an amount whose shares convert back to at least 1 asset.
+
+## V2-5. Manual `setTargetDebt` can miss the epoch budget by 1–2 units
+
+**Status:** Documented. No guard change. The CRE rebalancer already caps a proposal to the remaining budget.
+
+`AllocatorGuard.setTargetDebt` allows a move only when `delta + movedThisEpoch <= totalAssets * epochMoveBps / 10000`, using `totalAssets` at call time. An allocate books 1–2 units less than the amount sent, so `totalAssets` falls by that many units and the epoch budget can shrink by a unit. A later manual call in the same epoch that asks for the previous amount, or for a budget computed from the assets before that drop, can revert `EpochMoveExceeded`. Re-read `totalAssets` and `movedThisEpoch` and leave 2 units of headroom. The rebalancer path already does this.
 
 ## V2-3. Unbooked strategy balance after a full deallocate
 
@@ -52,3 +64,4 @@ After debt is pulled to 0, the strategy can still hold a few aUSDC units (9 on o
 - K-1: adapter dry-run used a placeholder workflow id. The fresh redeploy script reads the real tuple from env. The adapter contract itself is unchanged in this package.
 - Idle can be taken first when Aave cannot pay the rest of a withdraw. A withdraw-limit role is forbidden.
 - Testnet vault is a stand-in, not Yearn VaultV3.
+- While price per share is below 1, `maxDeposit` can still show room for a 1-unit deposit that `deposit` rejects. See V2-4.

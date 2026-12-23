@@ -128,14 +128,72 @@ contract DustExitUnitTest is Test {
         assertEq(paid, 1);
     }
 
-    function test_oneShareWorthZeroRedeemsAndPaysZero() public {
+    function test_partialZeroValueRedeemRevertsAndKeepsTheShares() public {
         (TestnetVault vault,, DustToken token) = _open();
         uint256 beforeShares = vault.balanceOf(address(this));
-        uint256 beforeCash = token.balanceOf(address(this));
-        uint256 paid = vault.redeem(1, address(this), address(this));
+        assertGt(beforeShares, 1);
+        assertEq(vault.convertToAssets(1), 0);
+        vm.expectRevert(TestnetVault.BadAmount.selector);
+        vault.redeem(1, address(this), address(this));
+        assertEq(vault.balanceOf(address(this)), beforeShares);
+        token;
+    }
+
+    function test_fullZeroValueBalanceBurnsAndPaysZero() public {
+        (TestnetVault vault,, DustToken token) = _open();
+        address dust = makeAddr("dust-holder");
+        vault.transfer(dust, 1);
+        assertEq(vault.balanceOf(dust), 1);
+        assertEq(vault.convertToAssets(1), 0);
+        uint256 beforeCash = token.balanceOf(dust);
+        vm.prank(dust);
+        uint256 paid = vault.redeem(1, dust, dust);
         assertEq(paid, 0);
-        assertEq(vault.balanceOf(address(this)), beforeShares - 1);
-        assertEq(token.balanceOf(address(this)), beforeCash);
+        assertEq(vault.balanceOf(dust), 0);
+        assertEq(token.balanceOf(dust), beforeCash);
+    }
+
+    function test_mixedPositionsPartialRevertsAndDustHolderStillExits() public {
+        (TestnetVault vault,,) = _open();
+        address dust = makeAddr("mixed-dust");
+        vault.transfer(dust, 1);
+        uint256 large = vault.balanceOf(address(this));
+        assertGt(vault.convertToAssets(large), 0);
+
+        vm.expectRevert(TestnetVault.BadAmount.selector);
+        vault.redeem(1, address(this), address(this));
+        assertEq(vault.balanceOf(address(this)), large);
+
+        vm.prank(dust);
+        assertEq(vault.redeem(1, dust, dust), 0);
+        assertEq(vault.balanceOf(dust), 0);
+
+        uint256 quoted = vault.convertToAssets(large);
+        uint256 paid = vault.redeem(large, address(this), address(this));
+        assertEq(paid, quoted);
+        assertEq(vault.balanceOf(address(this)), 0);
+    }
+
+    function test_delegatedPartialZeroRedeemRevertsAndFullDustRedeemSpendsAllowance() public {
+        (TestnetVault vault,,) = _open();
+        address spender = makeAddr("share-spender");
+        address dust = makeAddr("delegated-dust");
+        vault.transfer(dust, 1);
+
+        vault.approve(spender, 1);
+        vm.prank(spender);
+        vm.expectRevert(TestnetVault.BadAmount.selector);
+        vault.redeem(1, spender, address(this));
+        assertEq(vault.allowance(address(this), spender), 1);
+        assertGt(vault.balanceOf(address(this)), 1);
+
+        vm.prank(dust);
+        vault.approve(spender, 1);
+        vm.prank(spender);
+        uint256 paid = vault.redeem(1, spender, dust);
+        assertEq(paid, 0);
+        assertEq(vault.balanceOf(dust), 0);
+        assertEq(vault.allowance(dust, spender), 0);
     }
 
     function test_holderCanRedeemEveryShareWhenIdleCoversTheQuote() public {
@@ -159,6 +217,12 @@ contract DustExitUnitTest is Test {
         uint256 redeemShares = bound(uint256(raw), 1, shares);
         uint256 quoted = vault.convertToAssets(redeemShares);
         if (quoted > vault.totalIdle()) return;
+        if (quoted == 0 && redeemShares != shares) {
+            vm.expectRevert(TestnetVault.BadAmount.selector);
+            vault.redeem(redeemShares, address(this), address(this));
+            assertEq(vault.balanceOf(address(this)), shares);
+            return;
+        }
         uint256 paid = vault.redeem(redeemShares, address(this), address(this));
         assertEq(paid, quoted);
         assertEq(vault.balanceOf(address(this)), shares - redeemShares);
@@ -203,6 +267,11 @@ contract DustExitForkTest is Test, TestnetDeployer {
         vm.expectRevert(TestnetVault.BadAmount.selector);
         vault.deposit(1, user);
         vm.stopPrank();
+
+        assertEq(vault.convertToAssets(1), 0);
+        vm.prank(user);
+        vm.expectRevert(TestnetVault.BadAmount.selector);
+        vault.redeem(1, user, user);
 
         uint256 shares = vault.balanceOf(user);
         uint256 quoted = vault.convertToAssets(shares);
