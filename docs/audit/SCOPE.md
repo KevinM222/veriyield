@@ -2,7 +2,7 @@
 
 Baseline commit: `96a32cb1449dc199f3445b5e663cb0d778d16c09` (`main` after #144).
 
-This package starts the M1 audit freeze. Stretch date 30 Jan 2026. Realistic window 10–13 Feb 2026. No contract source in `contracts/src/` is changed by the redeploy PR that added this folder.
+This package starts the M1 audit freeze. Stretch date 30 Jan 2027. Realistic window 10–13 Feb 2027. This pull request changes two in-scope stand-ins: `contracts/src/testnet/TestnetVault.sol` and `contracts/src/testnet/TestnetDirectAaveStrategy.sol`. The vault books Aave credits and withdrawals, caps strategy debt at recoverable assets, rejects a deposit or mint whose shares would be worth 0 assets, and lets a redeem of zero-value shares burn them and pay 0. The strategy returns the aToken increase and the USDC actually withdrawn. Other `contracts/src/` files are unchanged.
 
 ## In scope
 
@@ -56,4 +56,4 @@ Yearn VaultV3 and TokenizedStrategy v3.1.1 are in scope as deployed dependencies
 
 ## Commit note
 
-Review the in-scope files at `96a32cb`. Later commits that only add scripts, tests, or docs do not change the in-scope bytecode. A later adapter change owned by the Chainlink bot is a separate diff and should be re-scoped when it lands.
+Start from `96a32cb`, then review the `TestnetVault.sol` and `TestnetDirectAaveStrategy.sol` diffs on this pull request. Scripts, tests, and docs do not change other in-scope bytecode. A later adapter change owned by the Chainlink bot is a separate diff and should be re-scoped when it lands.

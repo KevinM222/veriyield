@@ -224,6 +224,41 @@ contract RedeployV2FreshForkTest is Test {
         vm.removeFile(script.CANDIDATE_PATH());
     }
 
+    function test_fork_assertFinalStateRevertsIfSignerOrDeployerKeepsARole() public {
+        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")), PRE_SHUTDOWN_FORK_BLOCK);
+        address ownerSafe = _deploySafe();
+        RedeployV2Fresh script = new RedeployV2Fresh();
+        RedeployV2Fresh.Actors memory actors = _actors(ownerSafe);
+        script.dryRunFor(actors, false);
+        script.assertFinalState();
+
+        TestnetDeployment memory system = script.deployment();
+        TestnetVault vault = TestnetVault(system.vault);
+
+        vm.prank(system.roleManager);
+        vault.set_role(actors.signer, 1);
+        vm.expectRevert(RedeployV2Fresh.DeployerKeptRole.selector);
+        script.assertFinalState();
+
+        vm.prank(system.roleManager);
+        vault.set_role(actors.signer, 0);
+        vm.prank(system.roleManager);
+        vault.set_role(system.deployer, 1);
+        vm.expectRevert(RedeployV2Fresh.DeployerKeptRole.selector);
+        script.assertFinalState();
+
+        vm.prank(system.roleManager);
+        vault.set_role(system.deployer, 0);
+        script.assertFinalState();
+
+        TimelockController tl = TimelockController(payable(system.timelock72));
+        bytes32 proposerRole = tl.PROPOSER_ROLE();
+        vm.prank(system.timelock72);
+        tl.grantRole(proposerRole, actors.signer);
+        vm.expectRevert(RedeployV2Fresh.DeployerKeptRole.selector);
+        script.assertFinalState();
+    }
+
     function _actors(address ownerSafe) internal returns (RedeployV2Fresh.Actors memory actors) {
         actors.ownerSafe = ownerSafe;
         actors.guardian = makeAddr("fresh-fork-guardian");

@@ -12,7 +12,7 @@ Default `forge coverage` does not finish. `test/LiveSepolia.t.sol` hits **stack 
 
 `forge coverage --ir-minimum --report summary` also does not finish. After the IR compile it fails with a Yul stack exception (`Variable expr_2 is 1 too deep`). That happened both with and without `LiveSepolia.t.sol`.
 
-The table below is `forge coverage --report summary` with `test/LiveSepolia.t.sol` left out of the compile so the rest of the suite can be measured. `forge test` itself still compiles and runs that file: **366 passed, 0 failed, 0 skipped**.
+The table below is `forge coverage --report summary` with `test/LiveSepolia.t.sol` left out of the compile so the rest of the suite can be measured. `forge test` itself still compiles and runs that file. The suite count is in the Suite section below.
 
 ## Summary (src)
 
@@ -53,4 +53,4 @@ The table below is `forge coverage --report summary` with `test/LiveSepolia.t.so
 
 ## Suite
 
-`forge test` from `contracts/` with `BASE_SEPOLIA_RPC_URL=https://sepolia.base.org`: 370 passed, 0 failed, 0 skipped, 71 suites.
+`forge test` from `contracts/` with `BASE_SEPOLIA_RPC_URL=https://sepolia.base.org`: 379 passed, 0 failed, 0 skipped, 73 suites.

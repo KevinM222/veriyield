@@ -171,6 +171,19 @@ contract AaveRoundingForkTest is Test, TestnetDeployer {
         );
     }
 
+    function testFuzz_allocateLossIsAtMostTwoUnits(uint96 raw) public {
+        uint256 size = bound(uint256(raw), 1e6, 15e6);
+        (TestnetVault vault, TestnetDirectAaveStrategy strategy, address user) = _openSized(size * 4);
+        uint256 beforeAssets = vault.totalAssets();
+        vm.prank(_allocator(vault));
+        AllocatorGuard(_guard(vault)).setTargetDebt(address(strategy), size, BaseConstants.MAX_LOSS_BPS);
+        uint256 loss = beforeAssets - vault.totalAssets();
+        assertLe(loss, 2);
+        assertLe(vault.totalDebt(), strategy.estimatedAssets());
+        assertEq(vault.totalDebt(), strategy.estimatedAssets());
+        user;
+    }
+
     function test_freshAllocateOf15UsdcBooksRecoverableAssets() public {
         (TestnetVault vault, TestnetDirectAaveStrategy strategy, address user) = _open();
         vm.prank(_allocator(vault));
@@ -215,6 +228,18 @@ contract AaveRoundingForkTest is Test, TestnetDeployer {
         vm.stopPrank();
         _guardOf[address(vault)] = d.allocatorGuard;
         _allocatorOf[address(vault)] = d.allocator;
+    }
+
+    function _openSized(uint256 amount) internal returns (TestnetVault vault, TestnetDirectAaveStrategy strategy, address user) {
+        (vault, strategy, user) = _open();
+        if (amount <= 50e6) return (vault, strategy, user);
+        vm.prank(TestnetConstants.USDC_OWNER);
+        (bool ok,) = TestnetConstants.USDC.call(abi.encodeWithSignature("mint(address,uint256)", user, amount - 50e6));
+        require(ok, "extra");
+        vm.startPrank(user);
+        IERC20(TestnetConstants.USDC).approve(address(vault), amount - 50e6);
+        vault.deposit(amount - 50e6, user);
+        vm.stopPrank();
     }
 
     mapping(address => address) private _guardOf;

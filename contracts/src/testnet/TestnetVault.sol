@@ -180,12 +180,16 @@ contract TestnetVault is ERC20 {
 
     function deposit(uint256 assets, address receiver) external returns (uint256 shares) {
         shares = convertToShares(assets);
+        // A share that converts back to 0 assets cannot be redeemed for value.
+        // Refuse the deposit so the caller keeps the USDC.
+        if (shares == 0 || convertToAssets(shares) == 0) revert BadAmount();
         _deposit(assets, shares, receiver);
     }
 
     /// @notice ERC-4626 mint. Returns the assets pulled in.
     function mint(uint256 shares, address receiver) external returns (uint256 assets) {
         assets = _convertToAssetsUp(shares);
+        if (shares == 0 || convertToAssets(shares) == 0) revert BadAmount();
         _deposit(assets, shares, receiver);
     }
 
@@ -220,8 +224,12 @@ contract TestnetVault is ERC20 {
     }
 
     /// @dev Yearn's 3-arg redeem. Default max_loss is 100% (MAX_BPS).
+    /// Shares whose asset value rounds to 0 are burned and pay 0, so a dust
+    /// balance is never stuck.
     function redeem(uint256 shares, address receiver, address owner_) external returns (uint256 assets) {
-        assets = _exit(convertToAssets(shares), shares, receiver, owner_, MAX_BPS);
+        assets = convertToAssets(shares);
+        if (assets == 0) return _redeemZero(shares, receiver, owner_);
+        assets = _exit(assets, shares, receiver, owner_, MAX_BPS);
     }
 
     /// @notice Explicit max loss in basis points. Returns assets paid out, like Yearn redeem.
@@ -229,7 +237,9 @@ contract TestnetVault is ERC20 {
         external
         returns (uint256 assets)
     {
-        assets = _exit(convertToAssets(shares), shares, receiver, owner_, maxLoss);
+        assets = convertToAssets(shares);
+        if (assets == 0) return _redeemZero(shares, receiver, owner_);
+        assets = _exit(assets, shares, receiver, owner_, maxLoss);
     }
 
     /// @dev Yearn's 5-arg redeem. A non-empty list replaces the default queue.
@@ -237,7 +247,18 @@ contract TestnetVault is ERC20 {
         external
         returns (uint256 assets)
     {
-        assets = _exitQueue(convertToAssets(shares), shares, receiver, owner_, maxLoss, queue);
+        assets = convertToAssets(shares);
+        if (assets == 0) return _redeemZero(shares, receiver, owner_);
+        assets = _exitQueue(assets, shares, receiver, owner_, maxLoss, queue);
+    }
+
+    /// @dev Burn shares that are worth 0 assets and pay nothing. Idle is not required.
+    function _redeemZero(uint256 shares, address receiver, address owner_) internal returns (uint256) {
+        if (shares == 0 || receiver == address(0) || shares > balanceOf(owner_)) revert BadAmount();
+        if (msg.sender != owner_) _spendAllowance(owner_, msg.sender, shares);
+        _burn(owner_, shares);
+        emit Withdraw(msg.sender, receiver, owner_, 0, shares);
+        return 0;
     }
 
     function add_strategy(address strategy_, bool addToQueue) external {

@@ -67,7 +67,7 @@ Do these in order. The fork dry-run follows the same order.
 4. **GuardianModule**. `OWNER_SAFE` is the Safe from env. Testnet profile (`testnetMode` true, `enforceSafeThreshold` false).
 5. Grant `CANCELLER_ROLE` on both timelocks to the module. Signer renounces `DEFAULT_ADMIN_ROLE` on both. Each timelock keeps admin of itself.
 6. **Sequencer bypass**, then **deposit hook**. Module `setHook` and `close`.
-7. **Strategy** (`TestnetDirectAaveStrategy`). Emergency admin is the module.
+7. **Strategy** (`TestnetDirectAaveStrategy`). Emergency admin is the module. Aave supply can credit 1–2 units less than the amount sent. The vault books the credited amount, so booked debt does not exceed what the strategy can return.
 8. **Reporter**.
 9. **AllocatorGuard**. Constructor allocator is `VERIYIELD_ALLOCATOR`. `sealBootstrap`.
 10. **Role manager**. Seed 10 USDC to `0xdead`. Set the deposit hook. Add the strategy and max debt. Hand the vault role manager over. `grantLaunchRoles`. Close. Signer vault roles become 0. TL72 gets 3207. TL48 gets 256. Guard gets 64. Reporter gets 32. Module gets 8384.

@@ -121,6 +121,12 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
         return system;
     }
 
+    /// @notice Re-check the post-setup role and ownership state. Tests call this
+    /// after a dry-run. Reverts if the signer or deployer still holds a role.
+    function assertFinalState() external view {
+        _assertFinalState();
+    }
+
     /// @notice Reject a zero owner, the guardian, an account with no code, and
     /// a Safe whose `getThreshold()` is below 2.
     function requireSafeOwner(address owner, address guardian_) public view {

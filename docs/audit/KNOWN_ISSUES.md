@@ -2,7 +2,7 @@
 
 Baseline `96a32cb`. V2-1 is fixed in this pull request for newly deployed bytecode. The live shut vault still runs the old bytecode until a redeploy.
 
-## V2-1. Shut v2 vault books 1 unit more than Aave can return
+## V2-1. Shut v2 vault books 1–2 units more than Aave can return
 
 **Status:** Fixed in source on this pull request. `TestnetDirectAaveStrategy.deposit` returns the recoverable increase, `withdraw` returns USDC actually paid, and `TestnetVault` books those amounts and then caps strategy debt at `estimatedAssets()`. A fresh deploy that supplies 15 USDC no longer books more debt than the strategy can return. The live vault `0xf12bbAFe6C26C402aF2C056080bf2bD682E040D0` is unchanged until redeploy.
 
@@ -29,7 +29,21 @@ The unverified guess that "strategy rounding on deposit/withdraw" is the cause i
 
 A last **user** can still be shorted in a different holder set: if idle is already 0 and that user is owed more than the strategy can pull, a 0 bps withdraw reverts `TooMuchLoss` (or fails the cash transfer if the strategy over-reports the pull), and a redeem with the default 10,000 bps max loss pays what Aave returns. They are not stuck if they redeem; they can be 1 unit short.
 
-**Fix landed.** Allocate books the credited recoverable amount. Deallocate and user pulls book USDC actually received, then snap debt down if Aave's remaining balance is lower. Access control is unchanged. Evidence for the old live vault: `contracts/test/V2ShutdownLiquidity.t.sol`. Evidence for the fix: `contracts/test/AaveRounding.t.sol`.
+**Fix landed.** Allocate books the credited recoverable amount. The credit can be 1 or 2 units below the amount sent: on a pinned fork, 1 USDC and 2 USDC lost 1 unit, and 12.345678 USDC lost 2. A 15 USDC supply lost 2 units at the pinned block and 1 unit after a 7-day warp. Deallocate and user pulls book USDC actually received, then snap debt down if Aave's remaining balance is lower. Access control is unchanged. Evidence for the old live vault: `contracts/test/V2ShutdownLiquidity.t.sol`. Evidence for the fix, including the 1–2 unit fuzz: `contracts/test/AaveRounding.t.sol`.
+
+## V2-2. A share worth 0 assets could not be redeemed
+
+**Status:** Fixed in `TestnetVault` on this pull request.
+
+While price per share is below 1, `convertToShares(1)` can return 1 share and `convertToAssets(1)` returns 0. The old redeem path reverted `BadAmount` because the asset amount was 0, so that share could not exit. After yield lifted price per share to 1.000010, a 1-share redeem paid 1 again, but any balance whose value still rounded to 0 stayed stuck.
+
+A deposit or mint that would issue shares worth 0 assets now reverts, and the caller keeps the USDC. A redeem of shares whose value is 0 burns those shares and pays 0. Withdraw stays asset-denominated and still rejects a 0-asset request. Evidence: `contracts/test/DustExit.t.sol`.
+
+## V2-3. Unbooked strategy balance after a full deallocate
+
+**Status:** Not stranded. No contract change.
+
+After debt is pulled to 0, the strategy can still hold a few aUSDC units (9 on one fork run after epoch waits; the review saw 12). Those units are Aave yield and index rounding that accrued after the last booking. They stay in the strategy's aUSDC balance. `estimatedAssets()` reports them. The next `Reporter.reportStrategy` books the gain into vault debt and `totalAssets`, so remaining shareholders can claim it. They are not locked in the strategy and they are not missing from Aave. Until that report, `totalAssets` simply does not include the unbooked gain, which is the same as any other unreported Aave yield.
 
 ## Other open items already recorded
 
