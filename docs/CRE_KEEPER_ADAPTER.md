@@ -50,9 +50,42 @@ The live v1 keeper was deployed before `isForwarder` existed. A call to `isForwa
 
 ## Security
 
-**K-1.** `contracts/script/DeployCreKeeperAdapter.s.sol` line 30 sets `WORKFLOW_ID` to the placeholder `keccak256("veriyield.cre.keeper.placeholder")`, with the placeholder name `veriyield-keeper` and owner `0x278153327E62d01aa0702a1941b58942ABf08f2F`. The constructor allow-lists that tuple. Adding the real workflow later with `setWorkflow` needs `twoKeyShutdown`. That flag is false on the live GuardianModule `0x1f4cA4499D382624F80C6CBb8670F9CeeE1B8B1C`, so the add reverts `TwoKeyRequired`.
+**K-1.** The adapter is constructible only with a real workflow tuple. The constructor signature is unchanged:
 
-At the real deploy, pass the `(workflow owner, name, id)` tuple that `cre workflow deploy` prints into the adapter constructor. Turning two-key on first, then adding the tuple, needs Kevin's separate go-ahead.
+```solidity
+constructor(Init memory init, address[] memory forwarders)
+
+struct Init {
+    address keeper;
+    address guardianModule;
+    address timelock;
+    uint64 chainSelector;
+    bytes32 workflowId;
+    string workflowName;
+    address workflowOwner;
+}
+```
+
+The constructor reverts `BadParams` for a zero `workflowId`, a zero `workflowOwner`, an empty or whitespace-only `workflowName`, a zero `chainSelector`, or a zero / codeless keeper, guardian module, or timelock. It reverts `SimForwarder` for the simulation forwarder `0x82300bd7c3958625581cc2F77bC6464dcEcDF3e5` in `forwarders` or as `workflowOwner`. It reverts `PlaceholderWorkflow` for the dry-run placeholders already named in this repo:
+
+| Placeholder | Value |
+| --- | --- |
+| Keeper workflow id | `keccak256("veriyield.cre.keeper.placeholder")` = `0x2388e24843619304ea20dd1173a5ff6847de77149d274e2035046dffb837fbd5` |
+| Receiver workflow id | `keccak256("veriyield.cre.workflow.placeholder")` = `0x500458b7d0296adb61feb026e083bcaf242063d3621c1b9d7966cc978f7f3c01` |
+| Owner A | `0x278153327E62d01aa0702a1941b58942ABf08f2F` |
+| Owner B | `0xa31Cf7629D1c9409fCE0Ed25E9260D0FAeC60249` |
+
+`setWorkflow` uses the same checks. `contracts/script/DeployCreKeeperAdapter.s.sol` still holds the keeper placeholder tuple, so that dry-run now reverts `PlaceholderWorkflow`. The v2 redeploy script (owned separately) must pass the real tuple. Adding a workflow later with `setWorkflow` still needs `twoKeyShutdown`.
+
+A deploy script should read the tuple from the environment, after `cre workflow deploy` (or `cre workflow hash`) has printed it. Suggested names, matching the constructor fields:
+
+| Env var | Constructor field |
+| --- | --- |
+| `CRE_KEEPER_WORKFLOW_ID` | `init.workflowId` (`bytes32`, `0x` + 64 hex chars) |
+| `CRE_KEEPER_WORKFLOW_NAME` | `init.workflowName` (plaintext name; the adapter stores the encoded `bytes10`) |
+| `CRE_KEEPER_WORKFLOW_OWNER` | `init.workflowOwner` (the CRE deployer address) |
+
+Chainlink documents the workflow id as a 64-character hex string computed from the owner, the workflow name, the compiled binary, the config, and the secrets hash ([Verifying Workflows](https://docs.chain.link/cre/guides/operations/verifying-workflows-ts)). Do not invent an id. Registration and deploy wait for Kevin.
 
 ## Metadata
 
@@ -62,7 +95,7 @@ Same 64-byte packed layout as the receiver:
 abi.encodePacked(bytes32 workflowId, bytes10 workflowName, address workflowOwner, bytes2 reportId)
 ```
 
-Any other length is discarded (`BadMetadata`). The allow-list key is `keccak256(abi.encode(workflowId, encodedName, workflowOwner))`. `encodedName` is the `bytes10` in the metadata. `encodeWorkflowName` does the SHA-256 / first-10-hex-characters step. The dry-run placeholder plaintext is `veriyield-keeper`, which encodes as `0x30383835353361616138`. The placeholder id is
+Any other length is discarded (`BadMetadata`). The allow-list key is `keccak256(abi.encode(workflowId, encodedName, workflowOwner))`. `encodedName` is the `bytes10` in the metadata. `encodeWorkflowName` does the SHA-256 / first-10-hex-characters step. The dry-run placeholder plaintext is `veriyield-keeper`, which encodes as `0x30383835353361616138`. The constructor now rejects that placeholder id. The placeholder id is
 
 `0x2388e24843619304ea20dd1173a5ff6847de77149d274e2035046dffb837fbd5`
 
@@ -150,6 +183,6 @@ Admin, all timelock except pause and the `confirm*` arms: `pause()`, `unpause()`
 
 Events: `ReportAccepted(bytes32,uint64,uint8,address)`, `ReportRejected(bytes32,uint64,uint8,bytes4)`, `KeeperPoked(bytes32,uint64,bool,bool)`, `ForwarderUpdated`, `WorkflowUpdated`, `MinGasUpdated`, `NonceGapUpdated`, `NonceReset`, `ReceiverPaused`, `ReceiverUnpaused`.
 
-Errors: `NotForwarder`, `BadMetadata`, `WorkflowNotAllowed`, `WorkflowExpired`, `StaleNonce`, `NonceGap`, `ResetNotForward`, `SimForwarder`, `Expired`, `WrongChain`, `WrongReceiver`, `UnknownAction`, `BadPayload`, `ReportPaused`, `NotGovernor`, `NotGuardian`, `TwoKeyRequired`, `BadParams`, `CallFailed`, `InsufficientGas`, `MainnetBlocked`, `WrongDeploymentChain(uint256)`, `NoCustody`.
+Errors: `NotForwarder`, `BadMetadata`, `WorkflowNotAllowed`, `WorkflowExpired`, `StaleNonce`, `NonceGap`, `ResetNotForward`, `SimForwarder`, `PlaceholderWorkflow`, `Expired`, `WrongChain`, `WrongReceiver`, `UnknownAction`, `BadPayload`, `ReportPaused`, `NotGovernor`, `NotGuardian`, `TwoKeyRequired`, `BadParams`, `CallFailed`, `InsufficientGas`, `MainnetBlocked`, `WrongDeploymentChain(uint256)`, `NoCustody`.
 
 `receive()` reverts `NoCustody`. There is no sweep and no role setter.

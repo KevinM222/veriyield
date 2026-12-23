@@ -507,6 +507,37 @@ export function v2OnlyChecks({ cfg, extra: r, gov, flow, nowSeconds }: V2Inputs)
   return { checks: out, facts };
 }
 
+/**
+ * Until cutover the watched vault is the current v2 deployment. `expectShutdown`
+ * false keeps the historical rule: shutdown is a critical failure. After the
+ * candidate manifest points at a fresh live vault, the same false value lets
+ * #142 clear once that vault is open and reports are fresh.
+ */
+function applyShutdownExpectation(cfg: SepoliaV2Config, checks: CheckEntry[], isShutdown: boolean | null): CheckEntry[] {
+  if (!cfg.expectShutdown) return checks;
+  return checks.map((c) => {
+    if (c.name === "v2-vault-not-shutdown") {
+      const ok = isShutdown === true;
+      return {
+        ...c,
+        status: ok ? "pass" : "fail",
+        detail: isShutdown == null ? c.detail : `vault isShutdown() is ${isShutdown} (shutdown expected until cutover)`,
+      };
+    }
+    if (c.name === "v2-shutdown-flags") {
+      const recorded = /shutdown recorded/.test(c.detail);
+      const unreadable = /unreadable/.test(c.detail);
+      if (unreadable) return c;
+      return {
+        ...c,
+        status: recorded ? "pass" : "fail",
+        detail: recorded ? `${c.detail} (shutdown expected until cutover)` : `no shutdown recorded, but expectShutdown is true until cutover`,
+      };
+    }
+    return c;
+  });
+}
+
 // ---------------------------------------------------------------- the report
 
 const DROP = (name: string) => /^sepolia-usdc-/.test(name) || name === "reporter-freshness";
@@ -543,7 +574,7 @@ export function buildV2Report(cfg: SepoliaV2Config, results: CallResult[] | null
   const base = buildVaultReport({ ...sepoliaInputs(cfg, decoded, nowSeconds), extraChecks: [...governanceChecks(cfg, gov, nowSeconds), ...flowChecks(cfg, flow, nowSeconds)] });
   const reused = base.checks.filter((c) => !DROP(c.name)).map((c) => ({ ...c, name: `v2-${c.name}` }));
   const own = v2OnlyChecks({ cfg, extra, gov, flow, nowSeconds });
-  const checks = [...reused, ...own.checks];
+  const checks = applyShutdownExpectation(cfg, [...reused, ...own.checks], base.vault.isShutdown);
   // Informational checks are listed but do not decide ok / severity / alert (testnet-only settings).
   const counted = checks.filter((c) => !c.informational);
   const info = checks.filter((c) => c.informational && c.status === "fail");

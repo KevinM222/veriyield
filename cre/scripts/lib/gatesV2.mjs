@@ -41,6 +41,11 @@ export function v2ConfigGate(v2Config, manifest) {
   for (const [n, x, y] of pairs) if (!x || !y || lower(x) !== lower(y)) problems.push(`${n} (config ${x ?? "missing"}, manifest ${y ?? "missing"})`);
   if (manifest.chainId !== 84532) problems.push(`manifest chainId ${manifest.chainId} is not 84532`);
   if (lower(s.hook.priceFeed) !== lower(s.usdcUsdFeed)) problems.push("hook.priceFeed differs from usdcUsdFeed");
+  if (!s.candidateManifest) problems.push("candidateManifest is missing");
+  if (s.candidateManifest && s.manifest && s.candidateManifest !== s.manifest) {
+    problems.push(`candidateManifest ${s.candidateManifest} differs from manifest ${s.manifest}`);
+  }
+  if (typeof s.expectShutdown !== "boolean") problems.push("expectShutdown must be a boolean");
   return problems.length
     ? { ok: false, detail: `v2 config drift: ${problems.slice(0, 4).join("; ")}${problems.length > 4 ? ` (+${problems.length - 4} more)` : ""}` }
     : { ok: true, detail: `${pairs.length} addresses match contracts/deployments/base-sepolia.v2.json (chain 84532), alerting off` };

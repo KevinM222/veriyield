@@ -650,7 +650,7 @@ describe("sepoliaV2 profile in the live harness and CLI", () => {
     expect(await runCli(["--profile", "sepoliaV2"], {}, a.d, base)).toBe(0);
     expect(a.out.join("")).toContain("[sepoliaV2] PASS: 31/31 checks passed (+2 informational: v2-timelock-min-delay, v2-temp-signers)");
     const bad = JSON.parse(JSON.stringify(sepoliaV2Json));
-    bad.sepoliaV2.hook.sequencerFeed = bad.sepoliaV2.hook.priceFeed; // wrong sequencer: the hook points elsewhere
+    bad.sepoliaV2.hook.expectTestnetProfile = false; // hydrate overlays addresses; this policy flag is not in the manifest
     const b = deps({ readText: (p) => (p === "/tmp/bad-v2.json" ? JSON.stringify(bad) : readFileSync(p, "utf8")) });
     const code = await runCli(["--profile", "sepoliaV2", "--config-sepoliaV2", "/tmp/bad-v2.json", "--issues", "dry-run"], { GITHUB_REPOSITORY: "KevinM222/veriyield" }, b.d, base);
     expect(code).toBe(2);

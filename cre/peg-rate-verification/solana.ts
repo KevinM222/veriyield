@@ -174,8 +174,10 @@ export function crossCheck(cfg: SolanaConfig, c: NonNullable<SolanaConfig["cross
   if (!d || !d.ok) return fail(`Solana ${feed.pair} unreadable: ${d && !d.ok ? d.error : "no reading"}`);
   if (!evm || !evm.ok) return fail(`${c.chainName} ${feed.pair} unreadable: ${evm && !evm.ok ? evm.error : "no reading"}`);
   if (evm.decimals !== c.decimals) return fail(`${c.chainName} feed decimals ${evm.decimals}, config expects ${c.decimals}`);
-  const evmAge = checkFreshness(evm.updatedAt, nowSeconds, c.heartbeatSeconds + cfg.stalenessMarginSeconds);
-  if (evmAge.status !== "pass") return fail(`${c.chainName} ${feed.pair} is stale or invalid (${evmAge.ageSeconds ?? "n/a"}s old, max ${c.heartbeatSeconds + cfg.stalenessMarginSeconds}s)`);
+  const evmMargin = cfg.crossCheckStalenessMarginSeconds ?? cfg.stalenessMarginSeconds;
+  const evmMaxAge = c.heartbeatSeconds + evmMargin;
+  const evmAge = checkFreshness(evm.updatedAt, nowSeconds, evmMaxAge);
+  if (evmAge.status !== "pass") return fail(`${c.chainName} ${feed.pair} is stale or invalid (${evmAge.ageSeconds ?? "n/a"}s old, max ${evmMaxAge}s)`);
   const sol = scaleAnswer(d.round.answer, d.round.decimals);
   const eth = scaleAnswer(evm.answer, evm.decimals);
   if (sol == null || eth == null || sol <= 0 || eth <= 0) return fail(`non-positive price (solana ${sol}, ${c.chainName} ${eth})`);
