@@ -40,5 +40,6 @@ contracts/deployments/fixture-broadcast-*.json
 contracts/deployments/restore-snapshot-test.json
 contracts/deployments/rehearsal-broadcast.json
 contracts/deployments/rehearsal-next.json
+contracts/deployments/base-sepolia.v2.redeploy.json
 contracts/echidna/corpus/
 contracts/echidna/medusa-corpus/
