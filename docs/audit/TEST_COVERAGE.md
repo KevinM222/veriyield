@@ -42,15 +42,15 @@ The table below is `forge coverage --report summary` with `test/LiveSepolia.t.so
 | `src/testnet/SepoliaManifest.sol` | 100.00% (27/27) | 100.00% (24/24) | 100.00% (2/2) | 100.00% (4/4) |
 | `src/testnet/SepoliaManifestJson.sol` | 100.00% (44/44) | 100.00% (56/56) | 76.92% (10/13) | 100.00% (16/16) |
 | `src/testnet/TestnetDeployer.sol` | 95.65% (88/92) | 95.50% (106/111) | 78.57% (11/14) | 90.91% (10/11) |
-| `src/testnet/TestnetDirectAaveStrategy.sol` | 90.62% (58/64) | 79.21% (80/101) | 57.14% (12/21) | 91.67% (11/12) |
+| `src/testnet/TestnetDirectAaveStrategy.sol` | 89.71% (61/68) | 80.00% (88/110) | 54.17% (13/24) | 91.67% (11/12) |
 | `src/testnet/TestnetKeeper.sol` | 97.50% (117/120) | 91.16% (165/181) | 60.00% (24/40) | 100.00% (20/20) |
 | `src/testnet/TestnetMigrator.sol` | 97.92% (47/48) | 96.20% (76/79) | 76.92% (10/13) | 100.00% (7/7) |
 | `src/testnet/TestnetSequencerBypass.sol` | 60.00% (6/10) | 66.67% (4/6) | 100.00% (1/1) | 60.00% (3/5) |
-| `src/testnet/TestnetVault.sol` | 85.22% (196/230) | 81.40% (232/285) | 50.79% (32/63) | 77.36% (41/53) |
-| **Total (suite without LiveSepolia)** | **87.26% (6657/7629)** | **80.99% (8659/10691)** | **41.40% (852/2058)** | **88.51% (955/1079)** |
+| `src/testnet/TestnetVault.sol` | 86.11% (217/252) | 81.73% (264/323) | 49.28% (34/69) | 79.25% (42/53) |
+| **Total (suite without LiveSepolia)** | **87.41% (6720/7688)** | **81.12% (8734/10767)** | **41.56% (864/2079)** | **88.87% (966/1087)** |
 
 `CreSimThrowaway` is the simulation-only receiver. Low coverage there is expected: it is not on the funded path.
 
 ## Suite
 
-`forge test` from `contracts/` with `BASE_SEPOLIA_RPC_URL=https://sepolia.base.org`: 366 passed, 0 failed, 0 skipped, 69 suites.
+`forge test` from `contracts/` with `BASE_SEPOLIA_RPC_URL=https://sepolia.base.org`: 370 passed, 0 failed, 0 skipped, 71 suites.

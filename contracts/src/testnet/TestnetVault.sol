@@ -275,18 +275,36 @@ contract TestnetVault is ERC20 {
             if (amt > 0) {
                 idle -= amt;
                 IERC20(asset).forceApprove(strategy_, amt);
-                ITestnetStrategy(strategy_).deposit(amt, address(this));
+                uint256 credited = ITestnetStrategy(strategy_).deposit(amt, address(this));
                 IERC20(asset).forceApprove(strategy_, 0);
-                sp.current_debt += amt;
-                debt += amt;
+                if (credited > amt) credited = amt;
+                // Book what the strategy can recover, not the USDC that left idle.
+                // Aave's index can credit one unit less than the amount supplied.
+                sp.current_debt += credited;
+                debt += credited;
+                uint256 live = ITestnetStrategy(strategy_).estimatedAssets();
+                if (sp.current_debt > live) {
+                    uint256 extra = sp.current_debt - live;
+                    sp.current_debt = live;
+                    debt -= extra;
+                }
             }
         } else if (target < sp.current_debt) {
             uint256 want = sp.current_debt - target;
+            uint256 cashBefore = IERC20(asset).balanceOf(address(this));
             uint256 got = ITestnetStrategy(strategy_).withdraw(want, address(this), address(this));
+            uint256 received = IERC20(asset).balanceOf(address(this)) - cashBefore;
+            if (got > received) got = received;
             if (got > sp.current_debt) got = sp.current_debt;
             sp.current_debt -= got;
             debt -= got;
             idle += got;
+            uint256 live = ITestnetStrategy(strategy_).estimatedAssets();
+            if (sp.current_debt > live) {
+                uint256 extra = sp.current_debt - live;
+                sp.current_debt = live;
+                debt -= extra;
+            }
         }
         return sp.current_debt;
     }
@@ -427,15 +445,24 @@ contract TestnetVault is ERC20 {
             if (sp.activation == 0 || sp.current_debt == 0) continue;
             uint256 want = rest > sp.current_debt ? sp.current_debt : rest;
             uint256 pulled;
+            uint256 cashBefore = IERC20(asset).balanceOf(address(this));
             try ITestnetStrategy(s).withdraw(want, address(this), address(this)) returns (uint256 amount) {
                 pulled = amount;
             } catch {
                 pulled = 0;
             }
+            uint256 received = IERC20(asset).balanceOf(address(this)) - cashBefore;
+            if (pulled > received) pulled = received;
             if (pulled > sp.current_debt) pulled = sp.current_debt;
             if (pulled > rest) pulled = rest;
             sp.current_debt -= pulled;
             debt -= pulled;
+            uint256 live = ITestnetStrategy(s).estimatedAssets();
+            if (sp.current_debt > live) {
+                uint256 extra = sp.current_debt - live;
+                sp.current_debt = live;
+                debt -= extra;
+            }
             got += pulled;
             rest -= pulled;
         }

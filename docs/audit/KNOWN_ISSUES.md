@@ -1,8 +1,10 @@
 # Known issues
 
-Baseline `96a32cb`. Findings only. No contract fix is included.
+Baseline `96a32cb`. V2-1 is fixed in this pull request for newly deployed bytecode. The live shut vault still runs the old bytecode until a redeploy.
 
 ## V2-1. Shut v2 vault books 1 unit more than Aave can return
+
+**Status:** Fixed in source on this pull request. `TestnetDirectAaveStrategy.deposit` returns the recoverable increase, `withdraw` returns USDC actually paid, and `TestnetVault` books those amounts and then caps strategy debt at `estimatedAssets()`. A fresh deploy that supplies 15 USDC no longer books more debt than the strategy can return. The live vault `0xf12bbAFe6C26C402aF2C056080bf2bD682E040D0` is unchanged until redeploy.
 
 **Severity:** Low (1–2 base units of faucet USDC on this vault). The same booking rule would scale with every Aave supply and withdraw.
 
@@ -27,9 +29,7 @@ The unverified guess that "strategy rounding on deposit/withdraw" is the cause i
 
 A last **user** can still be shorted in a different holder set: if idle is already 0 and that user is owed more than the strategy can pull, a 0 bps withdraw reverts `TooMuchLoss` (or fails the cash transfer if the strategy over-reports the pull), and a redeem with the default 10,000 bps max loss pays what Aave returns. They are not stuck if they redeem; they can be 1 unit short.
 
-**Recommended fix (not done here).** After `strategy.deposit` / `withdraw`, book the actual USDC or aToken change, or report the strategy in the same flow as the allocate. Stop treating a 1-unit Aave gap as dust when the vault is about to shut or when idle is 0. Keep `maxWithdraw` as the user-facing ceiling. Kevin asked for findings first.
-
-Evidence: `contracts/test/V2ShutdownLiquidity.t.sol`.
+**Fix landed.** Allocate books the credited recoverable amount. Deallocate and user pulls book USDC actually received, then snap debt down if Aave's remaining balance is lower. Access control is unchanged. Evidence for the old live vault: `contracts/test/V2ShutdownLiquidity.t.sol`. Evidence for the fix: `contracts/test/AaveRounding.t.sol`.
 
 ## Other open items already recorded
 
