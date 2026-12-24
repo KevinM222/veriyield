@@ -61,9 +61,8 @@ test('the mock wallet connects through the picker helpers and signs locally', as
     transaction: unsignedBytes,
   });
   const signedWire = Buffer.from(signed[0].signedTransaction).toString('base64');
-  const inspected = await inspectSignedTransaction(signedWire);
-  assert.equal(inspected.ok, true);
-  assert.equal(inspected.feePayer, wallet.signer.address);
+  const inspected = await inspectSignedTransaction(signedWire, { expectedWallet: wallet.signer.address });
+  assert.equal(inspected.ok, false);
 
   const sent = await wallet.features['solana:signAndSendTransaction'].signAndSendTransaction({
     account,

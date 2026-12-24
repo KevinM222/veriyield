@@ -39,10 +39,13 @@ export function assertAlreadySigned(wire) {
   }
 }
 
-export async function relaySignedTransaction(wire, urls = sendRpcUrls(), inspectOptions = {}) {
+export async function relaySignedTransaction(wire, expectedWallet, urls = sendRpcUrls(), inspectOptions = {}) {
+  if (typeof expectedWallet !== 'string' || !expectedWallet) {
+    return { ok: false, status: 400, error: 'invalid request' };
+  }
   const signed = assertAlreadySigned(wire);
   if (!signed.ok) return { ok: false, status: 400, error: 'invalid request' };
-  const inspected = await inspectSignedTransaction(wire, inspectOptions);
+  const inspected = await inspectSignedTransaction(wire, { ...inspectOptions, expectedWallet });
   if (!inspected.ok) return { ok: false, status: 400, error: 'invalid request' };
 
   const payload = JSON.stringify({

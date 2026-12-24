@@ -42,6 +42,19 @@ export function SolanaConnectButton() {
   }, []);
 
   useEffect(() => {
+    if (!mounted || !selectedAccount?.address) return undefined;
+    const wallet = selectedAccount.address;
+    fetch(`/api/solana-rpc?wallet=${encodeURIComponent(wallet)}`, {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    }).catch(() => {
+      // Reads keep the previous session if this bind request fails.
+    });
+    return undefined;
+  }, [mounted, selectedAccount?.address]);
+
+  useEffect(() => {
     if (!mounted || !selectedAccount) return undefined;
     let saved = null;
     try {
