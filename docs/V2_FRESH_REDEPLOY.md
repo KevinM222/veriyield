@@ -17,7 +17,7 @@ The CRE keeper adapter source is unchanged on this branch. The constructor stays
 | Candidate manifest | `contracts/deployments/base-sepolia.v2.redeploy.json` |
 | Live dashboard manifest | `contracts/deployments/base-sepolia.json` (not written) |
 | Existing v2 candidate | `contracts/deployments/base-sepolia.next.json` (not written) |
-| Monitor input | `contracts/deployments/base-sepolia.v2.json` (not written). The monitor still reads this path from `cre/peg-rate-verification/v2CandidateManifest.ts`. This package does not edit that TypeScript file. |
+| Monitor input | `contracts/deployments/base-sepolia.v2.redeploy.json` via `cre/peg-rate-verification/v2CandidateManifest.ts`. `contracts/deployments/base-sepolia.v2.json` is not written. |
 
 The candidate path is fixed. `VERIYIELD_WRITE_MANIFEST=true` reverts. `--broadcast` reverts.
 

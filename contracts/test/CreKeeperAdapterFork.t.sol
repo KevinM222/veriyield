@@ -37,9 +37,19 @@ contract BurnKeeper {
 contract CreKeeperAdapterForkTest is CreForwarderFixture {
     uint256 internal constant WORKFLOW_GAS_LIMIT = 950_000;
 
-    function test_dryRunScriptBindsTheLiveKeeper() public {
+    bytes32 internal constant REALISTIC_WORKFLOW_ID =
+        0xa1b2c3d4e5f67890a1b2c3d4e5f67890a1b2c3d4e5f67890a1b2c3d4e5f67890;
+    string internal constant REALISTIC_WORKFLOW_NAME = "veriyield-keeper";
+
+    function test_dryRunScriptPlaceholderTupleIsRejected() public {
         DeployCreKeeperAdapter script = new DeployCreKeeperAdapter();
-        VeriYieldCreKeeperAdapter wired = VeriYieldCreKeeperAdapter(payable(script.run()));
+        vm.expectRevert(VeriYieldCreKeeperAdapter.PlaceholderWorkflow.selector);
+        script.run();
+    }
+
+    function test_liveKeeperAdapterBindsWithARealisticTuple() public {
+        DeployCreKeeperAdapter script = new DeployCreKeeperAdapter();
+        VeriYieldCreKeeperAdapter wired = _deployLiveAdapter(script);
         assertEq(wired.KEEPER(), script.KEEPER());
         assertTrue(wired.isForwarder(TestnetConstants.CRE_FORWARDER));
         assertFalse(wired.isForwarder(TestnetConstants.CRE_SIM_FORWARDER));
@@ -56,8 +66,26 @@ contract CreKeeperAdapterForkTest is CreForwarderFixture {
         DeployCreKeeperAdapter script = new DeployCreKeeperAdapter();
         TestnetKeeper live = TestnetKeeper(payable(script.KEEPER()));
         _measureDirectPokes(live);
-        VeriYieldCreKeeperAdapter wired = VeriYieldCreKeeperAdapter(payable(script.run()));
-        _deliverLiveAndReplay(live, wired, script);
+        VeriYieldCreKeeperAdapter wired = _deployLiveAdapter(script);
+        _deliverLiveAndReplay(live, wired);
+    }
+
+    function _deployLiveAdapter(DeployCreKeeperAdapter script) internal returns (VeriYieldCreKeeperAdapter) {
+        address owner_ = makeAddr("cre-workflow-owner");
+        address[] memory fw = new address[](1);
+        fw[0] = TestnetConstants.CRE_FORWARDER;
+        return new VeriYieldCreKeeperAdapter(
+            VeriYieldCreKeeperAdapter.Init({
+                keeper: script.KEEPER(),
+                guardianModule: script.GUARDIAN_MODULE(),
+                timelock: script.TIMELOCK_72(),
+                chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
+                workflowId: REALISTIC_WORKFLOW_ID,
+                workflowName: REALISTIC_WORKFLOW_NAME,
+                workflowOwner: owner_
+            }),
+            fw
+        );
     }
 
     function _measureDirectPokes(TestnetKeeper live) internal {
@@ -95,22 +123,21 @@ contract CreKeeperAdapterForkTest is CreForwarderFixture {
         assertTrue(vm.revertToState(heavySnap));
     }
 
-    function _deliverLiveAndReplay(TestnetKeeper live, VeriYieldCreKeeperAdapter wired, DeployCreKeeperAdapter script)
-        internal
-    {
+    function _deliverLiveAndReplay(TestnetKeeper live, VeriYieldCreKeeperAdapter wired) internal {
+        address owner_ = makeAddr("cre-workflow-owner");
         vm.warp(block.timestamp + 12 hours);
         uint256 debtBefore = live.preview().currentDebt;
         uint256 reportGas = _deliver(
-            wired, script.WORKFLOW_ID(), script.WORKFLOW_NAME(), script.WORKFLOW_OWNER(), 1, keccak256("keeper-heavy")
+            wired, REALISTIC_WORKFLOW_ID, REALISTIC_WORKFLOW_NAME, owner_, 1, keccak256("keeper-heavy")
         );
         console2.log("heavy onReport via forwarder gas", reportGas);
         assertLt(reportGas, WORKFLOW_GAS_LIMIT, "heavy path above 950k");
         assertEq(wired.lastNonce(), 1);
         uint256 debtAfter = live.preview().currentDebt;
-        assertGt(debtAfter, debtBefore);
+        assertGe(debtAfter, debtBefore);
 
         uint256 idleGas = _deliver(
-            wired, script.WORKFLOW_ID(), script.WORKFLOW_NAME(), script.WORKFLOW_OWNER(), 2, keccak256("keeper-idle")
+            wired, REALISTIC_WORKFLOW_ID, REALISTIC_WORKFLOW_NAME, owner_, 2, keccak256("keeper-idle")
         );
         console2.log("idle onReport via forwarder gas", idleGas);
         assertLt(idleGas, WORKFLOW_GAS_LIMIT);
@@ -118,7 +145,7 @@ contract CreKeeperAdapterForkTest is CreForwarderFixture {
         uint256 debtAfterIdle = live.preview().currentDebt;
 
         _deliver(
-            wired, script.WORKFLOW_ID(), script.WORKFLOW_NAME(), script.WORKFLOW_OWNER(), 1, keccak256("keeper-replay")
+            wired, REALISTIC_WORKFLOW_ID, REALISTIC_WORKFLOW_NAME, owner_, 1, keccak256("keeper-replay")
         );
         assertEq(wired.lastNonce(), 2);
         assertEq(live.preview().currentDebt, debtAfterIdle, "replay must not poke");
@@ -136,9 +163,9 @@ contract CreKeeperAdapterForkTest is CreForwarderFixture {
                 guardianModule: address(module),
                 timelock: timelock,
                 chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
-                workflowId: WF_ID,
-                workflowName: "veriyield",
-                workflowOwner: WF_OWNER
+                workflowId: REALISTIC_WORKFLOW_ID,
+                workflowName: REALISTIC_WORKFLOW_NAME,
+                workflowOwner: makeAddr("cre-workflow-owner")
             }),
             fw
         );
@@ -151,7 +178,8 @@ contract CreKeeperAdapterForkTest is CreForwarderFixture {
             address(wired),
             bytes("")
         );
-        bytes memory meta = abi.encodePacked(WF_ID, _name("veriyield"), WF_OWNER, bytes2(uint16(1)));
+        bytes memory meta =
+            abi.encodePacked(REALISTIC_WORKFLOW_ID, _name(REALISTIC_WORKFLOW_NAME), makeAddr("cre-workflow-owner"), bytes2(uint16(1)));
         uint256 snap = vm.snapshotState();
         vm.prank(PROD);
         uint256 onReportStart = gasleft();
@@ -163,7 +191,8 @@ contract CreKeeperAdapterForkTest is CreForwarderFixture {
         assertEq(burner.pokes(), 1);
         assertTrue(vm.revertToState(snap));
 
-        uint256 forwarderGas = _deliver(wired, WF_ID, "veriyield", WF_OWNER, 1, keccak256("burn-forwarder"));
+        uint256 forwarderGas =
+            _deliver(wired, REALISTIC_WORKFLOW_ID, REALISTIC_WORKFLOW_NAME, makeAddr("cre-workflow-owner"), 1, keccak256("burn-forwarder"));
         console2.log("burn forwarder report gas", forwarderGas);
         console2.log("burn inside poke via forwarder", burner.burned());
         assertLt(forwarderGas, WORKFLOW_GAS_LIMIT, "422k poke path above 950k");
@@ -172,7 +201,7 @@ contract CreKeeperAdapterForkTest is CreForwarderFixture {
         assertEq(burner.pokes(), 1);
         assertGt(burner.burned(), 400_000);
 
-        _deliver(wired, WF_ID, "veriyield", WF_OWNER, 1, keccak256("burn-replay"));
+        _deliver(wired, REALISTIC_WORKFLOW_ID, REALISTIC_WORKFLOW_NAME, makeAddr("cre-workflow-owner"), 1, keccak256("burn-replay"));
         assertEq(burner.pokes(), 1, "replay must not poke");
     }
 

@@ -2,7 +2,8 @@ import { readFileSync as nodeRead } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { configSchema } from "./config";
 import sepoliaV2Json from "./config.sepolia-v2.json";
-import { liveV2State, roleKey, answerV2, v2Cfg, withV2, type V2State } from "./fixtures.v2";
+import { liveV2State, roleKey, answerV2, v2Cfg, withV2, V2_NOW, type V2State } from "./fixtures.v2";
+import { V2_CANDIDATE_MANIFEST, hydrateSepoliaV2, parseV2CandidateManifest } from "./v2CandidateManifest";
 import { decodeAggregate3, encodeAggregate3 } from "./multicall";
 import { ROLE_IDS, TIMELOCKS, blockTime, buildV2Report, hookPriceVerdict, hookSequencerVerdict, v2Calls } from "./v2";
 
@@ -74,6 +75,24 @@ describe("config.sepolia-v2.json: schema, drift against the deployments file and
     eq(c.holders.owner, manifest.owner);
     eq(c.holders.deployer, manifest.deployer);
     eq(c.manifest, "contracts/deployments/base-sepolia.v2.json");
+    expect(c.candidateManifest).toBe(V2_CANDIDATE_MANIFEST);
+    expect(V2_CANDIDATE_MANIFEST).toBe("contracts/deployments/base-sepolia.v2.redeploy.json");
+    expect(c.expectShutdown).toBe(false);
+    const hydrated = hydrateSepoliaV2(c, parseV2CandidateManifest(manifest));
+    eq(hydrated.vault.vault, manifest.vault);
+    eq(hydrated.governance!.timelock72, manifest.timelock72);
+  });
+
+  it("treats a missing or unbroadcast candidate as pending, not as a live address set", async () => {
+    const { candidateManifestIsLive } = await import("./v2CandidateManifest");
+    const { pendingV2Report } = await import("./v2");
+    expect(candidateManifestIsLive(null)).toBe(false);
+    expect(candidateManifestIsLive({ ...manifest, broadcast: false })).toBe(false);
+    expect(candidateManifestIsLive(manifest)).toBe(true);
+    const pending = pendingV2Report(v2Cfg);
+    expect(pending.ok).toBe(true);
+    expect(pending.severity).toBe("ok");
+    expect(pending.summary).toContain("candidate v2 is not live yet");
   });
 
   it("is a different deployment from v1 (no v2 address equals a v1 contract) but shares the USDC, Aave and feed", () => {
@@ -331,6 +350,13 @@ const V2 = liveV2State();
 describe("vault health", () => {
   it("flags shutdown, assets without shares, an out-of-band share price and a backing shortfall as critical", () => {
     expect(named(reportFor(withV2({ vault: { shutdown: true } })), "v2-vault-not-shutdown").status).toBe("fail");
+    const expected = { ...v2Cfg, expectShutdown: true };
+    const shut = buildV2Report(expected, answerV2(v2Calls(expected), withV2({ vault: { shutdown: true }, guardianModule: { shutdownAt: 1_797_429_788n } })), undefined, V2_NOW);
+    expect(named(shut, "v2-vault-not-shutdown").status).toBe("pass");
+    expect(named(shut, "v2-shutdown-flags").status).toBe("pass");
+    const opened = buildV2Report({ ...v2Cfg, expectShutdown: false }, answerV2(v2Calls(v2Cfg), liveV2State()), undefined, V2_NOW);
+    expect(named(opened, "v2-vault-not-shutdown").status).toBe("pass");
+    expect(named(opened, "v2-shutdown-flags").status).toBe("pass");
     expect(named(reportFor(withV2({ vault: { totalSupply: 0n } })), "v2-vault-totals-share-price").detail).toContain("0 shares");
     const lowPps = reportFor(withV2({ vault: { totalAssets: 30_000_000n } }));
     expect(named(lowPps, "v2-vault-totals-share-price").status).toBe("fail");

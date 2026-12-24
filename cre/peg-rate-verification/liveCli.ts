@@ -4,6 +4,7 @@
  * 3 the harness itself could not run (bad flag or config); issue-API trouble never changes 0/1/2.
  */
 import { configSchema, type Config } from "./config";
+import { candidateManifestAbs, hydrateV2Profile, readCandidateManifest } from "./loadV2Config";
 import { GitHubIssues, planIssues, type GhRequest, type IssueAction } from "./issues";
 import { httpTransport, PROFILES, runLive, toMarkdown, type LiveEnvelope, type ProfileName, type RpcMap, type Transport } from "./live";
 import defaultRpcs from "./live.rpcs.json";
@@ -146,6 +147,11 @@ export async function runCli(argv: string[], env: Record<string, string | undefi
       const path = args.configs[n] ?? `${baseDir}/${CONFIG_FILES[n]}`;
       const cfg = configSchema.parse(JSON.parse(d.readText(path)));
       if (!cfg[n]) throw new Error(`${path} has no "${n}" profile`);
+      if (n === "sepoliaV2" && cfg.sepoliaV2) {
+        const repoRoot = `${baseDir}/../..`;
+        const manifestPath = candidateManifestAbs(repoRoot, cfg.sepoliaV2);
+        cfg.sepoliaV2 = hydrateV2Profile(cfg.sepoliaV2, readCandidateManifest(d.readText, manifestPath));
+      }
       configs[n] = cfg;
     }
   } catch (e) {

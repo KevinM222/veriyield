@@ -33,6 +33,10 @@ jobs:
         env:
           BASE_RPC_URL: https://mainnet.base.org
           BASE_SEPOLIA_RPC_URL: https://sepolia.base.org
+          # Test-only tuple for the adapter simulation. Not a live CRE workflow.
+          CRE_KEEPER_WORKFLOW_ID: "0x1111111111111111111111111111111111111111111111111111111111111111"
+          CRE_KEEPER_WORKFLOW_NAME: ci-dry-run-keeper
+          CRE_KEEPER_WORKFLOW_OWNER: "0x1111111111111111111111111111111111111111"
         run: bash script/dry-run-go-ahead.sh
       # No-fork anvil. RPC env is cleared so this does not fork Base. Chain id must be 31337.
       - name: Local migrator rehearsal

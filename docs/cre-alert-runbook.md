@@ -47,7 +47,7 @@ Read-only monitor of Chainlink's SOL / USD feed on Solana mainnet. Details: [cha
 | `solana:sol-usd:identity` | critical | On-chain description or decimals differ from the config | The address points at a different feed or Chainlink replaced it. Same steps as above. |
 | `solana:sol-usd:price` | warning | Answer non-positive or outside the 10–1000 USD band | A real SOL move beyond the band (then widen the band in a PR that says why) or a bad feed. Compare with the Ethereum SOL / USD feed and an exchange. |
 | `solana:sol-usd:freshness` | warning | Last transmission older than 180 s heartbeat + 120 s margin | Public Solana RPC lag, or Chainlink's feed stopped updating. Re-run; if it persists past two runs, check the feed on data.chain.link. |
-| `cross:sol-usd:solana-vs-ethereum-mainnet` | warning > 300 bps, critical > 1000 bps | The Solana and Ethereum SOL / USD feeds disagree | The Ethereum feed updates every 86,400 s or on a 0.5% deviation, so gaps of ~100 bps are normal. A larger, persistent gap means one feed is wrong or stale: check both on data.chain.link. |
+| `cross:sol-usd:solana-vs-ethereum-mainnet` | warning > 300 bps, critical > 1000 bps | The Solana and Ethereum SOL / USD feeds disagree, or the Ethereum SOL / USD round is older than 86,400 s heartbeat + 3,600 s margin | The Ethereum feed updates every 86,400 s or on its deviation threshold, so gaps of ~100 bps are normal. Heartbeat updates can land a few minutes after 24 h (issue #145: 87,299 s vs the old 86,520 s limit). A larger, persistent gap means one feed is wrong or stale: check both on data.chain.link. |
 
 ## Base Sepolia v2 vault (`sepolia-v2-settings`)
 

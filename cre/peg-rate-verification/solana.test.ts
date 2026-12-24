@@ -157,7 +157,10 @@ describe("crossCheck (Solana vs Ethereum SOL/USD)", () => {
     expect(run(eth(67.3673 / 0.97))).toMatchObject({ status: "pass" });
   });
   it("a stale or unreadable Ethereum feed, bad decimals, or an unreadable Solana feed fail with the reason", () => {
-    expect(run({ ...EVM_REAL, updatedAt: BigInt(NOW - 90_000) } as typeof EVM_REAL).detail).toContain("is stale or invalid");
+    expect(run({ ...EVM_REAL, updatedAt: BigInt(NOW - 90_001) } as typeof EVM_REAL).detail).toContain("is stale or invalid");
+    expect(run({ ...EVM_REAL, updatedAt: BigInt(NOW - 87_299) } as typeof EVM_REAL).status).toBe("pass");
+    expect(cfg.crossCheckStalenessMarginSeconds).toBe(3600);
+    expect(cfg.stalenessMarginSeconds).toBe(120);
     expect(run({ ok: false, error: "rpc down" }).detail).toContain("ethereum-mainnet SOL / USD unreadable: rpc down");
     expect(run({ ...EVM_REAL, decimals: 18 } as typeof EVM_REAL).detail).toContain("decimals 18, config expects 8");
     expect(crossCheck(cfg, c0, d, undefined, NOW).detail).toContain("unreadable: no reading");

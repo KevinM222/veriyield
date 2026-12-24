@@ -357,6 +357,179 @@ contract CreKeeperAdapterTest is Test {
         new VeriYieldCreKeeperAdapter(_init(address(0xBEEF), address(module)), fw);
     }
 
+    function test_constructorRejectsEachBadWorkflowInput() public {
+        address[] memory fw = new address[](1);
+        fw[0] = forwarder;
+
+        VeriYieldCreKeeperAdapter.Init memory zeroId = _init(address(keeper), address(module));
+        zeroId.workflowId = bytes32(0);
+        vm.expectRevert(VeriYieldCreKeeperAdapter.BadParams.selector);
+        new VeriYieldCreKeeperAdapter(zeroId, fw);
+
+        VeriYieldCreKeeperAdapter.Init memory zeroOwner = _init(address(keeper), address(module));
+        zeroOwner.workflowOwner = address(0);
+        vm.expectRevert(VeriYieldCreKeeperAdapter.BadParams.selector);
+        new VeriYieldCreKeeperAdapter(zeroOwner, fw);
+
+        VeriYieldCreKeeperAdapter.Init memory emptyName = _init(address(keeper), address(module));
+        emptyName.workflowName = "";
+        vm.expectRevert(VeriYieldCreKeeperAdapter.BadParams.selector);
+        new VeriYieldCreKeeperAdapter(emptyName, fw);
+
+        VeriYieldCreKeeperAdapter.Init memory blankName = _init(address(keeper), address(module));
+        blankName.workflowName = "   ";
+        vm.expectRevert(VeriYieldCreKeeperAdapter.BadParams.selector);
+        new VeriYieldCreKeeperAdapter(blankName, fw);
+
+        VeriYieldCreKeeperAdapter.Init memory zeroSelector = _init(address(keeper), address(module));
+        zeroSelector.chainSelector = 0;
+        vm.expectRevert(VeriYieldCreKeeperAdapter.BadParams.selector);
+        new VeriYieldCreKeeperAdapter(zeroSelector, fw);
+
+        VeriYieldCreKeeperAdapter.Init memory zeroKeeper = _init(address(keeper), address(module));
+        zeroKeeper.keeper = address(0);
+        vm.expectRevert(VeriYieldCreKeeperAdapter.BadParams.selector);
+        new VeriYieldCreKeeperAdapter(zeroKeeper, fw);
+
+        VeriYieldCreKeeperAdapter.Init memory zeroModule = _init(address(keeper), address(module));
+        zeroModule.guardianModule = address(0);
+        vm.expectRevert(VeriYieldCreKeeperAdapter.BadParams.selector);
+        new VeriYieldCreKeeperAdapter(zeroModule, fw);
+
+        VeriYieldCreKeeperAdapter.Init memory zeroTimelock = _init(address(keeper), address(module));
+        zeroTimelock.timelock = address(0);
+        vm.expectRevert(VeriYieldCreKeeperAdapter.BadParams.selector);
+        new VeriYieldCreKeeperAdapter(zeroTimelock, fw);
+
+        VeriYieldCreKeeperAdapter.Init memory keeperPlaceholder = _init(address(keeper), address(module));
+        keeperPlaceholder.workflowId = adapter.PLACEHOLDER_KEEPER_WORKFLOW_ID();
+        vm.expectRevert(VeriYieldCreKeeperAdapter.PlaceholderWorkflow.selector);
+        new VeriYieldCreKeeperAdapter(keeperPlaceholder, fw);
+
+        VeriYieldCreKeeperAdapter.Init memory receiverPlaceholder = _init(address(keeper), address(module));
+        receiverPlaceholder.workflowId = adapter.PLACEHOLDER_RECEIVER_WORKFLOW_ID();
+        vm.expectRevert(VeriYieldCreKeeperAdapter.PlaceholderWorkflow.selector);
+        new VeriYieldCreKeeperAdapter(receiverPlaceholder, fw);
+
+        VeriYieldCreKeeperAdapter.Init memory ownerA = _init(address(keeper), address(module));
+        ownerA.workflowOwner = adapter.PLACEHOLDER_WORKFLOW_OWNER();
+        vm.expectRevert(VeriYieldCreKeeperAdapter.PlaceholderWorkflow.selector);
+        new VeriYieldCreKeeperAdapter(ownerA, fw);
+
+        VeriYieldCreKeeperAdapter.Init memory ownerB = _init(address(keeper), address(module));
+        ownerB.workflowOwner = adapter.PLACEHOLDER_WORKFLOW_OWNER_B();
+        vm.expectRevert(VeriYieldCreKeeperAdapter.PlaceholderWorkflow.selector);
+        new VeriYieldCreKeeperAdapter(ownerB, fw);
+
+        VeriYieldCreKeeperAdapter.Init memory simOwner = _init(address(keeper), address(module));
+        simOwner.workflowOwner = TestnetConstants.CRE_SIM_FORWARDER;
+        vm.expectRevert(VeriYieldCreKeeperAdapter.SimForwarder.selector);
+        new VeriYieldCreKeeperAdapter(simOwner, fw);
+
+        address[] memory zeroForwarder = new address[](1);
+        zeroForwarder[0] = address(0);
+        vm.expectRevert(VeriYieldCreKeeperAdapter.BadParams.selector);
+        new VeriYieldCreKeeperAdapter(_init(address(keeper), address(module)), zeroForwarder);
+    }
+
+    function test_constructorHappyPathWithRealisticTuple() public {
+        // Shape matches the 32-byte id `cre workflow deploy` prints. This is a
+        // test fixture, not a registered workflow.
+        bytes32 realisticId = 0xa1b2c3d4e5f67890a1b2c3d4e5f67890a1b2c3d4e5f67890a1b2c3d4e5f67890;
+        address realisticOwner = makeAddr("cre-workflow-owner");
+        VeriYieldCreKeeperAdapter.Init memory init = _init(address(keeper), address(module));
+        init.workflowId = realisticId;
+        init.workflowName = "veriyield-keeper";
+        init.workflowOwner = realisticOwner;
+        address[] memory fw = new address[](1);
+        fw[0] = TestnetConstants.CRE_FORWARDER;
+        VeriYieldCreKeeperAdapter wired = new VeriYieldCreKeeperAdapter(init, fw);
+        bytes10 encoded = wired.encodeWorkflowName("veriyield-keeper");
+        assertTrue(wired.allowedWorkflows(wired.workflowKey(realisticId, encoded, realisticOwner)));
+        assertEq(wired.workflowExpiry(wired.workflowKey(realisticId, encoded, realisticOwner)), 0);
+        assertTrue(wired.isForwarder(TestnetConstants.CRE_FORWARDER));
+        assertFalse(wired.isForwarder(TestnetConstants.CRE_SIM_FORWARDER));
+        assertEq(wired.CHAIN_SELECTOR(), TestnetConstants.CRE_CHAIN_SELECTOR);
+        assertEq(wired.lastNonce(), 0);
+    }
+
+    function test_onReportAcceptsTheAllowListedTuple() public {
+        keeper.setResult(true, true);
+        vm.prank(forwarder);
+        adapter.onReport(_meta(), _report(4, 1, ""));
+        assertEq(adapter.lastNonce(), 1);
+        assertEq(adapter.highestSeenNonce(), 1);
+        assertEq(keeper.pokes(), 1);
+        assertFalse(adapter.paused());
+    }
+
+    function test_onReportRejectsWrongWorkflow() public {
+        vm.prank(forwarder);
+        adapter.onReport(_metaWith(keccak256("other-workflow"), name, owner), _report(4, 1, ""));
+        assertEq(adapter.lastNonce(), 0);
+        assertEq(adapter.highestSeenNonce(), 0);
+        assertEq(keeper.pokes(), 0);
+    }
+
+    function test_onReportRejectsExpiredReport() public {
+        bytes memory soon = abi.encode(
+            uint8(4),
+            uint64(1),
+            uint64(block.timestamp + 30 minutes),
+            TestnetConstants.CRE_CHAIN_SELECTOR,
+            address(adapter),
+            bytes("")
+        );
+        vm.warp(block.timestamp + 2 hours);
+        vm.prank(forwarder);
+        adapter.onReport(_meta(), soon);
+        assertEq(adapter.lastNonce(), 0);
+        assertEq(adapter.highestSeenNonce(), 1);
+        assertEq(keeper.pokes(), 0);
+    }
+
+    function test_onReportRejectsNonceGap() public {
+        vm.prank(forwarder);
+        adapter.onReport(_meta(), _report(4, type(uint64).max, ""));
+        assertEq(adapter.highestSeenNonce(), 0);
+        assertEq(adapter.lastNonce(), 0);
+        assertEq(keeper.pokes(), 0);
+    }
+
+    function test_onReportRejectsWrongChainAndWrongReceiver() public {
+        vm.prank(forwarder);
+        adapter.onReport(
+            _meta(),
+            abi.encode(uint8(4), uint64(1), uint64(block.timestamp + 1 hours), uint64(1), address(adapter), bytes(""))
+        );
+        vm.prank(forwarder);
+        adapter.onReport(
+            _meta(),
+            abi.encode(
+                uint8(4),
+                uint64(1),
+                uint64(block.timestamp + 1 hours),
+                TestnetConstants.CRE_CHAIN_SELECTOR,
+                makeAddr("other-receiver"),
+                bytes("")
+            )
+        );
+        assertEq(adapter.highestSeenNonce(), 0);
+        assertEq(adapter.lastNonce(), 0);
+        assertEq(keeper.pokes(), 0);
+    }
+
+    function test_onReportRejectsWhenPaused() public {
+        vm.prank(guardian);
+        adapter.pause();
+        vm.prank(forwarder);
+        adapter.onReport(_meta(), _report(4, 1, ""));
+        assertEq(keeper.pokes(), 0);
+        assertEq(adapter.lastNonce(), 0);
+        assertEq(adapter.highestSeenNonce(), 1);
+        assertTrue(adapter.paused());
+    }
+
     function test_scriptRefusesMainnetBeforeAnyFork() public {
         DeployCreKeeperAdapter script = new DeployCreKeeperAdapter();
         vm.chainId(BaseConstants.CHAIN_ID);

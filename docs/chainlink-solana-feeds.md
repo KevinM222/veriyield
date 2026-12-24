@@ -94,7 +94,7 @@ validated against 248 bytes captured live (fixture `cre/peg-rate-verification/fi
 | `solana:sol-usd:identity` | critical | on-chain description and decimals equal the config (wrong account or replaced feed) |
 | `solana:sol-usd:price` | warning (asset) | answer positive and inside the 10-1000 USD sanity band |
 | `solana:sol-usd:freshness` | warning | transmission timestamp within heartbeat 180 s + 120 s margin |
-| `cross:sol-usd:solana-vs-ethereum-mainnet` | warning above 300 bps, critical above 1000 bps | Solana SOL / USD vs Ethereum mainnet SOL / USD proxy (`0x4ffC43a60e009B551865A93d232E33Fce9f01507`) |
+| `cross:sol-usd:solana-vs-ethereum-mainnet` | warning above 300 bps, critical above 1000 bps | Solana SOL / USD vs Ethereum mainnet SOL / USD proxy (`0x4ffC43a60e009B551865A93d232E33Fce9f01507`). The Ethereum side is fresh within heartbeat 86,400 s + `crossCheckStalenessMarginSeconds` 3,600 s. The Solana 120 s margin is not applied to that 24 h feed. |
 
 Live observation (3 Dec 2026, ~3:30 PM ET): Solana 67.37 vs Ethereum 67.95, ~85-93 bps apart, which is normal: the
 Ethereum feed has an 86,400 s heartbeat and only updates on its deviation threshold

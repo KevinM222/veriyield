@@ -19,7 +19,7 @@
  * touches no secrets. A PASS only means "ready for Kevin's decision".
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { alertingOffGate, configSanityGate, liveMonitorWorkflowGate, solanaConfigGate, solanaLiveGate, forbiddenCommandScan, manifestGate, secretScan, simulationGate, workflowYamlGate } from "./lib/gates.mjs";
@@ -80,7 +80,9 @@ record("static", "alerting-off", r, ms);
 [r, ms] = timed(() => manifestGate(sepoliaCfg, json(join(repo, "contracts/deployments/base-sepolia.json"))));
 record("static", "addresses-match-manifest", r, ms);
 const sepoliaV2Cfg = json(join(pkgDir, "config.sepolia-v2.json"));
-[r, ms] = timed(() => v2ConfigGate(sepoliaV2Cfg, json(join(repo, "contracts/deployments/base-sepolia.v2.json"))));
+const v2ManifestRel = sepoliaV2Cfg.sepoliaV2?.candidateManifest ?? "contracts/deployments/base-sepolia.v2.redeploy.json";
+const v2ManifestPath = join(repo, v2ManifestRel);
+[r, ms] = timed(() => v2ConfigGate(sepoliaV2Cfg, existsSync(v2ManifestPath) ? json(v2ManifestPath) : null));
 record("static", "v2-addresses-match-manifest", r, ms);
 [r, ms] = timed(() => configSanityGate(monitorCfg, sepoliaCfg));
 record("static", "config-sanity", r, ms);

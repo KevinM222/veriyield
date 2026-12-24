@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeChain } from '../../../../cre/peg-rate-verification/fakeChain';
 import { FIXTURE_NOW } from '../../../../cre/peg-rate-verification/fixtures.sepolia';
 import rpcs from '../../../../cre/peg-rate-verification/live.rpcs.json';
+import liveV2Manifest from '../../../../contracts/deployments/base-sepolia.v2.json';
 import { RUNNER, SCHEMA, collectStatus } from './status';
+
+const withLiveCandidate = (opts) => collectStatus({ candidateManifest: liveV2Manifest, ...opts });
 import { GET_BLOCK_NUMBER } from './rpcSanity';
 
 const HEAD_HEX = '0x4400000';
@@ -12,7 +15,7 @@ const NOW = FIXTURE_NOW;
 describe('collectStatus (mocked chain, shared CRE check code)', () => {
   it('runs the Base mainnet, Base Sepolia v1 and Base Sepolia v2 profiles and reports a clean pass', async () => {
     const fake = fakeChain({ now: NOW });
-    const body = await collectStatus({ transport: fake.transport, nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: fake.transport, nowSeconds: NOW });
     expect(body.ok).toBe(true);
     expect(body.schema).toBe(SCHEMA);
     expect(body.severity).toBe('ok');
@@ -28,7 +31,7 @@ describe('collectStatus (mocked chain, shared CRE check code)', () => {
   });
 
   it('lists the v2 testnet findings as informational: visible, but not counted and not a failure', async () => {
-    const body = await collectStatus({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW });
     const v2 = body.profiles.sepoliaV2;
     expect(v2.checks).toHaveLength(33);
     expect(v2.informational.map((c) => c.name)).toEqual(['v2-timelock-min-delay', 'v2-temp-signers']);
@@ -44,7 +47,7 @@ describe('collectStatus (mocked chain, shared CRE check code)', () => {
   });
 
   it('returns the v2 feed round and facts as the hook sees them, and the contracts watched', async () => {
-    const body = await collectStatus({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW });
     const v2 = body.profiles.sepoliaV2;
     expect(v2.rounds).toHaveLength(1);
     expect(v2.rounds[0]).toMatchObject({ id: 'sepolia-v2:usdc-usd', price: 0.99989, hookAccepts: true });
@@ -60,7 +63,7 @@ describe('collectStatus (mocked chain, shared CRE check code)', () => {
   it('a stale v2 feed is critical and named, while v1 stays ok; v2 uses one extra read', async () => {
     const { withV2, liveV2State } = await import('../../../../cre/peg-rate-verification/fixtures.v2');
     const fake = fakeChain({ now: NOW, v2: withV2({ feed: { ageSeconds: 90_001 } }, liveV2State(NOW)) });
-    const body = await collectStatus({ transport: fake.transport, nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: fake.transport, nowSeconds: NOW });
     expect(body.severity).toBe('critical');
     expect(body.failedChecks).toContainEqual({ profile: 'sepoliaV2', name: 'v2-hook-price-ok', severity: 'critical' });
     expect(body.profiles.sepolia.severity).toBe('ok');
@@ -69,7 +72,7 @@ describe('collectStatus (mocked chain, shared CRE check code)', () => {
   });
 
   it('says plainly that this is an off-chain runner and not a CRE DON run', async () => {
-    const body = await collectStatus({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW });
     expect(body.runner).toEqual(RUNNER);
     expect(body.runner.creDonRun).toBe(false);
     expect(body.runner.type).toBe('off-chain-runner');
@@ -78,20 +81,20 @@ describe('collectStatus (mocked chain, shared CRE check code)', () => {
 
   it('reads only Base mainnet and Base Sepolia, never the other chains or Solana', async () => {
     const fake = fakeChain({ now: NOW });
-    await collectStatus({ transport: fake.transport, nowSeconds: NOW });
+    await withLiveCandidate({ transport: fake.transport, nowSeconds: NOW });
     const chains = new Set(fake.seen.map((s) => s.chain));
     expect([...chains].sort()).toEqual(['ethereum-mainnet-base-1', 'ethereum-testnet-sepolia-base-1']);
   });
 
   it('includes the Base check names the CRE workflow uses (USDC/USD peg, ETH/USD, sequencer)', async () => {
-    const body = await collectStatus({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW });
     const names = body.profiles.base.checks.map((c) => c.name);
     expect(names).toEqual(expect.arrayContaining(['base:usdc-usd:price', 'base:usdc-usd:freshness', 'base:eth-usd:price', 'base:eth-usd:freshness', 'base:sequencer']));
     expect(body.profiles.sepolia.checks.map((c) => c.name)).toEqual(expect.arrayContaining(['sepolia-usdc-peg', 'vault-asset', 'reporter-freshness']));
   });
 
   it('returns the round timestamps decoded from the same reads', async () => {
-    const body = await collectStatus({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW });
     const usdc = body.profiles.base.rounds.find((r) => r.id === 'base:usdc-usd');
     expect(usdc).toMatchObject({ pair: 'USDC/USD', price: 1, updatedAt: NOW - 30, ageSeconds: 30 });
     expect(body.profiles.base.rounds.find((r) => r.id === 'base:eth-usd').price).toBe(3000);
@@ -104,7 +107,7 @@ describe('collectStatus (mocked chain, shared CRE check code)', () => {
 
   it('turns a de-pegged USDC feed into a critical status with the failed check named', async () => {
     const fake = fakeChain({ now: NOW, prices: { base: { 'USDC/USD': 0.9 } } });
-    const body = await collectStatus({ transport: fake.transport, nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: fake.transport, nowSeconds: NOW });
     expect(body.severity).toBe('critical');
     expect(body.failedChecks).toContainEqual({ profile: 'base', name: 'base:usdc-usd:price', severity: 'critical' });
     expect(body.passed).toBe(body.total - body.failedChecks.length);
@@ -113,7 +116,7 @@ describe('collectStatus (mocked chain, shared CRE check code)', () => {
 
   it('an RPC failure is a failed check, not a thrown error, and the other profile still reports', async () => {
     const fake = fakeChain({ now: NOW, down: { 'ethereum-mainnet-base-1': 'connection refused' } });
-    const body = await collectStatus({ transport: fake.transport, nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: fake.transport, nowSeconds: NOW });
     expect(body.profiles.base.severity).toBe('critical');
     expect(body.profiles.base.checks.some((c) => /connection refused/.test(c.detail))).toBe(true);
     expect(body.profiles.base.rounds).toEqual([]);
@@ -122,7 +125,7 @@ describe('collectStatus (mocked chain, shared CRE check code)', () => {
 
   it('surfaces the real reporter-freshness warning when the strategy has not reported for over 48h', async () => {
     const stale = fakeChain({ now: NOW + 3 * 86_400 });
-    const body = await collectStatus({ transport: stale.transport, nowSeconds: NOW + 3 * 86_400 });
+    const body = await withLiveCandidate({ transport: stale.transport, nowSeconds: NOW + 3 * 86_400 });
     const names = body.failedChecks.map((c) => c.name);
     expect(names).toContain('reporter-freshness');
   });
@@ -181,7 +184,8 @@ describe('GET /api/chainlink-status', () => {
     expect(res.headers.get('cdn-cache-control')).toBe('no-store');
     expect(res.headers.get('vercel-cdn-cache-control')).toBe('no-store');
     const body = await res.json();
-    expect(body).toMatchObject({ ok: true, severity: 'ok', passed: 63, total: 63, runner: { creDonRun: false }, dataQuality: { status: 'ok', readBlock: 'latest', degradedProfiles: [] } });
+    expect(body).toMatchObject({ ok: true, severity: 'ok', passed: 32, total: 32, runner: { creDonRun: false }, dataQuality: { status: 'ok', readBlock: 'latest', degradedProfiles: [] } });
+    expect(body.profiles.sepoliaV2.summary).toContain('candidate v2 is not live yet');
     expect(body.dataQuality.chains.map((c) => c.status)).toEqual(['ok', 'ok']);
     // only keyless public endpoints from live.rpcs.json were called: eth_call reads plus the head-block probe
     expect(calls.length).toBeGreaterThan(0);
@@ -266,7 +270,7 @@ describe('collectStatus head-block sanity (stale RPC data is degraded, never cri
   });
 
   it('a current head and a current read leave a clean pass unchanged', async () => {
-    const body = await collectStatus({ transport: withHead(fakeChain({ now: NOW })), nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: withHead(fakeChain({ now: NOW })), nowSeconds: NOW });
     expect(body.severity).toBe('ok');
     expect(body.summary).toBe('PASS: 63/63 checks passed');
     expect(body.dataQuality).toMatchObject({ status: 'ok', degradedProfiles: [] });
@@ -276,7 +280,7 @@ describe('collectStatus head-block sanity (stale RPC data is degraded, never cri
   it('Security repro: a stale v2 feed (90,001 s) stays CRITICAL even when the head lags the wall clock', async () => {
     const { withV2, liveV2State } = await import('../../../../cre/peg-rate-verification/fixtures.v2');
     const fake = fakeChain({ now: NOW, v2: withV2({ feed: { ageSeconds: 90_001 } }, liveV2State(NOW)) });
-    const body = await collectStatus({ transport: withHead(fake, { headTs: NOW - 722_111 }), nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: withHead(fake, { headTs: NOW - 722_111 }), nowSeconds: NOW });
     expect(body.severity).toBe('critical');
     expect(body.failedChecks).toContainEqual({ profile: 'sepoliaV2', name: 'v2-hook-price-ok', severity: 'critical' });
     const v2 = body.profiles.sepoliaV2;
@@ -288,7 +292,7 @@ describe('collectStatus head-block sanity (stale RPC data is degraded, never cri
   });
 
   it('an eth_call read far behind the head (cached answer) degrades only the chain it came from', async () => {
-    const body = await collectStatus({ transport: { ...withHead(fakeChain({ now: NOW })), async evmCall(chain, to, data, block) {
+    const body = await withLiveCandidate({ transport: { ...withHead(fakeChain({ now: NOW })), async evmCall(chain, to, data, block) {
       if (data === GET_BLOCK_NUMBER) return '0x' + (chain === 'ethereum-mainnet-base-1' ? 0x4400000n - 400_000n : 0x4400000n).toString(16).padStart(64, '0');
       return fakeChain({ now: NOW }).transport.evmCall(chain, to, data, block);
     } }, nowSeconds: NOW });
@@ -299,7 +303,7 @@ describe('collectStatus head-block sanity (stale RPC data is degraded, never cri
   });
 
   it('a head probe that cannot run makes the chain degraded instead of trusting it', async () => {
-    const body = await collectStatus({ transport: withHead(fakeChain({ now: NOW }), { headError: 'HTTP 503' }), nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: withHead(fakeChain({ now: NOW }), { headError: 'HTTP 503' }), nowSeconds: NOW });
     expect(body.dataQuality.status).toBe('degraded');
     expect(body.profiles.base.degraded.reasons[0]).toContain('could not confirm the RPC head');
   });
@@ -321,7 +325,7 @@ describe('collectStatus cross-RPC check', () => {
   const lag = (endpoint) => ({ endpoint, number: NB - 5000n, timestamp: NOW - 10_000 });
 
   it('names a lagging endpoint in dataQuality; profiles stay ok when the reads came from a current endpoint', async () => {
-    const body = await collectStatus({ transport: eps([cur('rpc-a.example'), lag('rpc-b.example')], 'rpc-a.example'), nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: eps([cur('rpc-a.example'), lag('rpc-b.example')], 'rpc-a.example'), nowSeconds: NOW });
     expect(body.severity).toBe('ok');
     expect(body.dataQuality.status).toBe('ok');
     expect(body.dataQuality.laggingEndpoints).toEqual(['ethereum-mainnet-base-1: rpc-b.example', 'ethereum-testnet-sepolia-base-1: rpc-b.example']);
@@ -329,7 +333,7 @@ describe('collectStatus cross-RPC check', () => {
   });
 
   it('degrades the profiles (warning, never critical) when the reads came from the lagging endpoint, and says which', async () => {
-    const body = await collectStatus({ transport: eps([cur('rpc-a.example'), lag('rpc-b.example')], 'rpc-b.example'), nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: eps([cur('rpc-a.example'), lag('rpc-b.example')], 'rpc-b.example'), nowSeconds: NOW });
     expect(body.severity).toBe('warning');
     expect(body.dataQuality.degradedProfiles).toEqual(['base', 'sepolia', 'sepoliaV2']);
     expect(body.profiles.base.degraded.reasons[0]).toMatch(/rpc-b\.example\) is 10000s \/ 5000 blocks behind rpc-a\.example/);
@@ -388,7 +392,7 @@ describe('Security review of PR #131: a lagging read never hides a real critical
   };
 
   it('stale v2 feed (90,001 s) with the used endpoint 80 s behind the freshest one stays CRITICAL', async () => {
-    const body = await collectStatus({ transport: lagging(await v2({ feed: { ageSeconds: 90_001 } }), 80), nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: lagging(await v2({ feed: { ageSeconds: 90_001 } }), 80), nowSeconds: NOW });
     expect(body.severity).toBe('critical');
     expect(body.failedChecks).toContainEqual({ profile: 'sepoliaV2', name: 'v2-hook-price-ok', severity: 'critical' });
     expect(body.profiles.sepoliaV2.status).toBeUndefined();
@@ -397,14 +401,14 @@ describe('Security review of PR #131: a lagging read never hides a real critical
   });
 
   it('a depeg on Base with the used endpoint lagging stays CRITICAL', async () => {
-    const body = await collectStatus({ transport: lagging(fakeChain({ now: NOW, prices: { base: { 'USDC/USD': 0.9 } } }), 100), nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: lagging(fakeChain({ now: NOW, prices: { base: { 'USDC/USD': 0.9 } } }), 100), nowSeconds: NOW });
     expect(body.severity).toBe('critical');
     expect(body.failedChecks).toContainEqual({ profile: 'base', name: 'base:usdc-usd:price', severity: 'critical' });
     expect(body.failedChecks.some((c) => c.severity === 'unknown')).toBe(false);
   });
 
   it('a depeg on the v2 hook with the used endpoint lagging stays CRITICAL', async () => {
-    const body = await collectStatus({ transport: lagging(await v2({ feed: { answer: 90_000_000n } }), 100), nowSeconds: NOW });
+    const body = await withLiveCandidate({ transport: lagging(await v2({ feed: { answer: 90_000_000n } }), 100), nowSeconds: NOW });
     expect(body.severity).toBe('critical');
     const c = body.profiles.sepoliaV2.checks.find((x) => x.name === 'v2-hook-price-ok');
     expect(c.detail).toContain('outside the depeg band');
@@ -421,5 +425,13 @@ describe('Security review of PR #131: a lagging read never hides a real critical
     const real = degradeView(view, ['read behind head'], 80);
     expect(real.severity).toBe('critical');
     expect(real.checks.find((c) => c.name === 'sepolia-usdc-feed-freshness').severity).toBe('critical');
+  });
+
+  it('a missing or unbroadcast candidate manifest stays healthy and does not watch undeployed addresses', async () => {
+    const body = await collectStatus({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW, candidateManifest: null });
+    expect(body.profiles.sepoliaV2.severity).toBe('ok');
+    expect(body.profiles.sepoliaV2.failedChecks).toEqual([]);
+    expect(body.profiles.sepoliaV2.summary).toContain('candidate v2 is not live yet');
+    expect(body.failedChecks.filter((c) => c.profile === 'sepoliaV2')).toEqual([]);
   });
 });

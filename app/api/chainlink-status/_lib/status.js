@@ -10,6 +10,9 @@ import { decodeSepolia, sepoliaCalls } from '../../../../cre/peg-rate-verificati
 import simulation from '../../../../cre/peg-rate-verification/config.simulation.json';
 import sepoliaConfig from '../../../../cre/peg-rate-verification/config.sepolia.json';
 import sepoliaV2Config from '../../../../cre/peg-rate-verification/config.sepolia-v2.json';
+import { hydrateV2Profile, readCandidateManifest } from '../../../../cre/peg-rate-verification/loadV2Config';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { degradeView, endpointReasons, factsReadLag, factsReadLagSeconds, probeChain, probeEndpoints } from './rpcSanity';
 
 export const SCHEMA = 'veriyield.chainlink-status/v1';
@@ -48,8 +51,14 @@ function sepoliaOnly() {
 
 // The v2 vault profile (VC-4): the same v2 checks the CRE `sepolia-v2-settings` target runs, in one multicall.
 // The Agent 2 keeper block is left out: the panel does not show keeper decisions, so it makes no keeper read.
-function sepoliaV2Only() {
-  const { keeper: _keeper, ...checksOnly } = sepoliaV2Config.sepoliaV2;
+function loadCandidateFromDisk() {
+  const rel = sepoliaV2Config.sepoliaV2.candidateManifest;
+  return readCandidateManifest((p) => readFileSync(p, 'utf8'), join(process.cwd(), rel));
+}
+
+function sepoliaV2Only(candidateManifest = loadCandidateFromDisk()) {
+  const hydrated = hydrateV2Profile(sepoliaV2Config.sepoliaV2, candidateManifest);
+  const { keeper: _keeper, ...checksOnly } = hydrated;
   return { cronSchedule: simulation.cronSchedule, alerting: simulation.alerting, sepoliaV2: checksOnly };
 }
 
@@ -180,7 +189,7 @@ function chainLag(probe, eps) {
  * Run the profiles once (Base mainnet, Base Sepolia v1 vault, Base Sepolia v2 vault). `transport` and `nowSeconds` are injectable for tests; the route passes the real
  * public-RPC transport. Never throws for a chain problem: a failed read becomes a failed check.
  */
-export async function collectStatus({ transport, nowSeconds = Math.floor(Date.now() / 1000) } = {}) {
+export async function collectStatus({ transport, nowSeconds = Math.floor(Date.now() / 1000), candidateManifest } = {}) {
   const inner = transport ?? httpTransport({ timeoutMs: 6000, attemptsPerUrl: 1 });
   const { transport: rec, seen } = recording(inner);
   const opts = { now: () => nowSeconds };
@@ -190,7 +199,7 @@ export async function collectStatus({ transport, nowSeconds = Math.floor(Date.no
   const [base, sepolia, sepoliaV2, baseProbe, sepoliaProbe, baseEps, sepoliaEps] = await Promise.all([
     runProfile('monitor', baseConfig(), rec, opts),
     runProfile('sepolia', sepoliaOnly(), rec, opts),
-    runProfile('sepoliaV2', sepoliaV2Only(), rec, opts),
+    runProfile('sepoliaV2', sepoliaV2Only(candidateManifest), rec, opts),
     probeChain(inner, baseChain.chainName, baseChain.multicall3, nowSeconds),
     probeChain(inner, sep.chainName, sep.multicall3, nowSeconds),
     // Cross-RPC: the latest head of every endpoint already configured for the chain. Judged after the reads, once the
@@ -202,7 +211,7 @@ export async function collectStatus({ transport, nowSeconds = Math.floor(Date.no
   const sepoliaEndpoints = resolveUsed(inner, sep.chainName, sepoliaEps);
   const baseReasons = [...baseProbe.reasons, ...endpointReasons(baseChain.chainName, baseEndpoints)];
   const sepoliaReasons = [...sepoliaProbe.reasons, ...endpointReasons(sep.chainName, sepoliaEndpoints)];
-  const v2 = sepoliaV2Config.sepoliaV2;
+  const v2 = hydrateV2Profile(sepoliaV2Config.sepoliaV2, candidateManifest === undefined ? loadCandidateFromDisk() : candidateManifest);
   const rawProfiles = {
     base: view('Base mainnet', 'base', 8453, READ_BLOCK, base.report, baseRounds(seen, nowSeconds)),
     sepolia: view('Base Sepolia vault', 'base-sepolia', 84532, READ_BLOCK, sepolia.report, sepoliaRounds(seen, nowSeconds)),
