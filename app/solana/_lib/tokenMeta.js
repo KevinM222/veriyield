@@ -1,4 +1,5 @@
 import { formatDisplayAmount, shortenAddress } from './format';
+import { parseTokenAccount } from './tokenAccounts';
 import { SOLANA_TOKENS } from './tokens';
 
 // Extra mainnet mints beyond the hand-checked yield list. Names are local constants.
@@ -85,26 +86,22 @@ export function collectHeldTokens(accountGroups) {
   for (const accounts of groups) {
     if (!Array.isArray(accounts)) continue;
     for (const entry of accounts) {
-      const info = entry?.account?.data?.parsed?.info;
-      const mint = info?.mint;
-      const amountText = info?.tokenAmount?.amount;
-      if (typeof mint !== 'string' || amountText == null) continue;
-      let amount;
-      try {
-        amount = BigInt(amountText);
-      } catch {
-        continue;
-      }
-      if (amount <= 0n) continue;
-      const current = totals.get(mint) || { raw: 0n, decimals: null };
-      const decimals = chainDecimals(info?.tokenAmount?.decimals);
-      totals.set(mint, {
-        raw: current.raw + amount,
-        decimals: decimals ?? current.decimals,
+      const parsed = parseTokenAccount(entry);
+      if (!parsed || parsed.raw <= 0n) continue;
+      const current = totals.get(parsed.mint) || { raw: 0n, decimals: null, program: '' };
+      totals.set(parsed.mint, {
+        raw: current.raw + parsed.raw,
+        decimals: parsed.decimals ?? current.decimals,
+        program: parsed.program || current.program,
       });
     }
   }
-  return [...totals.entries()].map(([mint, row]) => ({ mint, raw: row.raw, decimals: row.decimals }));
+  return [...totals.entries()].map(([mint, row]) => ({
+    mint,
+    raw: row.raw,
+    decimals: row.decimals,
+    program: row.program,
+  }));
 }
 
 export const BALANCE_STALE_MS = 60_000;
