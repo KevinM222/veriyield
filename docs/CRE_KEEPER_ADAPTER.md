@@ -75,7 +75,7 @@ The constructor reverts `BadParams` for a zero `workflowId`, a zero `workflowOwn
 | Owner A | `0x278153327E62d01aa0702a1941b58942ABf08f2F` |
 | Owner B | `0xa31Cf7629D1c9409fCE0Ed25E9260D0FAeC60249` |
 
-`setWorkflow` uses the same checks. `contracts/script/DeployCreKeeperAdapter.s.sol` still holds the keeper placeholder tuple, so that dry-run now reverts `PlaceholderWorkflow`. The v2 redeploy script (owned separately) must pass the real tuple. Adding a workflow later with `setWorkflow` still needs `twoKeyShutdown`.
+`setWorkflow` uses the same checks. `contracts/script/DeployCreKeeperAdapter.s.sol` still holds the keeper placeholder tuple as the unset default, and the constructor rejects that tuple. The no-broadcast go-ahead dry-run sets `CRE_KEEPER_WORKFLOW_ID`, `CRE_KEEPER_WORKFLOW_NAME`, and `CRE_KEEPER_WORKFLOW_OWNER` to an obviously fake test-only tuple so the simulation can deploy. Those values are not a live CRE workflow. A real deploy still waits for the tuple `cre workflow deploy` prints. The v2 redeploy script must pass that real tuple. Adding a workflow later with `setWorkflow` still needs `twoKeyShutdown`.
 
 A deploy script should read the tuple from the environment, after `cre workflow deploy` (or `cre workflow hash`) has printed it. Suggested names, matching the constructor fields:
 

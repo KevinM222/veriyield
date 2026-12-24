@@ -25,7 +25,11 @@ contract DeployCreKeeperAdapter is Script {
     address public constant GUARDIAN_MODULE = 0x1f4cA4499D382624F80C6CBb8670F9CeeE1B8B1C;
     address public constant TIMELOCK_72 = 0xebfa105406cf8856A2a7147Cf4e1F13350261c8e;
 
-    /// @dev Placeholder tuple. Replace it with the workflow `cre workflow deploy`
+    /// @dev Placeholder tuple used when the env vars are unset. The adapter
+    /// constructor rejects it. A no-broadcast dry-run may set
+    /// `CRE_KEEPER_WORKFLOW_ID`, `CRE_KEEPER_WORKFLOW_NAME`, and
+    /// `CRE_KEEPER_WORKFLOW_OWNER` to a test-only tuple that passes those
+    /// checks. A real deploy still waits for the workflow `cre workflow deploy`
     /// prints, after Kevin's go-ahead. This script does not deploy a workflow.
     bytes32 public constant WORKFLOW_ID = keccak256("veriyield.cre.keeper.placeholder");
     string public constant WORKFLOW_NAME = "veriyield-keeper";
@@ -59,6 +63,7 @@ contract DeployCreKeeperAdapter is Script {
         if (block.chainid != TestnetConstants.CHAIN_ID) revert WrongChain(block.chainid);
         address[] memory forwarders = new address[](1);
         forwarders[0] = TestnetConstants.CRE_FORWARDER;
+        (bytes32 workflowId, string memory workflowName, address workflowOwner) = _workflowTuple();
         adapter = address(
             new VeriYieldCreKeeperAdapter(
                 VeriYieldCreKeeperAdapter.Init({
@@ -66,9 +71,9 @@ contract DeployCreKeeperAdapter is Script {
                     guardianModule: GUARDIAN_MODULE,
                     timelock: TIMELOCK_72,
                     chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
-                    workflowId: WORKFLOW_ID,
-                    workflowName: WORKFLOW_NAME,
-                    workflowOwner: WORKFLOW_OWNER
+                    workflowId: workflowId,
+                    workflowName: workflowName,
+                    workflowOwner: workflowOwner
                 }),
                 forwarders
             )
@@ -88,6 +93,14 @@ contract DeployCreKeeperAdapter is Script {
         AllocatorGuard guard = TestnetKeeper(payable(KEEPER)).guard();
         if (!guard.allocators(KEEPER)) revert NotWired();
         if (guard.allocators(address(wired))) revert NotWired();
+    }
+
+    /// @dev Env overrides the committed placeholder. Unset vars keep the
+    /// placeholder, which the adapter constructor rejects.
+    function _workflowTuple() internal view returns (bytes32 workflowId, string memory workflowName, address workflowOwner) {
+        workflowId = vm.envOr("CRE_KEEPER_WORKFLOW_ID", WORKFLOW_ID);
+        workflowName = vm.envOr("CRE_KEEPER_WORKFLOW_NAME", WORKFLOW_NAME);
+        workflowOwner = vm.envOr("CRE_KEEPER_WORKFLOW_OWNER", WORKFLOW_OWNER);
     }
 
     function _broadcasting() internal view returns (bool) {

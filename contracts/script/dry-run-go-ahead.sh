@@ -30,6 +30,14 @@ unset VERIYIELD_BROADCAST_ARTIFACT || true
 unset VERIYIELD_KEEPER_PHASE || true
 export VERIYIELD_DEPLOY_LENS=false
 
+# Test-only workflow tuple for the no-broadcast adapter simulation. These
+# values are obviously fake. They are not a live CRE workflow, not the
+# simulation forwarder, and not the repo placeholder ids or owners. The
+# adapter's PlaceholderWorkflow check stays in force for the real placeholders.
+export CRE_KEEPER_WORKFLOW_ID="${CRE_KEEPER_WORKFLOW_ID:-0x1111111111111111111111111111111111111111111111111111111111111111}"
+export CRE_KEEPER_WORKFLOW_NAME="${CRE_KEEPER_WORKFLOW_NAME:-ci-dry-run-keeper}"
+export CRE_KEEPER_WORKFLOW_OWNER="${CRE_KEEPER_WORKFLOW_OWNER:-0x1111111111111111111111111111111111111111}"
+
 live="deployments/base-sepolia.json"
 next="deployments/base-sepolia.next.json"
 before="$(cksum "$live")"
