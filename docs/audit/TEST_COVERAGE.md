@@ -25,7 +25,7 @@ Each core in-scope contract is at least 95% lines and 90% branches. Yearn VaultV
 | `src/GuardianModule.sol` | 90.60% (106/117) | 40.00% (14/35) | 100.00% (117/117) | 97.14% (34/35) |
 | `src/VeriYieldTimelock.sol` | 100.00% (9/9) | 100.00% (3/3) | 100.00% (9/9) | 100.00% (3/3) |
 | `src/AllocatorGuard.sol` | 97.98% (97/99) | 54.29% (19/35) | 100.00% (99/99) | 97.14% (34/35) |
-| `src/VeriYieldRoleManager.sol` | 86.21% (75/87) | 43.33% (13/30) | 100.00% (87/87) | 96.67% (29/30) |
+| `src/VeriYieldRoleManager.sol` | 86.21% (75/87) | 43.33% (13/30) | 100.00% (87/87) | 100.00% (30/30) |
 | `src/testnet/TestnetKeeper.sol` | 97.50% (117/120) | 60.00% (24/40) | 100.00% (120/120) | 95.00% (38/40) |
 | `src/VeriYieldCreKeeperAdapter.sol` | 100.00% (201/201) | 66.15% (43/65) | 100.00% (214/214) | 97.10% (67/69) |
 | `src/StrategyManagerLock.sol` | 83.87% (26/31) | 0.00% (0/11) | 100.00% (31/31) | 100.00% (11/11) |
@@ -46,7 +46,7 @@ Before numbers are the earlier summary on `98c0eba`, measured without `LiveSepol
 | `src/VeriYieldBoundedTradingStrategy.sol` | 99.63% (270/271) | 98.10% (464/473) | 91.67% (88/96) | 100.00% (42/42) |
 | `src/VeriYieldCreKeeperAdapter.sol` | 100.00% (214/214) | 100.00% (311/311) | 97.10% (67/69) | 100.00% (26/26) |
 | `src/VeriYieldCreReceiver.sol` | 100.00% (201/201) | 95.67% (287/300) | 76.92% (50/65) | 100.00% (24/24) |
-| `src/VeriYieldRoleManager.sol` | 100.00% (87/87) | 100.00% (147/147) | 96.67% (29/30) | 100.00% (13/13) |
+| `src/VeriYieldRoleManager.sol` | 100.00% (87/87) | 100.00% (147/147) | 100.00% (30/30) | 100.00% (13/13) |
 | `src/VeriYieldTimelock.sol` | 100.00% (9/9) | 100.00% (12/12) | 100.00% (3/3) | 100.00% (3/3) |
 | `src/launch/MainnetGuard.sol` | 100.00% (2/2) | 100.00% (5/5) | 100.00% (1/1) | 100.00% (1/1) |
 | `src/launch/MainnetReadiness.sol` | 100.00% (21/21) | 100.00% (31/31) | 100.00% (11/11) | 100.00% (7/7) |
@@ -55,7 +55,7 @@ Before numbers are the earlier summary on `98c0eba`, measured without `LiveSepol
 | `src/lens/ApyMath.sol` | 100.00% (16/16) | 88.89% (32/36) | 63.64% (7/11) | 100.00% (1/1) |
 | `src/lens/LensRead.sol` | 100.00% (58/58) | 93.48% (86/92) | 57.14% (8/14) | 100.00% (11/11) |
 | `src/lens/PpsCheckpoint.sol` | 100.00% (34/34) | 93.88% (46/49) | 70.00% (7/10) | 100.00% (4/4) |
-| `src/lens/VaultLens.sol` | 97.53% (316/324) | 92.69% (444/479) | 59.30% (51/86) | 100.00% (28/28) |
+| `src/lens/VaultLens.sol` | 97.53% (316/324) | 92.69% (444/479) | 61.63% (53/86) | 100.00% (28/28) |
 | `src/libraries/CreSimGuard.sol` | 100.00% (5/5) | 100.00% (10/10) | 100.00% (3/3) | 100.00% (1/1) |
 | `src/testnet/SepoliaManifest.sol` | 100.00% (27/27) | 100.00% (24/24) | 100.00% (2/2) | 100.00% (4/4) |
 | `src/testnet/SepoliaManifestJson.sol` | 100.00% (44/44) | 100.00% (56/56) | 76.92% (10/13) | 100.00% (16/16) |
@@ -65,9 +65,9 @@ Before numbers are the earlier summary on `98c0eba`, measured without `LiveSepol
 | `src/testnet/TestnetMigrator.sol` | 97.92% (47/48) | 96.20% (76/79) | 76.92% (10/13) | 100.00% (7/7) |
 | `src/testnet/TestnetSequencerBypass.sol` | 60.00% (6/10) | 66.67% (4/6) | 100.00% (1/1) | 60.00% (3/5) |
 | `src/testnet/TestnetVault.sol` | 100.00% (266/266) | 98.60% (352/357) | 93.42% (71/76) | 100.00% (54/54) |
-| **Total** | **88.85% (7118/8011)** | **84.08% (9277/11033)** | **51.67% (1100/2129)** | **90.89% (1087/1196)** |
+| **Total** | **88.90–88.97% (7122–7127/8011)** | **84.08% (9277/11033)** | **1110–1111/2129** | **90.89% (1087/1196)** |
 
-Fuzz-driven branch counts can vary slightly between runs. This table is one clean full-suite run in which every test passed and none were skipped.
+`VeriYieldRoleManager` branches at 30/30, `VaultLens` branches at 53/86, and the total line and branch ranges come from the clean reviewer runs. Fuzz-driven counts can vary slightly between runs, and that variance affects only the totals.
 
 ## Files below 95% lines or 90% branches
 

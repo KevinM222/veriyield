@@ -773,7 +773,7 @@ contract TestnetVaultCoverageTest is Test {
         vault.redeem(0, dust, dust);
     }
 
-    function test_zeroValueFiveArgRedeemAndEmptyShareMath() public {
+    function test_fiveArgRedeemAfterLossAndEmptyVaultShareMath() public {
         TestnetVault empty = new TestnetVault(address(token), address(this), factory);
         token.mint(address(this), 6e6);
         token.approve(address(empty), type(uint256).max);
