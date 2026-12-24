@@ -5,6 +5,7 @@ import { useSelectedWalletAccount } from '@solana/react';
 import { useDisconnect } from '@wallet-standard/react';
 import { shortenAddress } from '../_lib/format';
 import { restoreWalletAccount, SOLANA_WALLET_STORAGE_KEY, suppressWalletReconnect } from '../_lib/mobileWallet';
+import { recordConnectedWalletCapabilities } from '../_lib/walletCapabilities';
 import { CopyAddressButton } from './CopyAddressButton';
 import { SolanaWalletAutoConnect, SolanaWalletPicker } from './SolanaWalletPicker';
 
@@ -72,6 +73,12 @@ export function SolanaConnectButton() {
     ? wallets.find((item) => item.accounts?.some((entry) => entry.address === account.address))
     : null;
   const canDisconnect = Boolean(wallet?.features?.includes('standard:disconnect'));
+
+  useEffect(() => {
+    if (!mounted) return undefined;
+    recordConnectedWalletCapabilities(wallets);
+    return undefined;
+  }, [mounted, wallets]);
 
   if (!account) {
     return (

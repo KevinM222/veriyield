@@ -73,6 +73,21 @@ test('inside a wallet browser a missing wallet is not a deep link', () => {
   assert.equal(rows[0].status, 'unavailable');
 });
 
+test('pinned wallets stay ahead of later registered wallets', () => {
+  const rows = arrangeWalletRows([
+    { name: 'Backpack' },
+    { name: 'Solflare' },
+    { name: 'Mobile Wallet Adapter' },
+    { name: 'Phantom' },
+  ]);
+  assert.deepEqual(rows.map((row) => row.wallet.name), [
+    'Phantom',
+    'Solflare',
+    'Backpack',
+    'Mobile Wallet Adapter',
+  ]);
+});
+
 test('sumListedBalances keeps a positive listed mint and skips the rest', () => {
   const usdc = SOLANA_TOKENS.find((token) => token.symbol === 'USDC');
   const rows = sumListedBalances([[{
