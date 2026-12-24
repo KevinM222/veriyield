@@ -1232,7 +1232,8 @@ test('Solana shows Coming soon on disabled deposit and withdraw', { timeout: 600
   try {
     await goto(session.page, '/solana');
     await expectText(session.page, 'Coming soon');
-    await expectText(session.page, 'Deposit and withdraw stay off.');
+    await expectText(session.page, 'Deposit, withdraw, borrow, and repay stay off.');
+    await expectText(session.page, 'Preview (simulation only)');
     await expectText(session.page, 'USD Coin');
     await expectText(session.page, 'Jito Staked SOL');
     await expectText(session.page, 'Jupiter');
@@ -1253,7 +1254,7 @@ test('Solana shows Coming soon on disabled deposit and withdraw', { timeout: 600
     const buttons = await session.page.$$eval('button', (nodes) => nodes
       .filter((node) => node.textContent.trim() === 'Coming soon')
       .map((node) => ({ disabled: node.disabled })));
-    if (buttons.length !== 2 || buttons.some((button) => !button.disabled)) {
+    if (buttons.length !== 4 || buttons.some((button) => !button.disabled)) {
       throw new Error(`Coming soon buttons were ${JSON.stringify(buttons)}`);
     }
     const calls = await session.page.evaluate(() => (window.__veriyieldMock?.calls || []).map((call) => call.method));

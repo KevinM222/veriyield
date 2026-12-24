@@ -122,6 +122,7 @@ function sessionCookies(request) {
   return [
     sessionCookie(request, token, '/api/solana-rpc'),
     sessionCookie(request, token, '/api/solana-activity'),
+    sessionCookie(request, token, '/api/kamino-simulate'),
   ];
 }
 
