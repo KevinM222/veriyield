@@ -55,27 +55,39 @@ contract TestnetDirectAaveStrategy {
 
     function tend() external pure {}
 
-    function deposit(uint256 assets, address receiver) external returns (uint256) {
+    /// @notice Pull `assets` from the vault and supply them to Aave.
+    /// @return credited Recoverable assets Aave actually added. This can be
+    /// one unit under `assets` when the liquidity index rounds down. The vault
+    /// books this figure, not the requested amount.
+    function deposit(uint256 assets, address receiver) external returns (uint256 credited) {
         if (shutdown) revert StrategyShutdown();
         if (msg.sender != vault || receiver != vault) revert OnlyVault();
+        uint256 liveBefore = _fair() + asset.balanceOf(address(this));
         asset.safeTransferFrom(msg.sender, address(this), assets);
         asset.forceApprove(address(pool), assets);
         pool.supply(address(asset), assets, address(this), 0);
         asset.forceApprove(address(pool), 0);
-        return assets;
+        uint256 liveAfter = _fair() + asset.balanceOf(address(this));
+        credited = liveAfter > liveBefore ? liveAfter - liveBefore : 0;
+        if (credited > assets) credited = assets;
     }
 
-    function withdraw(uint256 assets, address receiver, address) external returns (uint256) {
+    /// @notice Send up to `assets` USDC to `receiver`.
+    /// @return paid USDC the receiver actually gained. Aave withdraw can return
+    /// one unit under the request; the vault books this paid amount.
+    function withdraw(uint256 assets, address receiver, address) external returns (uint256 paid) {
         if (msg.sender != vault) revert OnlyVault();
+        uint256 before = asset.balanceOf(receiver);
         uint256 loose = asset.balanceOf(address(this));
         uint256 fromLoose = assets > loose ? loose : assets;
         if (fromLoose > 0) asset.safeTransfer(receiver, fromLoose);
         uint256 rest = assets - fromLoose;
-        if (rest == 0) return fromLoose;
-        uint256 book = aToken.balanceOf(address(this));
-        if (rest > book) rest = book;
-        if (rest == 0) return fromLoose;
-        return fromLoose + pool.withdraw(address(asset), rest, receiver);
+        if (rest > 0) {
+            uint256 book = aToken.balanceOf(address(this));
+            if (rest > book) rest = book;
+            if (rest > 0) pool.withdraw(address(asset), rest, receiver);
+        }
+        paid = asset.balanceOf(receiver) - before;
     }
 
     function shutdownStrategy() external {

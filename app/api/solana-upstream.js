@@ -2,8 +2,7 @@
 // The public fallback below is the one the balance proxy already used. No other host is added.
 
 import { randomBytes } from 'crypto';
-
-const PUBLIC_RPC = 'https://api.mainnet-beta.solana.com';
+import { dasRpcUrl, readRpcUrls, serverRpcUrl } from './solana-rpc/_lib/selector';
 
 function secretState() {
   const root = globalThis;
@@ -29,31 +28,31 @@ export function proxySecret() {
   return state.secret;
 }
 
-function serverRpcUrl(name) {
-  if (!name || name.startsWith('NEXT_PUBLIC_')) return null;
-  const raw = process.env[name];
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  let parsed;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  if (parsed.username || parsed.password) return null;
-  const localhost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
-  if (parsed.protocol === 'https:') return parsed.toString();
-  if (parsed.protocol === 'http:' && localhost) return parsed.toString();
-  return null;
+export function rpcUrls() {
+  return readRpcUrls();
 }
 
-export function rpcUrls() {
-  const primary = serverRpcUrl('SOLANA_RPC_URL');
-  const fallback = serverRpcUrl('SOLANA_RPC_FALLBACK_URL');
+export { dasRpcUrl };
+
+// Optional simulation RPC. When unset or invalid, reuse the read RPC list.
+export function simRpcUrls() {
+  const sim = serverRpcUrl('SOLANA_SIM_RPC_URL');
   const urls = [];
-  if (primary) urls.push(primary);
-  if (fallback && fallback !== primary) urls.push(fallback);
-  if (urls.length === 0) urls.push(PUBLIC_RPC);
+  if (sim) urls.push(sim);
+  for (const url of rpcUrls()) {
+    if (!urls.includes(url)) urls.push(url);
+  }
+  return urls;
+}
+
+// Optional staked or SWQoS send RPC. When unset or invalid, fall back to the
+// simulation list, then the read list. Unused while signing is disabled.
+export function sendRpcUrls() {
+  const send = serverRpcUrl('SOLANA_SEND_RPC_URL');
+  const urls = [];
+  if (send) urls.push(send);
+  for (const url of simRpcUrls()) {
+    if (!urls.includes(url)) urls.push(url);
+  }
   return urls;
 }

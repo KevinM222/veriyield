@@ -136,6 +136,9 @@ contract TestnetVault is ERC20 {
         return totalAssets() * 1e6 / supply;
     }
 
+    /// @dev Rounds down. While price per share is below 1, this can return
+    /// shares that `convertToAssets` prices at 0. `deposit` and `mint` reject
+    /// that case. The view itself is unchanged, so `maxDeposit` stays a maximum.
     function convertToShares(uint256 assets) public view returns (uint256) {
         uint256 supply = totalSupply();
         uint256 total = totalAssets();
@@ -166,26 +169,39 @@ contract TestnetVault is ERC20 {
         return balanceOf(owner_);
     }
 
+    /// @notice Maximum assets `receiver` may deposit. This is not a minimum.
+    /// While price per share is below 1, a 1-unit deposit can still be inside
+    /// this maximum and revert, because the shares it would mint are worth 0.
     function maxDeposit(address receiver) external view returns (uint256) {
         if (shutdown) return 0;
         if (depositHook == address(0)) return type(uint256).max;
         return ITestnetHook(depositHook).available_deposit_limit(receiver);
     }
 
+    /// @notice Maximum shares `receiver` may mint. This is not a minimum.
+    /// A mint of shares that `convertToAssets` prices at 0 reverts.
     function maxMint(address receiver) external view returns (uint256) {
         if (shutdown) return 0;
         if (depositHook == address(0)) return type(uint256).max;
         return convertToShares(ITestnetHook(depositHook).available_deposit_limit(receiver));
     }
 
+    /// @notice Deposit assets and mint shares.
+    /// @dev Reverts when the minted shares would convert back to 0 assets.
+    /// `maxDeposit` can still be above that amount. See {maxDeposit}.
     function deposit(uint256 assets, address receiver) external returns (uint256 shares) {
         shares = convertToShares(assets);
+        // A share that converts back to 0 assets cannot be redeemed for value.
+        // Refuse the deposit so the caller keeps the USDC.
+        if (shares == 0 || convertToAssets(shares) == 0) revert BadAmount();
         _deposit(assets, shares, receiver);
     }
 
     /// @notice ERC-4626 mint. Returns the assets pulled in.
+    /// @dev Reverts when those shares convert back to 0 assets.
     function mint(uint256 shares, address receiver) external returns (uint256 assets) {
         assets = _convertToAssetsUp(shares);
+        if (shares == 0 || convertToAssets(shares) == 0) revert BadAmount();
         _deposit(assets, shares, receiver);
     }
 
@@ -220,8 +236,13 @@ contract TestnetVault is ERC20 {
     }
 
     /// @dev Yearn's 3-arg redeem. Default max_loss is 100% (MAX_BPS).
+    /// A zero-value redeem burns shares and pays 0 only when it exits the
+    /// owner's entire balance. A partial zero-value redeem reverts, so it
+    /// cannot burn a share that still belongs to a larger claim.
     function redeem(uint256 shares, address receiver, address owner_) external returns (uint256 assets) {
-        assets = _exit(convertToAssets(shares), shares, receiver, owner_, MAX_BPS);
+        assets = convertToAssets(shares);
+        if (assets == 0) return _redeemZero(shares, receiver, owner_);
+        assets = _exit(assets, shares, receiver, owner_, MAX_BPS);
     }
 
     /// @notice Explicit max loss in basis points. Returns assets paid out, like Yearn redeem.
@@ -229,7 +250,9 @@ contract TestnetVault is ERC20 {
         external
         returns (uint256 assets)
     {
-        assets = _exit(convertToAssets(shares), shares, receiver, owner_, maxLoss);
+        assets = convertToAssets(shares);
+        if (assets == 0) return _redeemZero(shares, receiver, owner_);
+        assets = _exit(assets, shares, receiver, owner_, maxLoss);
     }
 
     /// @dev Yearn's 5-arg redeem. A non-empty list replaces the default queue.
@@ -237,7 +260,21 @@ contract TestnetVault is ERC20 {
         external
         returns (uint256 assets)
     {
-        assets = _exitQueue(convertToAssets(shares), shares, receiver, owner_, maxLoss, queue);
+        assets = convertToAssets(shares);
+        if (assets == 0) return _redeemZero(shares, receiver, owner_);
+        assets = _exitQueue(assets, shares, receiver, owner_, maxLoss, queue);
+    }
+
+    /// @dev Burn an owner's entire zero-value balance and pay nothing.
+    /// A partial amount reverts. The check uses the owner's balance, not the
+    /// caller's allowance, so a spender cannot burn one share of a larger claim.
+    /// Idle is not required.
+    function _redeemZero(uint256 shares, address receiver, address owner_) internal returns (uint256) {
+        if (shares == 0 || receiver == address(0) || shares != balanceOf(owner_)) revert BadAmount();
+        if (msg.sender != owner_) _spendAllowance(owner_, msg.sender, shares);
+        _burn(owner_, shares);
+        emit Withdraw(msg.sender, receiver, owner_, 0, shares);
+        return 0;
     }
 
     function add_strategy(address strategy_, bool addToQueue) external {
@@ -275,18 +312,36 @@ contract TestnetVault is ERC20 {
             if (amt > 0) {
                 idle -= amt;
                 IERC20(asset).forceApprove(strategy_, amt);
-                ITestnetStrategy(strategy_).deposit(amt, address(this));
+                uint256 credited = ITestnetStrategy(strategy_).deposit(amt, address(this));
                 IERC20(asset).forceApprove(strategy_, 0);
-                sp.current_debt += amt;
-                debt += amt;
+                if (credited > amt) credited = amt;
+                // Book what the strategy can recover, not the USDC that left idle.
+                // Aave's index can credit one unit less than the amount supplied.
+                sp.current_debt += credited;
+                debt += credited;
+                uint256 live = ITestnetStrategy(strategy_).estimatedAssets();
+                if (sp.current_debt > live) {
+                    uint256 extra = sp.current_debt - live;
+                    sp.current_debt = live;
+                    debt -= extra;
+                }
             }
         } else if (target < sp.current_debt) {
             uint256 want = sp.current_debt - target;
+            uint256 cashBefore = IERC20(asset).balanceOf(address(this));
             uint256 got = ITestnetStrategy(strategy_).withdraw(want, address(this), address(this));
+            uint256 received = IERC20(asset).balanceOf(address(this)) - cashBefore;
+            if (got > received) got = received;
             if (got > sp.current_debt) got = sp.current_debt;
             sp.current_debt -= got;
             debt -= got;
             idle += got;
+            uint256 live = ITestnetStrategy(strategy_).estimatedAssets();
+            if (sp.current_debt > live) {
+                uint256 extra = sp.current_debt - live;
+                sp.current_debt = live;
+                debt -= extra;
+            }
         }
         return sp.current_debt;
     }
@@ -427,15 +482,24 @@ contract TestnetVault is ERC20 {
             if (sp.activation == 0 || sp.current_debt == 0) continue;
             uint256 want = rest > sp.current_debt ? sp.current_debt : rest;
             uint256 pulled;
+            uint256 cashBefore = IERC20(asset).balanceOf(address(this));
             try ITestnetStrategy(s).withdraw(want, address(this), address(this)) returns (uint256 amount) {
                 pulled = amount;
             } catch {
                 pulled = 0;
             }
+            uint256 received = IERC20(asset).balanceOf(address(this)) - cashBefore;
+            if (pulled > received) pulled = received;
             if (pulled > sp.current_debt) pulled = sp.current_debt;
             if (pulled > rest) pulled = rest;
             sp.current_debt -= pulled;
             debt -= pulled;
+            uint256 live = ITestnetStrategy(s).estimatedAssets();
+            if (sp.current_debt > live) {
+                uint256 extra = sp.current_debt - live;
+                sp.current_debt = live;
+                debt -= extra;
+            }
             got += pulled;
             rest -= pulled;
         }

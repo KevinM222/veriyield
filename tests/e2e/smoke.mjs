@@ -1232,16 +1232,34 @@ test('Solana shows Coming soon on disabled deposit and withdraw', { timeout: 600
   try {
     await goto(session.page, '/solana');
     await expectText(session.page, 'Coming soon');
-    await expectText(session.page, 'Deposit and withdraw stay off.');
+    await expectText(session.page, 'Deposit, withdraw, borrow, and repay stay off.');
+    await expectText(session.page, 'Preview (simulation only)');
+    await expectText(session.page, 'Nothing is signed or sent.');
+    const signButtons = await session.page.$$eval('button', (nodes) => nodes
+      .map((node) => node.textContent.trim())
+      .filter((label) => /^(Sign|Send|Confirm)$/i.test(label)));
+    if (signButtons.length) throw new Error(`Solana page showed a sign or send button: ${JSON.stringify(signButtons)}`);
     await expectText(session.page, 'USD Coin');
     await expectText(session.page, 'Jito Staked SOL');
     await expectText(session.page, 'Jupiter');
     const solanaText = await pageText(session.page);
     if (solanaText.includes('MATIC')) throw new Error('Solana token list included MATIC');
+    await session.page.$$eval('button', (nodes) => {
+      const button = nodes.find((node) => node.textContent.trim() === 'Connect Solana wallet');
+      if (!button) throw new Error('Connect Solana wallet button missing');
+      button.click();
+    });
+    await expectText(session.page, 'Connect Solana wallet');
+    await expectText(session.page, 'Install Phantom');
+    await expectText(session.page, 'Install Solflare');
+    const pickerText = await pageText(session.page);
+    if (pickerText.includes('Use Installed Wallet')) {
+      throw new Error('Desktop Solana picker listed Mobile Wallet Adapter');
+    }
     const buttons = await session.page.$$eval('button', (nodes) => nodes
       .filter((node) => node.textContent.trim() === 'Coming soon')
       .map((node) => ({ disabled: node.disabled })));
-    if (buttons.length !== 2 || buttons.some((button) => !button.disabled)) {
+    if (buttons.length !== 4 || buttons.some((button) => !button.disabled)) {
       throw new Error(`Coming soon buttons were ${JSON.stringify(buttons)}`);
     }
     const calls = await session.page.evaluate(() => (window.__veriyieldMock?.calls || []).map((call) => call.method));

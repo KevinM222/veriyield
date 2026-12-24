@@ -28,6 +28,7 @@ import {
 } from '../_lib/watchlist';
 import { loadKamino } from '../_lib/kaminoClient';
 import { SolanaDepositPlan } from './SolanaDepositPlan';
+import { SolanaKaminoPreview } from './SolanaKaminoPreview';
 
 function Skeleton() {
   return (
@@ -348,6 +349,10 @@ export function SolanaKamino() {
             )}
           </div>
           <SolanaDepositPlan product={selected} positions={data.positions} kaminoUpdatedAt={data.updatedAt} />
+          <SolanaKaminoPreview
+            key={`${selected?.id || ''}:${address || ''}`}
+            product={selected}
+          />
           <h3 className="mt-5 text-sm font-semibold uppercase tracking-wide text-gray-400">Your position</h3>
           {data.positionState === 'disconnected' ? (
             <p className="mt-2 text-sm text-gray-300">Connect a wallet to see a Kamino position.</p>

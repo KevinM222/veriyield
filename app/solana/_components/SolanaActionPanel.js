@@ -7,6 +7,14 @@ const ROADMAP = [
     title: 'Withdraw',
     detail: 'Move a position back to this wallet.',
   },
+  {
+    title: 'Borrow',
+    detail: 'Borrow against a Kamino deposit. Sending a borrow is still off.',
+  },
+  {
+    title: 'Repay',
+    detail: 'Repay a Kamino borrow. Sending a repay is still off.',
+  },
 ];
 
 export function SolanaActionPanel() {
@@ -19,7 +27,7 @@ export function SolanaActionPanel() {
         </span>
       </div>
       <p className="text-sm text-gray-300">
-        Deposit and withdraw stay off. The Kamino section above is view-only. This page does not sign or send a transaction.
+        Deposit, withdraw, borrow, and repay stay off. The Kamino section above is view-only. This page does not sign or send a transaction.
       </p>
       <ul className="mt-4 space-y-3">
         {ROADMAP.map((item) => (

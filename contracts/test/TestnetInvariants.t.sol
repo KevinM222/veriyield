@@ -507,6 +507,11 @@ contract TestnetV2InvariantTest is Test, TestnetDeployer {
         assertFalse(handler.strangerShutdown());
     }
 
+    /// @dev Booked debt must not exceed what the strategy can recover.
+    function invariant_bookedDebtNeverExceedsRecoverable() public view {
+        assertLe(handler.vault().totalDebt(), handler.strategy().estimatedAssets());
+    }
+
     function test_handlerCoversV2Actions() public {
         handler.deposit(1_000e6);
         handler.withdrawMax(0);

@@ -102,7 +102,11 @@ contract CreKeeperAdapterForkTest is CreForwarderFixture {
         console2.log("head poke gas", directStart - gasleft());
         console2.log("head poke reported", headReported);
         console2.log("head poke allocated", headAllocated);
-        // Live preview flags move with the keeper's 12 h pace. The poke itself must not revert.
+        // Head state moves with the live keeper's 12h report pace. Match preview
+        // instead of requiring TOO_SOON, which is no longer true at the tip.
+        assertEq(headReported, head.canReport);
+        assertEq(headAllocated, head.canAllocate);
+        assertTrue(headReported || headAllocated);
         assertTrue(vm.revertToState(snap));
 
         uint256 heavySnap = vm.snapshotState();

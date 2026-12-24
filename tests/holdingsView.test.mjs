@@ -27,20 +27,19 @@ function row(token, raw, extra = {}) {
   };
 }
 
-test('unverified holdings stay unpriced and the catalog program is the only one shown', () => {
+test('catalog tokens keep their program and a Jupiter price merges onto a held mint', () => {
   assert.equal(knownProgram(USDC.mint), 'SPL Token');
   assert.equal(knownProgram(PYUSD.mint), 'Token-2022');
   assert.equal(knownProgram(UNKNOWN), '');
-  const [priced, hidden] = decorateHoldings([
+  const [priced, merged] = decorateHoldings([
     row(USDC, 2_000_000n),
     row({ mint: UNKNOWN, symbol: 'unkn', name: 'Unverified token', decimals: 6, verified: false }, 5_000_000n),
   ], { [USDC.mint]: '1', [UNKNOWN]: '99' });
   assert.equal(priced.usdLabel, '$2.00');
   assert.equal(priced.program, 'SPL Token');
-  assert.equal(hidden.usdMicro, null);
-  assert.equal(hidden.usdLabel, '');
-  assert.equal(hidden.program, '');
-  assert.equal(hidden.share, undefined);
+  assert.equal(merged.usdLabel, '$495.00');
+  assert.equal(merged.program, '');
+  assert.equal(merged.share, undefined);
 });
 
 test('value sort puts missing prices last and keeps equal values in order', () => {

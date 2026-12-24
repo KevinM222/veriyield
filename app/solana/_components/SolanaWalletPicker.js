@@ -17,6 +17,13 @@ import {
 } from '../_lib/mobileWallet';
 import { noWalletMessage, walletOpenMessage, walletReconnectMessage } from '../_lib/connectCopy';
 import { connectLegacyInjected } from '../_lib/legacyInjectedWallet';
+import {
+  isAndroidChromeUserAgent,
+  isMwaWallet,
+  shouldRegisterMobileWalletAdapter,
+  walletPickerLabel,
+  walletsForPicker,
+} from '../_lib/registerMwa';
 
 const WALLET_PROBE_MS = 600;
 
@@ -54,7 +61,7 @@ function WalletOption({ wallet, onConnected, onError }) {
         // eslint-disable-next-line @next/next/no-img-element
         <img src={icon} alt={wallet.name ? `${wallet.name} icon` : "Wallet icon"} className="h-6 w-6 rounded-md" />
       ) : <span className="h-6 w-6 rounded-md bg-gray-700" />}
-      <span>{isConnecting ? 'Connecting…' : wallet.name}</span>
+      <span>{isConnecting ? 'Connecting…' : walletPickerLabel(wallet)}</span>
     </button>
   );
 }
@@ -72,18 +79,26 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
   const [error, setError] = useState('');
   const [probe, setProbe] = useState(0);
   const [missingReady, setMissingReady] = useState(false);
-  const isMobile = typeof navigator !== 'undefined' && isMobileUserAgent(navigator.userAgent);
-  const inWalletBrowser = isInWalletBrowser(typeof navigator === 'undefined' ? '' : navigator.userAgent);
+  const userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent;
+  const isMobile = typeof navigator !== 'undefined' && isMobileUserAgent(userAgent);
+  const inWalletBrowser = isInWalletBrowser(userAgent);
+  const allowMwa = shouldRegisterMobileWalletAdapter();
+  const pickerWallets = useMemo(
+    () => walletsForPicker(wallets, { allowMwa }),
+    [wallets, allowMwa],
+  );
   const rows = useMemo(
-    () => arrangeWalletRows(wallets, {
+    () => arrangeWalletRows(pickerWallets, {
       isMobile,
       preferredKey: readPreferredPinKey(),
       inWalletBrowser,
       deferMissing: isMobile && !missingReady,
     }),
-    [wallets, isMobile, inWalletBrowser, missingReady],
+    [pickerWallets, isMobile, inWalletBrowser, missingReady],
   );
   const showMobileHint = isMobile && !inWalletBrowser;
+  const androidChrome = isAndroidChromeUserAgent(userAgent) && !inWalletBrowser;
+  const installedWallet = pickerWallets.some((wallet) => isMwaWallet(wallet));
 
   useEffect(() => {
     if (!isMobile) return undefined;
@@ -184,7 +199,7 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
         {error ? <p className="mt-4 text-sm text-gray-300">{error}</p> : null}
         <p className="mt-4 text-xs text-gray-300">Wallets that support Solana mainnet are listed. Phantom and Solflare stay at the top.</p>
         {showMobileHint ? (
-          <p className="mt-4 text-xs text-gray-400">{noWalletMessage()}</p>
+          <p className="mt-4 text-xs text-gray-400">{noWalletMessage({ androidChrome, installedWallet })}</p>
         ) : null}
       </div>
     </div>

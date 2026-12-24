@@ -3,12 +3,9 @@
 // None of these are NEXT_PUBLIC_, and none are taken from the request.
 
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
-import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '../../solana/_lib/tokens';
 import { proxySecret, rpcUrls } from '../solana-upstream';
-
-const ALLOWED_METHODS = new Set(['getBalance', 'getTokenAccountsByOwner']);
-const TOKEN_PROGRAM_IDS = new Set([TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]);
-const BASE58_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+import { resolveCachedBatch } from './_lib/forwardReads';
+import { isBase58Address, normalizeCall } from './_lib/validate';
 
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
@@ -44,12 +41,26 @@ function signPayload(payload) {
   return createHmac('sha256', proxySecret()).update(payload).digest('base64url');
 }
 
-function issueToken() {
-  const payload = Buffer.from(JSON.stringify({
+function issueToken(wallet) {
+  const body = {
     exp: Date.now() + SESSION_TTL_MS,
     n: randomBytes(8).toString('hex'),
-  }), 'utf8').toString('base64url');
+  };
+  if (wallet) body.wallet = wallet;
+  const payload = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');
   return `${payload}.${signPayload(payload)}`;
+}
+
+function walletFromRequest(request) {
+  try {
+    if (!request?.url) return { ok: true, wallet: null };
+    const wallet = new URL(request.url).searchParams.get('wallet');
+    if (wallet == null || wallet === '') return { ok: true, wallet: null };
+    if (!isBase58Address(wallet)) return { ok: false, wallet: null };
+    return { ok: true, wallet };
+  } catch {
+    return { ok: false, wallet: null };
+  }
 }
 
 function verifyToken(token) {
@@ -117,11 +128,14 @@ function sessionCookie(request, token, path) {
 
 // One token, two paths. Path=/api/solana does not cover /api/solana-rpc,
 // because the next character is "-" rather than "/".
-function sessionCookies(request) {
-  const token = issueToken();
+function sessionCookies(request, wallet) {
+  const token = issueToken(wallet);
   return [
     sessionCookie(request, token, '/api/solana-rpc'),
     sessionCookie(request, token, '/api/solana-activity'),
+    sessionCookie(request, token, '/api/kamino-simulate'),
+    sessionCookie(request, token, '/api/solana-send'),
+    sessionCookie(request, token, '/api/solana-assets'),
   ];
 }
 
@@ -244,32 +258,6 @@ function isJsonContentType(value) {
   return value.split(';')[0].trim().toLowerCase() === 'application/json';
 }
 
-function tokenAccountsFilterOk(params) {
-  if (!Array.isArray(params) || params.length < 2) return false;
-  const filter = params[1];
-  if (!filter || typeof filter !== 'object' || Array.isArray(filter)) return false;
-  const keys = Object.keys(filter);
-  if (keys.length !== 1) return false;
-  if (keys[0] === 'programId') return TOKEN_PROGRAM_IDS.has(filter.programId);
-  if (keys[0] === 'mint') return typeof filter.mint === 'string' && BASE58_ADDRESS.test(filter.mint);
-  return false;
-}
-
-function normalizeCall(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  if (value.jsonrpc !== '2.0') return null;
-  if (typeof value.method !== 'string' || !ALLOWED_METHODS.has(value.method)) return null;
-  if (!Object.prototype.hasOwnProperty.call(value, 'id')) return null;
-  const { id } = value;
-  if (id !== null && typeof id !== 'string' && typeof id !== 'number') return null;
-  if (typeof id === 'number' && !Number.isSafeInteger(id)) return null;
-  if (typeof id === 'string' && id.length > 128) return null;
-  const params = value.params === undefined ? [] : value.params;
-  if (!Array.isArray(params) || params.length > 4) return null;
-  if (value.method === 'getTokenAccountsByOwner' && !tokenAccountsFilterOk(params)) return null;
-  return { jsonrpc: '2.0', id, method: value.method, params };
-}
-
 function normalizeBody(parsed) {
   if (Array.isArray(parsed)) {
     if (parsed.length === 0 || parsed.length > MAX_BATCH) return null;
@@ -385,8 +373,10 @@ export async function GET(request) {
   if (!slot) return rejected(429);
   try {
     if (!isSameOrigin(request)) return rejected(403);
+    const bound = walletFromRequest(request);
+    if (!bound.ok) return rejected(403);
     const headers = new Headers(jsonResponse(200, { ok: true }).headers);
-    for (const cookie of sessionCookies(request)) headers.append('set-cookie', cookie);
+    for (const cookie of sessionCookies(request, bound.wallet)) headers.append('set-cookie', cookie);
     return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
   } finally {
     releaseSlot(slot);
@@ -418,12 +408,10 @@ export async function POST(request) {
     const normalized = normalizeBody(parsed);
     if (!normalized) return rejected(400);
 
-    const upstreamBody = normalized.batch
-      ? JSON.stringify(normalized.calls)
-      : JSON.stringify(normalized.calls[0]);
-    const safe = await forward(upstreamBody, rpcUrls());
-    if (safe == null) return jsonResponse(200, genericError(normalized.calls[0]?.id ?? null));
-    return jsonResponse(200, safe);
+    const urls = rpcUrls();
+    const resolved = await resolveCachedBatch(normalized.calls, (body) => forward(body, urls));
+    if (resolved == null) return jsonResponse(200, genericError(normalized.calls[0]?.id ?? null));
+    return jsonResponse(200, resolved);
   } finally {
     releaseSlot(slot);
   }

@@ -73,6 +73,21 @@ test('inside a wallet browser a missing wallet is not a deep link', () => {
   assert.equal(rows[0].status, 'unavailable');
 });
 
+test('pinned wallets stay ahead of later registered wallets', () => {
+  const rows = arrangeWalletRows([
+    { name: 'Backpack' },
+    { name: 'Solflare' },
+    { name: 'Mobile Wallet Adapter' },
+    { name: 'Phantom' },
+  ]);
+  assert.deepEqual(rows.map((row) => row.wallet.name), [
+    'Phantom',
+    'Solflare',
+    'Backpack',
+    'Mobile Wallet Adapter',
+  ]);
+});
+
 test('sumListedBalances keeps a positive listed mint and skips the rest', () => {
   const usdc = SOLANA_TOKENS.find((token) => token.symbol === 'USDC');
   const rows = sumListedBalances([[{
@@ -158,10 +173,13 @@ test('hosted runtime without VERCEL_ENV does not mint a session', async () => {
   }));
   assert.equal(session.status, 200);
   const setCookies = session.headers.getSetCookie();
-  assert.equal(setCookies.length, 2);
+  assert.equal(setCookies.length, 5);
   assert.equal(setCookies.every((cookie) => cookie.includes('SameSite=Lax')), true);
   assert.equal(setCookies.some((cookie) => cookie.includes('Path=/api/solana-rpc')), true);
   assert.equal(setCookies.some((cookie) => cookie.includes('Path=/api/solana-activity')), true);
+  assert.equal(setCookies.some((cookie) => cookie.includes('Path=/api/kamino-simulate')), true);
+  assert.equal(setCookies.some((cookie) => cookie.includes('Path=/api/solana-send')), true);
+  assert.equal(setCookies.some((cookie) => cookie.includes('Path=/api/solana-assets')), true);
   assert.equal(setCookies.some((cookie) => /Path=\/api;/.test(cookie)), false);
   const token = setCookies[0].split(';')[0].split('=').slice(1).join('=');
   assert.equal(setCookies[1].startsWith(`veriyield_solana_rpc=${token}`), true);

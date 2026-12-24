@@ -440,7 +440,10 @@ contract SepoliaForkTest is TestnetChecks {
 
         vm.prank(system.allocator);
         AllocatorGuard(system.allocatorGuard).setTargetDebt(system.strategy, 200e6, BaseConstants.MAX_LOSS_BPS);
-        assertEq(vault.totalDebt(), 200e6);
+        // Aave can credit one unit under the amount supplied. Booked debt tracks
+        // what the strategy can recover, and never the raw request.
+        assertLe(vault.totalDebt(), 200e6);
+        assertEq(vault.totalDebt(), TestnetDirectAaveStrategy(system.strategy).estimatedAssets());
         assertGt(IERC20(TestnetConstants.AUSDC).balanceOf(system.strategy), 0);
         assertEq(IERC20(TestnetConstants.USDC).allowance(system.strategy, TestnetConstants.AAVE_POOL), 0);
 

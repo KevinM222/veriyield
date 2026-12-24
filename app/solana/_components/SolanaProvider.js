@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createDefaultRpcTransport, createSolanaRpcFromTransport } from '@solana/kit';
 import { SelectedWalletAccountContextProvider } from '@solana/react';
+import { clientReadKey, coalesceClientRead } from '../_lib/clientReads';
 import { installWalletStandardGuard } from '../_lib/guardWalletStandard';
 import { registerLegacyInjectedWallets } from '../_lib/legacyInjectedWallet';
 import { isSolanaMainnetChain, SOLANA_WALLET_STORAGE_KEY } from '../_lib/mobileWallet';
@@ -81,8 +82,22 @@ function sendRpcCookies() {
 
 const SESSION_TIMEOUT_MS = 12_000;
 
+function savedWalletAddress() {
+  if (typeof window === 'undefined') return '';
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (typeof saved !== 'string') return '';
+    const splitAt = saved.indexOf(':');
+    return splitAt > 0 ? saved.slice(splitAt + 1) : '';
+  } catch {
+    return '';
+  }
+}
+
 async function refreshSessionCookie() {
-  const response = await fetch('/api/solana-rpc', {
+  const wallet = savedWalletAddress();
+  const path = wallet ? `/api/solana-rpc?wallet=${encodeURIComponent(wallet)}` : '/api/solana-rpc';
+  const response = await fetch(path, {
     method: 'GET',
     credentials: 'same-origin',
     cache: 'no-store',
@@ -99,14 +114,20 @@ export function SolanaProvider({ children }) {
   const rpc = useMemo(() => {
     const transport = createDefaultRpcTransport({ url: rpcEndpoint() });
     return createSolanaRpcFromTransport(async (request) => {
-      try {
-        return await transport(request);
-      } catch (error) {
-        if (error?.context?.statusCode !== 403) throw error;
-        const refreshed = await refreshSessionRef.current();
-        if (!refreshed) throw error;
-        return transport(request);
-      }
+      const payload = request?.payload;
+      const key = clientReadKey(['rpc', payload?.method, payload?.params]);
+      const send = async () => {
+        try {
+          return await transport(request);
+        } catch (error) {
+          if (error?.context?.statusCode !== 403) throw error;
+          const refreshed = await refreshSessionRef.current();
+          if (!refreshed) throw error;
+          return transport(request);
+        }
+      };
+      if (!payload || typeof payload.method !== 'string') return send();
+      return coalesceClientRead(key, send);
     });
   }, []);
 
@@ -141,6 +162,21 @@ export function SolanaProvider({ children }) {
       window.clearInterval(timer);
       window.clearTimeout(stop);
       document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    import('../_lib/registerMwa')
+      .then((mod) => {
+        if (cancelled) return undefined;
+        return mod.registerMobileWalletAdapter();
+      })
+      .catch(() => {
+        // Browse deeplinks and injected wallets still work if MWA cannot register.
+      });
+    return () => {
+      cancelled = true;
     };
   }, []);
 
