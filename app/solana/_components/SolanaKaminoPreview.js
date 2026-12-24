@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSelectedWalletAccount } from '@solana/react';
 import { previewKaminoAction } from '../_lib/kaminoTxPlan';
+import { shouldApplyPreviewResult } from '../_lib/kaminoPreviewState';
 import { recordedWalletCapabilities } from '../_lib/walletCapabilities';
 import { chooseSignPath } from '../_lib/txSignPath';
 import { clientTxSigningEnabled } from '../_lib/txSigningFlag';
@@ -29,13 +30,46 @@ export function SolanaKaminoPreview({ product }) {
   const [pending, setPending] = useState(false);
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState('');
+  const requestIdRef = useRef(0);
+  const abortRef = useRef(null);
+  const currentRef = useRef(null);
 
   const address = selectedAccount?.address;
   const lend = product?.kind === 'Lend';
   const signingEnabled = clientTxSigningEnabled();
+  const currentRequest = {
+    reserve: product?.id || '',
+    wallet: address || '',
+    action,
+    amount,
+  };
+  currentRef.current = currentRequest;
+
+  function clearPreview() {
+    requestIdRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setPending(false);
+    setPreview(null);
+    setError('');
+  }
+
+  useEffect(() => {
+    clearPreview();
+    return () => {
+      requestIdRef.current += 1;
+      abortRef.current?.abort();
+    };
+  }, [action, amount, address, product?.id]);
 
   async function onPreview() {
     if (!address || !lend || pending) return;
+    const requestId = requestIdRef.current + 1;
+    requestIdRef.current = requestId;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const request = { ...currentRequest };
     setPending(true);
     setError('');
     setPreview(null);
@@ -45,14 +79,28 @@ export function SolanaKaminoPreview({ product }) {
         action,
         reserve: product.id,
         amount,
+        signal: controller.signal,
       });
+      if (!shouldApplyPreviewResult({
+        requestId,
+        activeRequestId: requestIdRef.current,
+        request,
+        current: currentRef.current,
+      })) return;
       setPreview(result);
     } catch (caught) {
+      if (caught?.name === 'AbortError') return;
+      if (!shouldApplyPreviewResult({
+        requestId,
+        activeRequestId: requestIdRef.current,
+        request,
+        current: currentRef.current,
+      })) return;
       setError(caught?.message === 'reserve not allowed' || caught?.message === 'invalid amount' || caught?.message === 'invalid action' || caught?.message === 'invalid address'
         ? 'That preview request was rejected.'
         : 'The simulation preview could not be loaded.');
     } finally {
-      setPending(false);
+      if (requestId === requestIdRef.current) setPending(false);
     }
   }
 
@@ -82,8 +130,9 @@ export function SolanaKaminoPreview({ product }) {
             <select
               id="kamino-preview-action"
               value={action}
+              disabled={pending}
               onChange={(event) => setAction(event.target.value)}
-              className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
+              className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan disabled:cursor-not-allowed disabled:opacity-60"
             >
               {ACTIONS.map(([value, label]) => (
                 <option key={value} value={value}>{label}</option>
@@ -97,8 +146,9 @@ export function SolanaKaminoPreview({ product }) {
               inputMode="decimal"
               autoComplete="off"
               value={amount}
+              disabled={pending}
               onChange={(event) => setAmount(event.target.value)}
-              className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
+              className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan disabled:cursor-not-allowed disabled:opacity-60"
             />
           </label>
           <button

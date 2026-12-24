@@ -1,10 +1,11 @@
-export async function previewKaminoAction({ wallet, action, reserve, amount }) {
+export async function previewKaminoAction({ wallet, action, reserve, amount, signal } = {}) {
+  const timeout = AbortSignal.timeout(25_000);
   const response = await fetch('/api/kamino-simulate', {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ wallet, action, reserve, amount }),
-    signal: AbortSignal.timeout(25_000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   const body = await response.json().catch(() => null);
   if (!response.ok || !body?.ok) {
