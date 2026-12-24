@@ -21,7 +21,7 @@ export const TTL_MS = 60_000;
 export const RUN_TIMEOUT_MS = 20_000;
 export const STALE_GRACE_MS = 300_000;
 
-export function v2Config(candidateManifest = loadCandidateManifestFromDisk()) {
+export function v2Config(candidateManifest = loadCandidateManifestFromDisk(process.cwd())) {
   const parsed = configSchema.parse(JSON.parse(JSON.stringify(sepoliaV2Json))).sepoliaV2;
   return hydrateV2Profile(parsed, candidateManifest);
 }

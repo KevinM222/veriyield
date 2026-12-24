@@ -46,7 +46,7 @@ export function readCandidateManifest(readText: (path: string) => string, absPat
  * pending (`null`), never a throw.
  */
 export function loadCandidateManifestFromDisk(
-  repoRoot: string = process.cwd(),
+  repoRoot: string,
   readText: (path: string) => string = defaultReadText,
 ): unknown {
   const abs = candidateManifestAbs(repoRoot, { candidateManifest: V2_CANDIDATE_MANIFEST, manifest: V2_CANDIDATE_MANIFEST });

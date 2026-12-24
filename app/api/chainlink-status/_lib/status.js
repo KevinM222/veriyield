@@ -49,7 +49,7 @@ function sepoliaOnly() {
 
 // The v2 vault profile (VC-4): the same v2 checks the CRE `sepolia-v2-settings` target runs, in one multicall.
 // The Agent 2 keeper block is left out: the panel does not show keeper decisions, so it makes no keeper read.
-function sepoliaV2Only(candidateManifest = loadCandidateManifestFromDisk()) {
+function sepoliaV2Only(candidateManifest = loadCandidateManifestFromDisk(process.cwd())) {
   const hydrated = hydrateV2Profile(sepoliaV2Config.sepoliaV2, candidateManifest);
   const { keeper: _keeper, ...checksOnly } = hydrated;
   return { cronSchedule: simulation.cronSchedule, alerting: simulation.alerting, sepoliaV2: checksOnly };
@@ -204,7 +204,7 @@ export async function collectStatus({ transport, nowSeconds = Math.floor(Date.no
   const sepoliaEndpoints = resolveUsed(inner, sep.chainName, sepoliaEps);
   const baseReasons = [...baseProbe.reasons, ...endpointReasons(baseChain.chainName, baseEndpoints)];
   const sepoliaReasons = [...sepoliaProbe.reasons, ...endpointReasons(sep.chainName, sepoliaEndpoints)];
-  const v2 = hydrateV2Profile(sepoliaV2Config.sepoliaV2, candidateManifest === undefined ? loadCandidateManifestFromDisk() : candidateManifest);
+  const v2 = hydrateV2Profile(sepoliaV2Config.sepoliaV2, candidateManifest === undefined ? loadCandidateManifestFromDisk(process.cwd()) : candidateManifest);
   const rawProfiles = {
     base: view('Base mainnet', 'base', 8453, READ_BLOCK, base.report, baseRounds(seen, nowSeconds)),
     sepolia: view('Base Sepolia vault', 'base-sepolia', 84532, READ_BLOCK, sepolia.report, sepoliaRounds(seen, nowSeconds)),

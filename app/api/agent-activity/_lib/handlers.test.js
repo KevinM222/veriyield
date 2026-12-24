@@ -169,7 +169,7 @@ describe('candidate manifest loading shared by status and agent-activity', () =>
 
   it('falls back safely when the redeploy candidate file is missing', () => {
     expect(existsSync(candidatePath)).toBe(false);
-    expect(loadCandidateManifestFromDisk()).toBeNull();
+    expect(loadCandidateManifestFromDisk(process.cwd())).toBeNull();
     const cfg = v2Config();
     expect(cfg.candidateLive).toBe(false);
     expect(cfg.expectShutdown).toBe(true);
@@ -182,7 +182,7 @@ describe('candidate manifest loading shared by status and agent-activity', () =>
     mkdirSync(join(process.cwd(), 'contracts/deployments'), { recursive: true });
     writeFileSync(candidatePath, JSON.stringify(candidate));
     try {
-      expect(loadCandidateManifestFromDisk().vault.toLowerCase()).toBe(nextVault);
+      expect(loadCandidateManifestFromDisk(process.cwd()).vault.toLowerCase()).toBe(nextVault);
       const cfg = v2Config();
       expect(cfg.candidateLive).toBe(true);
       expect(cfg.expectShutdown).toBe(false);
@@ -190,7 +190,7 @@ describe('candidate manifest loading shared by status and agent-activity', () =>
       const status = await collectStatus({
         transport: fakeChain({ now: V2_NOW }).transport,
         nowSeconds: V2_NOW,
-        candidateManifest: loadCandidateManifestFromDisk(),
+        candidateManifest: loadCandidateManifestFromDisk(process.cwd()),
       });
       expect(status.profiles.sepoliaV2.contracts.vault.toLowerCase()).toBe(nextVault);
       const policy = await policyGet('https://veriyield.vercel.app/api/agent-policy', { cfg });
