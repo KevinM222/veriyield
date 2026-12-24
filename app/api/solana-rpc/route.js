@@ -123,6 +123,7 @@ function sessionCookies(request) {
     sessionCookie(request, token, '/api/solana-rpc'),
     sessionCookie(request, token, '/api/solana-activity'),
     sessionCookie(request, token, '/api/kamino-simulate'),
+    sessionCookie(request, token, '/api/solana-send'),
   ];
 }
 

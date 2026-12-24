@@ -11,9 +11,15 @@ import {
   KAMINO_MAIN_MARKET,
   SCOPE_PROGRAM_ID,
 } from '../../../solana/_lib/kaminoSimulateInput';
-import { suggestedComputeUnitLimit } from '../../../solana/_lib/cuBudget';
-import { estimatePriorityFee } from '../../../solana/_lib/priorityFee';
+import { computeUnitLimitForSend } from '../../../solana/_lib/cuBudget';
+import { estimatePriorityFeeForVersion } from '../../../solana/_lib/priorityFee';
 import { decodeSimulationError, summarizeLogs } from '../../../solana/_lib/txErrors';
+import {
+  buildVersionedMessage,
+  compileVersionedMessage,
+  simulationResourceLimits,
+} from '../../../solana/_lib/txMessage';
+import { buildPreSignReview } from '../../../solana/_lib/txReview';
 
 const SLOT_DURATION_MS = 300;
 const MARKET_TTL_MS = 20_000;
@@ -115,19 +121,30 @@ async function lookupTables(rpc, addresses) {
   return tables;
 }
 
-async function compilePreviewTx(rpc, feePayer, instructions, lutAddresses) {
-  const kit = await loadKit();
+async function compilePreviewTx(rpc, feePayer, instructions, lutAddresses, budget = {}) {
   const latest = await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send();
   const tables = await lookupTables(rpc, lutAddresses);
-  const message = kit.pipe(
-    kit.createTransactionMessage({ version: 0 }),
-    (tx) => kit.setTransactionMessageFeePayer(feePayer, tx),
-    (tx) => kit.appendTransactionMessageInstructions(instructions, tx),
-    (tx) => kit.compressTransactionMessageUsingAddressLookupTables(tx, tables),
-    (tx) => kit.setTransactionMessageLifetimeUsingBlockhash(latest.value, tx),
-  );
-  const compiled = kit.compileTransaction(message);
-  return kit.getBase64EncodedWireTransaction(compiled);
+  const message = buildVersionedMessage({
+    version: 0,
+    feePayer,
+    instructions,
+    lookupTables: tables,
+    lifetime: latest.value,
+    ...budget,
+  });
+  return {
+    wire: compileVersionedMessage(message).wire,
+    lifetime: latest.value,
+  };
+}
+
+async function simulateWire(rpc, wire) {
+  return rpc.simulateTransaction(wire, {
+    encoding: 'base64',
+    sigVerify: false,
+    replaceRecentBlockhash: true,
+    commitment: 'confirmed',
+  }).send();
 }
 
 function scopePreview(reserve, statusRow) {
@@ -201,35 +218,50 @@ export async function simulateKaminoAction(input, urls) {
   }
 
   const instructions = klend.KaminoAction.actionToIxs(action);
-  let wire;
+  let compiled;
   try {
-    wire = await compilePreviewTx(rpc, owner.address, instructions, action.luts);
+    compiled = await compilePreviewTx(
+      rpc,
+      owner.address,
+      instructions,
+      action.luts,
+      simulationResourceLimits(0),
+    );
   } catch {
     return { ok: false, status: 503, error: 'preview too large to simulate' };
   }
 
   let simulation;
   try {
-    simulation = await rpc.simulateTransaction(wire, {
-      encoding: 'base64',
-      sigVerify: false,
-      replaceRecentBlockhash: true,
-      commitment: 'confirmed',
-    }).send();
+    simulation = await simulateWire(rpc, compiled.wire);
   } catch {
     return { ok: false, status: 503, error: 'unavailable' };
   }
 
-  const value = simulation?.value || {};
-  const unitsConsumed = unitsFromSimulation(value.unitsConsumed);
-  const suggested = unitsConsumed > 0 ? suggestedComputeUnitLimit(unitsConsumed) : null;
+  let value = simulation?.value || {};
+  let unitsConsumed = unitsFromSimulation(value.unitsConsumed);
+  const suggested = unitsConsumed > 0 ? computeUnitLimitForSend(unitsConsumed) : null;
   let recentFees = [];
   try {
     recentFees = await rpc.getRecentPrioritizationFees().send();
   } catch {
     recentFees = [];
   }
-  const priorityFee = estimatePriorityFee(recentFees, suggested ?? unitsConsumed ?? 0);
+  const priorityFee = estimatePriorityFeeForVersion(0, recentFees, suggested ?? unitsConsumed ?? 0);
+
+  if (value.err == null && suggested) {
+    try {
+      compiled = await compilePreviewTx(rpc, owner.address, instructions, action.luts, {
+        computeUnitLimit: suggested,
+        microLamportsPerComputeUnit: priorityFee?.microLamportsPerComputeUnit,
+      });
+      simulation = await simulateWire(rpc, compiled.wire);
+      value = simulation?.value || {};
+      unitsConsumed = unitsFromSimulation(value.unitsConsumed) ?? unitsConsumed;
+    } catch {
+      // Keep the first simulation if the sized rebuild cannot be compiled.
+    }
+  }
 
   let scopeStatus = null;
   try {
@@ -242,6 +274,17 @@ export async function simulateKaminoAction(input, urls) {
   }
 
   const success = value.err == null;
+  const review = buildPreSignReview({
+    action: input.action,
+    amount: input.amount,
+    symbol: token.symbol,
+    version: 0,
+    simulation: value,
+    unitsConsumed,
+    suggestedComputeUnitLimit: suggested,
+    priorityFee,
+    lastValidBlockHeight: compiled.lifetime?.lastValidBlockHeight,
+  });
   return {
     ok: true,
     preview: {
@@ -257,6 +300,7 @@ export async function simulateKaminoAction(input, urls) {
       priorityFee,
       scope: scopePreview(reserve, scopeStatus),
       logsSummary: summarizeLogs(value.logs),
+      review,
     },
   };
 }

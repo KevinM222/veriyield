@@ -3,6 +3,9 @@
 import { useState } from 'react';
 import { useSelectedWalletAccount } from '@solana/react';
 import { previewKaminoAction } from '../_lib/kaminoTxPlan';
+import { recordedWalletCapabilities } from '../_lib/walletCapabilities';
+import { chooseSignPath } from '../_lib/txSignPath';
+import { clientTxSigningEnabled } from '../_lib/txSigningFlag';
 import { useSolanaSessionReady } from './SolanaProvider';
 
 const ACTIONS = [
@@ -12,8 +15,14 @@ const ACTIONS = [
   ['repay', 'Repay'],
 ];
 
+function formatDelta(change) {
+  const sign = change.delta > 0 ? '+' : '';
+  if (change.kind === 'sol') return `${sign}${change.delta} lamports`;
+  return `${sign}${change.delta} of ${change.mint || 'token'}`;
+}
+
 export function SolanaKaminoPreview({ product }) {
-  const [selectedAccount] = useSelectedWalletAccount();
+  const [selectedAccount, , wallets] = useSelectedWalletAccount();
   const sessionReady = useSolanaSessionReady();
   const [action, setAction] = useState('deposit');
   const [amount, setAmount] = useState('');
@@ -23,6 +32,7 @@ export function SolanaKaminoPreview({ product }) {
 
   const address = selectedAccount?.address;
   const lend = product?.kind === 'Lend';
+  const signingEnabled = clientTxSigningEnabled();
 
   async function onPreview() {
     if (!address || !lend || pending) return;
@@ -46,11 +56,18 @@ export function SolanaKaminoPreview({ product }) {
     }
   }
 
+  const review = preview?.review;
+  const wallet = address
+    ? wallets.find((item) => item.accounts?.some((entry) => entry.address === address))
+    : null;
+  const capabilities = wallet?.name ? recordedWalletCapabilities(wallet.name) : null;
+  const signPath = capabilities ? chooseSignPath(capabilities, review?.version ?? 0) : null;
+
   return (
     <div className="mt-5 rounded-xl border border-gray-700 p-4" role="region" aria-labelledby="kamino-preview-title">
       <h3 id="kamino-preview-title" className="text-sm font-semibold tracking-wide text-gray-300">Preview (simulation only)</h3>
       <p className="mt-2 text-sm text-gray-300">
-        Builds a Kamino lend transaction on the server and simulates it. Nothing is signed or sent. Deposit, withdraw, borrow, and repay stay off.
+        Builds a Kamino lend transaction on the server and simulates it. The review below is what a later signature would approve. Nothing is signed or sent. Deposit, withdraw, borrow, and repay stay off.
       </p>
       {!lend ? (
         <p className="mt-3 text-sm text-gray-300">Select a lend reserve to preview a simulation.</p>
@@ -96,40 +113,81 @@ export function SolanaKaminoPreview({ product }) {
       ) : null}
       {error ? <p className="mt-3 text-sm text-gray-300" role="alert">{error}</p> : null}
       {preview ? (
-        <dl className="mt-4 grid grid-cols-1 gap-2 min-[431px]:grid-cols-2">
-          <div>
-            <dt className="text-xs text-gray-300">Result</dt>
-            <dd className="text-sm text-gray-200">{preview.success ? 'Simulation succeeded' : 'Simulation failed'}</dd>
+        <div className="mt-4" role="region" aria-labelledby="kamino-review-title">
+          <h4 id="kamino-review-title" className="text-sm font-semibold tracking-wide text-gray-300">Pre-sign review</h4>
+          <p className="mt-2 text-sm text-gray-300">
+            {review?.summary || `${preview.action} ${preview.amount} ${preview.symbol}`}. Signing stays off
+            {signingEnabled ? '' : ' while the signing flag is unset'}.
+          </p>
+          <dl className="mt-4 grid grid-cols-1 gap-2 min-[431px]:grid-cols-2">
+            <div>
+              <dt className="text-xs text-gray-300">Result</dt>
+              <dd className="text-sm text-gray-200">{preview.success ? 'Simulation succeeded' : 'Simulation failed'}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-gray-300">Error</dt>
+              <dd className="text-sm text-gray-200">{preview.error || 'None'}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-gray-300">Compute units used</dt>
+              <dd className="text-sm text-gray-200">{preview.unitsConsumed ?? 'unavailable'}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-gray-300">Suggested compute-unit limit</dt>
+              <dd className="text-sm text-gray-200">{preview.suggestedComputeUnitLimit ?? 'unavailable'}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-gray-300">Priority fee estimate</dt>
+              <dd className="text-sm text-gray-200">
+                {preview.priorityFee
+                  ? `${preview.priorityFee.estimatedLamports} lamports`
+                  : 'unavailable'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-gray-300">Simulated fee</dt>
+              <dd className="text-sm text-gray-200">
+                {review?.feeLamports != null ? `${review.feeLamports} lamports` : 'unavailable'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-gray-300">Message version</dt>
+              <dd className="text-sm text-gray-200">{review?.version ?? 0}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-gray-300">Last valid block height</dt>
+              <dd className="text-sm text-gray-200">{review?.lastValidBlockHeight || 'unavailable'}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-gray-300">Wallet send path</dt>
+              <dd className="text-sm text-gray-200">
+                {signPath?.ok ? signPath.path : 'Connect a wallet that can sign later'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-gray-300">Scope oracle</dt>
+              <dd className="text-sm text-gray-200">
+                {preview.scope?.feed
+                  ? `${preview.scope.fresh ? 'Fresh' : 'Not fresh'} · ${preview.scope.status}`
+                  : 'No Scope feed on this reserve'}
+              </dd>
+            </div>
+          </dl>
+          <div className="mt-3">
+            <p className="text-xs text-gray-300">Simulated balance changes</p>
+            {review?.balanceChanges?.length ? (
+              <ul className="mt-1 space-y-1">
+                {review.balanceChanges.map((change, index) => (
+                  <li key={`${change.kind}-${change.mint || change.index}-${index}`} className="text-sm text-gray-200">
+                    {formatDelta(change)}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1 text-sm text-gray-200">No simulated balance change was reported.</p>
+            )}
           </div>
-          <div>
-            <dt className="text-xs text-gray-300">Error</dt>
-            <dd className="text-sm text-gray-200">{preview.error || 'None'}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-gray-300">Compute units used</dt>
-            <dd className="text-sm text-gray-200">{preview.unitsConsumed ?? 'unavailable'}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-gray-300">Suggested compute-unit limit</dt>
-            <dd className="text-sm text-gray-200">{preview.suggestedComputeUnitLimit ?? 'unavailable'}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-gray-300">Priority fee estimate</dt>
-            <dd className="text-sm text-gray-200">
-              {preview.priorityFee
-                ? `${preview.priorityFee.estimatedLamports} lamports`
-                : 'unavailable'}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-gray-300">Scope oracle</dt>
-            <dd className="text-sm text-gray-200">
-              {preview.scope?.feed
-                ? `${preview.scope.fresh ? 'Fresh' : 'Not fresh'} · ${preview.scope.status}`
-                : 'No Scope feed on this reserve'}
-            </dd>
-          </div>
-        </dl>
+        </div>
       ) : null}
     </div>
   );

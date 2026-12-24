@@ -22,6 +22,30 @@ export function estimatePriorityFee(recentFees, computeUnitLimit) {
   };
 }
 
+// legacy/v0: price is micro-lamports per CU, fee = ceil(price * limit / 1e6).
+// v1: the fee is an absolute lamport total. Convert the v0 estimate so the
+// review shows a comparable amount, then set that total on the v1 message.
+export function estimatePriorityFeeForVersion(version, recentFees, computeUnitLimit) {
+  const base = estimatePriorityFee(recentFees, computeUnitLimit);
+  if (!base) return null;
+  if (version === 1 || version === '1') {
+    return {
+      version: 1,
+      kind: 'absolute-lamports',
+      priorityFeeLamports: base.estimatedLamports,
+      computeUnitLimit: base.computeUnitLimit,
+      estimatedLamports: base.estimatedLamports,
+    };
+  }
+  return {
+    version: version === 'legacy' ? 'legacy' : 0,
+    kind: 'price-per-cu',
+    microLamportsPerComputeUnit: base.microLamportsPerComputeUnit,
+    computeUnitLimit: base.computeUnitLimit,
+    estimatedLamports: base.estimatedLamports,
+  };
+}
+
 export function percentileFee(recentFees, percentile) {
   if (!Array.isArray(recentFees) || recentFees.length === 0) return 0;
   const values = [];

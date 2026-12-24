@@ -184,12 +184,20 @@ test('client Solana modules do not import klend-sdk or sign', () => {
     }
   }
   files.push('app/solana/page.js');
+  const gated = new Set(['app/solana/_lib/txSendPath.js']);
   for (const file of files) {
     const source = readFileSync(join(process.cwd(), file), 'utf8');
     assert.equal(source.includes('@kamino-finance/klend-sdk'), false, file);
+    if (gated.has(file)) {
+      assert.equal(source.includes('clientTxSigningEnabled'), true, file);
+      assert.match(source, /if \(!clientTxSigningEnabled\(\)\)/);
+      continue;
+    }
     assert.equal(/\bsignTransaction\s*\(/.test(source), false, file);
     assert.equal(/\bsignAndSendTransaction\s*\(/.test(source), false, file);
     assert.equal(/\bsendTransaction\s*\(/.test(source), false, file);
+    assert.equal(source.includes('txSendPath'), false, file);
+    assert.equal(source.includes('/api/solana-send'), false, file);
   }
   const server = readFileSync(join(process.cwd(), 'app/api/kamino-simulate/_lib/simulate.js'), 'utf8');
   assert.equal(server.includes('signTransaction'), false);

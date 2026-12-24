@@ -68,3 +68,15 @@ export function simRpcUrls() {
   }
   return urls;
 }
+
+// Optional staked or SWQoS send RPC. When unset or invalid, fall back to the
+// simulation list, then the read list. Unused while signing is disabled.
+export function sendRpcUrls() {
+  const send = serverRpcUrl('SOLANA_SEND_RPC_URL');
+  const urls = [];
+  if (send) urls.push(send);
+  for (const url of simRpcUrls()) {
+    if (!urls.includes(url)) urls.push(url);
+  }
+  return urls;
+}

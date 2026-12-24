@@ -1234,6 +1234,11 @@ test('Solana shows Coming soon on disabled deposit and withdraw', { timeout: 600
     await expectText(session.page, 'Coming soon');
     await expectText(session.page, 'Deposit, withdraw, borrow, and repay stay off.');
     await expectText(session.page, 'Preview (simulation only)');
+    await expectText(session.page, 'Nothing is signed or sent.');
+    const signButtons = await session.page.$$eval('button', (nodes) => nodes
+      .map((node) => node.textContent.trim())
+      .filter((label) => /^(Sign|Send|Confirm)$/i.test(label)));
+    if (signButtons.length) throw new Error(`Solana page showed a sign or send button: ${JSON.stringify(signButtons)}`);
     await expectText(session.page, 'USD Coin');
     await expectText(session.page, 'Jito Staked SOL');
     await expectText(session.page, 'Jupiter');
