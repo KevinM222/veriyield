@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'crypto';
 import { isSameOrigin } from '../solana-rpc/route';
 import { proxySecret } from '../solana-upstream';
-import { serverTxSigningEnabled } from '../../solana/_lib/txSigningFlag';
+import { txSigningEnabled } from '../../solana/_lib/txSigningFlag';
 import { parseSendRequest, relaySignedTransaction } from './_lib/send.js';
 
 const COOKIE_NAME = 'veriyield_solana_rpc';
@@ -164,7 +164,7 @@ function isJsonContentType(value) {
 }
 
 export async function POST(request) {
-  if (!serverTxSigningEnabled()) return json(503, { ok: false, error: 'unavailable' });
+  if (!txSigningEnabled()) return json(503, { ok: false, error: 'unavailable' });
   if (!proxySecret()) return json(503, { ok: false, error: 'unavailable' });
   if (!isJsonContentType(request.headers.get('content-type'))) return json(415, { ok: false, error: 'unavailable' });
   const declared = Number(request.headers.get('content-length') || 0);

@@ -115,6 +115,32 @@ test('the send route stays unavailable while the server flag is off', async () =
   assert.equal(body.ok, false);
 });
 
+test('the send route stays unavailable unless both signing flags are exactly true', async () => {
+  process.env.SOLANA_TX_SIGNING_ENABLED = 'true';
+  delete process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED;
+  const token = await sessionCookie();
+  const { POST } = await import('../app/api/solana-send/route.js');
+  const denied = await POST(jsonRequest(
+    { transaction: await signedTransferWire() },
+    {
+      cookie: `veriyield_solana_rpc=${token}`,
+      'x-real-ip': '203.0.113.10',
+    },
+  ));
+  assert.equal(denied.status, 503);
+  delete process.env.SOLANA_TX_SIGNING_ENABLED;
+  process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED = 'true';
+  const clientOnly = await POST(jsonRequest(
+    { transaction: await signedTransferWire() },
+    {
+      cookie: `veriyield_solana_rpc=${token}`,
+      'x-real-ip': '203.0.113.11',
+    },
+  ));
+  assert.equal(clientOnly.status, 503);
+  delete process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED;
+});
+
 test('send RPC prefers SOLANA_SEND_RPC_URL and otherwise falls back', () => {
   const previous = {
     send: process.env.SOLANA_SEND_RPC_URL,
@@ -179,8 +205,9 @@ test('the gated sign path never calls the wallet while the client flag is off', 
   assert.equal(called, 0);
 });
 
-test('when the server flag is on, the send route still requires a session and a signed wire', async () => {
+test('when both flags are on, the send route still requires a session and a signed wire', async () => {
   process.env.SOLANA_TX_SIGNING_ENABLED = 'true';
+  process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED = 'true';
   const token = await sessionCookie();
   const { POST } = await import('../app/api/solana-send/route.js');
   const noCookie = await POST(jsonRequest({ transaction: await signedTransferWire() }));
@@ -188,7 +215,10 @@ test('when the server flag is on, the send route still requires a session and a 
 
   const unsigned = await POST(jsonRequest(
     { transaction: 'AQID' },
-    { cookie: `veriyield_solana_rpc=${token}` },
+    {
+      cookie: `veriyield_solana_rpc=${token}`,
+      'x-real-ip': '203.0.113.20',
+    },
   ));
   assert.equal(unsigned.status, 400);
 
@@ -202,7 +232,10 @@ test('when the server flag is on, the send route still requires a session and a 
   try {
     const sent = await POST(jsonRequest(
       { transaction: await signedTransferWire() },
-      { cookie: `veriyield_solana_rpc=${token}` },
+      {
+        cookie: `veriyield_solana_rpc=${token}`,
+        'x-real-ip': '203.0.113.21',
+      },
     ));
     assert.equal(sent.status, 200);
     const body = await sent.json();
@@ -213,7 +246,49 @@ test('when the server flag is on, the send route still requires a session and a 
     if (previousSend === undefined) delete process.env.SOLANA_SEND_RPC_URL;
     else process.env.SOLANA_SEND_RPC_URL = previousSend;
     delete process.env.SOLANA_TX_SIGNING_ENABLED;
+    delete process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED;
   }
+});
+
+test('when both flags are on, a transaction with a disallowed program is rejected', async () => {
+  process.env.SOLANA_TX_SIGNING_ENABLED = 'true';
+  process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED = 'true';
+  const token = await sessionCookie();
+  const { POST } = await import('../app/api/solana-send/route.js');
+  const payer = await generateKeyPairSigner();
+  const recipient = await generateKeyPairSigner();
+  const signed = await pipe(
+    createTransactionMessage({ version: 0 }),
+    (tx) => setTransactionMessageFeePayerSigner(payer, tx),
+    (tx) => setTransactionMessageLifetimeUsingBlockhash({
+      blockhash: '11111111111111111111111111111111',
+      lastValidBlockHeight: 100n,
+    }, tx),
+    (tx) => appendTransactionMessageInstruction(getTransferSolInstruction({
+      source: payer,
+      destination: recipient.address,
+      amount: lamports(1n),
+    }), tx),
+    (tx) => appendTransactionMessageInstruction({
+      programAddress: 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr',
+      accounts: [],
+      data: new Uint8Array([1]),
+    }, tx),
+    (tx) => signTransactionMessageWithSigners(tx),
+  );
+  const denied = await POST(jsonRequest(
+    { transaction: getBase64EncodedWireTransaction(signed) },
+    {
+      cookie: `veriyield_solana_rpc=${token}`,
+      'x-real-ip': '203.0.113.30',
+    },
+  ));
+  assert.equal(denied.status, 400);
+  const body = await denied.json();
+  assert.equal(body.ok, false);
+  assert.equal(body.error, 'invalid request');
+  delete process.env.SOLANA_TX_SIGNING_ENABLED;
+  delete process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED;
 });
 
 test('UI files never import the gated send path', () => {
