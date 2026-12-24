@@ -1,13 +1,13 @@
 # Test coverage summary
 
-Measured on this branch after merging `main` at `9ffd47f`. Commands, from `contracts/`:
+Measured on this branch after merging `main` at `afa0173`. Commands, from `contracts/`:
 
 ```bash
-BASE_SEPOLIA_RPC_URL=https://sepolia.base.org forge coverage --report summary
+BASE_SEPOLIA_RPC_URL=https://sepolia.base.org BASE_RPC_URL=https://mainnet.base.org forge coverage --report summary
 ```
 
 ```bash
-BASE_SEPOLIA_RPC_URL=https://sepolia.base.org forge test
+BASE_SEPOLIA_RPC_URL=https://sepolia.base.org BASE_RPC_URL=https://mainnet.base.org forge test
 ```
 
 `forge coverage` compiles and runs the full suite, including `test/LiveSepolia.t.sol`. The LiveSepolia helpers were split so the coverage compiler, which disables the optimizer, no longer hits stack-too-deep. `--ir-minimum` is not required.
@@ -65,7 +65,9 @@ Before numbers are the earlier summary on `98c0eba`, measured without `LiveSepol
 | `src/testnet/TestnetMigrator.sol` | 97.92% (47/48) | 96.20% (76/79) | 76.92% (10/13) | 100.00% (7/7) |
 | `src/testnet/TestnetSequencerBypass.sol` | 60.00% (6/10) | 66.67% (4/6) | 100.00% (1/1) | 60.00% (3/5) |
 | `src/testnet/TestnetVault.sol` | 100.00% (266/266) | 98.60% (352/357) | 93.42% (71/76) | 100.00% (54/54) |
-| **Total** | **88.79% (7113/8011)** | **84.03% (9271/11033)** | **51.48% (1096/2129)** | **90.89% (1087/1196)** |
+| **Total** | **88.85% (7118/8011)** | **84.08% (9277/11033)** | **51.67% (1100/2129)** | **90.89% (1087/1196)** |
+
+Fuzz-driven branch counts can vary slightly between runs. This table is one clean full-suite run in which every test passed and none were skipped.
 
 ## Files below 95% lines or 90% branches
 
@@ -82,4 +84,4 @@ These are outside the core list above. Reasons:
 
 ## Suite
 
-`forge test` from `contracts/` with `BASE_SEPOLIA_RPC_URL=https://sepolia.base.org`: 432 passed, 0 failed, 0 skipped, 83 suites.
+`forge test` from `contracts/` with `BASE_SEPOLIA_RPC_URL=https://sepolia.base.org` and `BASE_RPC_URL=https://mainnet.base.org`: 432 passed, 0 failed, 0 skipped, 83 suites. The coverage run above also finished 432 passed, 0 failed, 0 skipped.
