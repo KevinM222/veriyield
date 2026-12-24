@@ -223,6 +223,8 @@ Dry-run only. Forks Base Sepolia, deploys `VeriYieldCreKeeperAdapter` bound to t
 
 Before any later grant of trader or allocator, that contract's `isForwarder` for the simulation forwarder returns an exact false inside the 50,000 gas probe. `setAllocator` still does not consult two-key. A Safe guardian arms receiver or adapter loosenings by calling that contract's `confirm*` functions directly. `GuardianModule.confirmOperation` does not arm them. The mainnet profile sets `requiresLooseningConfirm()` true. This testnet profile leaves it false.
 
+The adapter constructor rejects the script's placeholder tuple. The go-ahead dry-run sets a test-only `CRE_KEEPER_WORKFLOW_ID` / `NAME` / `OWNER`. A later real deploy uses the tuple `cre workflow deploy` prints.
+
 ```bash
 forge script script/DeployCreKeeperAdapter.s.sol --tc DeployCreKeeperAdapter -vv
 ```

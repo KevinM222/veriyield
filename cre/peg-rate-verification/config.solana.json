@@ -1,5 +1,5 @@
 {
-  "_note": "Solana mainnet read-only Chainlink Data Feeds check (target solana-settings). Addresses come from Chainlink's reference data directory, the JSON that docs.chain.link/data-feeds/price-feeds/addresses?network=solana loads (https://reference-data-directory.vercel.app/feeds-solana-mainnet.json); `npm run verify:sources` re-checks them. Only SOL/USD is monitored because Chainlink lists no USDC/USD feed on Solana mainnet (14 feeds on 3 Dec 2026). transmissionsAccount is the account that holds the latest round (owned by the Data Feeds Store program HEvSKo...); aggregatorAccount is the OCR2 aggregator account listed as the feed's contractAddress and is not read. The cross-check compares Solana SOL/USD with the Ethereum SOL/USD proxy.",
+  "_note": "Solana mainnet read-only Chainlink Data Feeds check (target solana-settings). Addresses come from Chainlink's reference data directory, the JSON that docs.chain.link/data-feeds/price-feeds/addresses?network=solana loads (https://reference-data-directory.vercel.app/feeds-solana-mainnet.json); `npm run verify:sources` re-checks them. Only SOL/USD is monitored because Chainlink lists no USDC/USD feed on Solana mainnet (14 feeds on 3 Dec 2026). transmissionsAccount is the account that holds the latest round (owned by the Data Feeds Store program HEvSKo...); aggregatorAccount is the OCR2 aggregator account listed as the feed's contractAddress and is not read. The cross-check compares Solana SOL/USD with the Ethereum SOL/USD proxy. stalenessMarginSeconds 120 applies to the Solana 180 s heartbeat. crossCheckStalenessMarginSeconds 3600 applies to the Ethereum SOL/USD 86400 s heartbeat (RDD mainnet path sol-usd).",
   "cronSchedule": "0 */15 * * * *",
   "alerting": {
     "enabled": false,
@@ -13,6 +13,7 @@
     "commitment": "finalized",
     "storeProgram": "HEvSKofvBgfaexv23kMabbYqxasxU3mQ4ibBMEmJWHny",
     "stalenessMarginSeconds": 120,
+    "crossCheckStalenessMarginSeconds": 3600,
     "feeds": [
       {
         "pair": "SOL / USD",

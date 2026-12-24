@@ -49,6 +49,14 @@ contract VeriYieldCreKeeperAdapter is ReentrancyGuard, IReceiver {
 
     uint256 internal constant LOCAL = 31337;
 
+    /// @dev Dry-run placeholders already committed in this repo. A real
+    /// deploy passes the tuple `cre workflow deploy` prints. These values
+    /// are not workflow IDs.
+    bytes32 public constant PLACEHOLDER_KEEPER_WORKFLOW_ID = keccak256("veriyield.cre.keeper.placeholder");
+    bytes32 public constant PLACEHOLDER_RECEIVER_WORKFLOW_ID = keccak256("veriyield.cre.workflow.placeholder");
+    address public constant PLACEHOLDER_WORKFLOW_OWNER = 0x278153327E62d01aa0702a1941b58942ABf08f2F;
+    address public constant PLACEHOLDER_WORKFLOW_OWNER_B = 0xa31Cf7629D1c9409fCE0Ed25E9260D0FAeC60249;
+
     address public immutable KEEPER;
     address public immutable GUARDIAN_MODULE;
     address public immutable TIMELOCK;
@@ -104,6 +112,7 @@ contract VeriYieldCreKeeperAdapter is ReentrancyGuard, IReceiver {
     error MainnetBlocked();
     error WrongDeploymentChain(uint256 chainId);
     error NoCustody();
+    error PlaceholderWorkflow();
 
     struct Init {
         address keeper;
@@ -122,10 +131,10 @@ contract VeriYieldCreKeeperAdapter is ReentrancyGuard, IReceiver {
         }
         if (
             init.keeper == address(0) || init.guardianModule == address(0) || init.timelock == address(0)
-                || init.chainSelector == 0 || init.workflowId == bytes32(0) || init.workflowOwner == address(0)
-                || bytes(init.workflowName).length == 0 || init.keeper.code.length == 0
-                || init.guardianModule.code.length == 0 || init.timelock.code.length == 0
+                || init.chainSelector == 0 || init.keeper.code.length == 0 || init.guardianModule.code.length == 0
+                || init.timelock.code.length == 0
         ) revert BadParams();
+        _rejectUnusableWorkflow(init.workflowId, init.workflowName, init.workflowOwner);
         KEEPER = init.keeper;
         GUARDIAN_MODULE = init.guardianModule;
         TIMELOCK = init.timelock;
@@ -278,7 +287,7 @@ contract VeriYieldCreKeeperAdapter is ReentrancyGuard, IReceiver {
 
     function setWorkflow(bytes32 id, string calldata name, address workflowOwner, bool ok, uint64 expiry) external {
         if (msg.sender != TIMELOCK) revert NotGovernor();
-        if (id == bytes32(0) || workflowOwner == address(0) || bytes(name).length == 0) revert BadParams();
+        _rejectUnusableWorkflow(id, name, workflowOwner);
         bytes10 encoded = encodeWorkflowName(name);
         bytes32 key = workflowKey(id, encoded, workflowOwner);
         if (ok && !allowedWorkflows[key]) {
@@ -389,6 +398,27 @@ contract VeriYieldCreKeeperAdapter is ReentrancyGuard, IReceiver {
             returndatacopy(add(out, 32), 0, 64)
         }
         (reported, allocated) = abi.decode(out, (bool, bool));
+    }
+
+    /// @dev Zero values, the simulation forwarder, and the dry-run placeholder
+    /// tuple already named in this repo are not a workflow. The real id is the
+    /// 32-byte hash `cre workflow deploy` prints.
+    function _rejectUnusableWorkflow(bytes32 id, string memory workflowName, address workflowOwner) internal pure {
+        if (id == bytes32(0) || workflowOwner == address(0) || !_hasWorkflowName(workflowName)) revert BadParams();
+        if (workflowOwner == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();
+        if (
+            id == PLACEHOLDER_KEEPER_WORKFLOW_ID || id == PLACEHOLDER_RECEIVER_WORKFLOW_ID
+                || workflowOwner == PLACEHOLDER_WORKFLOW_OWNER || workflowOwner == PLACEHOLDER_WORKFLOW_OWNER_B
+        ) revert PlaceholderWorkflow();
+    }
+
+    function _hasWorkflowName(string memory workflowName) internal pure returns (bool) {
+        bytes memory raw = bytes(workflowName);
+        if (raw.length == 0) return false;
+        for (uint256 i = 0; i < raw.length; ++i) {
+            if (raw[i] != 0x20) return true;
+        }
+        return false;
     }
 
     function _decodeMetadata(bytes calldata metadata)

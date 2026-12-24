@@ -203,6 +203,25 @@ export const sepoliaV2Schema = sepoliaSchema
   .extend({
     /** Where the v2 addresses were published (drift-tested against contracts/deployments/base-sepolia.v2.json). */
     manifest: z.string(),
+    /**
+     * THE cutover switch. Live loaders overlay vault / governance / holder
+     * addresses from this repo-relative manifest. Keep it equal to
+     * `V2_CANDIDATE_MANIFEST` in v2CandidateManifest.ts.
+     */
+    candidateManifest: z.string().min(1),
+    /**
+     * Set by live loaders. false: the candidate file is missing or not a live
+     * broadcast, so the profile stays healthy without reading undeployed
+     * addresses. Absent or true: run the on-chain checks.
+     */
+    candidateLive: z.boolean().optional(),
+    /**
+     * false (current, and after cutover): the watched vault must be open.
+     * true: shutdown is the expected state of the watched deployment.
+     * Cutover to a fresh live vault keeps this false so #142 clears once
+     * that vault is open and reports are fresh.
+     */
+    expectShutdown: z.boolean(),
     hook: z.object({
       /** Hook's `priceFeed()` / `sequencerFeed()` must equal these (feed = usdcUsdFeed). */
       priceFeed: address,
@@ -305,6 +324,13 @@ export const solanaSchema = z
     /** Program that must own every Transmissions account (the Chainlink Data Feeds Store program). */
     storeProgram: base58,
     stalenessMarginSeconds: z.number().int().min(0),
+    /**
+     * Slack on the EVM side of a Solana cross-check. The Solana profile margin
+     * (120 s) matches the 180 s Solana heartbeat. The Ethereum SOL/USD feed
+     * heartbeats every 86,400 s, so it uses the same 3,600 s EVM margin as the
+     * mainnet monitor. Absent: fall back to stalenessMarginSeconds.
+     */
+    crossCheckStalenessMarginSeconds: z.number().int().min(0).optional(),
     feeds: z.array(solanaFeedSchema).min(1).max(10),
     crossChecks: z.array(solanaCrossCheckSchema).optional(),
   })

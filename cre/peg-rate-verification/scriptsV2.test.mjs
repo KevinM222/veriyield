@@ -13,7 +13,11 @@ describe("v2ConfigGate", () => {
   it("passes the committed config against the committed v2 deployments file", () => {
     const r = v2ConfigGate(cfg, manifest);
     expect(r.ok).toBe(true);
-    expect(r.detail).toContain("18 addresses match contracts/deployments/base-sepolia.v2.json (chain 84532)");
+    expect(r.detail).toContain("18 addresses match contracts/deployments/base-sepolia.v2.redeploy.json (chain 84532)");
+  });
+  it("does not alarm when the redeploy candidate is missing or not broadcast", () => {
+    expect(v2ConfigGate(cfg, null).ok).toBe(true);
+    expect(v2ConfigGate(cfg, { ...manifest, broadcast: false }).detail).toContain("not a live broadcast");
   });
   it("catches every kind of drift: vault, hook feed, role holder, chain id, alerting, cron", () => {
     const a = clone(cfg);
