@@ -145,6 +145,21 @@ export function SolanaProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    import('../_lib/registerMwa')
+      .then((mod) => {
+        if (cancelled) return undefined;
+        return mod.registerMobileWalletAdapter();
+      })
+      .catch(() => {
+        // Browse deeplinks and injected wallets still work if MWA cannot register.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     refreshSession();
     const timer = window.setInterval(refreshSession, SESSION_REFRESH_MS);
     function onVisible() {

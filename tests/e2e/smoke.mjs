@@ -1238,6 +1238,18 @@ test('Solana shows Coming soon on disabled deposit and withdraw', { timeout: 600
     await expectText(session.page, 'Jupiter');
     const solanaText = await pageText(session.page);
     if (solanaText.includes('MATIC')) throw new Error('Solana token list included MATIC');
+    await session.page.$$eval('button', (nodes) => {
+      const button = nodes.find((node) => node.textContent.trim() === 'Connect Solana wallet');
+      if (!button) throw new Error('Connect Solana wallet button missing');
+      button.click();
+    });
+    await expectText(session.page, 'Connect Solana wallet');
+    await expectText(session.page, 'Install Phantom');
+    await expectText(session.page, 'Install Solflare');
+    const pickerText = await pageText(session.page);
+    if (pickerText.includes('Use Installed Wallet')) {
+      throw new Error('Desktop Solana picker listed Mobile Wallet Adapter');
+    }
     const buttons = await session.page.$$eval('button', (nodes) => nodes
       .filter((node) => node.textContent.trim() === 'Coming soon')
       .map((node) => ({ disabled: node.disabled })));
