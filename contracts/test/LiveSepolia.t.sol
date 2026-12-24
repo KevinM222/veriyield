@@ -33,10 +33,18 @@ contract VerifyLiveSepoliaGuardTest is Test {
 
 /// @notice User journey against the live vault, Aave pool, and Chainlink feed.
 /// No broadcast. Each test forks the pinned block, so the Aave index does not move.
+/// Helpers keep each function under the coverage compiler's stack limit.
 contract LiveSepoliaForkTest is Test {
     uint256 internal constant DEPOSIT = 1_000e6;
 
     VerifyLiveSepolia.Manifest internal live;
+
+    struct ExitQuote {
+        uint256 ceiling;
+        uint256 quote;
+        uint256 partialShares;
+        uint256 cashBefore;
+    }
 
     function setUp() public {
         string memory rpc = vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org"));
@@ -51,62 +59,18 @@ contract LiveSepoliaForkTest is Test {
     }
 
     function test_userDepositsReportsAndRedeems() public {
-        TestnetVault vault = TestnetVault(live.vault);
         address redeemer = _deposit(makeAddr("redeemer"));
         address withdrawer = _deposit(makeAddr("withdrawer"));
 
         _moveWithinEpochThenExceed();
         _report();
 
-        uint256 ceiling = vault.maxWithdraw(redeemer);
-        assertEq(ceiling, vault.convertToAssets(vault.balanceOf(redeemer)));
-        assertEq(vault.maxRedeem(redeemer), vault.balanceOf(redeemer));
-        assertEq(vault.maxWithdraw(withdrawer), vault.convertToAssets(vault.balanceOf(withdrawer)));
-        assertEq(vault.maxRedeem(withdrawer), vault.balanceOf(withdrawer));
-
-        // One unit above the rounded maximum asks for more shares than the
-        // balance. That is the BadAmount path an exact deposited amount hits
-        // once Aave's 1 wei has been booked into the share price.
-        vm.expectRevert(TestnetVault.BadAmount.selector);
-        vm.prank(redeemer);
-        vault.withdraw(ceiling + 1, redeemer, redeemer, BaseConstants.MAX_LOSS_BPS);
-        if (ceiling < DEPOSIT) {
-            vm.expectRevert(TestnetVault.BadAmount.selector);
-            vm.prank(redeemer);
-            vault.withdraw(DEPOSIT, redeemer, redeemer, BaseConstants.MAX_LOSS_BPS);
-        }
-
-        uint256 quote = vault.convertToAssets(vault.balanceOf(redeemer));
-        uint256 partialShares = vault.balanceOf(redeemer) / 2;
-        assertGt(partialShares, 0);
-        uint256 before = IERC20(live.usdc).balanceOf(redeemer);
-        vm.prank(redeemer);
-        uint256 partialAssets = vault.redeem(partialShares, redeemer, redeemer, BaseConstants.MAX_LOSS_BPS);
-        assertGt(partialAssets, 0);
-        assertEq(vault.balanceOf(redeemer), DEPOSIT - partialShares);
-        assertGt(vault.balanceOf(redeemer), 0);
-
-        uint256 rest = vault.maxRedeem(redeemer);
-        vm.prank(redeemer);
-        uint256 restAssets = vault.redeem(rest, redeemer, redeemer, BaseConstants.MAX_LOSS_BPS);
-        assertEq(vault.balanceOf(redeemer), 0);
-        uint256 redeemed = IERC20(live.usdc).balanceOf(redeemer) - before;
-        assertEq(redeemed, partialAssets + restAssets);
-        assertApproxEqAbs(redeemed, quote, 20);
-
-        uint256 withdrawQuote = vault.convertToAssets(vault.balanceOf(withdrawer));
-        uint256 maxOut = vault.maxWithdraw(withdrawer);
-        before = IERC20(live.usdc).balanceOf(withdrawer);
-        vm.prank(withdrawer);
-        vault.withdraw(maxOut, withdrawer, withdrawer, BaseConstants.MAX_LOSS_BPS);
-        if (vault.balanceOf(withdrawer) > 0) {
-            uint256 dust = vault.maxRedeem(withdrawer);
-            vm.prank(withdrawer);
-            vault.redeem(dust, withdrawer, withdrawer, BaseConstants.MAX_LOSS_BPS);
-        }
-        assertEq(vault.balanceOf(withdrawer), 0);
-        assertApproxEqAbs(IERC20(live.usdc).balanceOf(withdrawer) - before, withdrawQuote, 20);
-        assertEq(vault.balanceOf(BaseConstants.BURN), TestnetConstants.SEED);
+        _assertExitViews(redeemer);
+        _assertExitViews(withdrawer);
+        _assertWithdrawAboveCeilingReverts(redeemer);
+        _redeemPartialThenRest(redeemer);
+        _withdrawMaxThenDust(withdrawer);
+        assertEq(TestnetVault(live.vault).balanceOf(BaseConstants.BURN), TestnetConstants.SEED);
     }
 
     function test_guardianPauseBlocksDepositsAndLeavesRedeemOpen() public {
@@ -152,6 +116,64 @@ contract LiveSepoliaForkTest is Test {
         vm.stopPrank();
     }
 
+    function _assertExitViews(address user) internal view {
+        TestnetVault vault = TestnetVault(live.vault);
+        assertEq(vault.maxWithdraw(user), vault.convertToAssets(vault.balanceOf(user)));
+        assertEq(vault.maxRedeem(user), vault.balanceOf(user));
+    }
+
+    function _assertWithdrawAboveCeilingReverts(address redeemer) internal {
+        TestnetVault vault = TestnetVault(live.vault);
+        uint256 ceiling = vault.maxWithdraw(redeemer);
+        vm.expectRevert(TestnetVault.BadAmount.selector);
+        vm.prank(redeemer);
+        vault.withdraw(ceiling + 1, redeemer, redeemer, BaseConstants.MAX_LOSS_BPS);
+        if (ceiling < DEPOSIT) {
+            vm.expectRevert(TestnetVault.BadAmount.selector);
+            vm.prank(redeemer);
+            vault.withdraw(DEPOSIT, redeemer, redeemer, BaseConstants.MAX_LOSS_BPS);
+        }
+    }
+
+    function _redeemPartialThenRest(address redeemer) internal {
+        TestnetVault vault = TestnetVault(live.vault);
+        ExitQuote memory q;
+        q.quote = vault.convertToAssets(vault.balanceOf(redeemer));
+        q.partialShares = vault.balanceOf(redeemer) / 2;
+        assertGt(q.partialShares, 0);
+        q.cashBefore = IERC20(live.usdc).balanceOf(redeemer);
+
+        vm.prank(redeemer);
+        uint256 partialAssets = vault.redeem(q.partialShares, redeemer, redeemer, BaseConstants.MAX_LOSS_BPS);
+        assertGt(partialAssets, 0);
+        assertEq(vault.balanceOf(redeemer), DEPOSIT - q.partialShares);
+        assertGt(vault.balanceOf(redeemer), 0);
+
+        uint256 rest = vault.maxRedeem(redeemer);
+        vm.prank(redeemer);
+        uint256 restAssets = vault.redeem(rest, redeemer, redeemer, BaseConstants.MAX_LOSS_BPS);
+        assertEq(vault.balanceOf(redeemer), 0);
+        uint256 redeemed = IERC20(live.usdc).balanceOf(redeemer) - q.cashBefore;
+        assertEq(redeemed, partialAssets + restAssets);
+        assertApproxEqAbs(redeemed, q.quote, 20);
+    }
+
+    function _withdrawMaxThenDust(address withdrawer) internal {
+        TestnetVault vault = TestnetVault(live.vault);
+        uint256 withdrawQuote = vault.convertToAssets(vault.balanceOf(withdrawer));
+        uint256 maxOut = vault.maxWithdraw(withdrawer);
+        uint256 before = IERC20(live.usdc).balanceOf(withdrawer);
+        vm.prank(withdrawer);
+        vault.withdraw(maxOut, withdrawer, withdrawer, BaseConstants.MAX_LOSS_BPS);
+        if (vault.balanceOf(withdrawer) > 0) {
+            uint256 dust = vault.maxRedeem(withdrawer);
+            vm.prank(withdrawer);
+            vault.redeem(dust, withdrawer, withdrawer, BaseConstants.MAX_LOSS_BPS);
+        }
+        assertEq(vault.balanceOf(withdrawer), 0);
+        assertApproxEqAbs(IERC20(live.usdc).balanceOf(withdrawer) - before, withdrawQuote, 20);
+    }
+
     function _deposit(address user) internal returns (address) {
         _mint(user, DEPOSIT);
         TestnetVault vault = TestnetVault(live.vault);
@@ -166,33 +188,52 @@ contract LiveSepoliaForkTest is Test {
     }
 
     function _moveWithinEpochThenExceed() internal {
-        TestnetVault vault = TestnetVault(live.vault);
+        _waitCooldown();
+        uint256 move = 100e6;
+        _assertEpochRoom(move);
+        uint256 current = TestnetVault(live.vault).strategies(live.strategy).current_debt;
+        uint256 idleBefore = TestnetVault(live.vault).totalIdle();
+        _allocateMove(current, move);
+        _assertAllocateBooks(current, idleBefore, move);
+        _exceedEpoch();
+    }
+
+    function _waitCooldown() internal {
         AllocatorGuard guard = AllocatorGuard(live.allocatorGuard);
         uint256 last = guard.lastMove(live.strategy);
         uint256 nowTs = vm.getBlockTimestamp();
         if (last != 0 && nowTs < last + guard.cooldown()) {
             vm.warp(last + guard.cooldown());
         }
+    }
 
-        uint256 assets = vault.totalAssets();
-        uint256 budget = (assets * guard.epochMoveBps()) / BaseConstants.BPS;
+    function _assertEpochRoom(uint256 move) internal view {
+        TestnetVault vault = TestnetVault(live.vault);
+        AllocatorGuard guard = AllocatorGuard(live.allocatorGuard);
+        uint256 budget = (vault.totalAssets() * guard.epochMoveBps()) / BaseConstants.BPS;
         uint256 moved = guard.movedThisEpoch();
         assertGt(budget, moved, "epoch budget already spent");
-        uint256 room = budget - moved;
-        uint256 move = 100e6;
-        assertLe(move, room, "100 USDC is inside the 25% epoch room");
+        assertLe(move, budget - moved, "100 USDC is inside the 25% epoch room");
+    }
 
-        uint256 current = vault.strategies(live.strategy).current_debt;
-        uint256 idleBefore = vault.totalIdle();
+    function _allocateMove(uint256 current, uint256 move) internal {
         vm.prank(live.allocator);
-        guard.setTargetDebt(live.strategy, current + move, BaseConstants.MAX_LOSS_BPS);
+        AllocatorGuard(live.allocatorGuard).setTargetDebt(live.strategy, current + move, BaseConstants.MAX_LOSS_BPS);
+    }
+
+    function _assertAllocateBooks(uint256 current, uint256 idleBefore, uint256 move) internal view {
+        TestnetVault vault = TestnetVault(live.vault);
+        AllocatorGuard guard = AllocatorGuard(live.allocatorGuard);
         assertEq(vault.strategies(live.strategy).current_debt, current + move);
         assertEq(vault.totalIdle(), idleBefore - move);
         assertGt(IERC20(live.aUsdc).balanceOf(live.strategy), 0);
         assertLe(guard.movedThisEpoch(), (vault.totalAssets() * BaseConstants.EPOCH_MOVE_BPS) / BaseConstants.BPS);
+    }
 
-        uint256 assetsNow = vault.totalAssets();
-        uint256 budgetNow = (assetsNow * BaseConstants.EPOCH_MOVE_BPS) / BaseConstants.BPS;
+    function _exceedEpoch() internal {
+        TestnetVault vault = TestnetVault(live.vault);
+        AllocatorGuard guard = AllocatorGuard(live.allocatorGuard);
+        uint256 budgetNow = (vault.totalAssets() * BaseConstants.EPOCH_MOVE_BPS) / BaseConstants.BPS;
         uint256 left = budgetNow - guard.movedThisEpoch();
         uint256 tooFar = vault.strategies(live.strategy).current_debt + left + 1;
         vm.expectRevert(AllocatorGuard.EpochMoveExceeded.selector);

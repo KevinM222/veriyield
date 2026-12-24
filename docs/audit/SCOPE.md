@@ -1,8 +1,8 @@
 # Audit scope (M1 freeze start)
 
-Baseline commit: `96a32cb1449dc199f3445b5e663cb0d778d16c09` (`main` after #144).
+Baseline commit: `98c0eba94eb96aa39bc40fb5669ad72988909a45` (`main` after #153).
 
-This package starts the M1 audit freeze. Stretch date 30 Jan 2027. Realistic window 10–13 Feb 2027. This pull request changes two in-scope stand-ins: `contracts/src/testnet/TestnetVault.sol` and `contracts/src/testnet/TestnetDirectAaveStrategy.sol`. The vault books Aave credits and withdrawals, caps strategy debt at recoverable assets, rejects a deposit or mint whose shares would be worth 0 assets, and lets a redeem of zero-value shares burn them and pay 0. The strategy returns the aToken increase and the USDC actually withdrawn. Other `contracts/src/` files are unchanged.
+This package starts the M1 audit freeze. Stretch date 30 Jan 2027. Realistic window 10–13 Feb 2027. The in-scope stand-ins `contracts/src/testnet/TestnetVault.sol` and `contracts/src/testnet/TestnetDirectAaveStrategy.sol` book Aave credits and withdrawals, cap strategy debt at recoverable assets, and reject a deposit or mint whose shares would be worth 0 assets. A redeem that pays 0 burns shares only when it exits the owner's whole balance. A partial zero-value redeem reverts `BadAmount`. The strategy returns the aToken increase and the USDC actually withdrawn.
 
 ## In scope
 
@@ -56,4 +56,4 @@ Yearn VaultV3 and TokenizedStrategy v3.1.1 are in scope as deployed dependencies
 
 ## Commit note
 
-Start from `96a32cb`, then review the `TestnetVault.sol` and `TestnetDirectAaveStrategy.sol` diffs on this pull request. Scripts, tests, and docs do not change other in-scope bytecode. A later adapter change owned by the Chainlink bot is a separate diff and should be re-scoped when it lands.
+Start from `98c0eba`, then review the in-scope `contracts/src/` bytecode. This coverage package adds tests and NatSpec on `TestnetVault.maxRedeem` and does not change other in-scope logic. A later adapter change owned by the Chainlink bot is a separate diff and should be re-scoped when it lands.

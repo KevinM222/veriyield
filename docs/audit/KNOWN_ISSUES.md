@@ -45,6 +45,8 @@ A deposit or mint that would issue shares worth 0 assets now reverts, and the ca
 
 ERC-4626 `maxDeposit` is a maximum, not a minimum. While price per share is below 1, `convertToShares(1)` can return 1 and `convertToAssets(1)` returns 0. `maxDeposit` can still be far above 1, and `deposit(1)` or `mint(1)` reverts `BadAmount` so the caller keeps the USDC. Returning 0 from `maxDeposit` would close deposits entirely, which is the wrong signal. Callers should treat a reverting dust deposit as expected and deposit an amount whose shares convert back to at least 1 asset.
 
+`maxRedeem` returns the full balance, which is the full-exit amount. While price per share is below 1, a partial redeem worth 0 assets reverts `BadAmount`.
+
 ## V2-5. Manual `setTargetDebt` can miss the epoch budget by 1–2 units
 
 **Status:** Documented. No guard change. The CRE rebalancer already caps a proposal to the remaining budget.
@@ -65,3 +67,5 @@ After debt is pulled to 0, the strategy can still hold a few aUSDC units (9 on o
 - Idle can be taken first when Aave cannot pay the rest of a withdraw. A withdraw-limit role is forbidden.
 - Testnet vault is a stand-in, not Yearn VaultV3.
 - While price per share is below 1, `maxDeposit` can still show room for a 1-unit deposit that `deposit` rejects. See V2-4.
+- Info: anyone can transfer shares to a dust holder so the holder's zero-value exit no longer equals the full balance and reverts `BadAmount`. This is a nuisance only, because the holder can redeem the new full balance.
+- Info: if `totalAssets` is 0 while supply is greater than 0 (total loss), every full-exit redeem burns for 0.

@@ -161,10 +161,18 @@ contract TestnetVault is ERC20 {
         return convertToAssets(balanceOf(owner));
     }
 
+    /// @notice Full share balance. This is the full-exit amount.
+    /// While price per share is below 1, a partial redeem worth 0 assets
+    /// reverts {BadAmount}. Redeeming this full balance burns the shares
+    /// and pays 0 when that balance is worth 0 assets.
     function maxRedeem(address owner_) external view returns (uint256) {
         return balanceOf(owner_);
     }
 
+    /// @notice Full share balance. This is the full-exit amount.
+    /// While price per share is below 1, a partial redeem worth 0 assets
+    /// reverts {BadAmount}. Redeeming this full balance burns the shares
+    /// and pays 0 when that balance is worth 0 assets.
     function maxRedeem(address owner_, uint256) external view returns (uint256) {
         return balanceOf(owner_);
     }
