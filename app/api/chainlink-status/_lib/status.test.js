@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeChain } from '../../../../cre/peg-rate-verification/fakeChain';
+import { shutV2State } from '../../../../cre/peg-rate-verification/fixtures.v2';
 import { FIXTURE_NOW } from '../../../../cre/peg-rate-verification/fixtures.sepolia';
 import rpcs from '../../../../cre/peg-rate-verification/live.rpcs.json';
 import liveV2Manifest from '../../../../contracts/deployments/base-sepolia.v2.json';
@@ -150,7 +151,7 @@ describe('GET /api/chainlink-status', () => {
     delete globalThis.__veriyieldChainlinkStatus;
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(NOW * 1000));
-    const fake = fakeChain({ now: NOW });
+    const fake = fakeChain({ now: NOW, v2: shutV2State(NOW) });
     const byUrl = mapUrlsToChains();
     calls = [];
     // Public-RPC mock: answers the harness's own JSON-RPC eth_call over fetch with the fake chain.
@@ -184,8 +185,9 @@ describe('GET /api/chainlink-status', () => {
     expect(res.headers.get('cdn-cache-control')).toBe('no-store');
     expect(res.headers.get('vercel-cdn-cache-control')).toBe('no-store');
     const body = await res.json();
-    expect(body).toMatchObject({ ok: true, severity: 'ok', passed: 32, total: 32, runner: { creDonRun: false }, dataQuality: { status: 'ok', readBlock: 'latest', degradedProfiles: [] } });
-    expect(body.profiles.sepoliaV2.summary).toContain('candidate v2 is not live yet');
+    expect(body).toMatchObject({ ok: true, severity: 'ok', passed: 63, total: 63, runner: { creDonRun: false }, dataQuality: { status: 'ok', readBlock: 'latest', degradedProfiles: [] } });
+    expect(body.profiles.sepoliaV2.checks.some((c) => c.name === 'v2-vault-not-shutdown' && c.status === 'pass')).toBe(true);
+    expect(body.profiles.sepoliaV2.informational.some((c) => c.name === 'v2-candidate-pending')).toBe(true);
     expect(body.dataQuality.chains.map((c) => c.status)).toEqual(['ok', 'ok']);
     // only keyless public endpoints from live.rpcs.json were called: eth_call reads plus the head-block probe
     expect(calls.length).toBeGreaterThan(0);
@@ -427,11 +429,17 @@ describe('Security review of PR #131: a lagging read never hides a real critical
     expect(real.checks.find((c) => c.name === 'sepolia-usdc-feed-freshness').severity).toBe('critical');
   });
 
-  it('a missing or unbroadcast candidate manifest stays healthy and does not watch undeployed addresses', async () => {
-    const body = await collectStatus({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW, candidateManifest: null });
-    expect(body.profiles.sepoliaV2.severity).toBe('ok');
-    expect(body.profiles.sepoliaV2.failedChecks).toEqual([]);
-    expect(body.profiles.sepoliaV2.summary).toContain('candidate v2 is not live yet');
+  it('a missing candidate still checks the current v2 vault and notes that the candidate is pending', async () => {
+    const body = await collectStatus({ transport: fakeChain({ now: NOW, v2: shutV2State(NOW) }).transport, nowSeconds: NOW, candidateManifest: null });
+    expect(body.profiles.sepoliaV2.total).toBe(31);
+    expect(body.profiles.sepoliaV2.checks.some((c) => c.name === 'v2-vault-not-shutdown' && c.status === 'pass')).toBe(true);
+    expect(body.profiles.sepoliaV2.informational.some((c) => c.name === 'v2-candidate-pending')).toBe(true);
+    expect(body.profiles.sepoliaV2.contracts.vault.toLowerCase()).toBe('0xf12bbafe6c26c402af2c056080bf2bd682e040d0');
     expect(body.failedChecks.filter((c) => c.profile === 'sepoliaV2')).toEqual([]);
+  });
+
+  it('expected shutdown fails when the current vault is unexpectedly open', async () => {
+    const body = await collectStatus({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW, candidateManifest: null });
+    expect(body.profiles.sepoliaV2.failedChecks).toEqual(expect.arrayContaining(['v2-vault-not-shutdown', 'v2-shutdown-flags']));
   });
 });

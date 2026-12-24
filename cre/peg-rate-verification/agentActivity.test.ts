@@ -21,6 +21,7 @@ const VAULT = v2Cfg.vault.vault.toLowerCase();
 
 const cfgWith = (o: { receiver?: boolean; trading?: boolean } = {}) => ({
   ...v2Cfg,
+  expectShutdown: false,
   rebalancer: { ...v2Cfg.rebalancer!, receiver: o.receiver ? FIXTURE_RECEIVER : null, tradingStrategy: o.trading ? FIXTURE_TRADING : null },
 });
 async function runOf(state: V2State, o: { receiver?: boolean; trading?: boolean } = {}): Promise<AgentRun> {
@@ -185,7 +186,7 @@ describe("the read: Multicall3 eth_call only, one pass", () => {
     const fake = fakeChain({ now: V2_NOW });
     const calls: string[] = [];
     const t = { ...fake.transport, evmCall: async (...a: Parameters<typeof fake.transport.evmCall>) => { calls.push(a[1].toLowerCase()); return fake.transport.evmCall(...a); } };
-    const run = await collectAgentRun(v2Cfg, transportReader(t as never, v2Cfg), NOW_MS);
+    const run = await collectAgentRun({ ...v2Cfg, expectShutdown: false }, transportReader(t as never, v2Cfg), NOW_MS);
     expect(calls).toHaveLength(3);
     expect(new Set(calls)).toEqual(new Set([v2Cfg.multicall3.toLowerCase()]));
     expect(fake.seen.every((s) => s.chain === v2Cfg.chainName)).toBe(true);
@@ -193,10 +194,10 @@ describe("the read: Multicall3 eth_call only, one pass", () => {
     expect(run.sentinel!.tier).toBe("NORMAL");
   });
   it("one failed read becomes an error decision, not a throw; all three failing is reported", async () => {
-    const run = await collectAgentRun(v2Cfg, async () => { throw new Error("boom"); }, NOW_MS);
+    const run = await collectAgentRun({ ...v2Cfg, expectShutdown: false }, async () => { throw new Error("boom"); }, NOW_MS);
     expect(allReadsFailed(run)).toBe(true);
     expect(run.errors).toHaveLength(3);
-    const partial = await collectAgentRun(v2Cfg, async (c) => { if (c.length === rebalancerCallCount({ receiver: null, tradingStrategy: null })) throw new Error("only the rebalancer read fails"); return answerV2(c, V2_STATE); }, NOW_MS);
+    const partial = await collectAgentRun({ ...v2Cfg, expectShutdown: false }, async (c) => { if (c.length === rebalancerCallCount({ receiver: null, tradingStrategy: null })) throw new Error("only the rebalancer read fails"); return answerV2(c, V2_STATE); }, NOW_MS);
     expect(partial.reads.rebalancer).toBe(false);
     expect(allReadsFailed(partial)).toBe(false);
     expect(buildActivityEntries(partial, NOW_MS).find((e) => e.decision.lane === "allocation")!.outcome).toBe("error");

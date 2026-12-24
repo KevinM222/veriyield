@@ -4,8 +4,7 @@
 // only (Multicall3 over the same public RPCs as /api/chainlink-status). It is an off-chain runner, not a CRE DON run.
 import { configSchema } from '../../../../cre/peg-rate-verification/config';
 import sepoliaV2Json from '../../../../cre/peg-rate-verification/config.sepolia-v2.json';
-import v2CandidateManifest from '../../../../contracts/deployments/base-sepolia.v2.json';
-import { hydrateV2Profile } from '../../../../cre/peg-rate-verification/loadV2Config';
+import { hydrateV2Profile, loadCandidateManifestFromDisk } from '../../../../cre/peg-rate-verification/loadV2Config';
 import { httpTransport } from '../../../../cre/peg-rate-verification/live';
 import { ACTIVITY_SCHEMA, allReadsFailed, buildActivityResponse, collectAgentRun, parseActivityQuery, transportReader } from '../../../../cre/peg-rate-verification/agentActivity';
 import { jsonResponse } from './http';
@@ -22,9 +21,9 @@ export const TTL_MS = 60_000;
 export const RUN_TIMEOUT_MS = 20_000;
 export const STALE_GRACE_MS = 300_000;
 
-export function v2Config() {
+export function v2Config(candidateManifest = loadCandidateManifestFromDisk()) {
   const parsed = configSchema.parse(JSON.parse(JSON.stringify(sepoliaV2Json))).sepoliaV2;
-  return hydrateV2Profile(parsed, v2CandidateManifest);
+  return hydrateV2Profile(parsed, candidateManifest);
 }
 
 export function sharedState() {

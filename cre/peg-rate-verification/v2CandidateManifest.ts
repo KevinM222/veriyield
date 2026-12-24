@@ -8,7 +8,8 @@
  *
  * Do not invent addresses here. The file this path names is the source.
  * A missing file, or a dry-run with broadcast false, is pending: the live
- * monitor stays healthy and does not read undeployed addresses.
+ * monitor keeps checking the current v2 deployment and notes that the
+ * candidate is not live yet.
  */
 export const V2_CANDIDATE_MANIFEST = "contracts/deployments/base-sepolia.v2.redeploy.json";
 

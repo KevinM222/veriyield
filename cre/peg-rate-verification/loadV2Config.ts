@@ -4,6 +4,8 @@
  * carries the same addresses; live Node/bun loaders call this so a cutover is
  * one path change.
  */
+import { readFileSync as nodeRead } from "node:fs";
+const readFileSync = nodeRead as unknown as (path: string, enc: string) => string;
 import { configSchema, type Config, type SepoliaV2Config } from "./config";
 import {
   V2_CANDIDATE_MANIFEST,
@@ -18,9 +20,16 @@ export function hydrateV2Profile(cfg: SepoliaV2Config, manifestRaw: unknown): Se
     throw new Error(`sepoliaV2.candidateManifest ${path} != V2_CANDIDATE_MANIFEST ${V2_CANDIDATE_MANIFEST}`);
   }
   if (!candidateManifestIsLive(manifestRaw)) {
+    // Keep watching the current v2 deployment. The pending candidate is a note,
+    // not a reason to skip checks.
     return { ...cfg, candidateLive: false };
   }
-  return { ...hydrateSepoliaV2(cfg, parseV2CandidateManifest(manifestRaw)), candidateLive: true };
+  // A live candidate is the fresh vault. It is expected to be open.
+  return {
+    ...hydrateSepoliaV2(cfg, parseV2CandidateManifest(manifestRaw)),
+    candidateLive: true,
+    expectShutdown: false,
+  };
 }
 
 export function readCandidateManifest(readText: (path: string) => string, absPath: string): unknown {
@@ -29,6 +38,23 @@ export function readCandidateManifest(readText: (path: string) => string, absPat
   } catch {
     return null;
   }
+}
+
+/**
+ * Shared disk load for the dashboard routes. The redeploy candidate is
+ * gitignored and absent until broadcast; a missing or unreadable file is
+ * pending (`null`), never a throw.
+ */
+export function loadCandidateManifestFromDisk(
+  repoRoot: string = process.cwd(),
+  readText: (path: string) => string = defaultReadText,
+): unknown {
+  const abs = candidateManifestAbs(repoRoot, { candidateManifest: V2_CANDIDATE_MANIFEST, manifest: V2_CANDIDATE_MANIFEST });
+  return readCandidateManifest(readText, abs);
+}
+
+function defaultReadText(path: string): string {
+  return readFileSync(path, "utf8");
 }
 
 export function parseAndHydrateV2Config(configRaw: unknown, manifestRaw: unknown): Config {

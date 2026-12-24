@@ -211,15 +211,19 @@ export const sepoliaV2Schema = sepoliaSchema
     candidateManifest: z.string().min(1),
     /**
      * Set by live loaders. false: the candidate file is missing or not a live
-     * broadcast, so the profile stays healthy without reading undeployed
-     * addresses. Absent or true: run the on-chain checks.
+     * broadcast. Checks still run against the current v2 deployment in
+     * `manifest` (`contracts/deployments/base-sepolia.v2.json`). true: overlay
+     * addresses from the live candidate.
      */
     candidateLive: z.boolean().optional(),
     /**
-     * false (current, and after cutover): the watched vault must be open.
-     * true: shutdown is the expected state of the watched deployment.
-     * Cutover to a fresh live vault keeps this false so #142 clears once
-     * that vault is open and reports are fresh.
+     * true: the watched deployment is the current v2 vault, deliberately shut
+     * down on 16 Dec 2026 (first shut block 72,539,597) ahead of the fresh
+     * redeploy. Shutdown checks pass only while that vault stays shut, and
+     * fail if it is unexpectedly open.
+     * false: the watched vault must be open. Live loaders set this when a
+     * candidate manifest is a live broadcast, so a fresh vault is not judged
+     * against the retired vault's expected shutdown.
      */
     expectShutdown: z.boolean(),
     hook: z.object({
