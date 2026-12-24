@@ -508,10 +508,9 @@ export function v2OnlyChecks({ cfg, extra: r, gov, flow, nowSeconds }: V2Inputs)
 }
 
 /**
- * Until cutover the watched vault is the current v2 deployment. `expectShutdown`
- * false keeps the historical rule: shutdown is a critical failure. After the
- * candidate manifest points at a fresh live vault, the same false value lets
- * #142 clear once that vault is open and reports are fresh.
+ * `expectShutdown` true: the watched vault is the current v2 deployment, shut
+ * down on 16 Dec 2026 (first shut block 72,539,597). The shutdown checks pass
+ * only while it stays shut. false: shutdown is a critical failure.
  */
 function applyShutdownExpectation(cfg: SepoliaV2Config, checks: CheckEntry[], isShutdown: boolean | null): CheckEntry[] {
   if (!cfg.expectShutdown) return checks;
@@ -525,7 +524,7 @@ function applyShutdownExpectation(cfg: SepoliaV2Config, checks: CheckEntry[], is
       };
     }
     if (c.name === "v2-shutdown-flags") {
-      const recorded = /shutdown recorded/.test(c.detail);
+      const recorded = /^shutdown recorded:/.test(c.detail);
       const unreadable = /unreadable/.test(c.detail);
       if (unreadable) return c;
       return {
@@ -559,31 +558,18 @@ export type V2Report = ReturnType<typeof rollup> & {
  * `results` is the decoded aggregate3 reply for `v2Calls(cfg)`, or null when the whole read failed (then every
  * check fails with `error`).
  */
-/** Healthy pending report: the candidate is not a live broadcast yet. */
-export function pendingV2Report(cfg: SepoliaV2Config): V2Report {
-  const checks: CheckEntry[] = [
-    {
-      name: "v2-candidate-pending",
-      status: "pass",
-      severity: "warning",
-      informational: true,
-      detail: `candidate manifest ${cfg.candidateManifest} is missing or not a live broadcast; nothing is deployed yet, so the v2 profile stays healthy`,
-    },
-  ];
-  const r = rollup([]);
+/** Informational note: the redeploy candidate is not a live broadcast yet. Checks still run. */
+export function candidatePendingCheck(cfg: SepoliaV2Config): CheckEntry {
   return {
-    ...r,
-    summary: "PASS: candidate v2 is not live yet",
-    checks,
-    informational: [{ name: "v2-candidate-pending", detail: checks[0]!.detail }],
-    markdown: toMarkdown("VeriYield Base Sepolia v2 vault", checks, r),
-    facts: { candidateManifest: cfg.candidateManifest, candidateLive: false },
-    vault: { totalAssets: null, totalSupply: null, sharePrice: null, isShutdown: null },
+    name: "v2-candidate-pending",
+    status: "pass",
+    severity: "warning",
+    informational: true,
+    detail: `candidate manifest ${cfg.candidateManifest} is missing or not a live broadcast; checks still run against the current v2 deployment ${cfg.manifest}`,
   };
 }
 
 export function buildV2Report(cfg: SepoliaV2Config, results: CallResult[] | null, error: string | undefined, nowSeconds: number): V2Report {
-  if (cfg.candidateLive === false) return pendingV2Report(cfg);
   const { layout } = layoutOf(cfg);
   const part = (start: number, len: number) => (results ? results.slice(start, start + len) : null);
   const a0 = 0;
@@ -598,7 +584,8 @@ export function buildV2Report(cfg: SepoliaV2Config, results: CallResult[] | null
   const base = buildVaultReport({ ...sepoliaInputs(cfg, decoded, nowSeconds), extraChecks: [...governanceChecks(cfg, gov, nowSeconds), ...flowChecks(cfg, flow, nowSeconds)] });
   const reused = base.checks.filter((c) => !DROP(c.name)).map((c) => ({ ...c, name: `v2-${c.name}` }));
   const own = v2OnlyChecks({ cfg, extra, gov, flow, nowSeconds });
-  const checks = applyShutdownExpectation(cfg, [...reused, ...own.checks], base.vault.isShutdown);
+  const pending = cfg.candidateLive === false ? [candidatePendingCheck(cfg)] : [];
+  const checks = applyShutdownExpectation(cfg, [...reused, ...own.checks, ...pending], base.vault.isShutdown);
   // Informational checks are listed but do not decide ok / severity / alert (testnet-only settings).
   const counted = checks.filter((c) => !c.informational);
   const info = checks.filter((c) => c.informational && c.status === "fail");
@@ -609,7 +596,7 @@ export function buildV2Report(cfg: SepoliaV2Config, results: CallResult[] | null
     checks,
     informational: info.map((c) => ({ name: c.name, detail: c.detail })),
     markdown: toMarkdown("VeriYield Base Sepolia v2 vault", checks, r),
-    facts: own.facts,
+    facts: { ...own.facts, candidateManifest: cfg.candidateManifest, candidateLive: cfg.candidateLive !== false },
     vault: { totalAssets: base.vault.totals.totalAssets, totalSupply: base.vault.totals.totalSupply, sharePrice: base.vault.totals.sharePrice, isShutdown: base.vault.isShutdown },
   };
   if (cfg.sentinel) {
@@ -635,6 +622,7 @@ export function sentinelPolicyV2(cfg: SepoliaV2Config): SentinelPolicy {
       hookDepegMax: BigInt(cfg.hook.depegMax),
     },
     sequencerGraceSeconds: cfg.hook.sequencerGraceSeconds,
+    expectShutdown: cfg.expectShutdown,
   };
 }
 

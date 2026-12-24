@@ -92,6 +92,12 @@ export type SentinelPolicy = SentinelConfig & {
   };
   /** BaseConstants.SEQUENCER_GRACE. */
   sequencerGraceSeconds: number;
+  /**
+   * true: vault shutdown is the expected state of the watched deployment
+   * (current v2 vault, shut 16 Dec 2026). The sentinel then records that
+   * state without raising CRITICAL.
+   */
+  expectShutdown?: boolean;
 };
 
 // ---------------------------------------------------------------- snapshot
@@ -355,7 +361,13 @@ export function evaluateSentinel(s: SentinelSnapshot, p: SentinelPolicy): Sentin
 
   // 3. Vault / strategy state
   if (s.vault.isShutdown === true) {
-    alert({ code: "VAULT_SHUTDOWN", tier: "CRITICAL", message: "the vault is shut down (terminal state): deposits are closed and withdrawals stay open; no further guardian action is proposed" });
+    if (p.expectShutdown) {
+      alert({ code: "VAULT_SHUTDOWN", tier: "WATCH", message: "the vault is shut down, which is the expected state of this deployment until the fresh v2 cutover; deposits are closed and withdrawals stay open" });
+    } else {
+      alert({ code: "VAULT_SHUTDOWN", tier: "CRITICAL", message: "the vault is shut down (terminal state): deposits are closed and withdrawals stay open; no further guardian action is proposed" });
+    }
+  } else if (p.expectShutdown) {
+    alert({ code: "VAULT_SHUTDOWN", tier: "CRITICAL", message: "shutdown is expected for this deployment, but vault isShutdown() is false" });
   }
   const pausedUntil = s.hook.pausedUntil;
   const paused = s.hook.launchUnpaused === false || (pausedUntil != null && pausedUntil !== 0n && now < pausedUntil);

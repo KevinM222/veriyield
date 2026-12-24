@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { fakeChain } from '../../../../cre/peg-rate-verification/fakeChain';
-import { V2_NOW } from '../../../../cre/peg-rate-verification/fixtures.v2';
+import { shutV2State, V2_NOW } from '../../../../cre/peg-rate-verification/fixtures.v2';
+import { loadCandidateManifestFromDisk } from '../../../../cre/peg-rate-verification/loadV2Config';
 import { activityGet, RUNNER, STALE_GRACE_MS, TTL_MS, v2Config } from './handlers';
+import { collectStatus } from '../../chainlink-status/_lib/status';
+import { policyGet } from '../../agent-policy/_lib/handlers';
+import { mkdirSync, writeFileSync, unlinkSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import liveV2Manifest from '../../../../contracts/deployments/base-sepolia.v2.json';
 import * as route from '../route';
 
 const NOW = V2_NOW * 1000;
@@ -9,7 +15,7 @@ const URL_BASE = 'https://veriyield.vercel.app/api/agent-activity';
 const fresh = () => ({ cache: null, flight: null });
 
 function counting(now = V2_NOW) {
-  const fake = fakeChain({ now });
+  const fake = fakeChain({ now, v2: shutV2State(now) });
   let calls = 0;
   const transport = { ...fake.transport, evmCall: async (...a) => { calls += 1; return fake.transport.evmCall(...a); } };
   return { transport, reads: () => calls, seen: fake.seen };
@@ -124,7 +130,7 @@ describe('GET /api/agent-activity handler (mocked chain, the same decision code 
   });
 
   it('shows a failed read as an error decision, not a failed request, when only some reads fail', async () => {
-    const fake = fakeChain({ now: V2_NOW });
+    const fake = fakeChain({ now: V2_NOW, v2: shutV2State(V2_NOW) });
     let n = 0;
     const transport = { ...fake.transport, evmCall: async (...a) => { n += 1; if (n === 3) throw new Error('flaky'); return fake.transport.evmCall(...a); } };
     const j = await body(await activityGet(URL_BASE, { transport, now: () => NOW, state: fresh() }));
@@ -155,5 +161,42 @@ describe('/api/agent-activity route module', () => {
   it('exports a GET and nothing that writes', () => {
     expect(typeof route.GET).toBe('function');
     expect(Object.keys(route).filter((k) => /^[A-Z]+$/.test(k)).sort()).toEqual(['DELETE', 'GET', 'PATCH', 'POST', 'PUT']);
+  });
+});
+
+describe('candidate manifest loading shared by status and agent-activity', () => {
+  const candidatePath = join(process.cwd(), 'contracts/deployments/base-sepolia.v2.redeploy.json');
+
+  it('falls back safely when the redeploy candidate file is missing', () => {
+    expect(existsSync(candidatePath)).toBe(false);
+    expect(loadCandidateManifestFromDisk(process.cwd())).toBeNull();
+    const cfg = v2Config();
+    expect(cfg.candidateLive).toBe(false);
+    expect(cfg.expectShutdown).toBe(true);
+    expect(cfg.vault.vault.toLowerCase()).toBe('0xf12bbafe6c26c402af2c056080bf2bd682e040d0');
+  });
+
+  it('picks up a present live candidate in status, agent-activity and policy', async () => {
+    const nextVault = '0x1111111111111111111111111111111111111111';
+    const candidate = { ...liveV2Manifest, broadcast: true, vault: nextVault };
+    mkdirSync(join(process.cwd(), 'contracts/deployments'), { recursive: true });
+    writeFileSync(candidatePath, JSON.stringify(candidate));
+    try {
+      expect(loadCandidateManifestFromDisk(process.cwd()).vault.toLowerCase()).toBe(nextVault);
+      const cfg = v2Config();
+      expect(cfg.candidateLive).toBe(true);
+      expect(cfg.expectShutdown).toBe(false);
+      expect(cfg.vault.vault.toLowerCase()).toBe(nextVault);
+      const status = await collectStatus({
+        transport: fakeChain({ now: V2_NOW }).transport,
+        nowSeconds: V2_NOW,
+        candidateManifest: loadCandidateManifestFromDisk(process.cwd()),
+      });
+      expect(status.profiles.sepoliaV2.contracts.vault.toLowerCase()).toBe(nextVault);
+      const policy = await policyGet('https://veriyield.vercel.app/api/agent-policy', { cfg });
+      expect(policy.status).toBe(200);
+    } finally {
+      if (existsSync(candidatePath)) unlinkSync(candidatePath);
+    }
   });
 });

@@ -6,6 +6,7 @@ import sepoliaJson from "./config.sepolia.json";
 import sepoliaV2Json from "./config.sepolia-v2.json";
 import solanaJson from "./config.solana.json";
 import { fakeChain } from "./fakeChain";
+import { shutV2State } from "./fixtures.v2";
 import { FIXTURE_NOW } from "./fixtures.sepolia";
 import { GitHubIssues, alertKey, fingerprint, markerFor, planIssues, sanitize, titleFor, type OpenIssue } from "./issues";
 import { httpTransport, PROFILES, runLive, runProfile, toMarkdown, type LiveEnvelope } from "./live";
@@ -14,7 +15,9 @@ import rpcs from "./live.rpcs.json";
 
 const readFileSync = nodeRead as unknown as (p: string, enc: string) => string;
 const parse = (j: unknown) => configSchema.parse(JSON.parse(JSON.stringify(j))) as Config;
-const cfgs = { monitor: parse(simulationJson), sepolia: parse(sepoliaJson), sepoliaV2: parse(sepoliaV2Json), solana: parse(solanaJson) };
+const openV2 = parse(sepoliaV2Json);
+openV2.sepoliaV2 = { ...openV2.sepoliaV2!, expectShutdown: false };
+const cfgs = { monitor: parse(simulationJson), sepolia: parse(sepoliaJson), sepoliaV2: openV2, solana: parse(solanaJson) };
 const NOW = FIXTURE_NOW;
 const clock = () => NOW;
 
@@ -470,7 +473,7 @@ function deps(over: Partial<CliDeps> = {}) {
   const err: string[] = [];
   const files: Record<string, string> = {};
   const d: CliDeps = {
-    transport: fakeChain({ now: NOW }).transport,
+    transport: fakeChain({ now: NOW, v2: shutV2State(NOW) }).transport,
     readText: (p) => readFileSync(p, "utf8"),
     writeText: (p, t) => void (files[p] = t),
     appendText: (p, t) => void (files[p] = (files[p] ?? "") + t),
@@ -506,7 +509,7 @@ describe("runCli", () => {
     const { d, out } = deps();
     expect(await runCli([], {}, d, base)).toBe(0);
     const text = out.join("");
-    expect(text).toContain("PASS: 70/70 checks passed across monitor, sepolia, sepoliaV2, solana");
+    expect(text).toContain("PASS: 101/101 checks passed across monitor, sepolia, sepoliaV2, solana");
     expect(text).toContain("[sepolia] PASS: 26/26");
   });
 
@@ -519,7 +522,7 @@ describe("runCli", () => {
     expect(JSON.parse(files["/o/report.json"]!).exitCode).toBe(0);
     expect(files["/o/report.md"]).toContain("# VeriYield live monitor");
     expect(JSON.parse(files["/o/issues.json"]!).mode).toBe("off");
-    expect(files["/sum.md"]).toContain("PASS: 70/70");
+    expect(files["/sum.md"]).toContain("PASS: 101/101");
   });
 
   it("failure injection: a wrong feed address in a local config exits 2 and, in dry-run, shows the issue payload without any HTTP call", async () => {
@@ -648,7 +651,7 @@ describe("sepoliaV2 profile in the live harness and CLI", () => {
   it("CLI: --profile sepoliaV2 runs only v2 and prints its summary; --config-sepoliaV2 failure injection exits 2 with a dry-run issue", async () => {
     const a = deps();
     expect(await runCli(["--profile", "sepoliaV2"], {}, a.d, base)).toBe(0);
-    expect(a.out.join("")).toContain("[sepoliaV2] PASS: candidate v2 is not live yet");
+    expect(a.out.join("")).toContain("PASS: 31/31 checks passed across sepoliaV2");
     const liveManifest = readFileSync(here("../../contracts/deployments/base-sepolia.v2.json"), "utf8");
     const bad = JSON.parse(JSON.stringify(sepoliaV2Json));
     bad.sepoliaV2.hook.expectTestnetProfile = false; // hydrate overlays addresses; this policy flag is not in the manifest

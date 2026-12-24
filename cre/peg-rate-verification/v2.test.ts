@@ -2,7 +2,7 @@ import { readFileSync as nodeRead } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { configSchema } from "./config";
 import sepoliaV2Json from "./config.sepolia-v2.json";
-import { liveV2State, roleKey, answerV2, v2Cfg, withV2, V2_NOW, type V2State } from "./fixtures.v2";
+import { liveV2State, openV2Cfg, roleKey, answerV2, v2Cfg, withV2, V2_NOW, type V2State } from "./fixtures.v2";
 import { V2_CANDIDATE_MANIFEST, hydrateSepoliaV2, parseV2CandidateManifest } from "./v2CandidateManifest";
 import { decodeAggregate3, encodeAggregate3 } from "./multicall";
 import { ROLE_IDS, TIMELOCKS, blockTime, buildV2Report, hookPriceVerdict, hookSequencerVerdict, v2Calls } from "./v2";
@@ -35,8 +35,8 @@ function constant2(src: string, name: string): number {
 }
 
 const reportFor = (s: V2State, results?: ReturnType<typeof answerV2> | null, error?: string) => {
-  const r = results === undefined ? answerV2(v2Calls(v2Cfg), s) : results;
-  return buildV2Report(v2Cfg, r, error, s.now);
+  const r = results === undefined ? answerV2(v2Calls(openV2Cfg), s) : results;
+  return buildV2Report(openV2Cfg, r, error, s.now);
 };
 const named = (r: ReturnType<typeof reportFor>, name: string) => r.checks.find((c) => c.name === name)!;
 const failing = (r: ReturnType<typeof reportFor>) => r.checks.filter((c) => c.status === "fail" && !c.informational).map((c) => c.name);
@@ -77,6 +77,7 @@ describe("config.sepolia-v2.json: schema, drift against the deployments file and
     eq(c.manifest, "contracts/deployments/base-sepolia.v2.json");
     expect(c.candidateManifest).toBe(V2_CANDIDATE_MANIFEST);
     expect(V2_CANDIDATE_MANIFEST).toBe("contracts/deployments/base-sepolia.v2.redeploy.json");
+    expect(configSchema.parse(JSON.parse(JSON.stringify(sepoliaV2Json))).sepoliaV2!.expectShutdown).toBe(true);
     expect(c.expectShutdown).toBe(false);
     const hydrated = hydrateSepoliaV2(c, parseV2CandidateManifest(manifest));
     eq(hydrated.vault.vault, manifest.vault);
@@ -85,14 +86,18 @@ describe("config.sepolia-v2.json: schema, drift against the deployments file and
 
   it("treats a missing or unbroadcast candidate as pending, not as a live address set", async () => {
     const { candidateManifestIsLive } = await import("./v2CandidateManifest");
-    const { pendingV2Report } = await import("./v2");
+    const { hydrateV2Profile } = await import("./loadV2Config");
     expect(candidateManifestIsLive(null)).toBe(false);
     expect(candidateManifestIsLive({ ...manifest, broadcast: false })).toBe(false);
     expect(candidateManifestIsLive(manifest)).toBe(true);
-    const pending = pendingV2Report(v2Cfg);
-    expect(pending.ok).toBe(true);
-    expect(pending.severity).toBe("ok");
-    expect(pending.summary).toContain("candidate v2 is not live yet");
+    const committed = configSchema.parse(JSON.parse(JSON.stringify(sepoliaV2Json))).sepoliaV2!;
+    const pending = hydrateV2Profile(committed, null);
+    expect(pending.candidateLive).toBe(false);
+    expect(pending.expectShutdown).toBe(true);
+    expect(pending.vault.vault.toLowerCase()).toBe(manifest.vault.toLowerCase());
+    const live = hydrateV2Profile(committed, manifest);
+    expect(live.candidateLive).toBe(true);
+    expect(live.expectShutdown).toBe(false);
   });
 
   it("is a different deployment from v1 (no v2 address equals a v1 contract) but shares the USDC, Aave and feed", () => {
@@ -240,6 +245,20 @@ describe("blockTime", () => {
   });
 });
 
+describe("pending candidate still runs the current v2 checks", () => {
+  it("runs checks and adds an informational candidate-pending note", () => {
+    const pendingCfg = { ...openV2Cfg, candidateLive: false as const };
+    const r = buildV2Report(pendingCfg, answerV2(v2Calls(pendingCfg), liveV2State()), undefined, V2_NOW);
+    expect(r.checks.length).toBeGreaterThan(30);
+    expect(named(r, "v2-vault-not-shutdown").status).toBe("pass");
+    const note = named(r, "v2-candidate-pending");
+    expect(note.informational).toBe(true);
+    expect(note.status).toBe("pass");
+    expect(note.detail).toContain("checks still run");
+    expect(r.facts.candidateLive).toBe(false);
+  });
+});
+
 describe("the v2 report on the live state (9 Dec 2026)", () => {
   const r = reportFor(liveV2State());
   it("passes every counted check; the two testnet-only findings are informational and listed", () => {
@@ -351,12 +370,19 @@ describe("vault health", () => {
   it("flags shutdown, assets without shares, an out-of-band share price and a backing shortfall as critical", () => {
     expect(named(reportFor(withV2({ vault: { shutdown: true } })), "v2-vault-not-shutdown").status).toBe("fail");
     const expected = { ...v2Cfg, expectShutdown: true };
-    const shut = buildV2Report(expected, answerV2(v2Calls(expected), withV2({ vault: { shutdown: true }, guardianModule: { shutdownAt: 1_797_429_788n } })), undefined, V2_NOW);
+    const shutState = withV2({ vault: { shutdown: true }, guardianModule: { shutdownAt: 1_797_429_788n } });
+    const shut = buildV2Report(expected, answerV2(v2Calls(expected), shutState), undefined, V2_NOW);
     expect(named(shut, "v2-vault-not-shutdown").status).toBe("pass");
     expect(named(shut, "v2-shutdown-flags").status).toBe("pass");
+    const unexpectedlyOpen = buildV2Report(expected, answerV2(v2Calls(expected), liveV2State()), undefined, V2_NOW);
+    expect(named(unexpectedlyOpen, "v2-vault-not-shutdown").status).toBe("fail");
+    expect(named(unexpectedlyOpen, "v2-shutdown-flags").status).toBe("fail");
     const opened = buildV2Report({ ...v2Cfg, expectShutdown: false }, answerV2(v2Calls(v2Cfg), liveV2State()), undefined, V2_NOW);
     expect(named(opened, "v2-vault-not-shutdown").status).toBe("pass");
     expect(named(opened, "v2-shutdown-flags").status).toBe("pass");
+    const unexpectedShut = buildV2Report({ ...v2Cfg, expectShutdown: false }, answerV2(v2Calls(v2Cfg), shutState), undefined, V2_NOW);
+    expect(named(unexpectedShut, "v2-vault-not-shutdown").status).toBe("fail");
+    expect(named(unexpectedShut, "v2-shutdown-flags").status).toBe("fail");
     expect(named(reportFor(withV2({ vault: { totalSupply: 0n } })), "v2-vault-totals-share-price").detail).toContain("0 shares");
     const lowPps = reportFor(withV2({ vault: { totalAssets: 30_000_000n } }));
     expect(named(lowPps, "v2-vault-totals-share-price").status).toBe("fail");
