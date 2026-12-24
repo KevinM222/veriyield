@@ -13,7 +13,13 @@ import {
   appendTransactionMessageInstruction,
   createTransactionMessage,
 } from '@solana/kit';
+import { address } from '@solana/kit';
 import { getTransferSolInstruction } from '@solana-program/system';
+import {
+  getSetComputeUnitLimitInstruction,
+} from '@solana-program/compute-budget';
+import { getCreateAssociatedTokenIdempotentInstruction } from '@solana-program/token';
+import { KLEND_PROGRAM_ID } from '../app/solana/_lib/kaminoSimulateInput.js';
 import { sendRpcUrls } from '../app/api/solana-upstream.js';
 import { parseSendRequest, assertAlreadySigned } from '../app/api/solana-send/_lib/send.js';
 import { clientTxSigningEnabled, serverTxSigningEnabled } from '../app/solana/_lib/txSigningFlag.js';
@@ -50,12 +56,15 @@ function jsonRequest(body, headers = {}) {
   };
 }
 
-async function sessionCookie() {
+async function sessionCookie(wallet) {
   process.env.SOLANA_RPC_PROXY_SECRET = 's'.repeat(32);
   delete process.env.VERCEL;
   process.env.VERCEL_ENV = 'development';
   const { GET } = await import('../app/api/solana-rpc/route.js');
-  const response = await GET(request('http://veriyield.test/api/solana-rpc', {
+  const url = wallet
+    ? `http://veriyield.test/api/solana-rpc?wallet=${encodeURIComponent(wallet)}`
+    : 'http://veriyield.test/api/solana-rpc';
+  const response = await GET(request(url, {
     host: 'veriyield.test',
     'sec-fetch-site': 'same-origin',
   }));
@@ -65,24 +74,47 @@ async function sessionCookie() {
   return setCookie.split(';')[0].split('=').slice(1).join('=');
 }
 
-async function signedTransferWire() {
-  const payer = await generateKeyPairSigner();
+async function signedTransfer(payer) {
+  const source = payer || await generateKeyPairSigner();
   const recipient = await generateKeyPairSigner();
   const signed = await pipe(
     createTransactionMessage({ version: 0 }),
-    (tx) => setTransactionMessageFeePayerSigner(payer, tx),
+    (tx) => setTransactionMessageFeePayerSigner(source, tx),
     (tx) => setTransactionMessageLifetimeUsingBlockhash({
       blockhash: '11111111111111111111111111111111',
       lastValidBlockHeight: 100n,
     }, tx),
     (tx) => appendTransactionMessageInstruction(getTransferSolInstruction({
-      source: payer,
+      source,
       destination: recipient.address,
       amount: lamports(1n),
     }), tx),
     (tx) => signTransactionMessageWithSigners(tx),
   );
-  return getBase64EncodedWireTransaction(signed);
+  return { wire: getBase64EncodedWireTransaction(signed), payer: source, recipient };
+}
+
+async function signedTransferWire() {
+  return (await signedTransfer()).wire;
+}
+
+async function signedKlendTx(payer) {
+  const source = payer || await generateKeyPairSigner();
+  const signed = await pipe(
+    createTransactionMessage({ version: 0 }),
+    (tx) => setTransactionMessageFeePayerSigner(source, tx),
+    (tx) => setTransactionMessageLifetimeUsingBlockhash({
+      blockhash: '11111111111111111111111111111111',
+      lastValidBlockHeight: 100n,
+    }, tx),
+    (tx) => appendTransactionMessageInstruction({
+      programAddress: address(KLEND_PROGRAM_ID),
+      accounts: [],
+      data: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]),
+    }, tx),
+    (tx) => signTransactionMessageWithSigners(tx),
+  );
+  return { wire: getBase64EncodedWireTransaction(signed), payer: source };
 }
 
 test('signing flags default to off when unset', () => {
@@ -213,10 +245,11 @@ test('when both flags are on, the send route still requires a session and a sign
   const noCookie = await POST(jsonRequest({ transaction: await signedTransferWire() }));
   assert.equal(noCookie.status, 403);
 
+  const boundUnsigned = await sessionCookie((await generateKeyPairSigner()).address);
   const unsigned = await POST(jsonRequest(
     { transaction: 'AQID' },
     {
-      cookie: `veriyield_solana_rpc=${token}`,
+      cookie: `veriyield_solana_rpc=${boundUnsigned}`,
       'x-real-ip': '203.0.113.20',
     },
   ));
@@ -230,10 +263,12 @@ test('when both flags are on, the send route still requires a session and a sign
     headers: { 'content-type': 'application/json' },
   });
   try {
+    const built = await signedKlendTx();
+    const bound = await sessionCookie(built.payer.address);
     const sent = await POST(jsonRequest(
-      { transaction: await signedTransferWire() },
+      { transaction: built.wire },
       {
-        cookie: `veriyield_solana_rpc=${token}`,
+        cookie: `veriyield_solana_rpc=${bound}`,
         'x-real-ip': '203.0.113.21',
       },
     ));
@@ -250,13 +285,194 @@ test('when both flags are on, the send route still requires a session and a sign
   }
 });
 
-test('when both flags are on, a transaction with a disallowed program is rejected', async () => {
+test('when both flags are on, a session without a wallet is rejected', async () => {
   process.env.SOLANA_TX_SIGNING_ENABLED = 'true';
   process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED = 'true';
   const token = await sessionCookie();
   const { POST } = await import('../app/api/solana-send/route.js');
+  const built = await signedKlendTx();
+  const denied = await POST(jsonRequest(
+    { transaction: built.wire },
+    {
+      cookie: `veriyield_solana_rpc=${token}`,
+      'x-real-ip': '203.0.113.40',
+    },
+  ));
+  assert.equal(denied.status, 403);
+  delete process.env.SOLANA_TX_SIGNING_ENABLED;
+  delete process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED;
+});
+
+test('when both flags are on, a plain SOL transfer is rejected', async () => {
+  process.env.SOLANA_TX_SIGNING_ENABLED = 'true';
+  process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED = 'true';
+  const built = await signedTransfer();
+  const token = await sessionCookie(built.payer.address);
+  const { POST } = await import('../app/api/solana-send/route.js');
+  const denied = await POST(jsonRequest(
+    { transaction: built.wire },
+    {
+      cookie: `veriyield_solana_rpc=${token}`,
+      'x-real-ip': '203.0.113.41',
+    },
+  ));
+  assert.equal(denied.status, 400);
+  delete process.env.SOLANA_TX_SIGNING_ENABLED;
+  delete process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED;
+});
+
+test('when both flags are on, a transaction with no klend instruction is rejected', async () => {
+  process.env.SOLANA_TX_SIGNING_ENABLED = 'true';
+  process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED = 'true';
+  const payer = await generateKeyPairSigner();
+  const signed = await pipe(
+    createTransactionMessage({ version: 0 }),
+    (tx) => setTransactionMessageFeePayerSigner(payer, tx),
+    (tx) => setTransactionMessageLifetimeUsingBlockhash({
+      blockhash: '11111111111111111111111111111111',
+      lastValidBlockHeight: 100n,
+    }, tx),
+    (tx) => appendTransactionMessageInstruction(getSetComputeUnitLimitInstruction({ units: 20_000 }), tx),
+    (tx) => signTransactionMessageWithSigners(tx),
+  );
+  const token = await sessionCookie(payer.address);
+  const { POST } = await import('../app/api/solana-send/route.js');
+  const denied = await POST(jsonRequest(
+    { transaction: getBase64EncodedWireTransaction(signed) },
+    {
+      cookie: `veriyield_solana_rpc=${token}`,
+      'x-real-ip': '203.0.113.42',
+    },
+  ));
+  assert.equal(denied.status, 400);
+  delete process.env.SOLANA_TX_SIGNING_ENABLED;
+  delete process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED;
+});
+
+test('when both flags are on, a fee payer different from the session wallet is rejected', async () => {
+  process.env.SOLANA_TX_SIGNING_ENABLED = 'true';
+  process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED = 'true';
+  const built = await signedKlendTx();
+  const other = await generateKeyPairSigner();
+  const token = await sessionCookie(other.address);
+  const { POST } = await import('../app/api/solana-send/route.js');
+  const denied = await POST(jsonRequest(
+    { transaction: built.wire },
+    {
+      cookie: `veriyield_solana_rpc=${token}`,
+      'x-real-ip': '203.0.113.43',
+    },
+  ));
+  assert.equal(denied.status, 400);
+  delete process.env.SOLANA_TX_SIGNING_ENABLED;
+  delete process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED;
+});
+
+test('when both flags are on, disallowed ComputeBudget, ATA, and System instructions are rejected', async () => {
+  process.env.SOLANA_TX_SIGNING_ENABLED = 'true';
+  process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED = 'true';
+  const { POST } = await import('../app/api/solana-send/route.js');
+
+  const heapPayer = await generateKeyPairSigner();
+  const heapTx = await pipe(
+    createTransactionMessage({ version: 0 }),
+    (tx) => setTransactionMessageFeePayerSigner(heapPayer, tx),
+    (tx) => setTransactionMessageLifetimeUsingBlockhash({
+      blockhash: '11111111111111111111111111111111',
+      lastValidBlockHeight: 100n,
+    }, tx),
+    (tx) => appendTransactionMessageInstruction({
+      programAddress: address(KLEND_PROGRAM_ID),
+      accounts: [],
+      data: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]),
+    }, tx),
+    (tx) => appendTransactionMessageInstruction({
+      programAddress: address('ComputeBudget111111111111111111111111111111'),
+      accounts: [],
+      data: new Uint8Array([1, 0, 0, 0, 0]),
+    }, tx),
+    (tx) => signTransactionMessageWithSigners(tx),
+  );
+  const heapDenied = await POST(jsonRequest(
+    { transaction: getBase64EncodedWireTransaction(heapTx) },
+    {
+      cookie: `veriyield_solana_rpc=${await sessionCookie(heapPayer.address)}`,
+      'x-real-ip': '203.0.113.44',
+    },
+  ));
+  assert.equal(heapDenied.status, 400);
+
+  const ataPayer = await generateKeyPairSigner();
+  const other = await generateKeyPairSigner();
+  const mint = await generateKeyPairSigner();
+  const ataTx = await pipe(
+    createTransactionMessage({ version: 0 }),
+    (tx) => setTransactionMessageFeePayerSigner(ataPayer, tx),
+    (tx) => setTransactionMessageLifetimeUsingBlockhash({
+      blockhash: '11111111111111111111111111111111',
+      lastValidBlockHeight: 100n,
+    }, tx),
+    (tx) => appendTransactionMessageInstruction({
+      programAddress: address(KLEND_PROGRAM_ID),
+      accounts: [],
+      data: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]),
+    }, tx),
+    (tx) => appendTransactionMessageInstruction(getCreateAssociatedTokenIdempotentInstruction({
+      payer: ataPayer,
+      ata: other.address,
+      owner: other.address,
+      mint: mint.address,
+    }), tx),
+    (tx) => signTransactionMessageWithSigners(tx),
+  );
+  const ataDenied = await POST(jsonRequest(
+    { transaction: getBase64EncodedWireTransaction(ataTx) },
+    {
+      cookie: `veriyield_solana_rpc=${await sessionCookie(ataPayer.address)}`,
+      'x-real-ip': '203.0.113.45',
+    },
+  ));
+  assert.equal(ataDenied.status, 400);
+
+  const sys = await signedTransfer();
+  const sysWithKlend = await pipe(
+    createTransactionMessage({ version: 0 }),
+    (tx) => setTransactionMessageFeePayerSigner(sys.payer, tx),
+    (tx) => setTransactionMessageLifetimeUsingBlockhash({
+      blockhash: '11111111111111111111111111111111',
+      lastValidBlockHeight: 100n,
+    }, tx),
+    (tx) => appendTransactionMessageInstruction({
+      programAddress: address(KLEND_PROGRAM_ID),
+      accounts: [],
+      data: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]),
+    }, tx),
+    (tx) => appendTransactionMessageInstruction(getTransferSolInstruction({
+      source: sys.payer,
+      destination: sys.recipient.address,
+      amount: lamports(1n),
+    }), tx),
+    (tx) => signTransactionMessageWithSigners(tx),
+  );
+  const sysDenied = await POST(jsonRequest(
+    { transaction: getBase64EncodedWireTransaction(sysWithKlend) },
+    {
+      cookie: `veriyield_solana_rpc=${await sessionCookie(sys.payer.address)}`,
+      'x-real-ip': '203.0.113.46',
+    },
+  ));
+  assert.equal(sysDenied.status, 400);
+  delete process.env.SOLANA_TX_SIGNING_ENABLED;
+  delete process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED;
+});
+
+test('when both flags are on, a transaction with a disallowed program is rejected', async () => {
+  process.env.SOLANA_TX_SIGNING_ENABLED = 'true';
+  process.env.NEXT_PUBLIC_SOLANA_TX_SIGNING_ENABLED = 'true';
+  const { POST } = await import('../app/api/solana-send/route.js');
   const payer = await generateKeyPairSigner();
   const recipient = await generateKeyPairSigner();
+  const token = await sessionCookie(payer.address);
   const signed = await pipe(
     createTransactionMessage({ version: 0 }),
     (tx) => setTransactionMessageFeePayerSigner(payer, tx),

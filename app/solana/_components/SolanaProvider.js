@@ -82,8 +82,22 @@ function sendRpcCookies() {
 
 const SESSION_TIMEOUT_MS = 12_000;
 
+function savedWalletAddress() {
+  if (typeof window === 'undefined') return '';
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (typeof saved !== 'string') return '';
+    const splitAt = saved.indexOf(':');
+    return splitAt > 0 ? saved.slice(splitAt + 1) : '';
+  } catch {
+    return '';
+  }
+}
+
 async function refreshSessionCookie() {
-  const response = await fetch('/api/solana-rpc', {
+  const wallet = savedWalletAddress();
+  const path = wallet ? `/api/solana-rpc?wallet=${encodeURIComponent(wallet)}` : '/api/solana-rpc';
+  const response = await fetch(path, {
     method: 'GET',
     credentials: 'same-origin',
     cache: 'no-store',

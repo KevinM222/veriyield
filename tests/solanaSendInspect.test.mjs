@@ -26,12 +26,22 @@ const BLOCKHASH = '11111111111111111111111111111111';
 const LOOKUP = 'AddressLookupTab1e1111111111111111111111111';
 const MEMO_PROGRAM = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 
+function klendInstruction() {
+  return {
+    programAddress: address(KLEND_PROGRAM_ID),
+    accounts: [],
+    data: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]),
+  };
+}
+
 async function signedWire({
   version = 0,
   extraInstructions = [],
   lookupTables = null,
   tamperSignature = false,
   recipient: givenRecipient = null,
+  includeTransfer = true,
+  includeKlend = true,
 } = {}) {
   const payer = await generateKeyPairSigner();
   const recipient = givenRecipient || await generateKeyPairSigner();
@@ -42,12 +52,17 @@ async function signedWire({
       blockhash: BLOCKHASH,
       lastValidBlockHeight: 100n,
     }, tx),
-    (tx) => appendTransactionMessageInstruction(getTransferSolInstruction({
+  );
+  if (includeKlend) {
+    message = appendTransactionMessageInstruction(klendInstruction(), message);
+  }
+  if (includeTransfer) {
+    message = appendTransactionMessageInstruction(getTransferSolInstruction({
       source: payer,
       destination: recipient.address,
       amount: lamports(1n),
-    }), tx),
-  );
+    }), message);
+  }
   for (const instruction of extraInstructions) {
     message = appendTransactionMessageInstruction(instruction, message);
   }
@@ -77,78 +92,103 @@ test('the send allowlist matches the verified program ids', () => {
   assert.equal(TOKEN_2022_PROGRAM_ID, 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb');
 });
 
-test('a locally signed transfer is accepted', async () => {
-  const { wire, payer } = await signedWire();
-  const inspected = await inspectSignedTransaction(wire);
+test('a locally signed klend-shaped transaction is accepted', async () => {
+  const { wire, payer } = await signedWire({ includeTransfer: false });
+  const inspected = await inspectSignedTransaction(wire, { expectedWallet: payer.address });
   assert.equal(inspected.ok, true);
   assert.equal(inspected.feePayer, payer.address);
 });
 
-test('a legacy signed transfer is accepted', async () => {
-  const { wire } = await signedWire({ version: 'legacy' });
-  assert.equal((await inspectSignedTransaction(wire)).ok, true);
+test('a plain SOL transfer is rejected', async () => {
+  const { wire, payer } = await signedWire({ includeKlend: false, includeTransfer: true });
+  assert.equal((await inspectSignedTransaction(wire, { expectedWallet: payer.address })).ok, false);
 });
 
-test('an unsigned or undecodable wire is rejected', async () => {
-  assert.equal((await inspectSignedTransaction('AQID')).ok, false);
-  assert.equal((await inspectSignedTransaction('not-base64')).ok, false);
+test('a transaction with no klend instruction is rejected', async () => {
+  const { wire, payer } = await signedWire({ includeKlend: false, includeTransfer: false, extraInstructions: [
+    getSetComputeUnitLimitInstruction({ units: 20_000 }),
+  ] });
+  assert.equal((await inspectSignedTransaction(wire, { expectedWallet: payer.address })).ok, false);
 });
 
-test('a tampered fee-payer signature is rejected', async () => {
-  const { wire } = await signedWire({ tamperSignature: true });
+test('inspect requires expectedWallet', async () => {
+  const { wire } = await signedWire({ includeTransfer: false });
   assert.equal((await inspectSignedTransaction(wire)).ok, false);
 });
 
+test('an unsigned or undecodable wire is rejected', async () => {
+  const payer = await generateKeyPairSigner();
+  assert.equal((await inspectSignedTransaction('AQID', { expectedWallet: payer.address })).ok, false);
+  assert.equal((await inspectSignedTransaction('not-base64', { expectedWallet: payer.address })).ok, false);
+});
+
+test('a tampered fee-payer signature is rejected', async () => {
+  const { wire, payer } = await signedWire({ includeTransfer: false, tamperSignature: true });
+  assert.equal((await inspectSignedTransaction(wire, { expectedWallet: payer.address })).ok, false);
+});
+
 test('a bound wallet must match the fee payer', async () => {
-  const { wire, payer, recipient } = await signedWire();
+  const { wire, payer, recipient } = await signedWire({ includeTransfer: false });
   assert.equal((await inspectSignedTransaction(wire, { expectedWallet: payer.address })).ok, true);
   assert.equal((await inspectSignedTransaction(wire, { expectedWallet: recipient.address })).ok, false);
 });
 
 test('a disallowed program id is rejected', async () => {
-  const { wire } = await signedWire({
+  const { wire, payer } = await signedWire({
+    includeTransfer: false,
     extraInstructions: [{
       programAddress: address(MEMO_PROGRAM),
       accounts: [],
       data: new Uint8Array([1, 2, 3]),
     }],
   });
-  assert.equal((await inspectSignedTransaction(wire)).ok, false);
+  assert.equal((await inspectSignedTransaction(wire, { expectedWallet: payer.address })).ok, false);
 });
 
 test('compute-unit and priority-fee caps reject oversized budgets', async () => {
   const tooManyUnits = await signedWire({
+    includeTransfer: false,
     extraInstructions: [getSetComputeUnitLimitInstruction({ units: 1_400_001 })],
   });
-  assert.equal((await inspectSignedTransaction(tooManyUnits.wire)).ok, false);
+  assert.equal((await inspectSignedTransaction(tooManyUnits.wire, { expectedWallet: tooManyUnits.payer.address })).ok, false);
 
   const tooHighPrice = await signedWire({
+    includeTransfer: false,
     extraInstructions: [getSetComputeUnitPriceInstruction({ microLamports: 1_000_001n })],
   });
-  assert.equal((await inspectSignedTransaction(tooHighPrice.wire)).ok, false);
+  assert.equal((await inspectSignedTransaction(tooHighPrice.wire, { expectedWallet: tooHighPrice.payer.address })).ok, false);
 
   const sane = await signedWire({
+    includeTransfer: false,
     extraInstructions: [
       getSetComputeUnitLimitInstruction({ units: 20_000 }),
       getSetComputeUnitPriceInstruction({ microLamports: 1_000n }),
     ],
   });
-  assert.equal((await inspectSignedTransaction(sane.wire)).ok, true);
+  assert.equal((await inspectSignedTransaction(sane.wire, { expectedWallet: sane.payer.address })).ok, true);
 });
 
 test('lookup tables must resolve before program ids are checked', async () => {
   const recipient = await generateKeyPairSigner();
-  const { wire } = await signedWire({
+  const { wire, payer } = await signedWire({
+    includeTransfer: false,
     recipient,
     lookupTables: { [LOOKUP]: [recipient.address] },
+    extraInstructions: [{
+      programAddress: address(KLEND_PROGRAM_ID),
+      accounts: [{ address: recipient.address, role: 1 }],
+      data: new Uint8Array([9, 9, 9, 9, 9, 9, 9, 9]),
+    }],
   });
 
   const unresolved = await inspectSignedTransaction(wire, {
+    expectedWallet: payer.address,
     resolveLookupTables: async () => null,
   });
   assert.equal(unresolved.ok, false);
 
   const resolved = await inspectSignedTransaction(wire, {
+    expectedWallet: payer.address,
     resolveLookupTables: async () => ({ [LOOKUP]: [recipient.address] }),
   });
   assert.equal(resolved.ok, true);

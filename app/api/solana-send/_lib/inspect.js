@@ -12,13 +12,15 @@ import {
   isSendableTransaction,
   verifySignature,
 } from '@solana/kit';
-import { KLEND_PROGRAM_ID, SCOPE_PROGRAM_ID } from '../../../solana/_lib/kaminoSimulateInput';
+import { findAssociatedTokenPda } from '@solana-program/token';
+import { KLEND_PROGRAM_ID, SCOPE_PROGRAM_ID, isBase58Address } from '../../../solana/_lib/kaminoSimulateInput';
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from '../../../solana/_lib/tokens';
 import { readRpcUrls } from '../../solana-rpc/_lib/selector.js';
 
 export const SYSTEM_PROGRAM_ID = '11111111111111111111111111111111';
 export const COMPUTE_BUDGET_PROGRAM_ID = 'ComputeBudget111111111111111111111111111111';
 export const ASSOCIATED_TOKEN_PROGRAM_ID = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
+export const WRAPPED_SOL_MINT = 'So11111111111111111111111111111111111111112';
 
 // Official IDs, checked against Solana docs, SPL, and Kamino program-address pages.
 // Farms is a klend CPI target on the current Kamino build path, not an outer program id.
@@ -32,12 +34,31 @@ export const SEND_PROGRAM_ALLOWLIST = Object.freeze([
   SCOPE_PROGRAM_ID,
 ]);
 
+// Allowed helper instructions, from the Kamino simulate build path:
+// ComputeBudget: SetComputeUnitLimit / SetComputeUnitPrice (klend buildComputeBudgetIx and tx sizing).
+// ATA: Create / CreateIdempotent for the connected wallet (includeAtaIxs).
+// Scope: refreshPriceList, plus the other Scope refresh discriminators.
+// System: Transfer only to the fee payer's own wSOL ATA (updateWSOLAccount).
+// Token / Token-2022: SyncNative and CloseAccount to the fee payer (wSOL wrap/unwrap).
+export const SCOPE_REFRESH_DISCRIMINATORS = Object.freeze([
+  Uint8Array.from([83, 186, 207, 131, 203, 254, 198, 130]), // refreshPriceList
+  Uint8Array.from([97, 9, 20, 115, 72, 255, 4, 140]), // refreshChainlinkPrice
+  Uint8Array.from([122, 47, 177, 133, 177, 35, 93, 118]), // refreshPythLazerPrice
+]);
+
 const ALLOWED_PROGRAMS = new Set(SEND_PROGRAM_ALLOWLIST);
 const MAX_COMPUTE_UNITS = 1_400_000;
 const DEFAULT_COMPUTE_UNITS_PER_IX = 200_000;
 const MAX_PRIORITY_FEE_MICROLAMPORTS = 1_000_000n;
 const MAX_PRIORITY_FEE_LAMPORTS = 1_400_000n;
 const GENERIC_REJECT = 'invalid request';
+const COMPUTE_UNIT_LIMIT_TAG = 2;
+const COMPUTE_UNIT_PRICE_TAG = 3;
+const SYSTEM_TRANSFER_TAG = 2;
+const ATA_CREATE_TAG = 0;
+const ATA_CREATE_IDEMPOTENT_TAG = 1;
+const TOKEN_CLOSE_ACCOUNT_TAG = 9;
+const TOKEN_SYNC_NATIVE_TAG = 17;
 
 function reject() {
   return { ok: false, error: GENERIC_REJECT };
@@ -72,6 +93,20 @@ function instructionData(instruction) {
   const data = instruction?.data;
   if (!data) return new Uint8Array();
   return data instanceof Uint8Array ? data : new Uint8Array(data);
+}
+
+function accountAddress(account) {
+  if (!account) return '';
+  if (typeof account === 'string') return account;
+  return String(account.address || '');
+}
+
+function bytesEqual(left, right) {
+  if (!left || !right || left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
 }
 
 function lookupAddresses(compiled) {
@@ -127,16 +162,20 @@ function budgetFromInstructions(instructions) {
     const data = instructionData(instruction);
     if (data.length === 0) return null;
     const tag = data[0];
-    if (tag === 2) {
+    if (tag === COMPUTE_UNIT_LIMIT_TAG) {
+      if (sawLimit) return null;
       const units = readU32LE(data, 1);
       if (units == null) return null;
       computeUnitLimit = units >>> 0;
       sawLimit = true;
-    } else if (tag === 3) {
+    } else if (tag === COMPUTE_UNIT_PRICE_TAG) {
+      if (sawPrice) return null;
       const price = readU64LE(data, 1);
       if (price == null) return null;
       computeUnitPrice = price;
       sawPrice = true;
+    } else {
+      return null;
     }
   }
   return { computeUnitLimit, computeUnitPrice, sawLimit, sawPrice };
@@ -161,7 +200,7 @@ function budgetFromV1(message) {
   };
 }
 
-function budgetIsSane({ version, instructions, message, compiled }) {
+function budgetIsSane({ version, instructions, message }) {
   if (version === 1) {
     const budget = budgetFromV1(message);
     const limit = budget.sawLimit ? budget.computeUnitLimit : defaultComputeUnitLimit(instructions);
@@ -169,7 +208,7 @@ function budgetIsSane({ version, instructions, message, compiled }) {
     if (budget.priorityFeeLamports < 0n || budget.priorityFeeLamports > MAX_PRIORITY_FEE_LAMPORTS) {
       return false;
     }
-    return true;
+    return budgetFromInstructions(instructions) != null;
   }
   const budget = budgetFromInstructions(instructions);
   if (!budget) return false;
@@ -192,10 +231,76 @@ async function feePayerSignatureValid(transaction, feePayer) {
   }
 }
 
+async function feePayerWsolAta(wallet) {
+  const [ata] = await findAssociatedTokenPda({
+    owner: wallet,
+    mint: WRAPPED_SOL_MINT,
+    tokenProgram: TOKEN_PROGRAM_ID,
+  });
+  return String(ata);
+}
+
+function scopeRefreshAllowed(data) {
+  return SCOPE_REFRESH_DISCRIMINATORS.some((discriminator) => (
+    data.length >= discriminator.length && bytesEqual(data.subarray(0, discriminator.length), discriminator)
+  ));
+}
+
+async function helperInstructionsAllowed(instructions, expectedWallet) {
+  let sawKlend = false;
+  const wsolAta = await feePayerWsolAta(expectedWallet);
+  for (const instruction of instructions || []) {
+    const programId = String(instruction?.programAddress || '');
+    const data = instructionData(instruction);
+    const accounts = Array.isArray(instruction?.accounts) ? instruction.accounts : [];
+    if (programId === KLEND_PROGRAM_ID) {
+      sawKlend = true;
+      continue;
+    }
+    if (programId === COMPUTE_BUDGET_PROGRAM_ID) {
+      continue;
+    }
+    if (programId === ASSOCIATED_TOKEN_PROGRAM_ID) {
+      const tag = data.length === 0 ? ATA_CREATE_TAG : data[0];
+      if (tag !== ATA_CREATE_TAG && tag !== ATA_CREATE_IDEMPOTENT_TAG) return false;
+      if (accountAddress(accounts[0]) !== expectedWallet) return false;
+      if (accountAddress(accounts[2]) !== expectedWallet) return false;
+      continue;
+    }
+    if (programId === SCOPE_PROGRAM_ID) {
+      if (!scopeRefreshAllowed(data)) return false;
+      continue;
+    }
+    if (programId === SYSTEM_PROGRAM_ID) {
+      if (data.length < 12 || readU32LE(data, 0) !== SYSTEM_TRANSFER_TAG) return false;
+      if (accountAddress(accounts[0]) !== expectedWallet) return false;
+      if (accountAddress(accounts[1]) !== wsolAta) return false;
+      continue;
+    }
+    if (programId === TOKEN_PROGRAM_ID || programId === TOKEN_2022_PROGRAM_ID) {
+      if (data.length < 1) return false;
+      if (data[0] === TOKEN_SYNC_NATIVE_TAG) {
+        if (accountAddress(accounts[0]) !== wsolAta) return false;
+        continue;
+      }
+      if (data[0] === TOKEN_CLOSE_ACCOUNT_TAG) {
+        if (accountAddress(accounts[1]) !== expectedWallet) return false;
+        if (accountAddress(accounts[2]) !== expectedWallet) return false;
+        continue;
+      }
+      return false;
+    }
+    return false;
+  }
+  return sawKlend;
+}
+
 export async function inspectSignedTransaction(wire, {
-  expectedWallet = null,
+  expectedWallet,
   resolveLookupTables = defaultResolveLookupTables,
 } = {}) {
+  if (!isBase58Address(expectedWallet)) return reject();
+
   let transaction;
   let compiled;
   try {
@@ -213,7 +318,7 @@ export async function inspectSignedTransaction(wire, {
   const signerCount = Number(compiled.header?.numSignerAccounts || 0);
   if (!feePayer || signerCount < 1) return reject();
   if (!(await feePayerSignatureValid(transaction, feePayer))) return reject();
-  if (expectedWallet && String(expectedWallet) !== feePayer) return reject();
+  if (String(expectedWallet) !== feePayer) return reject();
 
   const tables = lookupAddresses(compiled);
   let addressesByLookupTableAddress = {};
@@ -261,8 +366,13 @@ export async function inspectSignedTransaction(wire, {
     version: compiled.version,
     instructions,
     message,
-    compiled,
   })) {
+    return reject();
+  }
+
+  try {
+    if (!(await helperInstructionsAllowed(instructions, String(expectedWallet)))) return reject();
+  } catch {
     return reject();
   }
 

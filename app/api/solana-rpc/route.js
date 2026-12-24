@@ -5,7 +5,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { proxySecret, rpcUrls } from '../solana-upstream';
 import { resolveCachedBatch } from './_lib/forwardReads';
-import { normalizeCall } from './_lib/validate';
+import { isBase58Address, normalizeCall } from './_lib/validate';
 
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
@@ -41,12 +41,26 @@ function signPayload(payload) {
   return createHmac('sha256', proxySecret()).update(payload).digest('base64url');
 }
 
-function issueToken() {
-  const payload = Buffer.from(JSON.stringify({
+function issueToken(wallet) {
+  const body = {
     exp: Date.now() + SESSION_TTL_MS,
     n: randomBytes(8).toString('hex'),
-  }), 'utf8').toString('base64url');
+  };
+  if (wallet) body.wallet = wallet;
+  const payload = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');
   return `${payload}.${signPayload(payload)}`;
+}
+
+function walletFromRequest(request) {
+  try {
+    if (!request?.url) return { ok: true, wallet: null };
+    const wallet = new URL(request.url).searchParams.get('wallet');
+    if (wallet == null || wallet === '') return { ok: true, wallet: null };
+    if (!isBase58Address(wallet)) return { ok: false, wallet: null };
+    return { ok: true, wallet };
+  } catch {
+    return { ok: false, wallet: null };
+  }
 }
 
 function verifyToken(token) {
@@ -114,8 +128,8 @@ function sessionCookie(request, token, path) {
 
 // One token, two paths. Path=/api/solana does not cover /api/solana-rpc,
 // because the next character is "-" rather than "/".
-function sessionCookies(request) {
-  const token = issueToken();
+function sessionCookies(request, wallet) {
+  const token = issueToken(wallet);
   return [
     sessionCookie(request, token, '/api/solana-rpc'),
     sessionCookie(request, token, '/api/solana-activity'),
@@ -359,8 +373,10 @@ export async function GET(request) {
   if (!slot) return rejected(429);
   try {
     if (!isSameOrigin(request)) return rejected(403);
+    const bound = walletFromRequest(request);
+    if (!bound.ok) return rejected(403);
     const headers = new Headers(jsonResponse(200, { ok: true }).headers);
-    for (const cookie of sessionCookies(request)) headers.append('set-cookie', cookie);
+    for (const cookie of sessionCookies(request, bound.wallet)) headers.append('set-cookie', cookie);
     return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
   } finally {
     releaseSlot(slot);

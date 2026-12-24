@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { isSameOrigin } from '../solana-rpc/route';
 import { proxySecret } from '../solana-upstream';
 import { txSigningEnabled } from '../../solana/_lib/txSigningFlag';
+import { isBase58Address } from '../../solana/_lib/kaminoSimulateInput';
 import { parseSendRequest, relaySignedTransaction } from './_lib/send.js';
 
 const COOKIE_NAME = 'veriyield_solana_rpc';
@@ -40,32 +41,33 @@ function signPayload(payload) {
   return createHmac('sha256', proxySecret()).update(payload).digest('base64url');
 }
 
-function verifyToken(token) {
-  if (typeof token !== 'string' || !proxySecret()) return false;
+function readVerifiedSession(token) {
+  if (typeof token !== 'string' || !proxySecret()) return null;
   const dot = token.indexOf('.');
-  if (dot <= 0 || dot !== token.lastIndexOf('.')) return false;
+  if (dot <= 0 || dot !== token.lastIndexOf('.')) return null;
   const payload = token.slice(0, dot);
   const signature = token.slice(dot + 1);
   let expected;
   try {
     expected = signPayload(payload);
   } catch {
-    return false;
+    return null;
   }
   const actualBytes = Buffer.from(signature);
   const expectedBytes = Buffer.from(expected);
-  if (actualBytes.length !== expectedBytes.length) return false;
-  if (!timingSafeEqual(actualBytes, expectedBytes)) return false;
+  if (actualBytes.length !== expectedBytes.length) return null;
+  if (!timingSafeEqual(actualBytes, expectedBytes)) return null;
   let body;
   try {
     body = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
   } catch {
-    return false;
+    return null;
   }
-  if (!body || typeof body.exp !== 'number' || !Number.isFinite(body.exp)) return false;
+  if (!body || typeof body.exp !== 'number' || !Number.isFinite(body.exp)) return null;
   const now = Date.now();
-  if (body.exp <= now || body.exp > now + SESSION_TTL_MS + 60_000) return false;
-  return true;
+  if (body.exp <= now || body.exp > now + SESSION_TTL_MS + 60_000) return null;
+  const wallet = typeof body.wallet === 'string' ? body.wallet : '';
+  return { wallet: isBase58Address(wallet) ? wallet : '' };
 }
 
 function readCookie(request) {
@@ -171,7 +173,9 @@ export async function POST(request) {
   if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return json(413, { ok: false, error: 'unavailable' });
   if (!isSameOrigin(request, { requireOrigin: true })) return json(403, { ok: false, error: 'unavailable' });
   const cookie = readCookie(request);
-  if (!verifyToken(cookie)) return json(403, { ok: false, error: 'unavailable' });
+  const session = readVerifiedSession(cookie);
+  if (!session) return json(403, { ok: false, error: 'unavailable' });
+  if (!session.wallet) return json(403, { ok: false, error: 'unavailable' });
 
   const ipSlot = takeIp(clientKey(request));
   if (!ipSlot) return json(429, { ok: false, error: 'unavailable' });
@@ -191,7 +195,7 @@ export async function POST(request) {
     }
     const input = parseSendRequest(parsed);
     if (!input.ok) return json(400, { ok: false, error: input.error });
-    const result = await relaySignedTransaction(input.transaction);
+    const result = await relaySignedTransaction(input.transaction, session.wallet);
     if (!result.ok) return json(result.status || 503, { ok: false, error: result.error || 'unavailable' });
     return json(200, { ok: true, signature: result.signature });
   } catch {
