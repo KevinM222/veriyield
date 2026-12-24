@@ -10,7 +10,10 @@ export function walletReconnectMessage(walletKey) {
   return 'Back in the wallet app. Reconnecting…';
 }
 
-export function noWalletMessage({ androidChrome = false } = {}) {
+export function noWalletMessage({ androidChrome = false, installedWallet = false } = {}) {
+  if (androidChrome && installedWallet) {
+    return 'To connect, tap Use Installed Wallet, or open this page in Phantom or Solflare.';
+  }
   if (androidChrome) {
     return 'No wallet was found in this browser. Use an installed wallet, or open this page in Phantom or Solflare to connect.';
   }

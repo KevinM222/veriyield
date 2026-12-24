@@ -334,4 +334,9 @@ test('MWA identity stays on the current origin and a relative icon path', () => 
 test('Android Chrome empty-wallet copy mentions an installed wallet', () => {
   assert.match(noWalletMessage(), /Phantom or Solflare/);
   assert.match(noWalletMessage({ androidChrome: true }), /installed wallet/);
+  assert.equal(
+    noWalletMessage({ androidChrome: true, installedWallet: true }),
+    'To connect, tap Use Installed Wallet, or open this page in Phantom or Solflare.',
+  );
+  assert.equal(noWalletMessage({ androidChrome: true, installedWallet: true }).includes('No wallet was found'), false);
 });

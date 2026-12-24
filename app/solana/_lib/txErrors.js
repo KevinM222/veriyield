@@ -66,13 +66,36 @@ export function decodeSimulationError(err, logs) {
   }
   if (/insufficient/i.test(text)) return 'The wallet does not have enough of this token.';
   if (/blockhash/i.test(text)) return 'The recent blockhash is no longer valid.';
-  if (/computational budget|exceeded CUs|ProgramFailedToComplete/i.test(text)) {
+  if (/computational budget|exceeded CUs|ProgramFailedToComplete|COMPUTE_UNIT/i.test(text)) {
     return 'The simulation ran out of compute units.';
+  }
+  if (/slippage|SlippageExceeded|too little output|min(?:imum)?(?: amount)? out/i.test(text)) {
+    return 'The price moved past the allowed slippage.';
+  }
+  if (/BlockhashNotFound|BLOCK_HEIGHT_EXCEEDED|expired/i.test(text)) {
+    return 'The recent blockhash is no longer valid.';
+  }
+  if (/MaxLoadedAccountsDataSizeExceeded/i.test(text)) {
+    return 'The transaction loaded more account data than the limit allows.';
   }
   if (/AccountNotFound|missing/i.test(text)) return 'A required account was not found.';
   const fromLogs = decodeLogs(logs);
   if (fromLogs) return fromLogs;
   return 'The simulation failed.';
+}
+
+export function decodeTransactionError(err, logs) {
+  if (err == null) return null;
+  const simulated = decodeSimulationError(err, logs);
+  if (simulated && simulated !== 'The simulation failed.') return simulated;
+  const text = typeof err === 'string' ? err : stringifyError(err);
+  if (/user reject|rejected the request|4001/i.test(text)) {
+    return 'The wallet rejected the request.';
+  }
+  if (/signing disabled/i.test(text)) {
+    return 'Signing and sending are turned off.';
+  }
+  return simulated || 'The transaction failed.';
 }
 
 export function summarizeLogs(logs, limit = 8) {

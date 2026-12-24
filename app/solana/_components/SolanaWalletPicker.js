@@ -19,6 +19,7 @@ import { noWalletMessage, walletOpenMessage, walletReconnectMessage } from '../_
 import { connectLegacyInjected } from '../_lib/legacyInjectedWallet';
 import {
   isAndroidChromeUserAgent,
+  isMwaWallet,
   shouldRegisterMobileWalletAdapter,
   walletPickerLabel,
   walletsForPicker,
@@ -97,6 +98,7 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
   );
   const showMobileHint = isMobile && !inWalletBrowser;
   const androidChrome = isAndroidChromeUserAgent(userAgent) && !inWalletBrowser;
+  const installedWallet = pickerWallets.some((wallet) => isMwaWallet(wallet));
 
   useEffect(() => {
     if (!isMobile) return undefined;
@@ -197,7 +199,7 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
         {error ? <p className="mt-4 text-sm text-gray-300">{error}</p> : null}
         <p className="mt-4 text-xs text-gray-300">Wallets that support Solana mainnet are listed. Phantom and Solflare stay at the top.</p>
         {showMobileHint ? (
-          <p className="mt-4 text-xs text-gray-400">{noWalletMessage({ androidChrome })}</p>
+          <p className="mt-4 text-xs text-gray-400">{noWalletMessage({ androidChrome, installedWallet })}</p>
         ) : null}
       </div>
     </div>
