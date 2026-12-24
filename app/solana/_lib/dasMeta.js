@@ -74,14 +74,14 @@ export function applyDasMetadata(row, dasByMint) {
   if (row.verified) {
     return { ...row, image: meta.image || null };
   }
-  const symbol = meta.symbol || row.symbol;
-  const name = meta.name && meta.name !== 'Unverified token' ? meta.name : row.name;
+  // Unverified mints keep the truncated mint, the Unverified label, and no remote image.
+  // DAS symbol, name, and image are ignored so a fake mint cannot impersonate a listed token.
   return {
     ...row,
-    symbol,
-    name,
+    symbol: row.symbol,
+    name: 'Unverified token',
     decimals: row.decimals ?? meta.decimals,
-    initials: tokenInitials(symbol),
-    image: meta.image || null,
+    initials: row.initials,
+    image: null,
   };
 }

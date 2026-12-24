@@ -378,14 +378,14 @@ export function SolanaPortfolio() {
                   <div key={token.mint} className="min-w-0 border-b border-gray-700/50 py-2">
                     <div className="flex min-h-11 min-w-0 items-center justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
-                        {token.image ? (
+                        {token.verified && token.image ? (
                           <img src={token.image} alt="" className="h-8 w-8 shrink-0 rounded-full bg-gray-800 object-cover" />
                         ) : (
                           <span aria-hidden="true" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-800 text-xs font-semibold text-cyan">{token.initials}</span>
                         )}
                         <div className="min-w-0">
                           <p className="font-medium text-white">{token.symbol}</p>
-                          <p className="truncate text-xs text-gray-400">{token.verified ? token.name : (token.name || 'Unverified token')}</p>
+                          <p className="truncate text-xs text-gray-400">{token.verified ? token.name : 'Unverified token'}</p>
                           <p className="truncate text-xs text-gray-400" title={token.mint}>{token.mintShort}</p>
                         </div>
                       </div>

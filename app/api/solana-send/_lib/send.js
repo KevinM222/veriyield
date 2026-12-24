@@ -6,6 +6,7 @@ import {
   isSendableTransaction,
 } from '@solana/kit';
 import { sendRpcUrls } from '../../solana-upstream';
+import { inspectSignedTransaction } from './inspect.js';
 
 const MAX_WIRE_CHARS = 8_192;
 
@@ -38,9 +39,11 @@ export function assertAlreadySigned(wire) {
   }
 }
 
-export async function relaySignedTransaction(wire, urls = sendRpcUrls()) {
+export async function relaySignedTransaction(wire, urls = sendRpcUrls(), inspectOptions = {}) {
   const signed = assertAlreadySigned(wire);
-  if (!signed.ok) return { ok: false, status: 400, error: signed.error };
+  if (!signed.ok) return { ok: false, status: 400, error: 'invalid request' };
+  const inspected = await inspectSignedTransaction(wire, inspectOptions);
+  if (!inspected.ok) return { ok: false, status: 400, error: 'invalid request' };
 
   const payload = JSON.stringify({
     jsonrpc: '2.0',
