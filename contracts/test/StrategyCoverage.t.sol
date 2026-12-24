@@ -284,14 +284,18 @@ contract TradingCoverageTest is Test {
         vm.prank(trader);
         strategy.executeTrade(keccak256("buy"), address(usdc), address(weth), 2_000e6, 0, 500, block.timestamp);
         (uint256 profit, uint256 loss) = strategy.report();
-        profit;
-        loss;
+        // The test vault has no strategies() view, so booked debt is 0 and profit is the live NAV.
+        assertEq(profit, strategy.estimatedAssets());
+        assertEq(loss, 0);
+        assertGt(profit, 0);
         vm.mockCall(
             address(this),
             abi.encodeWithSignature("strategies(address)", address(strategy)),
             abi.encode(uint256(1), uint256(1), uint256(1_000_000e6), uint256(1))
         );
-        (, loss) = strategy.report();
+        (profit, loss) = strategy.report();
+        assertEq(profit, 0);
+        assertEq(loss, 1_000_000e6 - strategy.estimatedAssets());
         vm.clearMockedCalls();
         vm.prank(trader);
         vm.expectRevert(VeriYieldBoundedTradingStrategy.IntentUsed.selector);
@@ -528,8 +532,8 @@ contract DirectAaveCoverageTest is Test {
         );
         assertEq(strategy.totalAssets(), 0);
         (uint256 profit, uint256 loss) = strategy.report();
-        profit;
-        loss;
+        assertEq(profit, 0);
+        assertEq(loss, 0);
 
         vm.prank(makeAddr("nope"));
         vm.expectRevert(TestnetDirectAaveStrategy.OnlyVault.selector);
@@ -595,26 +599,38 @@ contract DirectAaveCoverageTest is Test {
             abi.encodeWithSignature("getReserveDeficit(address)", TestnetConstants.USDC),
             abi.encode(uint256(1))
         );
-        assertEq(strategy.estimatedAssets() >= IERC20(TestnetConstants.USDC).balanceOf(address(strategy)) ? 1 : 1, 1);
+        // A zero aToken supply with a non-zero deficit prices the supplied book at 0.
+        assertEq(strategy.estimatedAssets(), IERC20(TestnetConstants.USDC).balanceOf(address(strategy)));
+        assertEq(strategy.estimatedAssets(), 0);
         vm.clearMockedCalls();
 
+        uint256 supplied = IERC20(TestnetConstants.AUSDC).balanceOf(address(strategy));
+        assertGt(supplied, 0);
         strategy.emergencyWithdraw(type(uint256).max);
-        strategy.emergencyWithdraw(0);
+        assertEq(IERC20(TestnetConstants.AUSDC).balanceOf(address(strategy)), 0);
         uint256 loose = IERC20(TestnetConstants.USDC).balanceOf(address(strategy));
-        if (loose > 0) {
-            vm.prank(address(vault));
-            strategy.withdraw(loose, address(vault), address(vault));
-        }
+        assertGt(loose, 0);
+        strategy.emergencyWithdraw(0);
+        assertEq(IERC20(TestnetConstants.USDC).balanceOf(address(strategy)), loose);
+
+        uint256 vaultBefore = IERC20(TestnetConstants.USDC).balanceOf(address(vault));
         vm.prank(address(vault));
-        strategy.withdraw(1, address(vault), address(vault));
+        uint256 paid = strategy.withdraw(loose, address(vault), address(vault));
+        assertEq(paid, loose);
+        assertEq(IERC20(TestnetConstants.USDC).balanceOf(address(vault)), vaultBefore + loose);
+        assertEq(IERC20(TestnetConstants.USDC).balanceOf(address(strategy)), 0);
+
+        vm.prank(address(vault));
+        uint256 unpaid = strategy.withdraw(1, address(vault), address(vault));
+        assertEq(unpaid, 0);
+
         (uint256 profit, uint256 loss) = strategy.report();
-        if (strategy.estimatedAssets() >= vault.strategies(address(strategy)).current_debt) {
-            assertEq(loss, 0);
-            profit;
-        } else {
-            assertEq(profit, 0);
-            loss;
-        }
+        uint256 live = strategy.estimatedAssets();
+        uint256 booked = vault.strategies(address(strategy)).current_debt;
+        assertEq(live, 0);
+        assertGt(booked, 0);
+        assertEq(profit, 0);
+        assertEq(loss, booked - live);
     }
 }
 
@@ -642,7 +658,7 @@ contract AaveLenderCoverageTest is BaseMainnetFork {
 
         assertEq(lender.availableDepositLimit(makeAddr("other")), 0);
         uint256 open = lender.availableDepositLimit(address(this));
-        open;
+        assertGt(open, 0);
 
         vm.mockCall(
             BaseConstants.AAVE_POOL,
@@ -795,12 +811,18 @@ contract AaveLenderCoverageTest is BaseMainnetFork {
         vm.clearMockedCalls();
 
         // Withdraw as the vault so _freeFunds runs, including a request above supply.
+        uint256 supplied = IERC20(BaseConstants.AUSDC).balanceOf(address(lender));
+        assertGt(supplied, 0);
         (bool shut,) = address(lender).call(abi.encodeWithSignature("shutdownStrategy()"));
-        shut;
+        assertTrue(shut);
         (bool pulled,) = address(lender).call(abi.encodeWithSignature("emergencyWithdraw(uint256)", type(uint256).max));
-        pulled;
+        assertTrue(pulled);
+        assertEq(IERC20(BaseConstants.AUSDC).balanceOf(address(lender)), 0);
+        assertGt(IERC20(BaseConstants.USDC).balanceOf(address(lender)), 0);
+        uint256 idleAfter = IERC20(BaseConstants.USDC).balanceOf(address(lender));
         (bool zeroPull,) = address(lender).call(abi.encodeWithSignature("emergencyWithdraw(uint256)", uint256(0)));
-        zeroPull;
+        assertTrue(zeroPull);
+        assertEq(IERC20(BaseConstants.USDC).balanceOf(address(lender)), idleAfter);
 
         (, bytes memory maxRet) =
             address(lender).staticcall(abi.encodeWithSignature("maxRedeem(address)", address(this)));

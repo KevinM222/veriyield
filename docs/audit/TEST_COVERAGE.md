@@ -1,6 +1,6 @@
 # Test coverage summary
 
-Baseline `98c0eba`. Commands, from `contracts/`:
+Measured on this branch after merging `main` at `9ffd47f`. Commands, from `contracts/`:
 
 ```bash
 BASE_SEPOLIA_RPC_URL=https://sepolia.base.org forge coverage --report summary
@@ -10,7 +10,7 @@ BASE_SEPOLIA_RPC_URL=https://sepolia.base.org forge coverage --report summary
 BASE_SEPOLIA_RPC_URL=https://sepolia.base.org forge test
 ```
 
-`forge coverage` now compiles and runs the full suite, including `test/LiveSepolia.t.sol`. The LiveSepolia helpers were split so the coverage compiler, which disables the optimizer, no longer hits stack-too-deep. `--ir-minimum` is not required.
+`forge coverage` compiles and runs the full suite, including `test/LiveSepolia.t.sol`. The LiveSepolia helpers were split so the coverage compiler, which disables the optimizer, no longer hits stack-too-deep. `--ir-minimum` is not required.
 
 ## Core targets
 
@@ -18,7 +18,7 @@ Each core in-scope contract is at least 95% lines and 90% branches. Yearn VaultV
 
 | File | Lines before | Branches before | Lines after | Branches after |
 | --- | --- | --- | --- | --- |
-| `src/testnet/TestnetVault.sol` | 86.11% (217/252) | 49.28% (34/69) | 100.00% (266/266) | 90.79% (69/76) |
+| `src/testnet/TestnetVault.sol` | 86.11% (217/252) | 49.28% (34/69) | 100.00% (266/266) | 93.42% (71/76) |
 | `src/testnet/TestnetDirectAaveStrategy.sol` | 89.71% (61/68) | 54.17% (13/24) | 100.00% (68/68) | 91.67% (22/24) |
 | `src/VeriYieldAaveV3Lender.sol` | 88.10% (74/84) | 33.33% (9/27) | 100.00% (84/84) | 96.30% (26/27) |
 | `src/VeriYieldBoundedTradingStrategy.sol` | 80.07% (217/271) | 39.58% (38/96) | 99.63% (270/271) | 91.67% (88/96) |
@@ -27,10 +27,10 @@ Each core in-scope contract is at least 95% lines and 90% branches. Yearn VaultV
 | `src/AllocatorGuard.sol` | 97.98% (97/99) | 54.29% (19/35) | 100.00% (99/99) | 97.14% (34/35) |
 | `src/VeriYieldRoleManager.sol` | 86.21% (75/87) | 43.33% (13/30) | 100.00% (87/87) | 96.67% (29/30) |
 | `src/testnet/TestnetKeeper.sol` | 97.50% (117/120) | 60.00% (24/40) | 100.00% (120/120) | 95.00% (38/40) |
-| `src/VeriYieldCreKeeperAdapter.sol` | 100.00% (201/201) | 66.15% (43/65) | 100.00% (201/201) | 96.92% (63/65) |
+| `src/VeriYieldCreKeeperAdapter.sol` | 100.00% (201/201) | 66.15% (43/65) | 100.00% (214/214) | 97.10% (67/69) |
 | `src/StrategyManagerLock.sol` | 83.87% (26/31) | 0.00% (0/11) | 100.00% (31/31) | 100.00% (11/11) |
 
-Before numbers are the previous summary, measured without `LiveSepolia.t.sol`. After numbers are the full suite. `TestnetVault` line and branch counts rose because `maxRedeem` gained NatSpec and the suite now includes LiveSepolia.
+Before numbers are the earlier summary on `98c0eba`, measured without `LiveSepolia.t.sol`. After numbers are this branch's full-suite run. `TestnetVault` counts rose because `maxRedeem` gained NatSpec. `VeriYieldCreKeeperAdapter` counts rose because #154 added constructor checks.
 
 ## Summary after (full suite, src)
 
@@ -44,7 +44,7 @@ Before numbers are the previous summary, measured without `LiveSepolia.t.sol`. A
 | `src/StrategyManagerLock.sol` | 100.00% (31/31) | 100.00% (43/43) | 100.00% (11/11) | 100.00% (7/7) |
 | `src/VeriYieldAaveV3Lender.sol` | 100.00% (84/84) | 99.24% (131/132) | 96.30% (26/27) | 100.00% (15/15) |
 | `src/VeriYieldBoundedTradingStrategy.sol` | 99.63% (270/271) | 98.10% (464/473) | 91.67% (88/96) | 100.00% (42/42) |
-| `src/VeriYieldCreKeeperAdapter.sol` | 100.00% (201/201) | 100.00% (296/296) | 96.92% (63/65) | 100.00% (24/24) |
+| `src/VeriYieldCreKeeperAdapter.sol` | 100.00% (214/214) | 100.00% (311/311) | 97.10% (67/69) | 100.00% (26/26) |
 | `src/VeriYieldCreReceiver.sol` | 100.00% (201/201) | 95.67% (287/300) | 76.92% (50/65) | 100.00% (24/24) |
 | `src/VeriYieldRoleManager.sol` | 100.00% (87/87) | 100.00% (147/147) | 96.67% (29/30) | 100.00% (13/13) |
 | `src/VeriYieldTimelock.sol` | 100.00% (9/9) | 100.00% (12/12) | 100.00% (3/3) | 100.00% (3/3) |
@@ -64,8 +64,8 @@ Before numbers are the previous summary, measured without `LiveSepolia.t.sol`. A
 | `src/testnet/TestnetKeeper.sol` | 100.00% (120/120) | 99.45% (180/181) | 95.00% (38/40) | 100.00% (20/20) |
 | `src/testnet/TestnetMigrator.sol` | 97.92% (47/48) | 96.20% (76/79) | 76.92% (10/13) | 100.00% (7/7) |
 | `src/testnet/TestnetSequencerBypass.sol` | 60.00% (6/10) | 66.67% (4/6) | 100.00% (1/1) | 60.00% (3/5) |
-| `src/testnet/TestnetVault.sol` | 100.00% (266/266) | 97.76% (349/357) | 90.79% (69/76) | 100.00% (54/54) |
-| **Total** | **89.01% (7112/7990)** | **84.24% (9274/11009)** | **51.44% (1093/2125)** | **90.86% (1084/1193)** |
+| `src/testnet/TestnetVault.sol` | 100.00% (266/266) | 98.60% (352/357) | 93.42% (71/76) | 100.00% (54/54) |
+| **Total** | **88.79% (7113/8011)** | **84.03% (9271/11033)** | **51.48% (1096/2129)** | **90.89% (1087/1196)** |
 
 ## Files below 95% lines or 90% branches
 
@@ -82,4 +82,4 @@ These are outside the core list above. Reasons:
 
 ## Suite
 
-`forge test` from `contracts/` with `BASE_SEPOLIA_RPC_URL=https://sepolia.base.org`: 423 passed, 0 failed, 0 skipped, 83 suites.
+`forge test` from `contracts/` with `BASE_SEPOLIA_RPC_URL=https://sepolia.base.org`: 432 passed, 0 failed, 0 skipped, 83 suites.

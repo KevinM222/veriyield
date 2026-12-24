@@ -102,6 +102,11 @@ contract CovStrategy {
         reportedPull = pull;
     }
 
+    function clearReportedPull() external {
+        useReportedPull = false;
+        reportedPull = 0;
+    }
+
     function deposit(uint256 assets, address) external returns (uint256 credited) {
         require(msg.sender == vault, "only vault");
         asset.transferFrom(msg.sender, address(this), assets);
@@ -400,17 +405,62 @@ contract TestnetVaultCoverageTest is Test {
 
     function test_withdrawAndRedeemPaths() public {
         vault.deposit(200e6, address(this));
-        vault.update_debt(address(strategy), 80e6, 0);
+        assertEq(vault.balanceOf(address(this)), 200e6);
+        assertEq(vault.totalIdle(), 200e6);
+        assertEq(vault.totalAssets(), 200e6);
 
-        vault.withdraw(10e6, address(this), address(this));
-        vault.withdraw(10e6, address(this), address(this), 0, new address[](0));
+        vault.update_debt(address(strategy), 80e6, 0);
+        assertEq(vault.strategies(address(strategy)).current_debt, 80e6);
+        assertEq(vault.totalIdle(), 120e6);
+        assertEq(vault.totalDebt(), 80e6);
+        assertEq(vault.totalAssets(), 200e6);
+        assertEq(token.balanceOf(address(strategy)), 80e6);
+
+        uint256 cash = token.balanceOf(address(this));
+        uint256 burned = vault.withdraw(10e6, address(this), address(this));
+        assertEq(burned, 10e6);
+        assertEq(vault.balanceOf(address(this)), 190e6);
+        assertEq(token.balanceOf(address(this)), cash + 10e6);
+        assertEq(vault.totalIdle(), 110e6);
+        assertEq(vault.totalAssets(), 190e6);
+
+        cash = token.balanceOf(address(this));
+        burned = vault.withdraw(10e6, address(this), address(this), 0, new address[](0));
+        assertEq(burned, 10e6);
+        assertEq(vault.balanceOf(address(this)), 180e6);
+        assertEq(token.balanceOf(address(this)), cash + 10e6);
+        assertEq(vault.totalIdle(), 100e6);
+        assertEq(vault.totalAssets(), 180e6);
+
         address[] memory q = new address[](1);
         q[0] = address(strategy);
-        vault.withdraw(90e6, address(this), address(this), 0, q);
+        cash = token.balanceOf(address(this));
+        burned = vault.withdraw(90e6, address(this), address(this), 0, q);
+        assertEq(burned, 90e6);
+        assertEq(vault.balanceOf(address(this)), 90e6);
+        assertEq(token.balanceOf(address(this)), cash + 90e6);
+        assertEq(vault.totalIdle(), 10e6);
+        assertEq(vault.totalDebt(), 80e6);
+        assertEq(vault.totalAssets(), 90e6);
 
         uint256 shares = vault.balanceOf(address(this)) / 4;
-        vault.redeem(shares, address(this), address(this), 10_000, new address[](0));
-        vault.redeem(shares, address(this), address(this), 10_000, q);
+        assertEq(shares, 22_500_000);
+        cash = token.balanceOf(address(this));
+        uint256 paid = vault.redeem(shares, address(this), address(this), 10_000, new address[](0));
+        assertEq(paid, 22_500_000);
+        assertEq(vault.balanceOf(address(this)), 67_500_000);
+        assertEq(token.balanceOf(address(this)), cash + 22_500_000);
+        assertEq(vault.totalIdle(), 0);
+        assertEq(vault.totalDebt(), 67_500_000);
+        assertEq(vault.totalAssets(), 67_500_000);
+
+        cash = token.balanceOf(address(this));
+        paid = vault.redeem(shares, address(this), address(this), 10_000, q);
+        assertEq(paid, 22_500_000);
+        assertEq(vault.balanceOf(address(this)), 45_000_000);
+        assertEq(token.balanceOf(address(this)), cash + 22_500_000);
+        assertEq(vault.totalDebt(), 45_000_000);
+        assertEq(vault.totalAssets(), 45_000_000);
 
         vm.expectRevert(TestnetVault.BadAmount.selector);
         vault.withdraw(0, address(this), address(this), 0);
@@ -421,15 +471,30 @@ contract TestnetVaultCoverageTest is Test {
         uint256 tooMany = vault.balanceOf(address(this)) + 1;
         vm.expectRevert(TestnetVault.BadAmount.selector);
         vault.redeem(tooMany, address(this), address(this), 0);
+        assertEq(vault.balanceOf(address(this)), 45_000_000);
+        assertEq(vault.totalAssets(), 45_000_000);
 
         address spender = makeAddr("spender");
         uint256 left = vault.balanceOf(address(this));
         vault.approve(spender, left);
+        cash = token.balanceOf(spender);
         vm.prank(spender);
-        vault.withdraw(1e6, spender, address(this), 0);
+        burned = vault.withdraw(1e6, spender, address(this), 0);
+        assertEq(burned, 1e6);
+        assertEq(vault.balanceOf(address(this)), left - 1e6);
+        assertEq(token.balanceOf(spender), cash + 1e6);
+        assertEq(vault.totalDebt(), 44_000_000);
+        assertEq(vault.totalAssets(), 44_000_000);
+
         vault.approve(spender, vault.balanceOf(address(this)));
+        cash = token.balanceOf(spender);
         vm.prank(spender);
-        vault.redeem(1, spender, address(this), 10_000);
+        paid = vault.redeem(1, spender, address(this), 10_000);
+        assertEq(paid, 1);
+        assertEq(vault.balanceOf(address(this)), 43_999_999);
+        assertEq(token.balanceOf(spender), cash + 1);
+        assertEq(vault.totalDebt(), 43_999_999);
+        assertEq(vault.totalAssets(), 43_999_999);
     }
 
     function test_roleManagerSurfaceAndUnauthorized() public {
@@ -503,34 +568,81 @@ contract TestnetVaultCoverageTest is Test {
         vault.process_report(makeAddr("missing"));
 
         vault.deposit(100e6, address(this));
+        assertEq(vault.balanceOf(address(this)), 100e6);
+        assertEq(vault.totalIdle(), 100e6);
+        assertEq(vault.totalAssets(), 100e6);
+
         vault.update_max_debt_for_strategy(address(strategy), 40e6);
+        assertEq(vault.strategies(address(strategy)).max_debt, 40e6);
         uint256 booked = vault.update_debt(address(strategy), 90e6, 0);
         assertEq(booked, 40e6);
+        assertEq(vault.strategies(address(strategy)).current_debt, 40e6);
+        assertEq(vault.totalIdle(), 60e6);
+        assertEq(vault.totalDebt(), 40e6);
+        assertEq(vault.totalAssets(), 100e6);
+        assertEq(token.balanceOf(address(strategy)), 40e6);
 
         vault.update_max_debt_for_strategy(address(strategy), type(uint256).max);
         strategy.setCreditBonus(5);
-        vault.update_debt(address(strategy), 50e6, 0);
+        booked = vault.update_debt(address(strategy), 50e6, 0);
         strategy.setCreditBonus(0);
+        // The strategy reports a 5 unit bonus, and the vault books at most the amount sent.
+        assertEq(booked, 50e6);
+        assertEq(vault.totalIdle(), 50e6);
+        assertEq(vault.totalDebt(), 50e6);
+        assertEq(vault.totalAssets(), 100e6);
+        assertEq(token.balanceOf(address(strategy)), 50e6);
 
         strategy.setLive(1);
-        vault.update_debt(address(strategy), 60e6, 0);
+        booked = vault.update_debt(address(strategy), 60e6, 0);
         strategy.clearLive();
+        // Live assets of 1 snap the booked debt down after the increase.
+        assertEq(booked, 1);
+        assertEq(vault.strategies(address(strategy)).current_debt, 1);
+        assertEq(vault.totalIdle(), 40e6);
+        assertEq(vault.totalDebt(), 1);
+        assertEq(vault.totalAssets(), 40e6 + 1);
 
         uint256 idle = vault.totalIdle();
-        vault.update_debt(address(strategy), vault.strategies(address(strategy)).current_debt + idle + 50e6, 0);
+        assertEq(idle, 40e6);
+        booked = vault.update_debt(address(strategy), vault.strategies(address(strategy)).current_debt + idle + 50e6, 0);
+        // Idle caps the increase at 40e6, so debt becomes 40e6 + 1.
+        assertEq(booked, 40e6 + 1);
+        assertEq(vault.totalIdle(), 0);
+        assertEq(vault.totalDebt(), 40e6 + 1);
+        assertEq(vault.totalAssets(), 40e6 + 1);
 
         strategy.setReportedPull(1_000_000e6);
-        vault.update_debt(address(strategy), 0, 0);
-        strategy.setReportedPull(0);
+        booked = vault.update_debt(address(strategy), 0, 0);
+        strategy.clearReportedPull();
+        // The strategy reports a huge pull, and the vault books only the USDC received.
+        assertEq(booked, 0);
+        assertEq(vault.totalDebt(), 0);
+        assertEq(vault.totalIdle(), 40e6 + 1);
+        assertEq(vault.totalAssets(), 40e6 + 1);
+        assertEq(token.balanceOf(address(vault)), 40e6 + 1);
 
-        vault.update_debt(address(strategy), 20e6, 0);
+        booked = vault.update_debt(address(strategy), 20e6, 0);
+        assertEq(booked, 20e6);
+        assertEq(vault.totalDebt(), 20e6);
+        assertEq(vault.totalIdle(), 20e6 + 1);
+        assertEq(vault.totalAssets(), 40e6 + 1);
+
         strategy.setWithdrawPay(0);
         strategy.setLive(0);
-        vault.update_debt(address(strategy), 0, 0);
+        booked = vault.update_debt(address(strategy), 0, 0);
+        // The strategy pays 0, then the live override snaps the unpaid debt to 0.
+        assertEq(booked, 0);
+        assertEq(vault.totalDebt(), 0);
+        assertEq(vault.totalIdle(), 20e6 + 1);
+        assertEq(vault.totalAssets(), 20e6 + 1);
         strategy.setWithdrawPay(0);
-        // reset pay flag
-        strategy.setLive(strategy.estimatedAssets());
         strategy.clearLive();
+        // The mock paid 0, so its token balance stayed 79_999_999 while held fell by the 20e6 request.
+        assertEq(token.balanceOf(address(strategy)), 79_999_999);
+        assertEq(strategy.estimatedAssets(), 59_999_999);
+        assertEq(vault.totalIdle(), 20_000_001);
+        assertEq(vault.totalAssets(), 20_000_001);
     }
 
     function test_idleLossQueueSkipAndCustomQueue() public {
@@ -552,7 +664,7 @@ contract TestnetVaultCoverageTest is Test {
         vault.redeem(shares, address(this), address(this), 0);
 
         strategy.setRevertWithdraw(false);
-        strategy.setReportedPull(0);
+        strategy.clearReportedPull();
         strategy.setWithdrawPay(0);
 
         address[] memory q = new address[](3);
@@ -567,20 +679,63 @@ contract TestnetVaultCoverageTest is Test {
     function test_pullQueueCapsAndZeroValueFiveArg() public {
         vault.deposit(80e6, address(this));
         vault.update_debt(address(strategy), 30e6, 0);
+        assertEq(vault.totalIdle(), 50e6);
+        assertEq(vault.totalDebt(), 30e6);
+        assertEq(vault.balanceOf(address(this)), 80e6);
+
         strategy.setReportedPull(100e6);
         token.mint(address(strategy), 100e6);
-        vault.withdraw(40e6, address(this), address(this), 10_000);
+        uint256 cash = token.balanceOf(address(this));
+        uint256 burned = vault.withdraw(60e6, address(this), address(this), 10_000);
+        // Idle pays 50e6. The queue asks the strategy for 10e6. The strategy
+        // reports 100e6 and sends 100e6, and the vault books only the 10e6 still owed.
+        assertEq(burned, 60e6);
+        assertEq(token.balanceOf(address(this)), cash + 60e6);
+        assertEq(vault.balanceOf(address(this)), 20e6);
+        assertEq(vault.totalIdle(), 0);
+        assertEq(vault.totalDebt(), 20e6);
+        assertEq(vault.totalAssets(), 20e6);
 
-        strategy.setReportedPull(0);
-        vault.update_debt(address(strategy), 10e6, 0);
+        strategy.clearReportedPull();
+        uint256 booked = vault.update_debt(address(strategy), 10e6, 0);
+        assertEq(booked, 10e6);
+        assertEq(vault.totalDebt(), 10e6);
+        assertEq(vault.totalIdle(), 10e6);
+        assertEq(vault.totalAssets(), 20e6);
+
         strategy.setLive(1);
-        vault.withdraw(15e6, address(this), address(this), 10_000);
+        cash = token.balanceOf(address(this));
+        burned = vault.withdraw(15e6, address(this), address(this), 10_000);
+        assertEq(burned, 15e6);
+        assertEq(token.balanceOf(address(this)), cash + 15e6);
+        assertEq(vault.balanceOf(address(this)), 5e6);
+        assertEq(vault.totalIdle(), 0);
+        // Live assets of 1 snap the remaining strategy debt from 5e6 down to 1.
+        assertEq(vault.totalDebt(), 1);
+        assertEq(vault.totalAssets(), 1);
         strategy.clearLive();
 
-        // Drive PPS below 1 so a 5-arg zero redeem takes the zero path.
         strategy.setLive(0);
-        vault.process_report(address(strategy));
+        (uint256 profit, uint256 loss) = vault.process_report(address(strategy));
+        assertEq(profit, 0);
+        assertEq(loss, 1);
+        assertEq(vault.totalDebt(), 0);
+        assertEq(vault.totalAssets(), 0);
         strategy.clearLive();
+
+        // Supply is 5e6 and assets are 0, so the whole balance is a zero-value exit.
+        uint256 shares = vault.balanceOf(address(this));
+        assertEq(shares, 5e6);
+        assertEq(vault.convertToAssets(shares), 0);
+        cash = token.balanceOf(address(this));
+        address[] memory queue = new address[](1);
+        queue[0] = address(strategy);
+        uint256 paid = vault.redeem(shares, address(this), address(this), 10_000, queue);
+        assertEq(paid, 0);
+        assertEq(vault.balanceOf(address(this)), 0);
+        assertEq(token.balanceOf(address(this)), cash);
+        assertEq(vault.totalSupply(), 0);
+        assertEq(vault.totalAssets(), 0);
     }
 
     function test_totalLossShareMathAndZeroRedeemOverloads() public {
@@ -595,7 +750,12 @@ contract TestnetVaultCoverageTest is Test {
         assertEq(vault.totalAssets(), 0);
         assertEq(vault.convertToShares(3), 3);
         uint256 shares = vault.balanceOf(address(this));
-        assertEq(vault.redeem(shares, address(this), address(this), 10_000), 0);
+        uint256 cashBefore = token.balanceOf(address(this));
+        uint256 paid = vault.redeem(shares, address(this), address(this), 10_000);
+        assertEq(paid, 0);
+        assertEq(token.balanceOf(address(this)), cashBefore);
+        assertEq(vault.balanceOf(address(this)), 0);
+        assertEq(vault.totalAssets(), 0);
 
         vault.deposit(10e6, address(this));
         vault.update_debt(address(strategy), 0, 0);
@@ -645,6 +805,7 @@ contract TestnetVaultCoverageTest is Test {
         vault.withdraw(12e6, address(this), address(this), 10_000, q);
         strategy.setReportedPull(4e6);
         vault.withdraw(6e6, address(this), address(this), 10_000, q);
+        strategy.clearReportedPull();
     }
 
     function testFuzz_depositThenMaxRedeem(uint96 raw) public {
@@ -653,6 +814,16 @@ contract TestnetVaultCoverageTest is Test {
         uint256 shares = vault.deposit(amount, address(this));
         assertEq(vault.maxRedeem(address(this)), vault.balanceOf(address(this)));
         assertGt(shares, 0);
+
+        uint256 redeemShares = vault.maxRedeem(address(this));
+        uint256 quoted = vault.convertToAssets(redeemShares);
+        uint256 assetsBefore = vault.totalAssets();
+        uint256 cashBefore = token.balanceOf(address(this));
+        uint256 paid = vault.redeem(redeemShares, address(this), address(this));
+        assertEq(paid, quoted);
+        assertEq(vault.balanceOf(address(this)), 0);
+        assertEq(token.balanceOf(address(this)), cashBefore + paid);
+        assertEq(vault.totalAssets(), assetsBefore - paid);
     }
 }
 

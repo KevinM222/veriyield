@@ -108,22 +108,22 @@ contract ShortConfigGuard {
         threeWord = value;
     }
 
-    function configs(address) external view returns (bool, uint256, uint256, uint256) {
-        if (failConfig) revert("cfg");
-        return (true, 40_000e6, 8_000, 10);
-    }
-
     fallback() external {
+        if (failConfig) revert("cfg");
         if (shortConfig) {
             assembly {
                 return(0, 32)
             }
         }
         if (threeWord) {
-            bytes memory data = abi.encode(true, uint256(40_000e6), uint256(8_000));
+            bytes memory three = abi.encode(true, uint256(40_000e6), uint256(8_000));
             assembly {
-                return(add(data, 32), mload(data))
+                return(add(three, 32), mload(three))
             }
+        }
+        bytes memory data = abi.encode(true, uint256(40_000e6), uint256(8_000), uint256(10));
+        assembly {
+            return(add(data, 32), mload(data))
         }
     }
 
@@ -205,7 +205,13 @@ contract KeeperCoverageTest is Test {
 
         vault.deposit(10_000e6, address(this));
         plan = keeper.preview();
-        assertTrue(plan.canAllocate || plan.allocateSkip != bytes32(0));
+        // 20% idle floor on 10_000 USDC leaves 8_000 above the floor. The 25%
+        // epoch budget is 2_500, and debt starts at 0, so the push target is 2_500.
+        assertTrue(plan.canAllocate);
+        assertEq(plan.currentDebt, 0);
+        assertEq(plan.targetDebt, 2_500e6);
+        assertEq(plan.allocateSkip, bytes32(0));
+        assertGt(plan.targetDebt, plan.currentDebt);
     }
 
     function test_threeWordConfigAndFailedConfig() public {
@@ -213,62 +219,117 @@ contract KeeperCoverageTest is Test {
         TestnetKeeper k = new TestnetKeeper(address(vault), address(strategy), address(reporter), address(short));
         short.setAllocator(address(k), true);
         vault.deposit(10_000e6, address(this));
+
         short.setFail(true);
-        k.preview();
+        TestnetKeeper.Preview memory failed = k.preview();
+        assertFalse(failed.canAllocate);
+        assertEq(failed.currentDebt, 0);
+        assertEq(failed.targetDebt, 0);
+        assertEq(failed.allocateSkip, k.SKIP_NO_ROOM());
+
         short.setFail(false);
         short.setShort(true);
-        k.preview();
+        TestnetKeeper.Preview memory shortRet = k.preview();
+        assertFalse(shortRet.canAllocate);
+        assertEq(shortRet.currentDebt, 0);
+        assertEq(shortRet.targetDebt, 0);
+        assertEq(shortRet.allocateSkip, k.SKIP_NO_ROOM());
+
         short.setShort(false);
         short.setThree(true);
-        k.preview();
+        TestnetKeeper.Preview memory three = k.preview();
+        assertTrue(three.canAllocate);
+        assertEq(three.currentDebt, 0);
+        assertEq(three.targetDebt, 2_500e6);
+        assertEq(three.allocateSkip, bytes32(0));
     }
 
     function test_previewPullAndPushBranches() public {
         guard.setAllocator(address(keeper), true);
         vm.mockCall(address(strategy), abi.encodeWithSignature("estimatedAssets()"), abi.encode(uint256(50e6)));
 
-        // Idle under the floor with debt on the book: pull path.
+        // Cap is 80 on 100 assets. Debt 110 is 30 above the cap, shortfall is 20,
+        // so the pull wants 30. Epoch room is 25, and 110 - 25 is still above 80.
         vm.mockCall(address(vault), abi.encodeWithSignature("totalAssets()"), abi.encode(uint256(100e6)));
         vm.mockCall(address(vault), abi.encodeWithSignature("totalIdle()"), abi.encode(uint256(0)));
         vm.mockCall(
             address(vault),
             abi.encodeWithSignature("strategies(address)", address(strategy)),
-            abi.encode(uint256(1), block.timestamp, uint256(80e6), type(uint256).max)
+            abi.encode(uint256(1), block.timestamp, uint256(110e6), type(uint256).max)
         );
-        keeper.preview();
+        TestnetKeeper.Preview memory overCap = keeper.preview();
+        assertFalse(overCap.canAllocate);
+        assertEq(overCap.currentDebt, 110e6);
+        assertEq(overCap.targetDebt, 0);
+        assertEq(overCap.allocateSkip, keeper.SKIP_EPOCH());
 
-        // Debt above the bps cap, so the pull first walks down to the cap.
+        // A pull that fits: idle 10, floor 20, debt 30, shortfall 10, target 20.
+        vm.mockCall(address(vault), abi.encodeWithSignature("totalIdle()"), abi.encode(uint256(10e6)));
+        vm.mockCall(
+            address(vault),
+            abi.encodeWithSignature("strategies(address)", address(strategy)),
+            abi.encode(uint256(1), block.timestamp, uint256(30e6), type(uint256).max)
+        );
+        TestnetKeeper.Preview memory pull = keeper.preview();
+        assertTrue(pull.canAllocate);
+        assertEq(pull.currentDebt, 30e6);
+        assertEq(pull.targetDebt, 20e6);
+        assertLt(pull.targetDebt, pull.currentDebt);
+        assertEq(pull.allocateSkip, bytes32(0));
+
+        // Debt 110, idle 1, shortfall 19. The cap walk wants 30, epoch room is 25,
+        // and 110 - 25 is still above the cap of 80.
+        vm.mockCall(
+            address(vault),
+            abi.encodeWithSignature("strategies(address)", address(strategy)),
+            abi.encode(uint256(1), block.timestamp, uint256(110e6), type(uint256).max)
+        );
+        vm.mockCall(address(vault), abi.encodeWithSignature("totalIdle()"), abi.encode(uint256(1e6)));
+        TestnetKeeper.Preview memory stillOver = keeper.preview();
+        assertFalse(stillOver.canAllocate);
+        assertEq(stillOver.currentDebt, 110e6);
+        assertEq(stillOver.allocateSkip, keeper.SKIP_EPOCH());
+
+        // Absolute cap 10 is below the bps cap. 95 - 25 is above 10, so the preview skips.
         vm.mockCall(
             address(vault),
             abi.encodeWithSignature("strategies(address)", address(strategy)),
             abi.encode(uint256(1), block.timestamp, uint256(95e6), type(uint256).max)
         );
-        vm.mockCall(address(vault), abi.encodeWithSignature("totalIdle()"), abi.encode(uint256(1e6)));
-        keeper.preview();
-
-        // Cap absolute below the bps cap.
         vm.mockCall(
             address(guard),
             abi.encodeWithSignature("configs(address)", address(strategy)),
             abi.encode(true, uint256(10e6), uint256(8_000), uint256(10))
         );
-        keeper.preview();
+        TestnetKeeper.Preview memory tightCap = keeper.preview();
+        assertFalse(tightCap.canAllocate);
+        assertEq(tightCap.currentDebt, 95e6);
+        assertEq(tightCap.allocateSkip, keeper.SKIP_EPOCH());
         vm.clearMockedCalls();
         vm.mockCall(address(strategy), abi.encodeWithSignature("estimatedAssets()"), abi.encode(uint256(0)));
 
-        // Push path with idle above the floor, then a cap of zero room.
+        // Push: 20_000 idle, floor 4_000, epoch room 5_000, target debt 5_000.
         vault.deposit(20_000e6, address(this));
-        keeper.preview();
+        TestnetKeeper.Preview memory push = keeper.preview();
+        assertTrue(push.canAllocate);
+        assertEq(push.currentDebt, 0);
+        assertEq(push.targetDebt, 5_000e6);
+        assertGt(push.targetDebt, push.currentDebt);
+        assertEq(push.allocateSkip, bytes32(0));
+
         vm.mockCall(
             address(guard),
             abi.encodeWithSignature("configs(address)", address(strategy)),
             abi.encode(true, uint256(0), uint256(8_000), uint256(10))
         );
-        keeper.preview();
+        TestnetKeeper.Preview memory noRoom = keeper.preview();
+        assertFalse(noRoom.canAllocate);
+        assertEq(noRoom.currentDebt, 0);
+        assertEq(noRoom.allocateSkip, keeper.SKIP_NO_ROOM());
         vm.clearMockedCalls();
         vm.mockCall(address(strategy), abi.encodeWithSignature("estimatedAssets()"), abi.encode(uint256(0)));
 
-        // Shortfall larger than booked debt caps the pull at current debt.
+        // Shortfall 20 is larger than debt 5, so the pull target is 0.
         vm.mockCall(address(strategy), abi.encodeWithSignature("estimatedAssets()"), abi.encode(uint256(5e6)));
         vm.mockCall(address(vault), abi.encodeWithSignature("totalAssets()"), abi.encode(uint256(100e6)));
         vm.mockCall(address(vault), abi.encodeWithSignature("totalIdle()"), abi.encode(uint256(0)));
@@ -277,9 +338,13 @@ contract KeeperCoverageTest is Test {
             abi.encodeWithSignature("strategies(address)", address(strategy)),
             abi.encode(uint256(1), block.timestamp, uint256(5e6), type(uint256).max)
         );
-        keeper.preview();
+        TestnetKeeper.Preview memory fullPull = keeper.preview();
+        assertTrue(fullPull.canAllocate);
+        assertEq(fullPull.currentDebt, 5e6);
+        assertEq(fullPull.targetDebt, 0);
+        assertLt(fullPull.targetDebt, fullPull.currentDebt);
 
-        // Epoch room smaller than the shortfall, and the remainder still fits the cap.
+        // Epoch room is 5. Shortfall is 20. Debt 30 minus 5 stays inside the cap, target 25.
         vm.mockCall(address(guard), abi.encodeWithSignature("movedThisEpoch()"), abi.encode(uint256(20e6)));
         vm.mockCall(address(guard), abi.encodeWithSignature("epochStart()"), abi.encode(block.timestamp));
         vm.mockCall(address(guard), abi.encodeWithSignature("epochMoveBps()"), abi.encode(uint256(2_500)));
@@ -289,26 +354,35 @@ contract KeeperCoverageTest is Test {
             abi.encode(uint256(1), block.timestamp, uint256(30e6), type(uint256).max)
         );
         vm.mockCall(address(vault), abi.encodeWithSignature("totalIdle()"), abi.encode(uint256(0)));
-        keeper.preview();
+        TestnetKeeper.Preview memory partialPull = keeper.preview();
+        assertTrue(partialPull.canAllocate);
+        assertEq(partialPull.currentDebt, 30e6);
+        assertEq(partialPull.targetDebt, 25e6);
+        assertLt(partialPull.targetDebt, partialPull.currentDebt);
 
-        // No strategy debt while idle is under the floor.
+        // No debt and idle under the floor: nothing to pull.
         vm.mockCall(
             address(vault),
             abi.encodeWithSignature("strategies(address)", address(strategy)),
             abi.encode(uint256(1), block.timestamp, uint256(0), type(uint256).max)
         );
-        keeper.preview();
+        TestnetKeeper.Preview memory empty = keeper.preview();
+        assertFalse(empty.canAllocate);
+        assertEq(empty.currentDebt, 0);
+        assertEq(empty.targetDebt, 0);
+        assertEq(empty.allocateSkip, keeper.SKIP_IDLE_FLOOR());
         vm.clearMockedCalls();
         vm.mockCall(address(strategy), abi.encodeWithSignature("estimatedAssets()"), abi.encode(uint256(0)));
 
-        // Unapproved strategy.
         vm.mockCall(
             address(guard),
             abi.encodeWithSignature("configs(address)", address(strategy)),
             abi.encode(false, uint256(40_000e6), uint256(8_000), uint256(10))
         );
         TestnetKeeper.Preview memory plan = keeper.preview();
+        assertFalse(plan.canAllocate);
         assertEq(plan.allocateSkip, keeper.SKIP_NO_ROOM());
+        assertEq(plan.currentDebt, vault.strategies(address(strategy)).current_debt);
     }
 }
 

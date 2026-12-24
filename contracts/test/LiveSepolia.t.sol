@@ -40,7 +40,6 @@ contract LiveSepoliaForkTest is Test {
     VerifyLiveSepolia.Manifest internal live;
 
     struct ExitQuote {
-        uint256 ceiling;
         uint256 quote;
         uint256 partialShares;
         uint256 cashBefore;
