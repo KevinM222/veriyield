@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSelectedWalletAccount } from '@solana/react';
 import { Wallet } from 'lucide-react';
-import { readSolanaBalances } from '../_lib/balances';
+import { readSolanaAssets, readSolanaBalances } from '../_lib/balances';
 import { formatDisplayAmount, formatUpdatedAt, shortenAddress } from '../_lib/format';
 import { buildPortfolioValue, asTokenRaw } from '../_lib/valuation';
 import { sumListedBalances } from '../_lib/holdings';
@@ -25,6 +25,9 @@ import {
 import { portfolioStatusLine, showFundingHints } from '../_lib/portfolioStatus';
 import { loadKamino } from '../_lib/kaminoClient';
 import { SOL_DECIMALS, SOLANA_TOKENS } from '../_lib/tokens';
+import { applyDasMetadata, parseDasAssetList } from '../_lib/dasMeta';
+import { clearClientReadsForAddress, clientReadKey, coalesceClientRead } from '../_lib/clientReads';
+import { useSolanaPoll } from '../_lib/useSolanaPoll';
 import { clearScheduledCopy, scheduleCopyReset } from '../_lib/copyReset';
 import { CopyAddressButton } from './CopyAddressButton';
 import { useSolanaRpc, useSolanaSessionReady, useSolanaSessionUnavailable } from './SolanaProvider';
@@ -93,6 +96,14 @@ export function SolanaPortfolio() {
     refetchOnWindowFocus: false,
     queryFn: () => readSolanaBalances(rpc, address),
   });
+  const assets = useQuery({
+    queryKey: ['solana-assets', address],
+    enabled: Boolean(address && sessionReady),
+    staleTime: 20_000,
+    retry: 1,
+    refetchOnWindowFocus: false,
+    queryFn: () => readSolanaAssets(address),
+  });
   const [offline, setOffline] = useState(false);
   const [now, setNow] = useState(0);
   const [holdingSort, setHoldingSort] = useState('value');
@@ -105,8 +116,12 @@ export function SolanaPortfolio() {
   useEffect(() => () => clearScheduledCopy(copyTimer.current, window.clearTimeout), []);
   const refetchBalances = useRef(() => {});
   refetchBalances.current = () => {
-    if (address && sessionReady) query.refetch();
+    if (address && sessionReady) {
+      clearClientReadsForAddress(address);
+      query.refetch();
+    }
   };
+  useSolanaPoll(Boolean(address && sessionReady), () => refetchBalances.current());
 
   useEffect(() => {
     setNow(Date.now());
@@ -160,14 +175,16 @@ export function SolanaPortfolio() {
       SOLANA_TOKENS,
     )
     : [];
+  const dasByMint = parseDasAssetList(assets.data?.assets || []);
   const displayTokens = snapshot
     ? presentHoldings(collectHeldTokens([
       splOk ? snapshot.spl.accounts : [],
       token2022Ok ? snapshot.token2022.accounts : [],
-    ]).map((row) => ({
+    ]).map((row) => applyDasMetadata({
       ...describeHeldToken(row.mint, row.decimals),
       raw: row.raw,
-    })))
+      program: row.program,
+    }, dasByMint)))
     : { rows: [], hiddenUnverified: 0 };
   const view = balanceViewState({
     loading,
@@ -195,13 +212,15 @@ export function SolanaPortfolio() {
   const prices = useQuery({
     queryKey: ['solana-prices'],
     queryFn: async () => {
-      const response = await fetch('/api/solana-prices', {
-        credentials: 'same-origin',
-        signal: AbortSignal.timeout(12_000),
+      return coalesceClientRead(clientReadKey(['prices']), async () => {
+        const response = await fetch('/api/solana-prices', {
+          credentials: 'same-origin',
+          signal: AbortSignal.timeout(12_000),
+        });
+        const body = await response.json().catch(() => null);
+        if (!response.ok || !body?.ok) throw new Error('unavailable');
+        return body;
       });
-      const body = await response.json().catch(() => null);
-      if (!response.ok || !body?.ok) throw new Error('unavailable');
-      return body;
     },
     staleTime: 60_000,
     retry: 1,
@@ -262,7 +281,7 @@ export function SolanaPortfolio() {
           <div className="flex flex-col items-stretch gap-1 sm:items-end">
             <button
               type="button"
-              onClick={() => query.refetch()}
+              onClick={() => refetchBalances.current()}
               disabled={!sessionReady || query.isFetching}
               className="min-h-11 shrink-0 rounded-lg border border-gray-600 bg-gray-800 px-4 text-sm font-semibold text-white transition hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-40"
             >
@@ -359,16 +378,20 @@ export function SolanaPortfolio() {
                   <div key={token.mint} className="min-w-0 border-b border-gray-700/50 py-2">
                     <div className="flex min-h-11 min-w-0 items-center justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
-                        <span aria-hidden="true" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-800 text-xs font-semibold text-cyan">{token.initials}</span>
+                        {token.image ? (
+                          <img src={token.image} alt="" className="h-8 w-8 shrink-0 rounded-full bg-gray-800 object-cover" />
+                        ) : (
+                          <span aria-hidden="true" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-800 text-xs font-semibold text-cyan">{token.initials}</span>
+                        )}
                         <div className="min-w-0">
                           <p className="font-medium text-white">{token.symbol}</p>
-                          <p className="truncate text-xs text-gray-400">{token.verified ? token.name : 'Unverified token'}</p>
+                          <p className="truncate text-xs text-gray-400">{token.verified ? token.name : (token.name || 'Unverified token')}</p>
                           <p className="truncate text-xs text-gray-400" title={token.mint}>{token.mintShort}</p>
                         </div>
                       </div>
                       <div className="shrink-0 text-right">
                         <p className="font-mono text-sm text-gray-200">{heldTokenAmountText(token)}</p>
-                        <p className="text-xs text-gray-400">{token.verified ? (valuation?.lines.find((line) => line.key === token.mint)?.label || (prices.isError ? 'USD unavailable' : '')) : 'Not priced'}</p>
+                        <p className="text-xs text-gray-400">{token.usdLabel || (token.verified ? (valuation?.lines.find((line) => line.key === token.mint)?.label || (prices.isError ? 'USD unavailable' : '')) : 'Not priced')}</p>
                       </div>
                     </div>
                     <button
@@ -408,7 +431,7 @@ export function SolanaPortfolio() {
                   <p className="text-sm text-gray-300">{view.kind === 'error' ? view.message : 'Token balances could not be loaded. Check the connection and try again.'}</p>
                   <button
                     type="button"
-                    onClick={() => query.refetch()}
+                    onClick={() => refetchBalances.current()}
                     className="mt-3 min-h-11 rounded-lg bg-cyan px-5 text-sm font-semibold text-navy shadow-lg shadow-cyan/40 transition hover:bg-white"
                   >
                     Retry

@@ -1,6 +1,7 @@
 import { formatAmount, shortenAddress } from './format';
+import { mergeHoldingPrice } from './priceMerge';
 import { knownTokenMap } from './tokenMeta';
-import { formatMicroUsd, valueMicroUsd } from './valuation';
+import { formatMicroUsd } from './valuation';
 
 // valueMicroUsd scales a price to 8 decimal places, so one dollar is 1e8.
 export const ONE_USD_MICRO = 100_000_000n;
@@ -13,11 +14,7 @@ export function knownProgram(mint, tokens) {
 }
 
 export function holdingUsdMicro(row, prices) {
-  if (!row?.verified) return null;
-  if (typeof row.raw !== 'bigint' || !Number.isInteger(row.decimals)) return null;
-  const price = prices?.[row.mint];
-  if (price == null || price === '') return null;
-  return valueMicroUsd(row.raw, row.decimals, price);
+  return mergeHoldingPrice(row, prices).usdMicro;
 }
 
 export function isDustHolding(row) {
@@ -44,8 +41,9 @@ export function decorateHoldings(rows, prices) {
       raw: typeof row?.raw === 'bigint' ? row.raw : null,
       usdMicro,
       usdLabel: typeof usdMicro === 'bigint' ? (formatMicroUsd(usdMicro) || '') : '',
-      program: knownProgram(row?.mint),
+      program: knownProgram(row?.mint) || (row?.program === 'token-2022' ? 'Token-2022' : row?.program === 'spl-token' ? 'SPL Token' : ''),
       mintShort: shortenAddress(row?.mint),
+      image: typeof row?.image === 'string' ? row.image : null,
     };
   });
 }

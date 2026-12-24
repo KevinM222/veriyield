@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createDefaultRpcTransport, createSolanaRpcFromTransport } from '@solana/kit';
 import { SelectedWalletAccountContextProvider } from '@solana/react';
+import { clientReadKey, coalesceClientRead } from '../_lib/clientReads';
 import { installWalletStandardGuard } from '../_lib/guardWalletStandard';
 import { registerLegacyInjectedWallets } from '../_lib/legacyInjectedWallet';
 import { isSolanaMainnetChain, SOLANA_WALLET_STORAGE_KEY } from '../_lib/mobileWallet';
@@ -99,14 +100,20 @@ export function SolanaProvider({ children }) {
   const rpc = useMemo(() => {
     const transport = createDefaultRpcTransport({ url: rpcEndpoint() });
     return createSolanaRpcFromTransport(async (request) => {
-      try {
-        return await transport(request);
-      } catch (error) {
-        if (error?.context?.statusCode !== 403) throw error;
-        const refreshed = await refreshSessionRef.current();
-        if (!refreshed) throw error;
-        return transport(request);
-      }
+      const payload = request?.payload;
+      const key = clientReadKey(['rpc', payload?.method, payload?.params]);
+      const send = async () => {
+        try {
+          return await transport(request);
+        } catch (error) {
+          if (error?.context?.statusCode !== 403) throw error;
+          const refreshed = await refreshSessionRef.current();
+          if (!refreshed) throw error;
+          return transport(request);
+        }
+      };
+      if (!payload || typeof payload.method !== 'string') return send();
+      return coalesceClientRead(key, send);
     });
   }, []);
 

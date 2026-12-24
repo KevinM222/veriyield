@@ -12,6 +12,8 @@ import {
   refreshCooldown,
 } from '../_lib/activityView';
 import { clearScheduledCopy, scheduleCopyReset } from '../_lib/copyReset';
+import { clientReadKey, coalesceClientRead, clearClientReadsForAddress } from '../_lib/clientReads';
+import { useSolanaPoll } from '../_lib/useSolanaPoll';
 import { useSolanaSessionReady, useSolanaSessionUnavailable } from './SolanaProvider';
 
 const FILTERS = [
@@ -72,21 +74,25 @@ export function SolanaActivity() {
     queryFn: async () => {
       lastActivityAt.current = Date.now();
       setNow(Date.now());
-      const response = await fetch(`/api/solana-activity?address=${encodeURIComponent(address)}`, {
-        credentials: 'same-origin',
-        signal: AbortSignal.timeout(12_000),
+      return coalesceClientRead(clientReadKey(['activity', address]), async () => {
+        const response = await fetch(`/api/solana-activity?address=${encodeURIComponent(address)}`, {
+          credentials: 'same-origin',
+          signal: AbortSignal.timeout(12_000),
+        });
+        const body = await response.json().catch(() => null);
+        if (!response.ok || !body?.ok) throw new Error('unavailable');
+        return body;
       });
-      const body = await response.json().catch(() => null);
-      if (!response.ok || !body?.ok) throw new Error('unavailable');
-      return body;
     },
   });
 
   const cooldown = refreshCooldown(lastActivityAt.current, now);
   refetchActivity.current = () => {
     if (!refreshCooldown(lastActivityAt.current, Date.now()).ready) return;
+    if (address) clearClientReadsForAddress(address);
     query.refetch();
   };
+  useSolanaPoll(Boolean(address && sessionReady), () => refetchActivity.current(), { minGapMs: 45_000 });
   useEffect(() => {
     if (cooldown.ready) return undefined;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);

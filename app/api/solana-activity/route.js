@@ -31,6 +31,7 @@ function sharedState() {
       ipBuckets: new Map(),
       sessionBuckets: new Map(),
       cache: new Map(),
+      inflight: new Map(),
     };
   }
   return root.__veriyieldSolanaActivity;
@@ -295,7 +296,14 @@ export async function GET(request) {
     const state = sharedState();
     const cached = state.cache.get(address);
     if (cached && cached.expires > Date.now()) return json(200, cached.body);
-    const body = await loadActivity(address, urls);
+    let flight = state.inflight.get(address);
+    if (!flight) {
+      flight = loadActivity(address, urls).finally(() => {
+        if (state.inflight.get(address) === flight) state.inflight.delete(address);
+      });
+      state.inflight.set(address, flight);
+    }
+    const body = await flight;
     if (!body) return json(503, { ok: false, error: 'unavailable' });
     state.cache.set(address, { expires: Date.now() + CACHE_MS, body });
     trimMap(state.cache);
