@@ -57,3 +57,14 @@ export function rpcUrls() {
   if (urls.length === 0) urls.push(PUBLIC_RPC);
   return urls;
 }
+
+// Optional simulation RPC. When unset or invalid, reuse the read RPC list.
+export function simRpcUrls() {
+  const sim = serverRpcUrl('SOLANA_SIM_RPC_URL');
+  const urls = [];
+  if (sim) urls.push(sim);
+  for (const url of rpcUrls()) {
+    if (!urls.includes(url)) urls.push(url);
+  }
+  return urls;
+}
