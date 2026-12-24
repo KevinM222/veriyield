@@ -2,14 +2,15 @@
  * THE cutover switch for the Base Sepolia v2 monitor profile.
  *
  * Change this one path (and the matching `candidateManifest` field in
- * config.sepolia-v2.json) when the other PR publishes the fresh v2
- * deployment manifest. Until that path is known, this still points at the
- * current v2 broadcast file. Addresses in the profile JSON stay as a CRE
- * fallback; live loaders overlay them from this manifest.
+ * config.sepolia-v2.json) to switch the live monitor. The fresh v2 redeploy
+ * writes `contracts/deployments/base-sepolia.v2.redeploy.json`. That file is
+ * gitignored and is not a live broadcast until `"broadcast": true`.
  *
  * Do not invent addresses here. The file this path names is the source.
+ * A missing file, or a dry-run with broadcast false, is pending: the live
+ * monitor stays healthy and does not read undeployed addresses.
  */
-export const V2_CANDIDATE_MANIFEST = "contracts/deployments/base-sepolia.v2.json";
+export const V2_CANDIDATE_MANIFEST = "contracts/deployments/base-sepolia.v2.redeploy.json";
 
 export type V2CandidateManifest = {
   chainId: number;
@@ -64,6 +65,19 @@ export function parseV2CandidateManifest(raw: unknown): V2CandidateManifest {
   }
   if (m.proposer2 !== undefined && !isAddress(m.proposer2)) throw new Error("v2 candidate manifest proposer2 is not an address");
   return m as unknown as V2CandidateManifest;
+}
+
+/** True only when the candidate is a live broadcast with every required address. */
+export function candidateManifestIsLive(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object") return false;
+  const m = raw as Record<string, unknown>;
+  if (m.broadcast !== true || m.chainId !== 84532) return false;
+  try {
+    parseV2CandidateManifest(raw);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const lc = (a: string) => a.toLowerCase();

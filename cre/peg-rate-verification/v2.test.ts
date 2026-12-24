@@ -76,10 +76,23 @@ describe("config.sepolia-v2.json: schema, drift against the deployments file and
     eq(c.holders.deployer, manifest.deployer);
     eq(c.manifest, "contracts/deployments/base-sepolia.v2.json");
     expect(c.candidateManifest).toBe(V2_CANDIDATE_MANIFEST);
+    expect(V2_CANDIDATE_MANIFEST).toBe("contracts/deployments/base-sepolia.v2.redeploy.json");
     expect(c.expectShutdown).toBe(false);
     const hydrated = hydrateSepoliaV2(c, parseV2CandidateManifest(manifest));
     eq(hydrated.vault.vault, manifest.vault);
     eq(hydrated.governance!.timelock72, manifest.timelock72);
+  });
+
+  it("treats a missing or unbroadcast candidate as pending, not as a live address set", async () => {
+    const { candidateManifestIsLive } = await import("./v2CandidateManifest");
+    const { pendingV2Report } = await import("./v2");
+    expect(candidateManifestIsLive(null)).toBe(false);
+    expect(candidateManifestIsLive({ ...manifest, broadcast: false })).toBe(false);
+    expect(candidateManifestIsLive(manifest)).toBe(true);
+    const pending = pendingV2Report(v2Cfg);
+    expect(pending.ok).toBe(true);
+    expect(pending.severity).toBe("ok");
+    expect(pending.summary).toContain("candidate v2 is not live yet");
   });
 
   it("is a different deployment from v1 (no v2 address equals a v1 contract) but shares the USDC, Aave and feed", () => {

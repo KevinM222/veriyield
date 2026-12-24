@@ -205,11 +205,16 @@ export const sepoliaV2Schema = sepoliaSchema
     manifest: z.string(),
     /**
      * THE cutover switch. Live loaders overlay vault / governance / holder
-     * addresses from this repo-relative manifest. Until the other PR names
-     * the fresh file, this stays `contracts/deployments/base-sepolia.v2.json`.
-     * Keep it equal to `V2_CANDIDATE_MANIFEST` in v2CandidateManifest.ts.
+     * addresses from this repo-relative manifest. Keep it equal to
+     * `V2_CANDIDATE_MANIFEST` in v2CandidateManifest.ts.
      */
     candidateManifest: z.string().min(1),
+    /**
+     * Set by live loaders. false: the candidate file is missing or not a live
+     * broadcast, so the profile stays healthy without reading undeployed
+     * addresses. Absent or true: run the on-chain checks.
+     */
+    candidateLive: z.boolean().optional(),
     /**
      * false (current, and after cutover): the watched vault must be open.
      * true: shutdown is the expected state of the watched deployment.

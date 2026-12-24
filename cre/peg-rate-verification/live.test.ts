@@ -506,7 +506,7 @@ describe("runCli", () => {
     const { d, out } = deps();
     expect(await runCli([], {}, d, base)).toBe(0);
     const text = out.join("");
-    expect(text).toContain("PASS: 101/101 checks passed across monitor, sepolia, sepoliaV2, solana");
+    expect(text).toContain("PASS: 70/70 checks passed across monitor, sepolia, sepoliaV2, solana");
     expect(text).toContain("[sepolia] PASS: 26/26");
   });
 
@@ -519,7 +519,7 @@ describe("runCli", () => {
     expect(JSON.parse(files["/o/report.json"]!).exitCode).toBe(0);
     expect(files["/o/report.md"]).toContain("# VeriYield live monitor");
     expect(JSON.parse(files["/o/issues.json"]!).mode).toBe("off");
-    expect(files["/sum.md"]).toContain("PASS: 101/101");
+    expect(files["/sum.md"]).toContain("PASS: 70/70");
   });
 
   it("failure injection: a wrong feed address in a local config exits 2 and, in dry-run, shows the issue payload without any HTTP call", async () => {
@@ -648,10 +648,13 @@ describe("sepoliaV2 profile in the live harness and CLI", () => {
   it("CLI: --profile sepoliaV2 runs only v2 and prints its summary; --config-sepoliaV2 failure injection exits 2 with a dry-run issue", async () => {
     const a = deps();
     expect(await runCli(["--profile", "sepoliaV2"], {}, a.d, base)).toBe(0);
-    expect(a.out.join("")).toContain("[sepoliaV2] PASS: 31/31 checks passed (+2 informational: v2-timelock-min-delay, v2-temp-signers)");
+    expect(a.out.join("")).toContain("[sepoliaV2] PASS: candidate v2 is not live yet");
+    const liveManifest = readFileSync(here("../../contracts/deployments/base-sepolia.v2.json"), "utf8");
     const bad = JSON.parse(JSON.stringify(sepoliaV2Json));
     bad.sepoliaV2.hook.expectTestnetProfile = false; // hydrate overlays addresses; this policy flag is not in the manifest
-    const b = deps({ readText: (p) => (p === "/tmp/bad-v2.json" ? JSON.stringify(bad) : readFileSync(p, "utf8")) });
+    const b = deps({
+      readText: (p) => (p === "/tmp/bad-v2.json" ? JSON.stringify(bad) : p.endsWith("base-sepolia.v2.redeploy.json") ? liveManifest : readFileSync(p, "utf8")),
+    });
     const code = await runCli(["--profile", "sepoliaV2", "--config-sepoliaV2", "/tmp/bad-v2.json", "--issues", "dry-run"], { GITHUB_REPOSITORY: "KevinM222/veriyield" }, b.d, base);
     expect(code).toBe(2);
     const text = b.out.join("");

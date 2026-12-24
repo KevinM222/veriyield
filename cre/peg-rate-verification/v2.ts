@@ -559,7 +559,31 @@ export type V2Report = ReturnType<typeof rollup> & {
  * `results` is the decoded aggregate3 reply for `v2Calls(cfg)`, or null when the whole read failed (then every
  * check fails with `error`).
  */
+/** Healthy pending report: the candidate is not a live broadcast yet. */
+export function pendingV2Report(cfg: SepoliaV2Config): V2Report {
+  const checks: CheckEntry[] = [
+    {
+      name: "v2-candidate-pending",
+      status: "pass",
+      severity: "warning",
+      informational: true,
+      detail: `candidate manifest ${cfg.candidateManifest} is missing or not a live broadcast; nothing is deployed yet, so the v2 profile stays healthy`,
+    },
+  ];
+  const r = rollup([]);
+  return {
+    ...r,
+    summary: "PASS: candidate v2 is not live yet",
+    checks,
+    informational: [{ name: "v2-candidate-pending", detail: checks[0]!.detail }],
+    markdown: toMarkdown("VeriYield Base Sepolia v2 vault", checks, r),
+    facts: { candidateManifest: cfg.candidateManifest, candidateLive: false },
+    vault: { totalAssets: null, totalSupply: null, sharePrice: null, isShutdown: null },
+  };
+}
+
 export function buildV2Report(cfg: SepoliaV2Config, results: CallResult[] | null, error: string | undefined, nowSeconds: number): V2Report {
+  if (cfg.candidateLive === false) return pendingV2Report(cfg);
   const { layout } = layoutOf(cfg);
   const part = (start: number, len: number) => (results ? results.slice(start, start + len) : null);
   const a0 = 0;

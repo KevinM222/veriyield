@@ -19,7 +19,7 @@ import { decimalsCall, decodeAggregate3, decodeFeed, encodeAggregate3, errorText
 import type { CheckEntry } from "./report";
 import { decodeSepolia, sepoliaCalls, sepoliaInputs } from "./sepolia";
 import { base58ToBytes, buildSolanaReport, type EvmCrossReading, type SolanaAccountReading, type SolanaReads } from "./solana";
-import { buildV2Report, v2Calls } from "./v2";
+import { buildV2Report, pendingV2Report, v2Calls } from "./v2";
 import { buildKeeperReport, keeperCalls, keeperTargetV2 } from "./keeperRead";
 import { buildVaultReport } from "./vaultReport";
 import defaultRpcs from "./live.rpcs.json";
@@ -300,6 +300,9 @@ export async function runSepoliaLive(config: Config, t: Transport, nowSeconds: n
 
 export async function runSepoliaV2Live(config: Config, t: Transport, nowSeconds: number): Promise<ProfileReport> {
   const cfg = config.sepoliaV2 as SepoliaV2Config;
+  if (cfg.candidateLive === false) {
+    return withDelivery(config, "sepoliaV2", pendingV2Report(cfg), nowSeconds) as unknown as ProfileReport;
+  }
   const calls = v2Calls(cfg);
   let results: ReturnType<typeof decodeAggregate3> | null = null;
   let error: string | undefined;

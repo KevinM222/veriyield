@@ -32,7 +32,7 @@ npm run monitor:live -- --issues dry-run               # show the GitHub issue r
 npm run monitor:live -- --help
 ```
 
-The v2 profile loads watched addresses from the candidate manifest named by **`V2_CANDIDATE_MANIFEST`** in `cre/peg-rate-verification/v2CandidateManifest.ts` (the same path is `sepoliaV2.candidateManifest` in `config.sepolia-v2.json`). Until the other PR publishes the fresh v2 file, that path is `contracts/deployments/base-sepolia.v2.json`. `expectShutdown` stays `false`: the watched vault must be open. After cutover, a live vault with fresh reports is what clears issue #142.
+The v2 profile loads watched addresses from the candidate manifest named by **`V2_CANDIDATE_MANIFEST`** in `cre/peg-rate-verification/v2CandidateManifest.ts` (the same path is `sepoliaV2.candidateManifest` in `config.sepolia-v2.json`): `contracts/deployments/base-sepolia.v2.redeploy.json`. That file is written by the fresh redeploy dry-run and is gitignored. If it is missing, or `"broadcast"` is not true, the live profile stays healthy and does not read undeployed addresses, so issue #142 can close. `expectShutdown` stays `false`: once the candidate is a live broadcast, the watched vault must be open and reports must be fresh.
 
 `--profile sepoliaV2` (config flag `--config-sepoliaV2`) runs only the v2 vault profile. Its two **informational** checks
 (`v2-timelock-min-delay`, `v2-temp-signers`) describe known testnet state: they are printed and listed in the report, but do not

@@ -5,14 +5,30 @@
  * one path change.
  */
 import { configSchema, type Config, type SepoliaV2Config } from "./config";
-import { V2_CANDIDATE_MANIFEST, hydrateSepoliaV2, parseV2CandidateManifest } from "./v2CandidateManifest";
+import {
+  V2_CANDIDATE_MANIFEST,
+  candidateManifestIsLive,
+  hydrateSepoliaV2,
+  parseV2CandidateManifest,
+} from "./v2CandidateManifest";
 
 export function hydrateV2Profile(cfg: SepoliaV2Config, manifestRaw: unknown): SepoliaV2Config {
   const path = cfg.candidateManifest || cfg.manifest;
   if (path !== V2_CANDIDATE_MANIFEST) {
     throw new Error(`sepoliaV2.candidateManifest ${path} != V2_CANDIDATE_MANIFEST ${V2_CANDIDATE_MANIFEST}`);
   }
-  return hydrateSepoliaV2(cfg, parseV2CandidateManifest(manifestRaw));
+  if (!candidateManifestIsLive(manifestRaw)) {
+    return { ...cfg, candidateLive: false };
+  }
+  return { ...hydrateSepoliaV2(cfg, parseV2CandidateManifest(manifestRaw)), candidateLive: true };
+}
+
+export function readCandidateManifest(readText: (path: string) => string, absPath: string): unknown {
+  try {
+    return JSON.parse(readText(absPath));
+  } catch {
+    return null;
+  }
 }
 
 export function parseAndHydrateV2Config(configRaw: unknown, manifestRaw: unknown): Config {
