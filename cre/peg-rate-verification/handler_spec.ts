@@ -28,6 +28,12 @@ import { RAY } from "./report";
 import { strategyAbi } from "./sepolia";
 
 const parse = (j: unknown) => configSchema.parse(JSON.parse(JSON.stringify(j)));
+/** The 9 Dec fixture vault is open. The committed config expects the current vault to be shut. */
+const parseOpenV2 = () => {
+  const cfg = parse(sepoliaV2Json);
+  cfg.sepoliaV2 = { ...cfg.sepoliaV2!, expectShutdown: false };
+  return cfg;
+};
 const b64 = (hex: Hex) => Buffer.from(hex.slice(2), "hex").toString("base64");
 const selectorOf = (name: string) => getNetwork({ chainFamily: "evm", chainSelectorName: name })!.chainSelector.selector;
 const RELAY = "https://relay.example.org/veriyield";
@@ -451,7 +457,7 @@ test("sepolia v2: live state passes 31/31 (+2 informational) with one check read
   const cfg = parse(sepoliaV2Json).sepoliaV2!;
   const f = wireFake({ now: FIXTURE_NOW });
   const sent = mockRelay(() => 200);
-  const { out, logs } = run(parse(sepoliaV2Json), FIXTURE_NOW);
+  const { out, logs } = run(parseOpenV2(), FIXTURE_NOW);
   expect(out.summary).toBe("PASS: 31/31 checks passed (+2 informational: v2-timelock-min-delay, v2-temp-signers)");
   expect(out.severity).toBe("ok");
   expect(out.checks).toHaveLength(33);
@@ -482,7 +488,7 @@ test("sepolia v2: Agent 2 keeper in the CRE handler proposes an unsigned reportS
     liveV2State(FIXTURE_NOW),
   );
   wireFake({ now: FIXTURE_NOW, v2: due });
-  const { out, logs } = run(parse(sepoliaV2Json), FIXTURE_NOW);
+  const { out, logs } = run(parseOpenV2(), FIXTURE_NOW);
   expect(out.sentinel.tier).toBe("CRITICAL");
   expect(out.keeper.due).toHaveLength(1);
   expect(out.keeper.due[0]).toMatchObject({ action: "reportStrategy", code: "PACE_ELAPSED", preflight: "ok", accountingOnly: true, calldata: "0xd9aba111000000000000000000000000f601913951b09889067badc2ebd582ec9366db46" });
@@ -493,7 +499,9 @@ test("sepolia v2: Agent 2 keeper in the CRE handler proposes an unsigned reportS
 test("sepolia v2: a stale feed POSTs one critical alert (alerting enabled); informational findings alone never do", () => {
   wireFake({ now: FIXTURE_NOW, v2: withV2({ feed: { ageSeconds: 90_001 } }, liveV2State(FIXTURE_NOW)) });
   const sent = mockRelay(() => 202);
-  const { out } = run(enabled(sepoliaV2Json), FIXTURE_NOW);
+  const staleCfg = enabled(sepoliaV2Json);
+  staleCfg.sepoliaV2 = { ...staleCfg.sepoliaV2!, expectShutdown: false };
+  const { out } = run(staleCfg, FIXTURE_NOW);
   expect(out.severity).toBe("critical");
   expect(out.failedChecks).toEqual(expect.arrayContaining(["v2-hook-price-ok"]));
   expect(sent).toHaveLength(1);
@@ -501,7 +509,9 @@ test("sepolia v2: a stale feed POSTs one critical alert (alerting enabled); info
 
   wireFake({ now: FIXTURE_NOW });
   const none = mockRelay(() => 202);
-  const healthy = run(enabled(sepoliaV2Json, "warning"), FIXTURE_NOW);
+  const healthyCfg = enabled(sepoliaV2Json, "warning");
+  healthyCfg.sepoliaV2 = { ...healthyCfg.sepoliaV2!, expectShutdown: false };
+  const healthy = run(healthyCfg, FIXTURE_NOW);
   expect(healthy.out.severity).toBe("ok");
   expect(none).toHaveLength(0);
 });

@@ -1,11 +1,11 @@
-import { readFileSync as nodeRead } from "node:fs";
+import { readFileSync as nodeRead, writeFileSync as nodeWrite } from "node:fs";
 import { decodeFunctionData, encodeAbiParameters, type Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import sepoliaV2Json from "./config.sepolia-v2.json";
 import { configSchema } from "./config";
 import { BASE_SEPOLIA_CHAIN_SELECTOR, CRE_REPORT_GAS_LIMIT, decodeCreReport } from "./creReport";
 import { aggregate3Reply } from "./fixtures.sepolia";
-import { V2_NOW, answerV2, liveV2State, v2Cfg } from "./fixtures.v2";
+import { V2_NOW, answerV2, liveV2State, shutV2State, v2Cfg } from "./fixtures.v2";
 import type { Transport } from "./live";
 import { multicall3Abi } from "./multicall";
 import { type FeedRound, type RebalancerSnapshot, REBALANCER_NOTICE, checkFeed, evaluateRebalancer, rebalancerMarkdown, wethToUsdc } from "./rebalancer";
@@ -437,14 +437,17 @@ describe("rebalancer:propose CLI", () => {
     expect(m.out).toMatch(/SENTINEL_HOLD/);
   });
   it("live mode reads the real config and takes the sentinel tier from the v2 check read", async () => {
-    const r = await run(["--mode", "live"], { transport: fakeTransport(liveV2State()) });
+    const r = await run(["--mode", "live"], { transport: fakeTransport(shutV2State()) });
     expect(r.code).toBe(0);
     const j = JSON.parse(r.out);
-    expect([j.mode, j.rebalancer.sentinelTier, j.rebalancer.proposals[0].args.targetDebtUsdc]).toEqual(["live-rpc", "NORMAL", "15.000000"]);
+    expect([j.mode, j.rebalancer.sentinelTier, j.rebalancer.lanes[0].hold.code]).toEqual(["live-rpc", "WATCH", "VAULT_SHUTDOWN"]);
   });
   it("live --receiver reads that receiver for the nonce", async () => {
     const st = { ...liveV2State(), creReceiver: { address: R, lastNonce: 11n, highestSeenNonce: 11n, maxNonceGap: 1000n, paused: false, chainSelector: BASE_SEPOLIA_CHAIN_SELECTOR, strategy: T, guard: G }, allocatorGuard: { ...liveV2State().allocatorGuard, extraAllocators: [R] } };
-    const j = JSON.parse((await run(["--receiver", R], { transport: fakeTransport(st) })).out);
+    const openCfg = JSON.parse(readFileSync(BASE + "/config.sepolia-v2.json", "utf8"));
+    openCfg.sepoliaV2.expectShutdown = false;
+    (nodeWrite as unknown as (p: string, t: string) => void)("/tmp/veriyield-open-v2.json", JSON.stringify(openCfg));
+    const j = JSON.parse((await run(["--receiver", R, "--config", "/tmp/veriyield-open-v2.json"], { transport: fakeTransport(st) })).out);
     expect([j.rebalancer.proposals[0].nonce, j.rebalancer.proposals[0].deliverable]).toEqual(["12", true]);
   });
   it("a dead RPC still completes (exit 0) with READ_FAILED and no proposal", async () => {

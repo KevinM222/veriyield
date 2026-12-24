@@ -3,7 +3,7 @@ import { type Hex, decodeFunctionData, keccak256, toHex } from "viem";
 import { describe, expect, it } from "vitest";
 import { configSchema } from "./config";
 import sepoliaV2Json from "./config.sepolia-v2.json";
-import { V2_NOW, answerV2, liveV2State, multicall3Abi, v2Cfg, v2Reply, withV2, type V2State } from "./fixtures.v2";
+import { V2_NOW, answerV2, liveV2State, multicall3Abi, shutV2State, v2Cfg, v2Reply, withV2, type V2State } from "./fixtures.v2";
 import {
   GUARDIAN_ACTIONS,
   GUARDIAN_SIGNATURES,
@@ -31,7 +31,7 @@ const U = 1_000_000n;
 const GM = v2Cfg.governance!.guardianModule;
 const STRAT = v2Cfg.vault.strategy!;
 const NOW = 1_800_000_000;
-const policy: SentinelPolicy = sentinelPolicyV2(v2Cfg);
+const policy: SentinelPolicy = { ...sentinelPolicyV2(v2Cfg), expectShutdown: false };
 const HB = policy.feed.heartbeatSeconds; // 86,400
 const CUTOFF = HB + policy.feed.stalenessMarginSeconds; // 90,000
 
@@ -384,6 +384,17 @@ describe("vault and strategy health", () => {
       }).tier,
     ).toBe("NORMAL");
   });
+  it("expected shutdown is WATCH, not CRITICAL, and an open vault fails that expectation", () => {
+    const expected = { ...policy, expectShutdown: true };
+    const shut = run((s) => {
+      s.vault.isShutdown = true;
+    }, expected);
+    expect(shut.tier).toBe("WATCH");
+    expect(codes(shut)).toContain("VAULT_SHUTDOWN:WATCH");
+    const open = run(() => {}, expected);
+    expect(open.tier).toBe("CRITICAL");
+    expect(codes(open)).toContain("VAULT_SHUTDOWN:CRITICAL");
+  });
   it("vault shutdown is CRITICAL and proposes nothing (what it would propose is listed as skipped)", () => {
     const r = run((s) => {
       s.vault.isShutdown = true;
@@ -478,7 +489,7 @@ describe("graceful errors", () => {
 // ------------------------------------------------------------------------------------------------ CRE workflow integration
 
 describe("v2 report integration (what cre workflow simulate --target sepolia-v2-settings returns)", () => {
-  const report = (s: V2State) => buildV2Report(v2Cfg, answerV2(v2Calls(v2Cfg), s), undefined, s.now);
+  const report = (s: V2State) => buildV2Report({ ...v2Cfg, expectShutdown: false }, answerV2(v2Calls(v2Cfg), s), undefined, s.now);
   it("the live 9 Dec state is NORMAL, and the existing 33 checks and verdict are unchanged", () => {
     const r = report(liveV2State());
     expect(r.checks).toHaveLength(33);
@@ -513,7 +524,7 @@ describe("v2 report integration (what cre workflow simulate --target sepolia-v2-
   });
   it("no sentinel block in the config: no sentinel key", () => {
     const { sentinel: _s, ...cfg } = v2Cfg;
-    expect(buildV2Report(cfg as typeof v2Cfg, answerV2(v2Calls(v2Cfg), liveV2State()), undefined, V2_NOW).sentinel).toBeUndefined();
+    expect(buildV2Report({ ...(cfg as typeof v2Cfg), expectShutdown: false }, answerV2(v2Calls(v2Cfg), liveV2State()), undefined, V2_NOW).sentinel).toBeUndefined();
   });
   it("every built-in scenario lands on the documented tier", () => {
     const want: Record<string, string> = { "live-9dec": "NORMAL", allocated: "NORMAL", "depeg-watch": "WATCH", "depeg-warning": "WARNING", "depeg-critical": "CRITICAL", "feed-stale": "CRITICAL", "sequencer-down": "CRITICAL", "idle-floor": "WARNING", "strategy-loss": "CRITICAL" };
@@ -572,8 +583,8 @@ describe("sentinel:run CLI", () => {
   });
   it("live mode over a (fake) RPC with the committed config: NORMAL exits 0", async () => {
     const { o, deps } = io();
-    expect(await runSentinelCli([], { ...deps, transport: fakeTransport(liveV2State()) }, base)).toBe(0);
-    expect(JSON.parse(o.out)).toMatchObject({ mode: "live-rpc", scenario: null, chain: "ethereum-testnet-sepolia-base-1", sentinel: { tier: "NORMAL" }, monitor: { severity: "ok" } });
+    expect(await runSentinelCli([], { ...deps, transport: fakeTransport(shutV2State()) }, base)).toBe(0);
+    expect(JSON.parse(o.out)).toMatchObject({ mode: "live-rpc", scenario: null, chain: "ethereum-testnet-sepolia-base-1", sentinel: { tier: "WATCH" }, monitor: { severity: "ok" } });
   });
   it("live mode with the RPC down: WARNING READ_FAILED exits 1, proposes nothing", async () => {
     const { o, deps } = io();

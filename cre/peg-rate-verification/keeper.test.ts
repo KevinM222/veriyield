@@ -5,7 +5,7 @@ import { configSchema } from "./config";
 import sepoliaJson from "./config.sepolia.json";
 import sepoliaV2Json from "./config.sepolia-v2.json";
 import { fakeChain } from "./fakeChain";
-import { V2_NOW, answerV2, liveV2State, v2Cfg, withV2 } from "./fixtures.v2";
+import { V2_NOW, answerV2, liveV2State, shutV2State, v2Cfg, withV2 } from "./fixtures.v2";
 import {
   KEEPER_ACTIONS,
   KEEPER_ERRORS,
@@ -493,7 +493,7 @@ describe("keeper read: layout and decoding against the ABI-driven v2 fake", () =
   it("buildKeeperReport attaches markdown; buildV2Report itself never adds a keeper (checks untouched)", () => {
     const r = buildKeeperReport(t, policy, answerV2(keeperCalls(t, policy), liveV2State()), undefined, 0, "NORMAL");
     expect(r.markdown).toContain("Agent 2 keeper (v2)");
-    const v2 = buildV2Report(v2Cfg, answerV2(v2Calls(v2Cfg), liveV2State()), undefined, V2_NOW);
+    const v2 = buildV2Report({ ...v2Cfg, expectShutdown: false }, answerV2(v2Calls(v2Cfg), liveV2State()), undefined, V2_NOW);
     expect(v2.keeper).toBeUndefined();
     expect(v2.summary).toBe("PASS: 31/31 checks passed (+2 informational: v2-timelock-min-delay, v2-temp-signers)");
   });
@@ -595,7 +595,7 @@ describe("keeper:run CLI", () => {
   });
 
   it("live mode: v2 through a fake chain, v1 read failure is reported (READ_FAILED) without failing the run", async () => {
-    const f = fakeChain({ now: NOW });
+    const f = fakeChain({ now: NOW, v2: shutV2State(NOW) });
     const v1Vault = (sepoliaJson as { sepolia: { vault: { vault: string } } }).sepolia.vault.vault.toLowerCase();
     const transport: Transport = {
       async evmCall(chain, to, data, block) {

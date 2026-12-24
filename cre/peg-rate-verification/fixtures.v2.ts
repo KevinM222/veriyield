@@ -11,7 +11,10 @@ import { aggregate3Reply } from "./fixtures.sepolia";
 import { aggregatorV3Abi, multicall3Abi, type Call, type CallResult } from "./multicall";
 import { ROLE_IDS, type RoleName, type TimelockId } from "./v2";
 
-export const v2Cfg = configSchema.parse(JSON.parse(JSON.stringify(sepoliaV2Json))).sepoliaV2!;
+const committedV2Cfg = configSchema.parse(JSON.parse(JSON.stringify(sepoliaV2Json))).sepoliaV2!;
+/** Open-vault fixture profile. The committed config expects the current vault to be shut. */
+export const v2Cfg = { ...committedV2Cfg, expectShutdown: false };
+export const openV2Cfg = v2Cfg;
 export const V2_NOW = 1_796_822_914; // the live read's block timestamp
 
 const lc = (a: string) => a.toLowerCase();
@@ -111,6 +114,11 @@ export function liveV2State(now = V2_NOW): V2State {
     aaveLiquidity: 64_000_000_000_000n,
     revert: [],
   };
+}
+
+/** Current v2 vault after the 16 Dec 2026 shutdown. */
+export function shutV2State(now: number = V2_NOW): V2State {
+  return withV2({ vault: { shutdown: true }, guardianModule: { shutdownAt: 1_797_429_788n } }, liveV2State(now));
 }
 
 /** Deep merge for readable test setup: `withV2({ feed: { ageSeconds: 90_001 } })`. */
