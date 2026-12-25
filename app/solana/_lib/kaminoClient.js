@@ -23,7 +23,7 @@ export async function loadKaminoPositions(address) {
       signal: AbortSignal.timeout(20_000),
     });
     const body = await response.json().catch(() => null);
-    if (!response.ok || !body?.ok) throw new Error('unavailable');
+    if (!response.ok || !body?.ok) throw new Error(body?.error === 'busy, try again' ? 'busy, try again' : 'unavailable');
     return body;
   });
 }

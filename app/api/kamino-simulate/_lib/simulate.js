@@ -16,8 +16,8 @@ import {
   simulationResourceLimits,
 } from '../../../solana/_lib/txMessage';
 import { buildPreSignReview } from '../../../solana/_lib/txReview';
-import { logKaminoFailure } from '../../kamino-log';
-import { loadKaminoMarket, pickKaminoRpc, resetKaminoMarketCache } from '../../kamino-market';
+import { isBusyError, logKaminoFailure } from '../../kamino-log';
+import { loadKaminoMarket, pickKaminoRpc, resetKaminoMarketCache, withRpcRetry } from '../../kamino-market';
 
 async function loadKit() {
   return import('@solana/kit');
@@ -38,10 +38,11 @@ async function pickRpc(urls) {
 async function loadMarket(rpc, cacheKey) {
   try {
     const loaded = await loadKaminoMarket(rpc, cacheKey, 'kamino-simulate');
-    if (!loaded?.market || loaded.partial) return null;
-    return loaded.market;
+    if (!loaded?.market) return null;
+    return loaded;
   } catch (error) {
     logKaminoFailure('kamino-simulate', 'market', error);
+    if (isBusyError(error)) throw error;
     return null;
   }
 }
@@ -53,37 +54,63 @@ function reserveFromMarket(market, reserveAddress) {
   return null;
 }
 
+function scopeCache() {
+  const root = globalThis;
+  if (!root.__veriyieldKaminoScope) {
+    root.__veriyieldKaminoScope = { configurations: null, inflight: null };
+  }
+  return root.__veriyieldKaminoScope;
+}
+
 async function scopeRefreshConfig(rpc) {
   const { scope } = await loadSdk();
   const client = new scope.Scope('mainnet-beta', rpc);
   if (String(client.config.programId) !== SCOPE_PROGRAM_ID) {
     throw new Error('scope');
   }
-  return {
-    scope: client,
-    scopeConfigurations: await client.getAllConfigurations(),
-  };
+  const cache = scopeCache();
+  if (cache.configurations && cache.configurations.expires > Date.now()) {
+    return { scope: client, scopeConfigurations: cache.configurations.value };
+  }
+  if (!cache.inflight) {
+    const flight = withRpcRetry(() => client.getAllConfigurations())
+      .then((value) => {
+        if (cache.inflight === flight) cache.configurations = { value, expires: Date.now() + 60_000 };
+        return value;
+      })
+      .finally(() => {
+        if (cache.inflight === flight) cache.inflight = null;
+      });
+    cache.inflight = flight;
+  }
+  return { scope: client, scopeConfigurations: await cache.inflight };
 }
 
 async function lookupTables(rpc, addresses) {
   const kit = await loadKit();
-  const { fetchMaybeAddressLookupTable } = await import('@solana-program/address-lookup-table');
-  const tables = {};
+  const { fetchAllMaybeAddressLookupTable } = await import('@solana-program/address-lookup-table');
+  const keys = [];
   for (const item of addresses || []) {
     const key = String(item);
-    if (!key || tables[key]) continue;
-    try {
-      const table = await fetchMaybeAddressLookupTable(rpc, kit.address(key));
-      if (table?.exists && Array.isArray(table.data?.addresses)) tables[key] = table.data.addresses;
-    } catch {
-      // A missing lookup table is ignored; compile will fail later if the tx is too large.
+    if (key && !keys.includes(key)) keys.push(key);
+  }
+  const tables = {};
+  if (keys.length === 0) return tables;
+  try {
+    const rows = await withRpcRetry(() => fetchAllMaybeAddressLookupTable(rpc, keys.map((key) => kit.address(key))));
+    for (let i = 0; i < keys.length; i += 1) {
+      const table = rows[i];
+      if (table?.exists && Array.isArray(table.data?.addresses)) tables[keys[i]] = table.data.addresses;
     }
+  } catch (error) {
+    if (isBusyError(error)) throw error;
+    // A missing lookup table is ignored; compile will fail later if the tx is too large.
   }
   return tables;
 }
 
 async function compilePreviewTx(rpc, feePayer, instructions, lutAddresses, budget = {}) {
-  const latest = await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send();
+  const latest = await withRpcRetry(() => rpc.getLatestBlockhash({ commitment: 'confirmed' }).send());
   const tables = await lookupTables(rpc, lutAddresses);
   const message = buildVersionedMessage({
     version: 0,
@@ -100,12 +127,16 @@ async function compilePreviewTx(rpc, feePayer, instructions, lutAddresses, budge
 }
 
 async function simulateWire(rpc, wire) {
-  return rpc.simulateTransaction(wire, {
+  return withRpcRetry(() => rpc.simulateTransaction(wire, {
     encoding: 'base64',
     sigVerify: false,
     replaceRecentBlockhash: true,
     commitment: 'confirmed',
-  }).send();
+  }).send());
+}
+
+function busyFailure() {
+  return { ok: false, status: 429, error: 'busy, try again' };
 }
 
 function scopePreview(reserve, statusRow) {
@@ -142,14 +173,28 @@ async function buildAction({ market, reserveAddress, action, rawAmount, owner, c
 }
 
 export async function simulateKaminoAction(input, urls) {
+  try {
+    return await simulateKaminoActionOnce(input, urls);
+  } catch (error) {
+    logKaminoFailure('kamino-simulate', 'simulate', error);
+    if (isBusyError(error)) return busyFailure();
+    return { ok: false, status: 503, error: 'unavailable' };
+  }
+}
+
+async function simulateKaminoActionOnce(input, urls) {
   const rpc = await pickRpc(urls);
   if (!rpc) return { ok: false, status: 503, error: 'unavailable' };
 
-  const market = await loadMarket(rpc, urls.join('|'));
-  if (!market) return { ok: false, status: 503, error: 'unavailable' };
+  const loaded = await loadMarket(rpc, urls.join('|'));
+  if (!loaded?.market) return { ok: false, status: 503, error: 'unavailable' };
+  const market = loaded.market;
 
   const reserve = reserveFromMarket(market, input.reserve);
-  if (!reserve) return { ok: false, status: 400, error: 'reserve not allowed' };
+  if (!reserve) {
+    if (loaded.partial) return { ok: false, status: 503, error: 'unavailable' };
+    return { ok: false, status: 400, error: 'reserve not allowed' };
+  }
 
   const mint = String(reserve.getLiquidityMint());
   if (!isListedMint(mint)) return { ok: false, status: 400, error: 'reserve not allowed' };
@@ -160,12 +205,20 @@ export async function simulateKaminoAction(input, urls) {
   const kit = await loadKit();
   const { klend } = await loadSdk();
   const owner = kit.createNoopSigner(kit.address(input.wallet));
-  const currentLedgerInstant = await klend.getCurrentLedgerInstant(rpc, 'confirmed');
-  const refresh = await scopeRefreshConfig(rpc);
+  let currentLedgerInstant;
+  let refresh;
+  try {
+    currentLedgerInstant = await withRpcRetry(() => klend.getCurrentLedgerInstant(rpc, 'confirmed'));
+    refresh = await scopeRefreshConfig(rpc);
+  } catch (error) {
+    if (isBusyError(error)) throw error;
+    logKaminoFailure('kamino-simulate', 'refresh', error);
+    throw error;
+  }
 
   let action;
   try {
-    action = await buildAction({
+    action = await withRpcRetry(() => buildAction({
       market,
       reserveAddress: kit.address(input.reserve),
       action: input.action,
@@ -173,8 +226,10 @@ export async function simulateKaminoAction(input, urls) {
       owner,
       currentLedgerInstant,
       refresh,
-    });
-  } catch {
+    }));
+  } catch (error) {
+    if (isBusyError(error)) throw error;
+    logKaminoFailure('kamino-simulate', 'build', error);
     return { ok: false, status: 503, error: 'could not build preview' };
   }
 
@@ -188,14 +243,16 @@ export async function simulateKaminoAction(input, urls) {
       action.luts,
       simulationResourceLimits(0),
     );
-  } catch {
+  } catch (error) {
+    if (isBusyError(error)) throw error;
     return { ok: false, status: 503, error: 'preview too large to simulate' };
   }
 
   let simulation;
   try {
     simulation = await simulateWire(rpc, compiled.wire);
-  } catch {
+  } catch (error) {
+    if (isBusyError(error)) throw error;
     return { ok: false, status: 503, error: 'unavailable' };
   }
 
@@ -204,7 +261,7 @@ export async function simulateKaminoAction(input, urls) {
   const suggested = unitsConsumed > 0 ? computeUnitLimitForSend(unitsConsumed) : null;
   let recentFees = [];
   try {
-    recentFees = await rpc.getRecentPrioritizationFees().send();
+    recentFees = await withRpcRetry(() => rpc.getRecentPrioritizationFees().send());
   } catch {
     recentFees = [];
   }
@@ -228,7 +285,7 @@ export async function simulateKaminoAction(input, urls) {
   try {
     const { scope } = await loadSdk();
     const client = new scope.Scope('mainnet-beta', rpc);
-    const prices = await market.getAllScopePricesWithStatus(client);
+    const prices = await withRpcRetry(() => market.getAllScopePricesWithStatus(client));
     scopeStatus = prices?.byReserve?.get(reserve.address) || null;
   } catch {
     scopeStatus = null;
@@ -274,4 +331,9 @@ function unitsFromSimulation(value) {
 
 export function resetSimulateCache() {
   resetKaminoMarketCache();
+  const root = globalThis;
+  if (root.__veriyieldKaminoScope) {
+    root.__veriyieldKaminoScope.configurations = null;
+    root.__veriyieldKaminoScope.inflight = null;
+  }
 }

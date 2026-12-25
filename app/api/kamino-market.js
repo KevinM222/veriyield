@@ -14,7 +14,8 @@ import {
   resolveKaminoOrigin,
   userPaths,
 } from '../solana/_lib/kaminoSource';
-import { isRetryableRpcError, logKaminoFailure } from './kamino-log';
+import { isRetryableRpcError, logKaminoFailure, retryAfterMs } from './kamino-log';
+
 
 const SLOT_DURATION_MS = 300;
 const MARKET_TTL_MS = 20_000;
@@ -26,7 +27,7 @@ const NULL_PUBKEY = '11111111111111111111111111111111';
 function cacheState() {
   const root = globalThis;
   if (!root.__veriyieldKaminoMarket) {
-    root.__veriyieldKaminoMarket = { market: null, reserves: null };
+    root.__veriyieldKaminoMarket = { market: null, reserves: null, inflight: null };
   }
   return root.__veriyieldKaminoMarket;
 }
@@ -35,6 +36,7 @@ export function resetKaminoMarketCache() {
   const state = cacheState();
   state.market = null;
   state.reserves = null;
+  state.inflight = null;
 }
 
 async function loadKit() {
@@ -49,15 +51,19 @@ async function sleep(ms) {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function withRpcRetry(fn) {
+export async function withRpcRetry(fn, deadline = Date.now() + 20_000) {
   let last;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
       return await fn();
     } catch (error) {
       last = error;
-      if (!isRetryableRpcError(error) || attempt === 2) throw error;
-      await sleep(250 * (attempt + 1));
+      if (!isRetryableRpcError(error) || attempt === 3) throw error;
+      const hinted = retryAfterMs(error);
+      const jitter = Math.floor(Math.random() * 200);
+      const wait = Math.min(hinted ?? (300 * (2 ** attempt) + jitter), 4_000);
+      if (Date.now() + wait >= deadline) throw error;
+      await sleep(wait);
     }
   }
   throw last;
@@ -65,6 +71,7 @@ async function withRpcRetry(fn) {
 
 export async function pickKaminoRpc(urls, route) {
   const kit = await loadKit();
+  let lastBusy = null;
   for (const url of urls) {
     try {
       const rpc = kit.createSolanaRpc(url);
@@ -72,8 +79,10 @@ export async function pickKaminoRpc(urls, route) {
       return rpc;
     } catch (error) {
       logKaminoFailure(route, 'rpc-slot', error);
+      if (isRetryableRpcError(error)) lastBusy = error;
     }
   }
+  if (lastBusy) throw lastBusy;
   return null;
 }
 
@@ -151,12 +160,23 @@ async function initializeReserves(market, rpc, addresses, route) {
   const decoded = [];
   for (const row of rows) {
     if (!row.account?.data?.[0]) {
-      throw new Error('reserve account missing');
+      logKaminoFailure(route, 'reserve', new Error('reserve account missing'));
+      continue;
     }
-    const state = klend.Reserve.decode(Buffer.from(row.account.data[0], 'base64'));
-    if (!state) throw new Error('reserve decode');
+    let state = null;
+    try {
+      state = klend.Reserve.decode(Buffer.from(row.account.data[0], 'base64'));
+    } catch (error) {
+      logKaminoFailure(route, 'reserve', error);
+      continue;
+    }
+    if (!state) {
+      logKaminoFailure(route, 'reserve', new Error('reserve decode'));
+      continue;
+    }
     decoded.push({ address: kit.address(row.address), state });
   }
+  if (decoded.length === 0) throw new Error('reserves missing');
   const oracleRows = await withRpcRetry(() => klend.getTokenOracleData(rpc, decoded));
   const cdn = await klend.kaminoCdn.getData();
   const rewards = market.state.reserveRewardsMaxAprBps;
@@ -165,7 +185,7 @@ async function initializeReserves(market, rpc, addresses, route) {
     const { address, state } = decoded[i];
     const oracle = oracleRows[i]?.[1];
     if (!oracle) {
-      if (hasConfiguredOracle(state)) throw new Error('reserve oracle missing');
+      logKaminoFailure(route, 'reserve', new Error(hasConfiguredOracle(state) ? 'reserve oracle missing' : 'reserve oracle absent'));
       continue;
     }
     const reserve = klend.KaminoReserve.initialize(
@@ -184,24 +204,20 @@ async function initializeReserves(market, rpc, addresses, route) {
   }
   refreshActiveReserves(market);
   if (loaded === 0) throw new Error('reserves missing');
-  return { loaded, expected: decoded.length, partial: loaded !== decoded.length };
+  return { loaded, expected: addresses.length, partial: loaded !== addresses.length };
 }
 
-export async function loadKaminoMarket(rpc, cacheKey, route) {
-  const state = cacheState();
-  if (state.market && state.market.expires > Date.now() && state.market.key === cacheKey && !state.market.partial) {
-    return state.market;
-  }
+async function loadKaminoMarketOnce(rpc, route) {
   const klend = await loadKlend();
   const kit = await loadKit();
   const market = await Promise.race([
-    klend.KaminoMarket.load(
+    withRpcRetry(() => klend.KaminoMarket.load(
       rpc,
       kit.address(KAMINO_MAIN_MARKET),
       SLOT_DURATION_MS,
       kit.address(KLEND_PROGRAM_ID),
       false,
-    ),
+    )),
     new Promise((_, reject) => {
       setTimeout(() => reject(new Error('timeout')), LOAD_TIMEOUT_MS);
     }),
@@ -212,10 +228,23 @@ export async function loadKaminoMarket(rpc, cacheKey, route) {
   }
   const addresses = await readReserveAddresses();
   const initialized = await initializeReserves(market, rpc, addresses, route);
-  const value = { market, partial: initialized.partial, key: cacheKey, expires: Date.now() + MARKET_TTL_MS };
-  if (!initialized.partial) state.market = value;
+  const value = { market, partial: initialized.partial, expires: Date.now() + MARKET_TTL_MS };
+  if (!initialized.partial) cacheState().market = value;
   else logKaminoFailure(route, 'reserve', new Error('reserves incomplete'));
   return value;
+}
+
+export async function loadKaminoMarket(rpc, _cacheKey, route) {
+  const state = cacheState();
+  if (state.market && state.market.expires > Date.now() && !state.market.partial) {
+    return state.market;
+  }
+  if (state.inflight) return state.inflight;
+  const flight = loadKaminoMarketOnce(rpc, route).finally(() => {
+    if (state.inflight === flight) state.inflight = null;
+  });
+  state.inflight = flight;
+  return flight;
 }
 
 async function obligationAddresses(market, wallet) {
