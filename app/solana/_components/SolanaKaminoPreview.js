@@ -96,9 +96,11 @@ export function SolanaKaminoPreview({ product }) {
         request,
         current: currentRef.current,
       })) return;
-      setError(caught?.message === 'reserve not allowed' || caught?.message === 'invalid amount' || caught?.message === 'invalid action' || caught?.message === 'invalid address'
-        ? 'That preview request was rejected.'
-        : 'The simulation preview could not be loaded.');
+      setError(caught?.message === 'busy, try again'
+        ? 'The preview is busy. Try again.'
+        : caught?.message === 'reserve not allowed' || caught?.message === 'invalid amount' || caught?.message === 'invalid action' || caught?.message === 'invalid address'
+          ? 'That preview request was rejected.'
+          : 'The simulation preview could not be loaded.');
     } finally {
       if (requestId === requestIdRef.current) setPending(false);
     }

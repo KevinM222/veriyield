@@ -41,3 +41,19 @@ export function isRetryableRpcError(error) {
   const message = error && typeof error === 'object' && error.message ? String(error.message) : String(error || '');
   return /429|too many requests|503|502|504/i.test(message);
 }
+
+export function retryAfterMs(error) {
+  const headers = error?.context?.headers || error?.headers || null;
+  let raw = null;
+  if (headers && typeof headers.get === 'function') raw = headers.get('retry-after');
+  else if (headers && typeof headers === 'object') raw = headers['retry-after'] || headers['Retry-After'];
+  if (raw == null && error?.context?.retryAfter != null) raw = error.context.retryAfter;
+  if (raw == null || raw === '') return null;
+  const seconds = Number(raw);
+  if (!Number.isFinite(seconds) || seconds < 0) return null;
+  return Math.min(Math.round(seconds * 1000), 8_000);
+}
+
+export function isBusyError(error) {
+  return isRetryableRpcError(error);
+}

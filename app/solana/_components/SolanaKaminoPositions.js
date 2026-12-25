@@ -99,7 +99,7 @@ export function SolanaKaminoPositions() {
       {loading ? <Skeleton /> : null}
       {failed ? (
         <div className="mt-4" role="alert">
-          <p className="text-sm text-gray-300">Kamino Lend positions could not be loaded.</p>
+          <p className="text-sm text-gray-300">{query.error?.message === 'busy, try again' ? 'Kamino Lend positions are busy. Try again.' : 'Kamino Lend positions could not be loaded.'}</p>
           <button
             type="button"
             onClick={() => query.refetch()}
@@ -120,7 +120,7 @@ export function SolanaKaminoPositions() {
       {!loading && !failed && (data?.positionState === 'ready' || data?.positionState === 'degraded') ? (
         <div className="mt-3">
           {data.positionState === 'degraded' || data.partial ? (
-            <p className="mb-3 text-sm text-gray-400" role="status">Some Kamino Lend figures are unavailable.</p>
+            <p className="mb-3 text-sm text-gray-400" role="status">Some Kamino Lend figures are unavailable because a reserve could not be read.</p>
           ) : null}
           <p className="mb-3 text-sm text-gray-400">
             This read checks standard, lending, multiply, and leverage obligations on the main market.

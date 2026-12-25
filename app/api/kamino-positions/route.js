@@ -182,7 +182,8 @@ export async function GET(request) {
     const result = await flight;
     if (!result?.ok) {
       logKaminoFailure('kamino-positions', 'load', new Error(result?.error || 'unavailable'));
-      return json(result?.status || 503, { ok: false, error: 'unavailable' });
+      const busy = result?.status === 429 || result?.error === 'busy, try again';
+      return json(busy ? 429 : (result?.status || 503), { ok: false, error: busy ? 'busy, try again' : 'unavailable' });
     }
     return json(200, result.body);
   } catch (error) {

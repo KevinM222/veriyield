@@ -194,11 +194,15 @@ export async function POST(request) {
     const result = await simulateKaminoAction(input, simRpcUrls());
     if (!result.ok) {
       logKaminoFailure('kamino-simulate', 'simulate', new Error(result.error || 'unavailable'));
-      return json(result.status || 503, { ok: false, error: result.error || 'unavailable' });
+      const busy = result.status === 429 || result.error === 'busy, try again';
+      return json(busy ? 429 : (result.status || 503), { ok: false, error: busy ? 'busy, try again' : (result.error || 'unavailable') });
     }
     return json(200, { ok: true, preview: result.preview });
   } catch (error) {
     logKaminoFailure('kamino-simulate', 'route', error);
+    if (error && (error.context?.statusCode === 429 || /429|too many requests/i.test(String(error.message || '')))) {
+      return json(429, { ok: false, error: 'busy, try again' });
+    }
     return json(503, { ok: false, error: 'unavailable' });
   } finally {
     releaseIp(ipSlot);

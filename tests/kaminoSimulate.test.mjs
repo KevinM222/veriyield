@@ -199,7 +199,11 @@ test('client Solana modules do not import klend-sdk or sign', () => {
     assert.equal(source.includes('txSendPath'), false, file);
     assert.equal(source.includes('/api/solana-send'), false, file);
   }
+  const preview = readFileSync(join(process.cwd(), 'app/solana/_components/SolanaKaminoPreview.js'), 'utf8');
+  assert.equal(preview.includes('The preview is busy. Try again.'), true);
   const server = readFileSync(join(process.cwd(), 'app/api/kamino-simulate/_lib/simulate.js'), 'utf8');
+  assert.equal(server.includes('getAllConfigurations'), false);
+  assert.equal(server.includes('getProgramAccounts'), false);
   assert.equal(server.includes('signTransaction'), false);
   assert.equal(server.includes('sendTransaction'), false);
   assert.equal(server.includes('sigVerify: false'), true);

@@ -7,7 +7,7 @@ import {
 } from '../../../solana/_lib/kaminoSimulateInput';
 import { positionsView } from '../../../solana/_lib/kaminoPositions';
 import { SOLANA_TOKENS } from '../../../solana/_lib/tokens';
-import { logKaminoFailure } from '../../kamino-log';
+import { isBusyError, logKaminoFailure } from '../../kamino-log';
 import {
   loadKaminoMarket,
   loadUserObligations,
@@ -92,7 +92,14 @@ export function resetPositionsCache() {
 
 export async function loadKaminoPositions(wallet, urls) {
   if (loaderOverride) return loaderOverride(wallet, urls);
-  const rpc = await pickKaminoRpc(urls, ROUTE);
+  let rpc;
+  try {
+    rpc = await pickKaminoRpc(urls, ROUTE);
+  } catch (error) {
+    logKaminoFailure(ROUTE, 'rpc', error);
+    if (isBusyError(error)) return { ok: false, status: 429, error: 'busy, try again' };
+    return { ok: false, status: 503, error: 'unavailable' };
+  }
   if (!rpc) {
     logKaminoFailure(ROUTE, 'rpc', new Error('no rpc'));
     return { ok: false, status: 503, error: 'unavailable' };
@@ -103,6 +110,7 @@ export async function loadKaminoPositions(wallet, urls) {
     loadedMarket = await loadKaminoMarket(rpc, urls.join('|'), ROUTE);
   } catch (error) {
     logKaminoFailure(ROUTE, 'market', error);
+    if (isBusyError(error)) return { ok: false, status: 429, error: 'busy, try again' };
     return { ok: false, status: 503, error: 'unavailable' };
   }
   const market = loadedMarket.market;
@@ -112,6 +120,7 @@ export async function loadKaminoPositions(wallet, urls) {
     loadedObligations = await loadUserObligations(market, wallet, rpc);
   } catch (error) {
     logKaminoFailure(ROUTE, 'obligation', error);
+    if (isBusyError(error)) return { ok: false, status: 429, error: 'busy, try again' };
     return { ok: false, status: 503, error: 'unavailable' };
   }
 
