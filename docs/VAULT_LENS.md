@@ -170,18 +170,20 @@ Nothing is transferred. `quote` reverts on an empty balance or a short v2 cap; t
 
 Sibling of `VaultLens`. The dashboard snapshot signatures stay on `VaultLens`. These quotes do not move tokens.
 
+`known = false` means the lens could not determine the answer. It does not mean the action is OK. Callers must treat `known = false` as unknown and must not send the deposit, mint, redeem, or `setTargetDebt` on that result.
+
 ### `quoteDeposit(vault, assets)` and `quoteMint(vault, shares)`
 
 | Field | Meaning |
 | --- | --- |
 | `shares` / `assets` | `convertToShares(assets)` for a deposit. Assets pulled, rounded up, for a mint. |
 | `assetsBack` | `convertToAssets` of those shares. |
-| `maxDeposit` | `maxDeposit(address(0))`. |
-| `known` | Totals, shutdown, and `maxDeposit` all decoded. |
-| `wouldRevert` | `TestnetVault` would revert `BadAmount` for a zero amount, shares worth 0 assets, shutdown, or an amount above `maxDeposit`. Token balance and allowance are not included. |
+| `maxDeposit` | `maxDeposit(address(0))`. This assumes the deposit hook ignores the receiver. With a receiver-dependent hook, quote with the real receiver. |
+| `known` | Totals, shutdown, and `maxDeposit` all decoded. `false` is unknown, not OK. |
+| `wouldRevert` | `TestnetVault` would revert `BadAmount` for a zero amount, shares worth 0 assets, shutdown, or an amount above `maxDeposit`. Token balance and allowance are not included. Trust this flag only when `known` is true. |
 | `zeroShares`, `zeroValue`, `shutdown`, `overMax` | The individual reasons behind `wouldRevert`. |
 
-A funded caller with a non-zero receiver sees the same revert the quote reports. Differential tests are in `contracts/test/VaultLensEdge.t.sol`.
+A funded caller with a non-zero receiver sees the same revert the quote reports, when the hook ignores the receiver. Differential tests are in `contracts/test/VaultLensEdge.t.sol`.
 
 ### `quoteRedeem(vault, owner, shares)`
 
@@ -189,7 +191,8 @@ A funded caller with a non-zero receiver sees the same revert the quote reports.
 | --- | --- |
 | `assets` | `convertToAssets(shares)`. |
 | `ownerShares` | `balanceOf(owner)`. |
-| `wouldRevert` | Shares are 0, shares exceed the owner's balance, or the redeem is worth 0 assets and is not the owner's full balance. |
+| `known` | Totals and `balanceOf(owner)` decoded. `false` is unknown, not OK. |
+| `wouldRevert` | Shares are 0, shares exceed the owner's balance, or the redeem is worth 0 assets and is not the owner's full balance. Trust this flag only when `known` is true. |
 | `zeroValue`, `fullExit`, `exceedsBalance` | The individual redeem flags. |
 
 A full-balance redeem worth 0 assets is allowed and pays 0. A partial zero-value redeem reverts `BadAmount`.
@@ -206,11 +209,11 @@ Smallest `assets` whose minted shares convert back to at least 1 asset. `0` when
 | `movedThisEpoch` | Counter currently stored on the guard. |
 | `effectiveMoved` | Counter after the same 24h roll `setTargetDebt` applies. |
 | `remaining` | `budget - effectiveMoved`, or 0. |
-| `safeRemaining` | `remaining - 2`, or 0 when remaining is at most 2. |
+| `safeRemaining` | Snapshot at read time of `remaining - 2`, or 0 when remaining is at most 2. Not a guarantee. |
 | `headroom` | `2` (`EPOCH_HEADROOM`). |
-| `known`, `limitsKnown` | Guard bound to this vault, and the budget fit in `uint256`. |
+| `known`, `limitsKnown` | Guard bound to this vault, and the budget fit in `uint256`. `known = false` is unknown, not OK. |
 
-`setTargetDebt` with `delta <= safeRemaining` does not revert `EpochMoveExceeded`. Other guard checks, including cooldown and the idle floor, still apply.
+`safeRemaining` is a snapshot at read time, not a guarantee. Another move or a `totalAssets` change in the same epoch can shrink it, so re-read it right before calling `setTargetDebt`. A `setTargetDebt` whose delta is at most the freshly read `safeRemaining` does not revert `EpochMoveExceeded`. Other guard checks, including cooldown and the idle floor, still apply.
 
 ## Live Base Sepolia snapshot
 

@@ -11,12 +11,19 @@ import {LensRead} from "./LensRead.sol";
 /// snapshot signatures stay unchanged and both contracts stay under the
 /// runtime size limit. There is no owner and no state-changing function.
 /// A vault or guard that cannot be read returns `known = false` and zeros.
+/// `known = false` means the lens could not determine the answer. It does
+/// not mean the action is OK. Callers must treat `known = false` as unknown.
 ///
 /// {quoteDeposit}, {quoteMint}, {quoteRedeem}, and {minDepositForNonZero}
 /// follow `TestnetVault`'s `BadAmount` rules: a deposit or mint whose shares
 /// convert back to 0 assets reverts, and a zero-value redeem is allowed only
-/// as a full exit of the owner's balance. {epochBudget} matches
-/// `AllocatorGuard.setTargetDebt` and leaves {EPOCH_HEADROOM} units unused.
+/// as a full exit of the owner's balance. Deposit and mint quotes read
+/// `maxDeposit(address(0))`, which assumes the deposit hook ignores the
+/// receiver. With a receiver-dependent hook, quote with the real receiver.
+/// {epochBudget} matches `AllocatorGuard.setTargetDebt` and leaves
+/// {EPOCH_HEADROOM} units unused. `safeRemaining` is a snapshot at read
+/// time, not a guarantee: another move or a `totalAssets` change in the
+/// same epoch can shrink it, so re-read it right before calling `setTargetDebt`.
 contract VaultEdgeLens {
     /// @dev Units of epoch budget a manual `setTargetDebt` should leave unused.
     /// An allocate can book 1–2 units less than the amount sent, which shrinks
@@ -33,6 +40,7 @@ contract VaultEdgeLens {
         /// @dev `convertToAssets(shares)`. Zero means the minted shares would be worthless.
         uint256 assetsBack;
         uint256 maxDeposit;
+        /// @dev False means the lens could not determine the answer. Not "the deposit is OK".
         bool known;
         bool wouldRevert;
         bool zeroShares;
@@ -48,6 +56,7 @@ contract VaultEdgeLens {
         uint256 assets;
         uint256 assetsBack;
         uint256 maxDeposit;
+        /// @dev False means the lens could not determine the answer. Not "the mint is OK".
         bool known;
         bool wouldRevert;
         bool zeroShares;
@@ -62,6 +71,7 @@ contract VaultEdgeLens {
         uint256 shares;
         uint256 assets;
         uint256 ownerShares;
+        /// @dev False means the lens could not determine the answer. Not "the redeem is OK".
         bool known;
         bool wouldRevert;
         bool zeroValue;
@@ -73,6 +83,7 @@ contract VaultEdgeLens {
     struct EpochBudgetView {
         address vault;
         address guard;
+        /// @dev False means the lens could not determine the answer. Not "the budget is unused".
         bool known;
         bool limitsKnown;
         uint256 totalAssets;
@@ -83,14 +94,17 @@ contract VaultEdgeLens {
         /// @dev Counter after the same 24h roll `setTargetDebt` applies.
         uint256 effectiveMoved;
         uint256 remaining;
-        /// @dev `remaining` minus {EPOCH_HEADROOM}, or 0 when remaining is at most the headroom.
+        /// @dev Snapshot of `remaining` minus {EPOCH_HEADROOM}, or 0 when remaining is at most
+        /// the headroom. Not a guarantee: re-read immediately before `setTargetDebt`.
         uint256 safeRemaining;
         uint256 headroom;
     }
 
     /// @notice Preview `deposit(assets, receiver)` against `TestnetVault`'s `BadAmount` rules.
     /// @dev Does not move tokens. `wouldRevert` matches a reverting deposit when the
-    /// caller is funded, approved, and `receiver` is non-zero.
+    /// caller is funded, approved, and `receiver` is non-zero. `known = false` is
+    /// unknown, not OK. Reads `maxDeposit(address(0))`, which assumes the hook
+    /// ignores the receiver. With a receiver-dependent hook, quote the real receiver.
     function quoteDeposit(address vault, uint256 assets) external view returns (DepositQuote memory q) {
         q.assets = assets;
         (bool totalsOk, uint256 supply, uint256 total) = _totals(vault);
@@ -120,6 +134,9 @@ contract VaultEdgeLens {
     }
 
     /// @notice Preview `mint(shares, receiver)` against `TestnetVault`'s `BadAmount` rules.
+    /// @dev `known = false` is unknown, not OK. Reads `maxDeposit(address(0))`, which
+    /// assumes the hook ignores the receiver. With a receiver-dependent hook, quote
+    /// the real receiver.
     function quoteMint(address vault, uint256 shares) external view returns (MintQuote memory q) {
         q.shares = shares;
         (bool totalsOk, uint256 supply, uint256 total) = _totals(vault);
@@ -151,6 +168,7 @@ contract VaultEdgeLens {
     /// @notice Preview `redeem(shares, receiver, owner)` against `TestnetVault`'s `BadAmount` rules.
     /// @dev A partial redeem worth 0 assets reverts. A full-balance zero-value redeem is allowed.
     /// Idle and strategy liquidity are not part of this quote; the default redeem max-loss is 100%.
+    /// `known = false` is unknown, not OK.
     function quoteRedeem(address vault, address owner, uint256 shares) external view returns (RedeemQuote memory q) {
         q.shares = shares;
         (bool totalsOk, uint256 supply, uint256 total) = _totals(vault);
@@ -199,6 +217,9 @@ contract VaultEdgeLens {
     }
 
     /// @notice Epoch budget for the guard pinned on `vault`'s role manager.
+    /// @dev `known = false` is unknown, not OK. `safeRemaining` is a snapshot at read
+    /// time, not a guarantee. Another move or a `totalAssets` change in the same
+    /// epoch can shrink it. Re-read it right before calling `setTargetDebt`.
     function epochBudget(address vault) external view returns (EpochBudgetView memory e) {
         e.vault = vault;
         e.headroom = EPOCH_HEADROOM;
@@ -212,6 +233,8 @@ contract VaultEdgeLens {
     }
 
     /// @notice Epoch budget for an explicit guard. `known` is false unless `guard.VAULT()` is `vault`.
+    /// @dev `known = false` is unknown, not OK. `safeRemaining` is a snapshot at read
+    /// time, not a guarantee. Re-read it right before calling `setTargetDebt`.
     function epochBudget(address vault, address guard) external view returns (EpochBudgetView memory e) {
         return _epochBudget(vault, guard);
     }
