@@ -103,7 +103,28 @@ export function obligationFromSnapshot(snapshot, tokens = SOLANA_TOKENS) {
     if (mapped.usdNumber == null) partial = true;
     borrows.push(mapped);
   }
-  if (deposits.length === 0 && borrows.length === 0) return null;
+  if (deposits.length === 0 && borrows.length === 0) {
+    const rawDeposits = Array.isArray(snapshot.deposits) ? snapshot.deposits : [];
+    const rawBorrows = Array.isArray(snapshot.borrows) ? snapshot.borrows : [];
+    if (rawDeposits.length === 0 && rawBorrows.length === 0 && !partial) {
+      return {
+        id: snapshot.address,
+        deposits: [],
+        borrows: [],
+        depositedUsd: formatUsd('0'),
+        borrowedUsd: formatUsd('0'),
+        netValueUsd: formatUsd('0'),
+        ltv: formatRate('0'),
+        borrowLimitUsd: formatUsd('0'),
+        liquidationLtv: formatRate('0'),
+        health: HEALTH_HEALTHY,
+        healthLabel: 'Healthy',
+        partial: false,
+        empty: true,
+      };
+    }
+    return null;
+  }
 
   const depositedUsd = asNumber(snapshot.depositedUsd);
   const borrowedUsd = asNumber(snapshot.borrowedUsd);
@@ -149,6 +170,7 @@ export function positionsView(snapshots, tokens = SOLANA_TOKENS) {
       if (snapshot) partial = true;
       continue;
     }
+    if (row.empty) continue;
     if (row.partial) partial = true;
     obligations.push(row);
   }
