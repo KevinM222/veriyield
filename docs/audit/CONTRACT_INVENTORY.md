@@ -120,7 +120,13 @@ USDC/WETH strategy with trade caps, cooldown, and drawdown breaker.
 One-shot mainnet launch wiring and checks. Broadcast to 8453 stays blocked in this repo.
 
 ## Lens
-`VaultLens`, `PpsCheckpoint`, `LensRead`, `ApyMath`: read-only views and checkpoints. No owner.
+`VaultLens`, `VaultEdgeLens`, `PpsCheckpoint`, `LensRead`, `ApyMath`: read-only views and checkpoints. No owner.
+
+### VaultEdgeLens
+Read-only quotes for dust deposits, zero-value redeems, and the allocator epoch budget. `quoteDeposit`, `quoteMint`, `quoteRedeem`, `minDepositForNonZero`, and `epochBudget`. No state changes.
+**Roles:** none.
+**External calls:** vault share math, `maxDeposit`, `isShutdown`, `balanceOf`; role manager and `AllocatorGuard` epoch fields.
+**Depends on:** the vault and, for `epochBudget(vault)`, the guard pinned on its role manager.
 
 ## Libraries and interfaces
 `BaseConstants`, `VaultRoles`, and the `interfaces/` files. No state.

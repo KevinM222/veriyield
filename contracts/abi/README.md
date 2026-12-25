@@ -9,6 +9,7 @@ These files are plain JSON ABI arrays. Import them directly (`import vaultAbi fr
 | `OracleDepositHook.json` | `OracleDepositHook` | Full ABI. Same contract on the testnet profile and the mainnet profile. |
 | `GuardianModule.json` | `GuardianModule` | Full ABI. Same contract on both profiles. |
 | `VaultLens.json` | `VaultLens` | Read-only dashboard view. `snapshot`, `apy`, `userView`. No state-changing functions. Field notes are in `docs/VAULT_LENS.md`. |
+| `VaultEdgeLens.json` | `VaultEdgeLens` | Read-only dust and epoch quotes. `quoteDeposit`, `quoteMint`, `quoteRedeem`, `minDepositForNonZero`, `epochBudget`. Field notes are in `docs/VAULT_LENS.md`. |
 | `PpsCheckpoint.json` | `PpsCheckpoint` | Permissionless price-per-share history used by `VaultLens.apy`. `record` is the only write. |
 | `VeriYieldCreKeeperAdapter.json` | `VeriYieldCreKeeperAdapter` | CRE keeper consumer. `onReport` action 4 calls `TestnetKeeper.poke`. Field notes are in `docs/CRE_KEEPER_ADAPTER.md`. |
 | `VeriYieldCreRebalancerAdapter.json` | `VeriYieldCreRebalancerAdapter` | CRE rebalancer consumer. `onReport` action 5 calls `AllocatorGuard.setTargetDebt`. Field notes are in `docs/agent-3b-rebalancer.md`. |
