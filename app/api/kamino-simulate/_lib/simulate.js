@@ -54,36 +54,33 @@ function reserveFromMarket(market, reserveAddress) {
   return null;
 }
 
-function scopeCache() {
-  const root = globalThis;
-  if (!root.__veriyieldKaminoScope) {
-    root.__veriyieldKaminoScope = { configurations: null, inflight: null };
-  }
-  return root.__veriyieldKaminoScope;
-}
-
-async function scopeRefreshConfig(rpc) {
+async function scopeRefreshConfig(rpc, reserve) {
   const { scope } = await loadSdk();
+  const kit = await loadKit();
   const client = new scope.Scope('mainnet-beta', rpc);
   if (String(client.config.programId) !== SCOPE_PROGRAM_ID) {
     throw new Error('scope');
   }
-  const cache = scopeCache();
-  if (cache.configurations && cache.configurations.expires > Date.now()) {
-    return { scope: client, scopeConfigurations: cache.configurations.value };
+  const info = reserve?.state?.config?.tokenInfo;
+  const addresses = [];
+  const keys = [
+    info?.scopeConfiguration?.priceFeed,
+    info?.pythConfiguration?.price,
+    info?.switchboardConfiguration?.priceAggregator,
+    info?.switchboardConfiguration?.twapAggregator,
+  ];
+  for (const key of keys) {
+    const text = key ? String(key) : '';
+    if (!text || text === '11111111111111111111111111111111' || addresses.includes(text)) continue;
+    addresses.push(text);
   }
-  if (!cache.inflight) {
-    const flight = withRpcRetry(() => client.getAllConfigurations())
-      .then((value) => {
-        if (cache.inflight === flight) cache.configurations = { value, expires: Date.now() + 60_000 };
-        return value;
-      })
-      .finally(() => {
-        if (cache.inflight === flight) cache.inflight = null;
-      });
-    cache.inflight = flight;
+  if (addresses.length > 0) {
+    await withRpcRetry(() => rpc.getMultipleAccounts(addresses.map((address) => kit.address(address)), {
+      commitment: 'confirmed',
+      encoding: 'base64',
+    }).send({ abortSignal: AbortSignal.timeout(8_000) }), Date.now() + 20_000, 'getMultipleAccounts');
   }
-  return { scope: client, scopeConfigurations: await cache.inflight };
+  return { scope: client, scopeConfigurations: [] };
 }
 
 async function lookupTables(rpc, addresses) {
@@ -97,7 +94,7 @@ async function lookupTables(rpc, addresses) {
   const tables = {};
   if (keys.length === 0) return tables;
   try {
-    const rows = await withRpcRetry(() => fetchAllMaybeAddressLookupTable(rpc, keys.map((key) => kit.address(key))));
+    const rows = await withRpcRetry(() => fetchAllMaybeAddressLookupTable(rpc, keys.map((key) => kit.address(key))), Date.now() + 20_000, 'getMultipleAccounts');
     for (let i = 0; i < keys.length; i += 1) {
       const table = rows[i];
       if (table?.exists && Array.isArray(table.data?.addresses)) tables[keys[i]] = table.data.addresses;
@@ -110,7 +107,7 @@ async function lookupTables(rpc, addresses) {
 }
 
 async function compilePreviewTx(rpc, feePayer, instructions, lutAddresses, budget = {}) {
-  const latest = await withRpcRetry(() => rpc.getLatestBlockhash({ commitment: 'confirmed' }).send());
+  const latest = await withRpcRetry(() => rpc.getLatestBlockhash({ commitment: 'confirmed' }).send(), Date.now() + 20_000, 'getLatestBlockhash');
   const tables = await lookupTables(rpc, lutAddresses);
   const message = buildVersionedMessage({
     version: 0,
@@ -132,7 +129,7 @@ async function simulateWire(rpc, wire) {
     sigVerify: false,
     replaceRecentBlockhash: true,
     commitment: 'confirmed',
-  }).send());
+  }).send(), Date.now() + 20_000, 'simulateTransaction');
 }
 
 function busyFailure() {
@@ -208,8 +205,8 @@ async function simulateKaminoActionOnce(input, urls) {
   let currentLedgerInstant;
   let refresh;
   try {
-    currentLedgerInstant = await withRpcRetry(() => klend.getCurrentLedgerInstant(rpc, 'confirmed'));
-    refresh = await scopeRefreshConfig(rpc);
+    currentLedgerInstant = await withRpcRetry(() => klend.getCurrentLedgerInstant(rpc, 'confirmed'), Date.now() + 20_000, 'getCurrentLedgerInstant');
+    refresh = await scopeRefreshConfig(rpc, reserve);
   } catch (error) {
     if (isBusyError(error)) throw error;
     logKaminoFailure('kamino-simulate', 'refresh', error);
@@ -226,7 +223,7 @@ async function simulateKaminoActionOnce(input, urls) {
       owner,
       currentLedgerInstant,
       refresh,
-    }));
+    }), Date.now() + 20_000, 'buildAction');
   } catch (error) {
     if (isBusyError(error)) throw error;
     logKaminoFailure('kamino-simulate', 'build', error);
@@ -261,7 +258,7 @@ async function simulateKaminoActionOnce(input, urls) {
   const suggested = unitsConsumed > 0 ? computeUnitLimitForSend(unitsConsumed) : null;
   let recentFees = [];
   try {
-    recentFees = await withRpcRetry(() => rpc.getRecentPrioritizationFees().send());
+    recentFees = await withRpcRetry(() => rpc.getRecentPrioritizationFees().send(), Date.now() + 20_000, 'getRecentPrioritizationFees');
   } catch {
     recentFees = [];
   }
@@ -285,7 +282,7 @@ async function simulateKaminoActionOnce(input, urls) {
   try {
     const { scope } = await loadSdk();
     const client = new scope.Scope('mainnet-beta', rpc);
-    const prices = await withRpcRetry(() => market.getAllScopePricesWithStatus(client));
+    const prices = await withRpcRetry(() => market.getAllScopePricesWithStatus(client), Date.now() + 20_000, 'getMultipleAccounts');
     scopeStatus = prices?.byReserve?.get(reserve.address) || null;
   } catch {
     scopeStatus = null;
@@ -331,9 +328,4 @@ function unitsFromSimulation(value) {
 
 export function resetSimulateCache() {
   resetKaminoMarketCache();
-  const root = globalThis;
-  if (root.__veriyieldKaminoScope) {
-    root.__veriyieldKaminoScope.configurations = null;
-    root.__veriyieldKaminoScope.inflight = null;
-  }
 }

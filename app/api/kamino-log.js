@@ -48,6 +48,7 @@ export function retryAfterMs(error) {
   if (headers && typeof headers.get === 'function') raw = headers.get('retry-after');
   else if (headers && typeof headers === 'object') raw = headers['retry-after'] || headers['Retry-After'];
   if (raw == null && error?.context?.retryAfter != null) raw = error.context.retryAfter;
+  if (raw == null || raw === '') return null;
   const seconds = Number(raw);
   if (!Number.isFinite(seconds) || seconds < 0) return null;
   return Math.min(Math.round(seconds * 1000), 8_000);

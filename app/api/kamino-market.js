@@ -51,17 +51,18 @@ async function sleep(ms) {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function withRpcRetry(fn, deadline = Date.now() + 20_000) {
+export async function withRpcRetry(fn, deadline = Date.now() + 20_000, label = 'rpc') {
   let last;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
     try {
       return await fn();
     } catch (error) {
       last = error;
-      if (!isRetryableRpcError(error) || attempt === 3) throw error;
+      logKaminoFailure('kamino-rpc', `${label} attempt ${attempt}`, error);
+      if (!isRetryableRpcError(error) || attempt === 4) throw error;
       const hinted = retryAfterMs(error);
       const jitter = Math.floor(Math.random() * 200);
-      const wait = Math.min(hinted ?? (300 * (2 ** attempt) + jitter), 4_000);
+      const wait = Math.min(hinted ?? (300 * (2 ** (attempt - 1)) + jitter), 4_000);
       if (Date.now() + wait >= deadline) throw error;
       await sleep(wait);
     }
@@ -75,7 +76,7 @@ export async function pickKaminoRpc(urls, route) {
   for (const url of urls) {
     try {
       const rpc = kit.createSolanaRpc(url);
-      await withRpcRetry(() => rpc.getSlot({ commitment: 'confirmed' }).send({ abortSignal: AbortSignal.timeout(8_000) }));
+      await withRpcRetry(() => rpc.getSlot({ commitment: 'confirmed' }).send({ abortSignal: AbortSignal.timeout(8_000) }), Date.now() + 20_000, 'getSlot');
       return rpc;
     } catch (error) {
       logKaminoFailure(route, 'rpc-slot', error);
@@ -124,7 +125,7 @@ async function loadAccounts(rpc, addresses) {
     const response = await withRpcRetry(() => rpc.getMultipleAccounts(batch, {
       commitment: 'confirmed',
       encoding: 'base64',
-    }).send({ abortSignal: AbortSignal.timeout(8_000) }));
+    }).send({ abortSignal: AbortSignal.timeout(8_000) }), Date.now() + 20_000, 'getMultipleAccounts');
     const values = Array.isArray(response?.value) ? response.value : [];
     for (let j = 0; j < batch.length; j += 1) {
       loaded.push({ address: batch[j], account: values[j] || null });
@@ -177,7 +178,7 @@ async function initializeReserves(market, rpc, addresses, route) {
     decoded.push({ address: kit.address(row.address), state });
   }
   if (decoded.length === 0) throw new Error('reserves missing');
-  const oracleRows = await withRpcRetry(() => klend.getTokenOracleData(rpc, decoded));
+  const oracleRows = await withRpcRetry(() => klend.getTokenOracleData(rpc, decoded), Date.now() + 20_000, 'getMultipleAccounts');
   const cdn = await klend.kaminoCdn.getData();
   const rewards = market.state.reserveRewardsMaxAprBps;
   let loaded = 0;
@@ -217,7 +218,7 @@ async function loadKaminoMarketOnce(rpc, route) {
       SLOT_DURATION_MS,
       kit.address(KLEND_PROGRAM_ID),
       false,
-    )),
+    ), Date.now() + 20_000, 'getAccountInfo'),
     new Promise((_, reject) => {
       setTimeout(() => reject(new Error('timeout')), LOAD_TIMEOUT_MS);
     }),
@@ -290,7 +291,7 @@ export async function loadUserObligations(market, wallet, rpc) {
   const rows = await loadAccounts(rpc, addresses);
   const present = rows.filter((row) => row.account?.data?.[0]).map((row) => kit.address(row.address));
   if (present.length === 0) return { obligations: [], partial: apiPartial };
-  const instant = await withRpcRetry(() => klend.getCurrentLedgerInstant(rpc, 'confirmed'));
+  const instant = await withRpcRetry(() => klend.getCurrentLedgerInstant(rpc, 'confirmed'), Date.now() + 20_000, 'getCurrentLedgerInstant');
   const loaded = await market.getMultipleObligationsByAddress(present, instant);
   return {
     obligations: loaded.filter(Boolean),
