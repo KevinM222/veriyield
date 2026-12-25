@@ -269,11 +269,3 @@ export async function loadUserObligations(market, wallet, rpc) {
   };
 }
 
-export async function loadVanillaObligation(market, wallet) {
-  const klend = await loadKlend();
-  const kit = await loadKit();
-  return market.getObligationByWallet(
-    kit.address(wallet),
-    new klend.VanillaObligation(market.programId),
-  );
-}
