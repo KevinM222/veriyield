@@ -90,11 +90,14 @@ export function resetPositionsCache() {
   loaderOverride = null;
 }
 
+const POSITIONS_DEADLINE_MS = 18_000;
+
 export async function loadKaminoPositions(wallet, urls) {
   if (loaderOverride) return loaderOverride(wallet, urls);
+  const deadline = Date.now() + POSITIONS_DEADLINE_MS;
   let rpc;
   try {
-    rpc = await pickKaminoRpc(urls, ROUTE);
+    rpc = await pickKaminoRpc(urls, ROUTE, deadline);
   } catch (error) {
     logKaminoFailure(ROUTE, 'rpc', error);
     if (isBusyError(error)) return { ok: false, status: 429, error: 'busy, try again' };
@@ -107,7 +110,7 @@ export async function loadKaminoPositions(wallet, urls) {
 
   let loadedMarket;
   try {
-    loadedMarket = await loadKaminoMarket(rpc, urls.join('|'), ROUTE);
+    loadedMarket = await loadKaminoMarket(rpc, urls.join('|'), ROUTE, deadline);
   } catch (error) {
     logKaminoFailure(ROUTE, 'market', error);
     if (isBusyError(error)) return { ok: false, status: 429, error: 'busy, try again' };
@@ -117,7 +120,7 @@ export async function loadKaminoPositions(wallet, urls) {
 
   let loadedObligations;
   try {
-    loadedObligations = await loadUserObligations(market, wallet, rpc);
+    loadedObligations = await loadUserObligations(market, wallet, rpc, deadline);
   } catch (error) {
     logKaminoFailure(ROUTE, 'obligation', error);
     if (isBusyError(error)) return { ok: false, status: 429, error: 'busy, try again' };

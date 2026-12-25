@@ -191,6 +191,7 @@ test('simulate succeeds from offline fixtures when getProgramAccounts is refused
     }, [url]);
     assert.equal(simulate.ok, true, `${simulate.status} ${simulate.error || ''}`);
     assert.equal(methods.includes('getProgramAccounts'), false, methods.join(','));
+    assert.equal(simulate.preview.instructions.includes('refreshScopePrices'), true, (simulate.preview.instructions || []).join(','));
     assert.equal(methods.includes('simulateTransaction'), true);
     assert.equal(methods.includes('getLatestBlockhash'), true);
     assert.equal(methods.includes('getMultipleAccounts'), true);
