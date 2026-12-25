@@ -50,3 +50,14 @@ test('withRpcRetry retries the preview SolanaError 429 shape and waits between a
   assert.equal(attempts, 4);
   assert.equal(Date.now() - started >= 250, true);
 });
+
+test('withRpcRetry stops at the request deadline after a 429', async () => {
+  let attempts = 0;
+  const started = Date.now();
+  await assert.rejects(() => withRpcRetry(async () => {
+    attempts += 1;
+    throw preview429();
+  }, Date.now() + 40, 'getSlot'));
+  assert.equal(attempts, 1);
+  assert.equal(Date.now() - started < 200, true);
+});

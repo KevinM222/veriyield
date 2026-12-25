@@ -226,6 +226,18 @@ export function SolanaKaminoPreview({ product }) {
             </div>
           </dl>
           <div className="mt-3">
+            <p className="text-xs text-gray-300">Instructions</p>
+            {preview.instructions?.length ? (
+              <ul className="mt-1 space-y-1">
+                {preview.instructions.map((label, index) => (
+                  <li key={`${label}-${index}`} className="text-sm text-gray-200">{label}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1 text-sm text-gray-200">No instruction list was reported.</p>
+            )}
+          </div>
+          <div className="mt-3">
             <p className="text-xs text-gray-300">Simulated balance changes</p>
             {review?.balanceChanges?.length ? (
               <ul className="mt-1 space-y-1">
