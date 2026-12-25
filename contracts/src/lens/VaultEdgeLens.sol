@@ -24,6 +24,10 @@ import {LensRead} from "./LensRead.sol";
 /// {EPOCH_HEADROOM} units unused. `safeRemaining` is a snapshot at read
 /// time, not a guarantee: another move or a `totalAssets` change in the
 /// same epoch can shrink it, so re-read it right before calling `setTargetDebt`.
+/// `epochBudget` and `safeRemaining` cover only the epoch move budget. Other
+/// guard and vault checks still apply, including shutdown: on a shut-down
+/// vault a debt increase reverts `Closed()` even when `safeRemaining > 0`,
+/// while a decrease still works.
 contract VaultEdgeLens {
     /// @dev Units of epoch budget a manual `setTargetDebt` should leave unused.
     /// An allocate can book 1–2 units less than the amount sent, which shrinks
@@ -220,6 +224,9 @@ contract VaultEdgeLens {
     /// @dev `known = false` is unknown, not OK. `safeRemaining` is a snapshot at read
     /// time, not a guarantee. Another move or a `totalAssets` change in the same
     /// epoch can shrink it. Re-read it right before calling `setTargetDebt`.
+    /// This view covers only the epoch move budget. Other guard and vault checks
+    /// still apply, including shutdown: on a shut-down vault a debt increase
+    /// reverts `Closed()` even when `safeRemaining > 0`, while a decrease still works.
     function epochBudget(address vault) external view returns (EpochBudgetView memory e) {
         e.vault = vault;
         e.headroom = EPOCH_HEADROOM;
@@ -235,6 +242,9 @@ contract VaultEdgeLens {
     /// @notice Epoch budget for an explicit guard. `known` is false unless `guard.VAULT()` is `vault`.
     /// @dev `known = false` is unknown, not OK. `safeRemaining` is a snapshot at read
     /// time, not a guarantee. Re-read it right before calling `setTargetDebt`.
+    /// This view covers only the epoch move budget. Other guard and vault checks
+    /// still apply, including shutdown: on a shut-down vault a debt increase
+    /// reverts `Closed()` even when `safeRemaining > 0`, while a decrease still works.
     function epochBudget(address vault, address guard) external view returns (EpochBudgetView memory e) {
         return _epochBudget(vault, guard);
     }

@@ -3,7 +3,7 @@
 Measured on this branch from `main` at `9907132`. Commands, from `contracts/`:
 
 ```bash
-BASE_SEPOLIA_RPC_URL=https://sepolia.base.org BASE_RPC_URL=https://mainnet.base.org forge coverage --report summary
+BASE_SEPOLIA_RPC_URL=https://sepolia.base.org forge coverage --report summary
 ```
 
 ```bash
@@ -66,9 +66,9 @@ Before numbers are the earlier summary on `98c0eba`, measured without `LiveSepol
 | `src/testnet/TestnetMigrator.sol` | 97.92% (47/48) | 96.20% (76/79) | 76.92% (10/13) | 100.00% (7/7) |
 | `src/testnet/TestnetSequencerBypass.sol` | 60.00% (6/10) | 66.67% (4/6) | 100.00% (1/1) | 60.00% (3/5) |
 | `src/testnet/TestnetVault.sol` | 100.00% (266/266) | 98.60% (352/357) | 93.42% (71/76) | 100.00% (54/54) |
-| **Total** | **89.15% (7530/8446)** | **84.64% (9700/11460)** | **53.59% (1178/2198)** | **91.02% (1206/1325)** |
+| **Total** | **89.18% (7532/8446)** | **84.67% (9703/11460)** | **53.69% (1180/2198)** | **91.02% (1206/1325)** |
 
-`VaultLens` is 100.00% lines (324/324) and 96.51% branches (83/86). `VaultEdgeLens` is 97.30% lines (144/148). The four uncovered `VaultEdgeLens` lines are overflow guards after a successful share conversion; that combination cannot occur for consistent `totalSupply` and `totalAssets`.
+`VaultLens` is 100.00% lines (324/324) and 96.51% branches (83/86). `VeriYieldRoleManager` branches are 96.67% (29/30). `VaultEdgeLens` is 97.30% lines (144/148). The four uncovered `VaultEdgeLens` lines are overflow guards after a successful share conversion; that combination cannot occur for consistent `totalSupply` and `totalAssets`. Totals can move by a few hits between runs because the suite includes fuzz tests.
 
 ## Files below 95% lines or 90% branches
 
@@ -79,7 +79,7 @@ These are outside the core list above. Reasons:
 - `Reporter.sol`: inactive-strategy and tend-ready branches remain lightly covered.
 - `VeriYieldCreReceiver.sol`: lines are already 100%; remaining branches are discard paths on the trading receiver, which this package did not retarget.
 - `PostDeployAssertions.sol` and `VeriYieldLaunch.sol`: Foundry reports 0% branches on assertion helpers whose failing side is a revert. The passing launch path is covered.
-- Lens contracts other than `VaultLens` and `VaultEdgeLens`: remaining branches are read-only failure paths. `VaultLens` is 100% lines and 96.51% branches. `VaultEdgeLens` is 97.30% lines.
+- Lens contracts other than `VaultLens` and `VaultEdgeLens`: remaining branches are read-only failure paths. `VaultLens` is 100% lines and 96.51% branches (83/86). `VaultEdgeLens` is 97.30% lines.
 - `SepoliaManifestJson.sol`, `TestnetDeployer.sol`, `TestnetMigrator.sol`: deploy and migration helpers. Line coverage is already high; remaining branches are reject paths.
 - `TestnetSequencerBypass.sol`: mainnet constructor revert is the uncovered side. The bypass is a testnet stand-in.
 

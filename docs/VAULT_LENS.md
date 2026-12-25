@@ -213,7 +213,9 @@ Smallest `assets` whose minted shares convert back to at least 1 asset. `0` when
 | `headroom` | `2` (`EPOCH_HEADROOM`). |
 | `known`, `limitsKnown` | Guard bound to this vault, and the budget fit in `uint256`. `known = false` is unknown, not OK. |
 
-`safeRemaining` is a snapshot at read time, not a guarantee. Another move or a `totalAssets` change in the same epoch can shrink it, so re-read it right before calling `setTargetDebt`. A `setTargetDebt` whose delta is at most the freshly read `safeRemaining` does not revert `EpochMoveExceeded`. Other guard checks, including cooldown and the idle floor, still apply.
+`safeRemaining` is a snapshot at read time, not a guarantee. Another move or a `totalAssets` change in the same epoch can shrink it, so re-read it right before calling `setTargetDebt`. A `setTargetDebt` whose delta is at most the freshly read `safeRemaining` does not revert `EpochMoveExceeded`.
+
+`epochBudget` and `safeRemaining` cover only the epoch move budget. Other guard and vault checks still apply, including shutdown: on a shut-down vault a debt increase reverts `Closed()` even when `safeRemaining > 0`, while a decrease still works. Cooldown, caps, and the idle floor still apply as well.
 
 ## Live Base Sepolia snapshot
 
