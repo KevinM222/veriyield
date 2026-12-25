@@ -113,6 +113,28 @@ test('an empty snapshot list is an empty position state', () => {
   assert.deepEqual(positionsView([]), { obligations: [], partial: false, positionState: 'empty' });
 });
 
+test('an obligation with no deposits and no borrows is empty, not degraded', () => {
+  const view = positionsView([{
+    address: OBLIGATION,
+    deposits: [],
+    borrows: [],
+    depositedUsd: 0,
+    borrowedUsd: 0,
+    netValueUsd: 0,
+    ltv: 0,
+    borrowLimitUsd: 0,
+    liquidationLtv: 0,
+  }]);
+  assert.deepEqual(view, { obligations: [], partial: false, positionState: 'empty' });
+  const mapped = obligationFromSnapshot({
+    address: OBLIGATION,
+    deposits: [],
+    borrows: [],
+  });
+  assert.equal(mapped.empty, true);
+  assert.equal(mapped.partial, false);
+});
+
 test('snapshotFromObligation reads SDK-shaped deposits and stats', () => {
   const snapshot = snapshotFromObligation(
     { getReserveByAddress: () => ({ getTokenSymbol: () => 'USDC' }) },

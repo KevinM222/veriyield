@@ -3,6 +3,14 @@ const { CONTENT_SECURITY_POLICY_REPORT_ONLY, REPORT_TO_HEADER } = require('./con
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Keep Kamino/Orca wasm beside the Node package. Bundling rewrites the loader
+  // to read the .wasm from the Next chunk directory, where the file is absent.
+  serverExternalPackages: [
+    '@kamino-finance/klend-sdk',
+    '@kamino-finance/scope-sdk',
+    '@kamino-finance/kliquidity-sdk',
+    '@orca-so/whirlpools-core',
+  ],
   webpack: (config) => {
     config.resolve.fallback = {
       ...config.resolve.fallback,
