@@ -37,7 +37,9 @@ async function pickRpc(urls) {
 
 async function loadMarket(rpc, cacheKey) {
   try {
-    return await loadKaminoMarket(rpc, cacheKey, 'kamino-simulate');
+    const loaded = await loadKaminoMarket(rpc, cacheKey, 'kamino-simulate');
+    if (!loaded?.market || loaded.partial) return null;
+    return loaded.market;
   } catch (error) {
     logKaminoFailure('kamino-simulate', 'market', error);
     return null;

@@ -113,7 +113,7 @@ export function SolanaKaminoPositions() {
         <div className="mt-3 rounded-xl border border-gray-700 bg-gray-900/70 p-4">
           <p className="text-sm font-medium text-white">No Kamino Lend obligation</p>
           <p className="mt-2 text-sm text-gray-300">
-            This wallet has no Kamino Lend obligation on the main market in this read. Borrowing and depositing stay off.
+            This wallet has no standard, lending, multiply, or leverage Kamino Lend obligation on the main market in this read. Borrowing and depositing stay off.
           </p>
         </div>
       ) : null}
@@ -122,6 +122,9 @@ export function SolanaKaminoPositions() {
           {data.positionState === 'degraded' || data.partial ? (
             <p className="mb-3 text-sm text-gray-400" role="status">Some Kamino Lend figures are unavailable.</p>
           ) : null}
+          <p className="mb-3 text-sm text-gray-400">
+            This read checks standard, lending, multiply, and leverage obligations on the main market.
+          </p>
           {(data.obligations || []).map((obligation) => (
             <article key={obligation.id} className="mt-3 rounded-xl border border-gray-700 p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">

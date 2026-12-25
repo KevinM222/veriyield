@@ -10,7 +10,7 @@ import { SOLANA_TOKENS } from '../../../solana/_lib/tokens';
 import { logKaminoFailure } from '../../kamino-log';
 import {
   loadKaminoMarket,
-  loadVanillaObligation,
+  loadUserObligations,
   pickKaminoRpc,
   resetKaminoMarketCache,
 } from '../../kamino-market';
@@ -98,25 +98,26 @@ export async function loadKaminoPositions(wallet, urls) {
     return { ok: false, status: 503, error: 'unavailable' };
   }
 
-  let market;
+  let loadedMarket;
   try {
-    market = await loadKaminoMarket(rpc, urls.join('|'), ROUTE);
+    loadedMarket = await loadKaminoMarket(rpc, urls.join('|'), ROUTE);
   } catch (error) {
     logKaminoFailure(ROUTE, 'market', error);
     return { ok: false, status: 503, error: 'unavailable' };
   }
+  const market = loadedMarket.market;
 
-  let obligation;
+  let loadedObligations;
   try {
-    obligation = await loadVanillaObligation(market, wallet);
+    loadedObligations = await loadUserObligations(market, wallet, rpc);
   } catch (error) {
     logKaminoFailure(ROUTE, 'obligation', error);
     return { ok: false, status: 503, error: 'unavailable' };
   }
 
   const snapshots = [];
-  let partial = false;
-  if (obligation) {
+  let partial = Boolean(loadedMarket.partial || loadedObligations.partial);
+  for (const obligation of loadedObligations.obligations) {
     try {
       const snapshot = snapshotFromObligation(market, obligation);
       if (snapshot) snapshots.push(snapshot);
