@@ -41,17 +41,27 @@ A deposit or mint that would issue shares worth 0 assets now reverts, and the ca
 
 ## V2-4. `maxDeposit` can advertise a 1-unit deposit that reverts
 
-**Status:** Documented. No change to `maxDeposit`, `maxMint`, or `convertToShares`.
+**Status:** Documented. No change to `maxDeposit`, `maxMint`, or `convertToShares`. Read-only quotes live on `VaultEdgeLens`.
 
 ERC-4626 `maxDeposit` is a maximum, not a minimum. While price per share is below 1, `convertToShares(1)` can return 1 and `convertToAssets(1)` returns 0. `maxDeposit` can still be far above 1, and `deposit(1)` or `mint(1)` reverts `BadAmount` so the caller keeps the USDC. Returning 0 from `maxDeposit` would close deposits entirely, which is the wrong signal. Callers should treat a reverting dust deposit as expected and deposit an amount whose shares convert back to at least 1 asset.
 
 `maxRedeem` returns the full balance, which is the full-exit amount. While price per share is below 1, a partial redeem worth 0 assets reverts `BadAmount`.
 
+Integrators can read the same rules without sending a transaction:
+
+- `VaultEdgeLens.quoteDeposit(vault, assets)` and `quoteMint(vault, shares)` return the shares or assets, whether the shares convert back to 0, and `wouldRevert` when `TestnetVault` would revert `BadAmount` for that dust rule, a zero amount, shutdown, or an amount above `maxDeposit`.
+- `VaultEdgeLens.quoteRedeem(vault, owner, shares)` returns the asset quote and `wouldRevert`. A zero-value redeem is allowed only when `shares` equals the owner's full balance.
+- `VaultEdgeLens.minDepositForNonZero(vault)` is the smallest asset amount whose shares convert back to at least 1 asset.
+
+Evidence: `contracts/test/VaultLensEdge.t.sol`. Differential fuzz checks that the quote's `wouldRevert` matches a real `deposit`, `mint`, or `redeem`.
+
 ## V2-5. Manual `setTargetDebt` can miss the epoch budget by 1–2 units
 
-**Status:** Documented. No guard change. The CRE rebalancer already caps a proposal to the remaining budget.
+**Status:** Documented. No guard change. The CRE rebalancer already caps a proposal to the remaining budget. `VaultEdgeLens.epochBudget` reports the live budget and a 2-unit `safeRemaining`.
 
 `AllocatorGuard.setTargetDebt` allows a move only when `delta + movedThisEpoch <= totalAssets * epochMoveBps / 10000`, using `totalAssets` at call time. An allocate books 1–2 units less than the amount sent, so `totalAssets` falls by that many units and the epoch budget can shrink by a unit. A later manual call in the same epoch that asks for the previous amount, or for a budget computed from the assets before that drop, can revert `EpochMoveExceeded`. Re-read `totalAssets` and `movedThisEpoch` and leave 2 units of headroom. The rebalancer path already does this.
+
+`VaultEdgeLens.epochBudget(vault)` and `epochBudget(vault, guard)` return the `totalAssets`-based budget, `movedThisEpoch`, the remaining budget after the same 24h roll `setTargetDebt` applies, and `safeRemaining = remaining - 2` (or 0 when remaining is at most 2). A `setTargetDebt` whose delta is at most `safeRemaining` does not revert `EpochMoveExceeded`. Evidence: `contracts/test/VaultLensEdge.t.sol`.
 
 ## V2-3. Unbooked strategy balance after a full deallocate
 
@@ -66,6 +76,6 @@ After debt is pulled to 0, the strategy can still hold a few aUSDC units (9 on o
 - K-1: adapter dry-run used a placeholder workflow id. The fresh redeploy script reads the real tuple from env. The adapter contract itself is unchanged in this package.
 - Idle can be taken first when Aave cannot pay the rest of a withdraw. A withdraw-limit role is forbidden.
 - Testnet vault is a stand-in, not Yearn VaultV3.
-- While price per share is below 1, `maxDeposit` can still show room for a 1-unit deposit that `deposit` rejects. See V2-4.
+- While price per share is below 1, `maxDeposit` can still show room for a 1-unit deposit that `deposit` rejects. See V2-4 and `VaultEdgeLens.quoteDeposit`.
 - Info: anyone can transfer shares to a dust holder so the holder's zero-value exit no longer equals the full balance and reverts `BadAmount`. This is a nuisance only, because the holder can redeem the new full balance.
 - Info: if `totalAssets` is 0 while supply is greater than 0 (total loss), every full-exit redeem burns for 0.

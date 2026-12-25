@@ -28,6 +28,7 @@ Solidity under `contracts/src/`, including interfaces and libraries:
 - `lens/LensRead.sol`
 - `lens/PpsCheckpoint.sol`
 - `lens/VaultLens.sol`
+- `lens/VaultEdgeLens.sol`
 - `libraries/BaseConstants.sol`
 - `libraries/CreSimGuard.sol`
 - `libraries/VaultRoles.sol`

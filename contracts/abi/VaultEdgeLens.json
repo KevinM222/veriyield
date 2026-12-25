@@ -1,0 +1,424 @@
+[
+  {
+    "type": "function",
+    "name": "EPOCH_HEADROOM",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "epochBudget",
+    "inputs": [
+      {
+        "name": "vault",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "guard",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "e",
+        "type": "tuple",
+        "internalType": "struct VaultEdgeLens.EpochBudgetView",
+        "components": [
+          {
+            "name": "vault",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "guard",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "known",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "limitsKnown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "totalAssets",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "epochMoveBps",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "budget",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "movedThisEpoch",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "effectiveMoved",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "remaining",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "safeRemaining",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "headroom",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "epochBudget",
+    "inputs": [
+      {
+        "name": "vault",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "e",
+        "type": "tuple",
+        "internalType": "struct VaultEdgeLens.EpochBudgetView",
+        "components": [
+          {
+            "name": "vault",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "guard",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "known",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "limitsKnown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "totalAssets",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "epochMoveBps",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "budget",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "movedThisEpoch",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "effectiveMoved",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "remaining",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "safeRemaining",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "headroom",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "minDepositForNonZero",
+    "inputs": [
+      {
+        "name": "vault",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "minAssets",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "quoteDeposit",
+    "inputs": [
+      {
+        "name": "vault",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "assets",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "q",
+        "type": "tuple",
+        "internalType": "struct VaultEdgeLens.DepositQuote",
+        "components": [
+          {
+            "name": "assets",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "shares",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "assetsBack",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "maxDeposit",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "known",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "wouldRevert",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "zeroShares",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "zeroValue",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "shutdown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "overMax",
+            "type": "bool",
+            "internalType": "bool"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "quoteMint",
+    "inputs": [
+      {
+        "name": "vault",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "shares",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "q",
+        "type": "tuple",
+        "internalType": "struct VaultEdgeLens.MintQuote",
+        "components": [
+          {
+            "name": "shares",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "assets",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "assetsBack",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "maxDeposit",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "known",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "wouldRevert",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "zeroShares",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "zeroValue",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "shutdown",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "overMax",
+            "type": "bool",
+            "internalType": "bool"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "quoteRedeem",
+    "inputs": [
+      {
+        "name": "vault",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "owner",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "shares",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "q",
+        "type": "tuple",
+        "internalType": "struct VaultEdgeLens.RedeemQuote",
+        "components": [
+          {
+            "name": "shares",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "assets",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "ownerShares",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "known",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "wouldRevert",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "zeroValue",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "fullExit",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "exceedsBalance",
+            "type": "bool",
+            "internalType": "bool"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  }
+]

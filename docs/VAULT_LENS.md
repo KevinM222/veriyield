@@ -6,12 +6,14 @@ Contracts, AGPL-3.0, no owner:
 
 | Contract | Role |
 | --- | --- |
-| `VaultLens` | No state-changing functions. `snapshot`, `apy`, `userView`. |
+| `VaultLens` | No state-changing functions. `snapshot`, `apy`, `userView`. Existing signatures are unchanged. |
+| `VaultEdgeLens` | No state-changing functions. Dust and epoch quotes: `quoteDeposit`, `quoteMint`, `quoteRedeem`, `minDepositForNonZero`, `epochBudget`. |
 | `PpsCheckpoint` | Permissionless price-per-share history. The only write is `record(vault)`. |
 
 ABIs are plain JSON arrays:
 
 - `contracts/abi/VaultLens.json`
+- `contracts/abi/VaultEdgeLens.json`
 - `contracts/abi/PpsCheckpoint.json`
 
 `VaultLens` is constructed with the checkpoint address. That address is immutable. A zero checkpoint makes `apy` return "no rate" and leaves `snapshot` working.
@@ -163,6 +165,52 @@ Check `vaultOk` first. `depositAvailable` is true only for OK.
 | `v2` | The migrator's immutable v2. |
 
 Nothing is transferred. `quote` reverts on an empty balance or a short v2 cap; this view returns the numbers and sets `migrationPossible` false.
+
+## `VaultEdgeLens`
+
+Sibling of `VaultLens`. The dashboard snapshot signatures stay on `VaultLens`. These quotes do not move tokens.
+
+### `quoteDeposit(vault, assets)` and `quoteMint(vault, shares)`
+
+| Field | Meaning |
+| --- | --- |
+| `shares` / `assets` | `convertToShares(assets)` for a deposit. Assets pulled, rounded up, for a mint. |
+| `assetsBack` | `convertToAssets` of those shares. |
+| `maxDeposit` | `maxDeposit(address(0))`. |
+| `known` | Totals, shutdown, and `maxDeposit` all decoded. |
+| `wouldRevert` | `TestnetVault` would revert `BadAmount` for a zero amount, shares worth 0 assets, shutdown, or an amount above `maxDeposit`. Token balance and allowance are not included. |
+| `zeroShares`, `zeroValue`, `shutdown`, `overMax` | The individual reasons behind `wouldRevert`. |
+
+A funded caller with a non-zero receiver sees the same revert the quote reports. Differential tests are in `contracts/test/VaultLensEdge.t.sol`.
+
+### `quoteRedeem(vault, owner, shares)`
+
+| Field | Meaning |
+| --- | --- |
+| `assets` | `convertToAssets(shares)`. |
+| `ownerShares` | `balanceOf(owner)`. |
+| `wouldRevert` | Shares are 0, shares exceed the owner's balance, or the redeem is worth 0 assets and is not the owner's full balance. |
+| `zeroValue`, `fullExit`, `exceedsBalance` | The individual redeem flags. |
+
+A full-balance redeem worth 0 assets is allowed and pays 0. A partial zero-value redeem reverts `BadAmount`.
+
+### `minDepositForNonZero(vault)`
+
+Smallest `assets` whose minted shares convert back to at least 1 asset. `0` when the vault cannot be read, or when `totalAssets` is 0 and supply is not. Shutdown and `maxDeposit` are not applied.
+
+### `epochBudget(vault)` and `epochBudget(vault, guard)`
+
+| Field | Meaning |
+| --- | --- |
+| `budget` | `totalAssets * epochMoveBps / 10_000`. |
+| `movedThisEpoch` | Counter currently stored on the guard. |
+| `effectiveMoved` | Counter after the same 24h roll `setTargetDebt` applies. |
+| `remaining` | `budget - effectiveMoved`, or 0. |
+| `safeRemaining` | `remaining - 2`, or 0 when remaining is at most 2. |
+| `headroom` | `2` (`EPOCH_HEADROOM`). |
+| `known`, `limitsKnown` | Guard bound to this vault, and the budget fit in `uint256`. |
+
+`setTargetDebt` with `delta <= safeRemaining` does not revert `EpochMoveExceeded`. Other guard checks, including cooldown and the idle floor, still apply.
 
 ## Live Base Sepolia snapshot
 
