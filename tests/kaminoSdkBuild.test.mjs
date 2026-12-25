@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
@@ -72,6 +72,20 @@ async function waitFor(url, child) {
   throw new Error(`timed out waiting for ${url}`);
 }
 
+test('rpc-websockets CJS cannot require the ESM uuid build under strict require', () => {
+  const result = spawnSyncSafe();
+  assert.equal(result.status === 0, false, result.stderr || result.stdout);
+  assert.equal((result.stderr || result.stdout).includes('require() of ES Module'), true);
+  assert.equal((result.stderr || result.stdout).includes('uuid/dist-node/index.js'), true);
+});
+
+function spawnSyncSafe() {
+  return spawnSync(process.execPath, ['--no-experimental-require-module', '-e', "require('rpc-websockets')"], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+}
+
 test('the production server build can load the Kamino SDK wasm', { timeout: 120_000 }, async (t) => {
   if (!built()) {
     t.skip('next build output is missing');
@@ -94,6 +108,29 @@ test('the production server build can load the Kamino SDK wasm', { timeout: 120_
     true,
   );
 
+  const required = JSON.parse(readFileSync(join(ROOT, '.next', 'required-server-files.json'), 'utf8'));
+  assert.deepEqual(required.config.serverExternalPackages, ['@orca-so/whirlpools-core']);
+
+  for (const route of ['kamino-positions', 'kamino-simulate']) {
+    const routeSource = readFileSync(join(ROOT, '.next', 'server', 'app', 'api', route, 'route.js'), 'utf8');
+    assert.equal(routeSource.includes('require("@kamino-finance/klend-sdk")'), false, route);
+    assert.equal(routeSource.includes('require("rpc-websockets")'), false, route);
+    assert.equal(routeSource.includes('require("uuid")'), false, route);
+    assert.equal(routeSource.includes('require("@orca-so/whirlpools-core")'), true, route);
+    const nft = JSON.parse(readFileSync(join(ROOT, '.next', 'server', 'app', 'api', route, 'route.js.nft.json'), 'utf8'));
+    const traced = nft.files.join('\n');
+    assert.equal(traced.includes(`@orca-so/whirlpools-core/dist/nodejs/${WASM_NAME}`), true, route);
+    assert.equal(traced.includes('rpc-websockets/dist/index.cjs'), false, route);
+    assert.equal(traced.includes('rpc-websockets/node_modules/uuid/dist-node/index.js'), false, route);
+  }
+
+  const serverJs = files.filter((path) => path.endsWith('.js'));
+  for (const path of serverJs) {
+    const text = readFileSync(path, 'utf8');
+    assert.equal(text.includes('require("rpc-websockets")'), false, path);
+    assert.equal(text.includes('require("@kamino-finance/klend-sdk")'), false, path);
+  }
+
   const rpc = await startMockRpc();
   const rpcPort = rpc.address().port;
   const port = await freePort();
@@ -106,6 +143,7 @@ test('the production server build can load the Kamino SDK wasm', { timeout: 120_
       SOLANA_RPC_URL: `http://127.0.0.1:${rpcPort}`,
       SOLANA_SIM_RPC_URL: `http://127.0.0.1:${rpcPort}`,
       VERCEL_ENV: 'development',
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, '--no-experimental-require-module'].filter(Boolean).join(' '),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -150,6 +188,8 @@ test('the production server build can load the Kamino SDK wasm', { timeout: 120_
 
     assert.equal(logs.includes(WASM_NAME), false, logs);
     assert.equal(logs.includes('ENOENT'), false, logs);
+    assert.equal(logs.includes('require() of ES Module'), false, logs);
+    assert.equal(logs.includes('ERR_REQUIRE_ESM'), false, logs);
     // A no-op RPC cannot load the Kamino market, so 503 is still possible.
     // The wasm/SDK load failure is the missing-file crash this check rejects.
     assert.equal([200, 400, 503].includes(positions.status), true, `positions ${positions.status}`);
