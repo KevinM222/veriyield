@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 const WALLET = 'HYumVSYbkdCe7zcPDMAWxYhaNgEAwYAeyc9iRVwkP9Xv';
-const RESERVE = 'D6q6wuobro6MPQbGCq2w8C1z3p5s5h3k3k3k3k3k3k3k';
+const RESERVE = 'D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59';
 const WASM_NAME = 'orca_whirlpools_core_js_bindings_bg.wasm';
 const ROOT = process.cwd();
 

@@ -11,6 +11,10 @@ const nextConfig = {
     '@kamino-finance/kliquidity-sdk',
     '@orca-so/whirlpools-core',
   ],
+  outputFileTracingIncludes: {
+    '/api/kamino-positions': ['./node_modules/@orca-so/whirlpools-core/dist/nodejs/**/*'],
+    '/api/kamino-simulate': ['./node_modules/@orca-so/whirlpools-core/dist/nodejs/**/*'],
+  },
   webpack: (config) => {
     config.resolve.fallback = {
       ...config.resolve.fallback,

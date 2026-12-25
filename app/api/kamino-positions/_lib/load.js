@@ -3,73 +3,20 @@
 
 import {
   KLEND_PROGRAM_ID,
-  isAllowedMarket,
-  isAllowedProgram,
   KAMINO_MAIN_MARKET,
 } from '../../../solana/_lib/kaminoSimulateInput';
 import { positionsView } from '../../../solana/_lib/kaminoPositions';
 import { SOLANA_TOKENS } from '../../../solana/_lib/tokens';
+import { logKaminoFailure } from '../../kamino-log';
+import {
+  loadKaminoMarket,
+  loadVanillaObligation,
+  pickKaminoRpc,
+  resetKaminoMarketCache,
+} from '../../kamino-market';
 
-const SLOT_DURATION_MS = 300;
-const MARKET_TTL_MS = 20_000;
-const LOAD_TIMEOUT_MS = 20_000;
 const MAX_OBLIGATIONS = 8;
-
-function cacheState() {
-  const root = globalThis;
-  if (!root.__veriyieldKaminoPositions) {
-    root.__veriyieldKaminoPositions = { market: null };
-  }
-  return root.__veriyieldKaminoPositions;
-}
-
-async function loadKit() {
-  return import('@solana/kit');
-}
-
-async function loadSdk() {
-  return import('@kamino-finance/klend-sdk');
-}
-
-async function pickRpc(urls) {
-  const kit = await loadKit();
-  for (const url of urls) {
-    try {
-      const rpc = kit.createSolanaRpc(url);
-      await rpc.getSlot({ commitment: 'confirmed' }).send({ abortSignal: AbortSignal.timeout(8_000) });
-      return rpc;
-    } catch {
-      // Try the next configured RPC. Do not include the host in the error.
-    }
-  }
-  return null;
-}
-
-async function loadMarket(rpc, cacheKey) {
-  const state = cacheState();
-  if (state.market && state.market.expires > Date.now() && state.market.key === cacheKey) {
-    return state.market.value;
-  }
-  const klend = await loadSdk();
-  const kit = await loadKit();
-  const market = await Promise.race([
-    klend.KaminoMarket.load(
-      rpc,
-      kit.address(KAMINO_MAIN_MARKET),
-      SLOT_DURATION_MS,
-      kit.address(KLEND_PROGRAM_ID),
-    ),
-    new Promise((_, reject) => {
-      setTimeout(() => reject(new Error('timeout')), LOAD_TIMEOUT_MS);
-    }),
-  ]);
-  if (!market) return null;
-  if (!isAllowedMarket(String(market.getAddress())) || !isAllowedProgram(String(market.programId))) {
-    return null;
-  }
-  state.market = { key: cacheKey, expires: Date.now() + MARKET_TTL_MS, value: market };
-  return market;
-}
+const ROUTE = 'kamino-positions';
 
 function decimalNumber(value) {
   if (value == null) return null;
@@ -132,18 +79,6 @@ export function snapshotFromObligation(market, obligation) {
   };
 }
 
-async function loadObligations(market, wallet, instant) {
-  const kit = await loadKit();
-  const owner = kit.address(wallet);
-  if (typeof market.getAllUserObligations === 'function') {
-    const rows = await market.getAllUserObligations(owner, instant);
-    return Array.isArray(rows) ? rows.filter(Boolean) : [];
-  }
-  const klend = await loadSdk();
-  const vanilla = await market.getObligationByWallet(owner, new klend.VanillaObligation(market.programId));
-  return vanilla ? [vanilla] : [];
-}
-
 let loaderOverride = null;
 
 export function setPositionsLoaderForTests(loader) {
@@ -151,46 +86,48 @@ export function setPositionsLoaderForTests(loader) {
 }
 
 export function resetPositionsCache() {
-  cacheState().market = null;
+  resetKaminoMarketCache();
   loaderOverride = null;
 }
 
 export async function loadKaminoPositions(wallet, urls) {
   if (loaderOverride) return loaderOverride(wallet, urls);
-  const rpc = await pickRpc(urls);
-  if (!rpc) return { ok: false, status: 503, error: 'unavailable' };
-
-  const market = await loadMarket(rpc, urls.join('|'));
-  if (!market) return { ok: false, status: 503, error: 'unavailable' };
-
-  const klend = await loadSdk();
-  let instant;
-  try {
-    instant = await klend.getCurrentLedgerInstant(rpc, 'confirmed');
-  } catch {
+  const rpc = await pickKaminoRpc(urls, ROUTE);
+  if (!rpc) {
+    logKaminoFailure(ROUTE, 'rpc', new Error('no rpc'));
     return { ok: false, status: 503, error: 'unavailable' };
   }
 
-  let obligations;
+  let market;
   try {
-    obligations = await loadObligations(market, wallet, instant);
-  } catch {
+    market = await loadKaminoMarket(rpc, urls.join('|'), ROUTE);
+  } catch (error) {
+    logKaminoFailure(ROUTE, 'market', error);
     return { ok: false, status: 503, error: 'unavailable' };
   }
 
-  const truncated = obligations.length > MAX_OBLIGATIONS;
+  let obligation;
+  try {
+    obligation = await loadVanillaObligation(market, wallet);
+  } catch (error) {
+    logKaminoFailure(ROUTE, 'obligation', error);
+    return { ok: false, status: 503, error: 'unavailable' };
+  }
+
   const snapshots = [];
-  let partial = truncated;
-  for (const obligation of obligations.slice(0, MAX_OBLIGATIONS)) {
+  let partial = false;
+  if (obligation) {
     try {
       const snapshot = snapshotFromObligation(market, obligation);
       if (snapshot) snapshots.push(snapshot);
       else partial = true;
-    } catch {
+    } catch (error) {
+      logKaminoFailure(ROUTE, 'snapshot', error);
       partial = true;
     }
   }
-  const view = positionsView(snapshots);
+  if (snapshots.length > MAX_OBLIGATIONS) partial = true;
+  const view = positionsView(snapshots.slice(0, MAX_OBLIGATIONS));
   return {
     ok: true,
     partial: partial || view.partial,

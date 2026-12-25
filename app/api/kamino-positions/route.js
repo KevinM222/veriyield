@@ -3,6 +3,7 @@ import { isSameOrigin } from '../solana-rpc/route';
 import { isBase58Address } from '../solana-rpc/_lib/validate';
 import { proxySecret, rpcUrls } from '../solana-upstream';
 import { loadKaminoPositions } from './_lib/load.js';
+import { logKaminoFailure } from '../kamino-log';
 
 const COOKIE_NAME = 'veriyield_solana_rpc';
 const SESSION_TTL_MS = 10 * 60 * 1000;
@@ -179,9 +180,13 @@ export async function GET(request) {
       state.inflight.set(wallet, flight);
     }
     const result = await flight;
-    if (!result?.ok) return json(result?.status || 503, { ok: false, error: 'unavailable' });
+    if (!result?.ok) {
+      logKaminoFailure('kamino-positions', 'load', new Error(result?.error || 'unavailable'));
+      return json(result?.status || 503, { ok: false, error: 'unavailable' });
+    }
     return json(200, result.body);
-  } catch {
+  } catch (error) {
+    logKaminoFailure('kamino-positions', 'route', error);
     return json(503, { ok: false, error: 'unavailable' });
   } finally {
     releaseSlot(slot);
