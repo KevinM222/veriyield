@@ -492,7 +492,7 @@ describe("v2 report integration (what cre workflow simulate --target sepolia-v2-
   const report = (s: V2State) => buildV2Report({ ...v2Cfg, expectShutdown: false }, answerV2(v2Calls(v2Cfg), s), undefined, s.now);
   it("the live 9 Dec state is NORMAL, and the existing 33 checks and verdict are unchanged", () => {
     const r = report(liveV2State());
-    expect(r.checks).toHaveLength(33);
+    expect(r.checks).toHaveLength(34);
     expect(r.severity).toBe("ok");
     expect(r.sentinel!.tier).toBe("NORMAL");
     expect(r.sentinel!.readAtSource).toBe("block");

@@ -53,7 +53,7 @@ function expectEntryShape(e: ActivityEntry) {
   expect(e.prevHash).toBeNull();
   expect(e.decision.sent).toBe(false);
   expect(typeof e.chainlink.severity).toBe("string");
-  expect(e.chainlink.schemaRef).toMatch(/^veriyield\.(sentinel|keeper|rebalancer)\/v1$/);
+  expect(e.chainlink.schemaRef).toMatch(/^veriyield\.(sentinel|keeper|rebalancer|rebalancer-execute)\/v1$/);
   if (e.intentId !== null) expect(e.intentId).toMatch(/^0x[0-9a-f]{64}$/);
   for (const v of Object.values(e.decision.amounts ?? {})) if (v !== null) expect(v).toMatch(decimalRe);
   expect("guardrail" in e).toBe(false);
@@ -288,7 +288,7 @@ describe("agent-policy/v1 snapshot", () => {
     expect(maxAllowedTierFor("WATCH")).toBe("NORMAL");
     expect(maxAllowedTierFor("NORMAL")).toBeNull();
     expect(snap.policy.maxAllowedTier).toBe("WATCH");
-    expect(snap.agents.map((a) => a.agentId)).toEqual(["agent-1-sentinel", "agent-2-keeper", "agent-3a-rebalancer"]);
+    expect(snap.agents.map((a) => a.agentId)).toEqual(["agent-1-sentinel", "agent-2-keeper", "agent-3a-rebalancer", "agent-3b-rebalancer"]);
     expect(snap.agents.every((a) => a.proposeOnly === true)).toBe(true);
     const stricter = buildPolicySnapshot({ ...v2Cfg, rebalancer: { ...v2Cfg.rebalancer!, proposalBlockedFromTier: "WATCH" } }, NOW_MS);
     expect(stricter.policy.maxAllowedTier).toBe("NORMAL");

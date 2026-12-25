@@ -73,7 +73,8 @@ Do these in order. The fork dry-run follows the same order.
 10. **Role manager**. Seed 10 USDC to `0xdead`. Set the deposit hook. Add the strategy and max debt. Hand the vault role manager over. `grantLaunchRoles`. Close. Signer vault roles become 0. TL72 gets 3207. TL48 gets 256. Guard gets 64. Reporter gets 32. Module gets 8384.
 11. **TestnetKeeper**, bound to the new vault, strategy, reporter, and guard. Deployed only after those four exist.
 12. **CRE keeper adapter**, bound to that keeper, the new module, and timelock 72, with the workflow tuple from env. Production forwarder only.
-13. **Role grant.** Proposer schedules `AllocatorGuard.setAllocator(keeper, true)` on timelock 72. After the delay, executor executes. The adapter is not made an allocator. The original allocator stays.
+13. **CRE rebalancer adapter**, bound to the new vault, strategy, guard, module, and timelock 72, with `CRE_REBALANCER_WORKFLOW_*`. Production forwarder only. Not granted allocator.
+14. **Role grant.** Proposer schedules `AllocatorGuard.setAllocator(keeper, true)` on timelock 72. After the delay, executor executes. Neither CRE adapter is made an allocator. The original allocator stays.
 14. **Post-checks** below. Write `deployments/base-sepolia.v2.redeploy.json` with `"broadcast": false`.
 15. Stop. Do not copy the candidate over `base-sepolia.json`. Do not enable two-key. Do not register the CRE workflow until Kevin says so.
 

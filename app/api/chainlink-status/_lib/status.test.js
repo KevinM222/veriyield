@@ -34,11 +34,11 @@ describe('collectStatus (mocked chain, shared CRE check code)', () => {
   it('lists the v2 testnet findings as informational: visible, but not counted and not a failure', async () => {
     const body = await withLiveCandidate({ transport: fakeChain({ now: NOW }).transport, nowSeconds: NOW });
     const v2 = body.profiles.sepoliaV2;
-    expect(v2.checks).toHaveLength(33);
-    expect(v2.informational.map((c) => c.name)).toEqual(['v2-timelock-min-delay', 'v2-temp-signers']);
-    expect(v2.informational.every((c) => c.status === 'fail')).toBe(true);
-    expect(v2.checks.filter((c) => c.informational).map((c) => c.name)).toEqual(['v2-timelock-min-delay', 'v2-temp-signers']);
-    expect(body.informational.map((c) => `${c.profile}:${c.name}`)).toEqual(['sepoliaV2:v2-timelock-min-delay', 'sepoliaV2:v2-temp-signers']);
+    expect(v2.checks).toHaveLength(34);
+    expect(v2.informational.map((c) => c.name)).toEqual(['v2-timelock-min-delay', 'v2-temp-signers', 'v2-3b-execute-pending']);
+    expect(v2.informational.filter((c) => c.name !== 'v2-3b-execute-pending').every((c) => c.status === 'fail')).toBe(true);
+    expect(v2.checks.filter((c) => c.informational).map((c) => c.name)).toEqual(['v2-timelock-min-delay', 'v2-temp-signers', 'v2-3b-execute-pending']);
+    expect(body.informational.map((c) => `${c.profile}:${c.name}`)).toEqual(['sepoliaV2:v2-timelock-min-delay', 'sepoliaV2:v2-temp-signers', 'sepoliaV2:v2-3b-execute-pending']);
     expect(body.informational[0].detail).toContain('60s');
     expect(body.failedChecks).toEqual([]);
     expect(body.severity).toBe('ok');
@@ -69,7 +69,7 @@ describe('collectStatus (mocked chain, shared CRE check code)', () => {
     expect(body.failedChecks).toContainEqual({ profile: 'sepoliaV2', name: 'v2-hook-price-ok', severity: 'critical' });
     expect(body.profiles.sepolia.severity).toBe('ok');
     expect(body.profiles.sepoliaV2.rounds[0].hookAccepts).toBe(false);
-    expect(fake.seen.filter((s) => s.chain === 'ethereum-testnet-sepolia-base-1')).toHaveLength(4); // v1: 3, v2: 1
+    expect(fake.seen.filter((s) => s.chain === 'ethereum-testnet-sepolia-base-1')).toHaveLength(5); // v1: 3, v2 check: 1, v2 rebalancer: 1
   });
 
   it('says plainly that this is an off-chain runner and not a CRE DON run', async () => {

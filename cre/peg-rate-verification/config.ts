@@ -8,6 +8,7 @@ import { z } from "zod";
 import { creKeeperConfigSchema } from "./creKeeperReport";
 import { keeperConfigSchema } from "./keeper";
 import { rebalancerConfigSchema } from "./rebalancer";
+import { rebalancerExecuteConfigSchema } from "./creRebalancerReport";
 import { sentinelConfigSchema } from "./sentinel";
 
 const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/, "must be a 20-byte hex address");
@@ -269,6 +270,8 @@ export const sepoliaV2Schema = sepoliaSchema
     keeper: keeperConfigSchema.optional(),
     /** Agent 3A (Rebalancer, propose-only) policy. Read only by rebalancer:propose; the CRE workflow ignores it (rebalancer.ts). */
     rebalancer: rebalancerConfigSchema.optional(),
+    /** Agent 3B (Rebalancer execute). Absent: no 3B decision. executeEnabled stays false in committed config. */
+    rebalancerExecute: rebalancerExecuteConfigSchema.optional(),
   })
   .refine((c) => c.hook.priceFeed.toLowerCase() === c.usdcUsdFeed.toLowerCase(), { message: "hook.priceFeed must equal usdcUsdFeed" })
   .refine((c) => c.hook.depegMin < c.hook.depegMax, { message: "hook.depegMin must be below depegMax" });

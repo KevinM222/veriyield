@@ -86,6 +86,13 @@
       "reportExpirySeconds": 900,
       "flatten": { "slippageBps": 100, "poolFee": 500 }
     },
+    "rebalancerExecute": {
+      "_note": "Agent 3B execute. adapter is null until Kevin approves a deploy. executeEnabled stays false. maxDeltaBps equals BaseConstants.EPOCH_MOVE_BPS so the adapter cannot be looser than the guard's 24h budget.",
+      "adapter": null,
+      "executeEnabled": false,
+      "reportExpirySeconds": 900,
+      "maxDeltaBps": 2500
+    },
     "usdcUsdFeed": "0xd30e2101a97dcbaebcbc04f14c3f624e67a35165",
     "pegMin": 0.98,
     "pegMax": 1.02,

@@ -151,6 +151,9 @@ contract RedeployV2FreshGuardTest is Test {
         actors.workflowId = keccak256("veriyield.sepolia.v2.keeper.dry-run");
         actors.workflowName = "veriyield-sepolia-v2-keeper";
         actors.workflowOwner = makeAddr("fresh-workflow-owner");
+        actors.rebalancerWorkflowId = keccak256("veriyield.sepolia.v2.rebalancer.dry-run");
+        actors.rebalancerWorkflowName = "veriyield-sepolia-v2-rebalancer";
+        actors.rebalancerWorkflowOwner = makeAddr("fresh-rebalancer-workflow-owner");
     }
 }
 
@@ -198,6 +201,7 @@ contract RedeployV2FreshForkTest is Test {
         assertTrue(guard.allocators(actors.allocator));
         assertTrue(guard.allocators(script.keeper()));
         assertFalse(guard.allocators(script.adapter()));
+        assertFalse(guard.allocators(script.rebalancerAdapter()));
         assertEq(VeriYieldCreKeeperAdapter(payable(script.adapter())).KEEPER(), script.keeper());
 
         assertFalse(tl48.hasRole(tl48.DEFAULT_ADMIN_ROLE(), actors.signer));
@@ -215,6 +219,7 @@ contract RedeployV2FreshForkTest is Test {
         assertEq(candidate.readAddress(".vault"), system.vault);
         assertEq(candidate.readAddress(".keeper"), script.keeper());
         assertEq(candidate.readAddress(".keeperAdapter"), script.adapter());
+        assertEq(candidate.readAddress(".rebalancerAdapter"), script.rebalancerAdapter());
         assertEq(candidate.readAddress(".owner"), ownerSafe);
         assertEq(candidate.readBool(".broadcast"), false);
         assertEq(vm.readFile("./deployments/base-sepolia.json"), liveBefore);
@@ -269,6 +274,9 @@ contract RedeployV2FreshForkTest is Test {
         actors.workflowId = keccak256("veriyield.sepolia.v2.keeper.fork-dry-run");
         actors.workflowName = "veriyield-sepolia-v2-keeper";
         actors.workflowOwner = makeAddr("fresh-fork-workflow-owner");
+        actors.rebalancerWorkflowId = keccak256("veriyield.sepolia.v2.rebalancer.fork-dry-run");
+        actors.rebalancerWorkflowName = "veriyield-sepolia-v2-rebalancer";
+        actors.rebalancerWorkflowOwner = makeAddr("fresh-fork-rebalancer-workflow-owner");
     }
 
     function _deploySafe() internal returns (address ownerSafe) {

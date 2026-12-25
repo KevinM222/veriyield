@@ -559,6 +559,17 @@ export type V2Report = ReturnType<typeof rollup> & {
  * check fails with `error`).
  */
 /** Informational note: the redeploy candidate is not a live broadcast yet. Checks still run. */
+/** Informational note: Agent 3B's adapter is not deployed and execute stays off. */
+export function rebalancerExecutePendingCheck(cfg: SepoliaV2Config): CheckEntry {
+  return {
+    name: "v2-3b-execute-pending",
+    status: "pass",
+    severity: "warning",
+    informational: true,
+    detail: `Agent 3B adapter is not deployed and executeEnabled is ${cfg.rebalancerExecute?.executeEnabled === true}; reports stay simulation, sent false`,
+  };
+}
+
 export function candidatePendingCheck(cfg: SepoliaV2Config): CheckEntry {
   return {
     name: "v2-candidate-pending",
@@ -585,7 +596,8 @@ export function buildV2Report(cfg: SepoliaV2Config, results: CallResult[] | null
   const reused = base.checks.filter((c) => !DROP(c.name)).map((c) => ({ ...c, name: `v2-${c.name}` }));
   const own = v2OnlyChecks({ cfg, extra, gov, flow, nowSeconds });
   const pending = cfg.candidateLive === false ? [candidatePendingCheck(cfg)] : [];
-  const checks = applyShutdownExpectation(cfg, [...reused, ...own.checks, ...pending], base.vault.isShutdown);
+  const executePending = cfg.rebalancerExecute && cfg.rebalancerExecute.adapter == null ? [rebalancerExecutePendingCheck(cfg)] : [];
+  const checks = applyShutdownExpectation(cfg, [...reused, ...own.checks, ...pending, ...executePending], base.vault.isShutdown);
   // Informational checks are listed but do not decide ok / severity / alert (testnet-only settings).
   const counted = checks.filter((c) => !c.informational);
   const info = checks.filter((c) => c.informational && c.status === "fail");

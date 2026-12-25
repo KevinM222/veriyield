@@ -21,6 +21,9 @@ import { decodeSepolia, sepoliaCalls, sepoliaInputs } from "./sepolia";
 import { base58ToBytes, buildSolanaReport, type EvmCrossReading, type SolanaAccountReading, type SolanaReads } from "./solana";
 import { buildV2Report, v2Calls } from "./v2";
 import { buildKeeperReport, keeperCalls, keeperTargetV2 } from "./keeperRead";
+import { evaluateRebalancer } from "./rebalancer";
+import { decodeRebalancer, rebalancerCalls, rebalancerTargetV2 } from "./rebalancerRead";
+import { evaluateRebalancerExecute } from "./rebalancerExecute";
 import { buildVaultReport } from "./vaultReport";
 import defaultRpcs from "./live.rpcs.json";
 
@@ -321,6 +324,21 @@ export async function runSepoliaV2Live(config: Config, t: Transport, nowSeconds:
       kError = errText(e);
     }
     report.keeper = buildKeeperReport(target, cfg.keeper, kResults, kError, nowSeconds, report.sentinel?.tier ?? null);
+  }
+  if (cfg.rebalancer && cfg.rebalancerExecute) {
+    const target = rebalancerTargetV2(cfg, cfg.rebalancer);
+    const rCalls = rebalancerCalls(target);
+    let rResults: ReturnType<typeof decodeAggregate3> | null = null;
+    let rError: string | undefined;
+    try {
+      rResults = decodeAggregate3(await t.evmCall(cfg.chainName, cfg.multicall3, encodeAggregate3(rCalls), cfg.readBlock ?? "finalized"), rCalls.length);
+    } catch (e) {
+      rError = errText(e);
+    }
+    const snapshot = decodeRebalancer(target, rResults, rError, nowSeconds, report.sentinel?.tier ?? null);
+    const proposal = evaluateRebalancer(snapshot, cfg.rebalancer);
+    (report as { rebalancer?: unknown; rebalancerExecute?: unknown }).rebalancer = proposal;
+    (report as { rebalancerExecute?: unknown }).rebalancerExecute = evaluateRebalancerExecute(snapshot, proposal, cfg.rebalancerExecute, null);
   }
   return withDelivery(config, "sepoliaV2", report, nowSeconds) as unknown as ProfileReport;
 }

@@ -264,7 +264,7 @@ describe("the v2 report on the live state (9 Dec 2026)", () => {
   it("passes every counted check; the two testnet-only findings are informational and listed", () => {
     expect(r.ok).toBe(true);
     expect(r.severity).toBe("ok");
-    expect(r.checks).toHaveLength(33);
+    expect(r.checks).toHaveLength(34);
     expect(r.summary).toBe("PASS: 31/31 checks passed (+2 informational: v2-timelock-min-delay, v2-temp-signers)");
     expect(r.informational.map((i) => i.name)).toEqual(["v2-timelock-min-delay", "v2-temp-signers"]);
     expect(named(r, "v2-timelock-min-delay").status).toBe("fail");
@@ -489,7 +489,7 @@ describe("failures are isolated and loud", () => {
   it("a whole-call failure fails every check with the reason and is critical", () => {
     const r = reportFor(liveV2State(), null, "all 5 RPC endpoint(s) failed");
     expect(r.severity).toBe("critical");
-    expect(r.checks).toHaveLength(33);
+    expect(r.checks).toHaveLength(34);
     expect(r.checks.filter((c) => c.status === "fail").length).toBeGreaterThanOrEqual(31);
     expect(r.checks.some((c) => c.detail.includes("multicall failed: all 5 RPC endpoint(s) failed"))).toBe(true);
   });

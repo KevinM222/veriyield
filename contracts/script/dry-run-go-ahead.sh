@@ -37,6 +37,9 @@ export VERIYIELD_DEPLOY_LENS=false
 export CRE_KEEPER_WORKFLOW_ID="${CRE_KEEPER_WORKFLOW_ID:-0x1111111111111111111111111111111111111111111111111111111111111111}"
 export CRE_KEEPER_WORKFLOW_NAME="${CRE_KEEPER_WORKFLOW_NAME:-ci-dry-run-keeper}"
 export CRE_KEEPER_WORKFLOW_OWNER="${CRE_KEEPER_WORKFLOW_OWNER:-0x1111111111111111111111111111111111111111}"
+export CRE_REBALANCER_WORKFLOW_ID="${CRE_REBALANCER_WORKFLOW_ID:-0x2222222222222222222222222222222222222222222222222222222222222222}"
+export CRE_REBALANCER_WORKFLOW_NAME="${CRE_REBALANCER_WORKFLOW_NAME:-ci-dry-run-rebalancer}"
+export CRE_REBALANCER_WORKFLOW_OWNER="${CRE_REBALANCER_WORKFLOW_OWNER:-0x2222222222222222222222222222222222222222}"
 
 live="deployments/base-sepolia.json"
 next="deployments/base-sepolia.next.json"
@@ -120,6 +123,10 @@ run_script DeployVaultLens script/DeployVaultLens.s.sol --tc DeployVaultLens
 # Does not register a workflow and does not write a manifest.
 run_script DeployCreKeeperAdapter script/DeployCreKeeperAdapter.s.sol --tc DeployCreKeeperAdapter
 
+# CRE rebalancer adapter. Forks Sepolia, deploys in the simulation, refuses --broadcast.
+# Does not grant allocator and does not register a workflow.
+run_script DeployCreRebalancerAdapter script/DeployCreRebalancerAdapter.s.sol --tc DeployCreRebalancerAdapter
+
 after="$(cksum "$live")"
 next_after="$(cksum "$next")"
 if [[ "$before" != "$after" ]]; then
@@ -130,9 +137,9 @@ if [[ "$next_before" != "$next_after" ]]; then
   echo "candidate manifest changed during dry-run" >&2
   exit 1
 fi
-if [[ "$count" != "9" ]]; then
-  echo "expected 9 dry-runs, completed ${count}" >&2
+if [[ "$count" != "10" ]]; then
+  echo "expected 10 dry-runs, completed ${count}" >&2
   exit 1
 fi
-echo "${count}/9"
+echo "${count}/10"
 echo "live manifest unchanged"

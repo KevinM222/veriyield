@@ -54,6 +54,9 @@ import { decodeFlow, flowCalls, flowChecks } from "./flow";
 import { decodeGovernance, governanceCalls, governanceChecks } from "./governance";
 import { buildV2Report, v2Calls } from "./v2";
 import { buildKeeperReport, keeperCalls, keeperTargetV2 } from "./keeperRead";
+import { evaluateRebalancer } from "./rebalancer";
+import { decodeRebalancer, rebalancerCalls, rebalancerTargetV2 } from "./rebalancerRead";
+import { evaluateRebalancerExecute } from "./rebalancerExecute";
 
 function evmClientFor(chainName: string): EVMClient {
   const network = getNetwork({ chainFamily: "evm", chainSelectorName: chainName });
@@ -209,6 +212,26 @@ const runSepoliaV2 = (runtime: Runtime<Config>, cfg: SepoliaV2Config) => {
     report.keeper = buildKeeperReport(target, cfg.keeper, kResults, kError, nowSeconds, report.sentinel?.tier ?? null);
     runtime.log(report.keeper.summary.slice(0, 900));
     for (const d of report.keeper.due) runtime.log(("  due " + d.action + " to " + d.to + " data " + d.calldata + " (unsigned, broadcast false): " + d.code).slice(0, 900));
+  }
+  if (cfg.rebalancer && cfg.rebalancerExecute) {
+    // Agent 3A proposal plus Agent 3B execute encoding. One extra Multicall3 read. writeReport is never called.
+    const target = rebalancerTargetV2(cfg, cfg.rebalancer);
+    const rCalls = rebalancerCalls(target);
+    let rResults: ReturnType<typeof decodeAggregate3> | null = null;
+    let rError: string | undefined;
+    try {
+      const client = evmClientFor(cfg.chainName);
+      const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(rCalls), cfg.readBlock ?? "finalized").result();
+      rResults = decodeAggregate3(bytesToHex(reply.data), rCalls.length);
+    } catch (e) {
+      rError = errText(e);
+    }
+    const snapshot = decodeRebalancer(target, rResults, rError, nowSeconds, report.sentinel?.tier ?? null);
+    const proposal = evaluateRebalancer(snapshot, cfg.rebalancer);
+    const execute = evaluateRebalancerExecute(snapshot, proposal, cfg.rebalancerExecute, null);
+    (report as { rebalancer?: unknown; rebalancerExecute?: unknown }).rebalancer = proposal;
+    (report as { rebalancerExecute?: unknown }).rebalancerExecute = execute;
+    runtime.log(("3b " + (execute.hold?.code ?? "encoded") + " sent false executeEnabled " + execute.executeEnabled).slice(0, 900));
   }
   return JSON.stringify({ ...report, alertDelivery: deliverAlert(runtime, "sepoliaV2", report, nowSeconds) });
 };
