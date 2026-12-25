@@ -13,3 +13,17 @@ export async function loadKamino(address) {
     return body;
   });
 }
+
+export async function loadKaminoPositions(address) {
+  const key = clientReadKey(['kamino-positions', address || '']);
+  return coalesceClientRead(key, async () => {
+    const response = await fetch(`/api/kamino-positions?wallet=${encodeURIComponent(address)}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(20_000),
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok || !body?.ok) throw new Error('unavailable');
+    return body;
+  });
+}

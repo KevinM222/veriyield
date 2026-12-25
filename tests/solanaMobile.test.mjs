@@ -173,13 +173,14 @@ test('hosted runtime without VERCEL_ENV does not mint a session', async () => {
   }));
   assert.equal(session.status, 200);
   const setCookies = session.headers.getSetCookie();
-  assert.equal(setCookies.length, 5);
+  assert.equal(setCookies.length, 6);
   assert.equal(setCookies.every((cookie) => cookie.includes('SameSite=Lax')), true);
   assert.equal(setCookies.some((cookie) => cookie.includes('Path=/api/solana-rpc')), true);
   assert.equal(setCookies.some((cookie) => cookie.includes('Path=/api/solana-activity')), true);
   assert.equal(setCookies.some((cookie) => cookie.includes('Path=/api/kamino-simulate')), true);
   assert.equal(setCookies.some((cookie) => cookie.includes('Path=/api/solana-send')), true);
   assert.equal(setCookies.some((cookie) => cookie.includes('Path=/api/solana-assets')), true);
+  assert.equal(setCookies.some((cookie) => cookie.includes('Path=/api/kamino-positions')), true);
   assert.equal(setCookies.some((cookie) => /Path=\/api;/.test(cookie)), false);
   const token = setCookies[0].split(';')[0].split('=').slice(1).join('=');
   assert.equal(setCookies[1].startsWith(`veriyield_solana_rpc=${token}`), true);

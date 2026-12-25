@@ -4,6 +4,7 @@ import { SolanaActivity } from './_components/SolanaActivity';
 import { SolanaAllocation } from './_components/SolanaAllocation';
 import { SolanaConnectButton } from './_components/SolanaConnectButton';
 import { SolanaKamino } from './_components/SolanaKamino';
+import { SolanaKaminoPositions } from './_components/SolanaKaminoPositions';
 import { SolanaPortfolio } from './_components/SolanaPortfolio';
 import { SolanaProvider } from './_components/SolanaProvider';
 
@@ -40,6 +41,9 @@ export default function SolanaPage() {
         </div>
         <div className="mb-8">
           <SolanaKamino />
+        </div>
+        <div className="mb-8">
+          <SolanaKaminoPositions />
         </div>
         <SolanaActionPanel />
       </div>
