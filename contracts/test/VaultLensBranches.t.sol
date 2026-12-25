@@ -877,6 +877,48 @@ contract VaultLensBranchesTest is Test {
         assertFalse(s.idleFloorKnown);
     }
 
+    function test_apyZeroVaultWithACheckpointReturnsNoRate() public {
+        PpsCheckpoint points = new PpsCheckpoint();
+        VaultLens withPoints = new VaultLens(address(points));
+        assertEq(address(withPoints.checkpoints()), address(points));
+        VaultLens.ApyView memory a = withPoints.apy(address(0));
+        assertFalse(a.sufficient);
+        assertEq(a.apyWad, 0);
+        assertEq(a.points, 0);
+        assertEq(a.method, withPoints.APY_NONE());
+        assertEq(a.elapsed, 0);
+    }
+
+    function test_failedLastMoveLeavesCooldownAtZero() public {
+        GuardWithoutLastMove guard = new GuardWithoutLastMove(address(vault));
+        vault.setRoleManager(address(new RolePin(address(vault), address(guard), address(0))));
+        VaultLens.Snapshot memory s = lens.snapshot(address(vault));
+        assertTrue(s.guard.ok);
+        assertEq(s.guard.guard, address(guard));
+        assertEq(s.strategies.length, 1);
+        assertEq(s.strategies[0].strategy, address(0x51));
+        assertEq(s.strategies[0].lastMove, 0);
+        assertEq(s.strategies[0].cooldownRemaining, 0);
+        assertEq(s.guard.cooldownRemaining, 0);
+        assertEq(s.guard.epochBudget, 25e6);
+        assertEq(s.totalAssets, 100e6);
+    }
+
+    function test_missingVaultMinimumSkipsTheIdleFloor() public {
+        VaultWithoutMinimum bare = new VaultWithoutMinimum();
+        VaultLens.Snapshot memory s = lens.snapshot(address(bare));
+        assertTrue(s.vaultOk);
+        assertTrue(s.balancesKnown);
+        assertEq(s.idle, 80e6);
+        assertEq(s.deployed, 20e6);
+        assertTrue(s.balancesMatch);
+        assertFalse(s.vaultMinimumKnown);
+        assertFalse(s.idleFloorKnown);
+        assertEq(s.bindingIdleFloor, 0);
+        assertFalse(s.aboveIdleFloor);
+        assertEq(s.totalAssets, 100e6);
+    }
+
     function test_missingMaxDepositIsUnavailable() public {
         NoMaxVault noMax = new NoMaxVault();
         VaultLens.Snapshot memory noHook = lens.snapshot(address(noMax));
@@ -984,6 +1026,66 @@ contract NoMaxVault {
     }
 
     function deposit_limit() external pure returns (uint256) {
+        return 1_000e6;
+    }
+
+    function strategy() external pure returns (address) {
+        return address(0);
+    }
+}
+
+contract GuardWithoutLastMove {
+    address public immutable VAULT;
+    uint256 public immutable epochStart;
+    uint256 public movedThisEpoch;
+    uint256 public epochMoveBps = 2_500;
+    uint256 public cooldown = 1 hours;
+    uint256 public minIdleBps = 2_000;
+
+    constructor(address vault_) {
+        VAULT = vault_;
+        epochStart = block.timestamp;
+    }
+
+    function lastMove(address) external pure returns (uint256) {
+        revert("lastMove");
+    }
+}
+
+contract VaultWithoutMinimum {
+    function asset() external pure returns (address) {
+        return address(0xA11);
+    }
+
+    function totalAssets() external pure returns (uint256) {
+        return 100e6;
+    }
+
+    function totalSupply() external pure returns (uint256) {
+        return 100e6;
+    }
+
+    function pricePerShare() external pure returns (uint256) {
+        return 1e6;
+    }
+
+    function decimals() external pure returns (uint8) {
+        return 6;
+    }
+
+    function totalIdle() external pure returns (uint256) {
+        return 80e6;
+    }
+
+    function totalDebt() external pure returns (uint256) {
+        return 20e6;
+    }
+
+    function isShutdown() external pure returns (bool) {
+        return false;
+    }
+
+    function maxDeposit(address) external pure returns (uint256) {
         return 1_000e6;
     }
 

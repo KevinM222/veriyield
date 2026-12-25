@@ -25,7 +25,7 @@ Each core in-scope contract is at least 95% lines and 90% branches. Yearn VaultV
 | `src/GuardianModule.sol` | 90.60% (106/117) | 40.00% (14/35) | 100.00% (117/117) | 97.14% (34/35) |
 | `src/VeriYieldTimelock.sol` | 100.00% (9/9) | 100.00% (3/3) | 100.00% (9/9) | 100.00% (3/3) |
 | `src/AllocatorGuard.sol` | 97.98% (97/99) | 54.29% (19/35) | 100.00% (99/99) | 97.14% (34/35) |
-| `src/VeriYieldRoleManager.sol` | 86.21% (75/87) | 43.33% (13/30) | 100.00% (87/87) | 96.67% (29/30) |
+| `src/VeriYieldRoleManager.sol` | 86.21% (75/87) | 43.33% (13/30) | 100.00% (87/87) | 100.00% (30/30) |
 | `src/testnet/TestnetKeeper.sol` | 97.50% (117/120) | 60.00% (24/40) | 100.00% (120/120) | 95.00% (38/40) |
 | `src/VeriYieldCreKeeperAdapter.sol` | 100.00% (201/201) | 66.15% (43/65) | 100.00% (214/214) | 97.10% (67/69) |
 | `src/StrategyManagerLock.sol` | 83.87% (26/31) | 0.00% (0/11) | 100.00% (31/31) | 100.00% (11/11) |
@@ -46,7 +46,7 @@ Before numbers are the earlier summary on `98c0eba`, measured without `LiveSepol
 | `src/VeriYieldBoundedTradingStrategy.sol` | 99.63% (270/271) | 98.10% (464/473) | 91.67% (88/96) | 100.00% (42/42) |
 | `src/VeriYieldCreKeeperAdapter.sol` | 100.00% (214/214) | 100.00% (311/311) | 97.10% (67/69) | 100.00% (26/26) |
 | `src/VeriYieldCreReceiver.sol` | 100.00% (201/201) | 95.67% (287/300) | 76.92% (50/65) | 100.00% (24/24) |
-| `src/VeriYieldRoleManager.sol` | 100.00% (87/87) | 100.00% (147/147) | 96.67% (29/30) | 100.00% (13/13) |
+| `src/VeriYieldRoleManager.sol` | 100.00% (87/87) | 100.00% (147/147) | 100.00% (30/30) | 100.00% (13/13) |
 | `src/VeriYieldTimelock.sol` | 100.00% (9/9) | 100.00% (12/12) | 100.00% (3/3) | 100.00% (3/3) |
 | `src/launch/MainnetGuard.sol` | 100.00% (2/2) | 100.00% (5/5) | 100.00% (1/1) | 100.00% (1/1) |
 | `src/launch/MainnetReadiness.sol` | 100.00% (21/21) | 100.00% (31/31) | 100.00% (11/11) | 100.00% (7/7) |
@@ -56,7 +56,7 @@ Before numbers are the earlier summary on `98c0eba`, measured without `LiveSepol
 | `src/lens/LensRead.sol` | 100.00% (58/58) | 95.65% (88/92) | 71.43% (10/14) | 100.00% (11/11) |
 | `src/lens/PpsCheckpoint.sol` | 100.00% (34/34) | 93.88% (46/49) | 70.00% (7/10) | 100.00% (4/4) |
 | `src/lens/VaultEdgeLens.sol` | 97.30% (144/148) | 94.94% (225/237) | 72.22% (26/36) | 100.00% (13/13) |
-| `src/lens/VaultLens.sol` | 100.00% (324/324) | 99.79% (478/479) | 96.51% (83/86) | 100.00% (28/28) |
+| `src/lens/VaultLens.sol` | 100.00% (324/324) | 100.00% (479/479) | 97.67% (84/86) | 100.00% (28/28) |
 | `src/libraries/CreSimGuard.sol` | 100.00% (5/5) | 100.00% (10/10) | 100.00% (3/3) | 100.00% (1/1) |
 | `src/testnet/SepoliaManifest.sol` | 100.00% (27/27) | 100.00% (24/24) | 100.00% (2/2) | 100.00% (4/4) |
 | `src/testnet/SepoliaManifestJson.sol` | 100.00% (44/44) | 100.00% (56/56) | 76.92% (10/13) | 100.00% (16/16) |
@@ -66,9 +66,9 @@ Before numbers are the earlier summary on `98c0eba`, measured without `LiveSepol
 | `src/testnet/TestnetMigrator.sol` | 97.92% (47/48) | 96.20% (76/79) | 76.92% (10/13) | 100.00% (7/7) |
 | `src/testnet/TestnetSequencerBypass.sol` | 60.00% (6/10) | 66.67% (4/6) | 100.00% (1/1) | 60.00% (3/5) |
 | `src/testnet/TestnetVault.sol` | 100.00% (266/266) | 98.60% (352/357) | 93.42% (71/76) | 100.00% (54/54) |
-| **Total** | **89.18% (7532/8446)** | **84.67% (9703/11460)** | **53.69% (1180/2198)** | **91.02% (1206/1325)** |
+| **Total** | **89.20–89.23% (7569–7571/8485)** | **84.68–84.71% (9722–9725/11481)** | **53.69–53.78% (1180–1182/2198)** | **91.14% (1224/1343)** |
 
-`VaultLens` is 100.00% lines (324/324) and 96.51% branches (83/86). `VeriYieldRoleManager` branches are 96.67% (29/30). `VaultEdgeLens` is 97.30% lines (144/148). The four uncovered `VaultEdgeLens` lines are overflow guards after a successful share conversion; that combination cannot occur for consistent `totalSupply` and `totalAssets`. Totals can move by a few hits between runs because the suite includes fuzz tests.
+`VaultLens` is 100.00% lines (324/324) and 97.67% branches (84/86). `VeriYieldRoleManager` branches are 100.00% (30/30). `VaultEdgeLens` is 97.30% lines (144/148). The four uncovered `VaultEdgeLens` lines are overflow guards after a successful share conversion; that combination cannot occur for consistent `totalSupply` and `totalAssets`. The two coverage runs matched on every `src/` row. Totals vary by a few units because fuzz and fork tests take different paths, while the per-contract rows for core contracts and the lenses are deterministic.
 
 ## Files below 95% lines or 90% branches
 
@@ -79,10 +79,10 @@ These are outside the core list above. Reasons:
 - `Reporter.sol`: inactive-strategy and tend-ready branches remain lightly covered.
 - `VeriYieldCreReceiver.sol`: lines are already 100%; remaining branches are discard paths on the trading receiver, which this package did not retarget.
 - `PostDeployAssertions.sol` and `VeriYieldLaunch.sol`: Foundry reports 0% branches on assertion helpers whose failing side is a revert. The passing launch path is covered.
-- Lens contracts other than `VaultLens` and `VaultEdgeLens`: remaining branches are read-only failure paths. `VaultLens` is 100% lines and 96.51% branches (83/86). `VaultEdgeLens` is 97.30% lines.
+- Lens contracts other than `VaultLens` and `VaultEdgeLens`: remaining branches are read-only failure paths. `VaultLens` is 100% lines and 97.67% branches (84/86). `VaultEdgeLens` is 97.30% lines.
 - `SepoliaManifestJson.sol`, `TestnetDeployer.sol`, `TestnetMigrator.sol`: deploy and migration helpers. Line coverage is already high; remaining branches are reject paths.
 - `TestnetSequencerBypass.sol`: mainnet constructor revert is the uncovered side. The bypass is a testnet stand-in.
 
 ## Suite
 
-`forge test` from `contracts/` with `BASE_SEPOLIA_RPC_URL=https://sepolia.base.org` and `BASE_RPC_URL=https://mainnet.base.org`: 487 passed, 0 failed, 0 skipped, 86 suites. The coverage run above also finished 487 passed, 0 failed, 0 skipped.
+`forge test` from `contracts/` with `BASE_SEPOLIA_RPC_URL=https://sepolia.base.org` and `BASE_RPC_URL=https://mainnet.base.org`: 492 passed, 0 failed, 0 skipped, 87 suites. Both coverage runs also finished 492 passed, 0 failed, 0 skipped.
