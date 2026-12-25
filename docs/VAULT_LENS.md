@@ -217,6 +217,8 @@ Smallest `assets` whose minted shares convert back to at least 1 asset. `0` when
 
 `epochBudget` and `safeRemaining` cover only the epoch move budget. Other guard and vault checks still apply, including shutdown: on a shut-down vault a debt increase reverts `Closed()` even when `safeRemaining > 0`, while a decrease still works. Cooldown, caps, and the idle floor still apply as well.
 
+That shutdown note describes this repo's `TestnetVault`. The live v2 deployment `0xf12bbAFe6C26C402aF2C056080bf2bD682E040D0` runs older bytecode. There, an increase within `safeRemaining` can succeed during shutdown, and a decrease is still subject to the epoch budget, so it can revert `EpochMoveExceeded`. "A decrease still works" holds only within the epoch budget.
+
 ## Live Base Sepolia snapshot
 
 Fork block `66,747,767` (`https://sepolia.base.org`), vault `0x1c324c6Ea6F5619A8f53c0C706D2035bc661d5c2`, feed `0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165`.

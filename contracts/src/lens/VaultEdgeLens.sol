@@ -27,7 +27,12 @@ import {LensRead} from "./LensRead.sol";
 /// `epochBudget` and `safeRemaining` cover only the epoch move budget. Other
 /// guard and vault checks still apply, including shutdown: on a shut-down
 /// vault a debt increase reverts `Closed()` even when `safeRemaining > 0`,
-/// while a decrease still works.
+/// while a decrease still works. That shutdown note describes this repo's
+/// `TestnetVault`. The live v2 deployment
+/// `0xf12bbAFe6C26C402aF2C056080bf2bD682E040D0` runs older bytecode: an
+/// increase within `safeRemaining` can succeed during shutdown, and a
+/// decrease is still subject to the epoch budget and can revert
+/// `EpochMoveExceeded`. "A decrease still works" holds only within the epoch budget.
 contract VaultEdgeLens {
     /// @dev Units of epoch budget a manual `setTargetDebt` should leave unused.
     /// An allocate can book 1–2 units less than the amount sent, which shrinks
@@ -227,6 +232,10 @@ contract VaultEdgeLens {
     /// This view covers only the epoch move budget. Other guard and vault checks
     /// still apply, including shutdown: on a shut-down vault a debt increase
     /// reverts `Closed()` even when `safeRemaining > 0`, while a decrease still works.
+    /// That note describes this repo's `TestnetVault`. Live v2
+    /// `0xf12bbAFe6C26C402aF2C056080bf2bD682E040D0` runs older bytecode, where an
+    /// increase within `safeRemaining` can succeed during shutdown and a decrease
+    /// can still revert `EpochMoveExceeded`.
     function epochBudget(address vault) external view returns (EpochBudgetView memory e) {
         e.vault = vault;
         e.headroom = EPOCH_HEADROOM;
@@ -245,6 +254,10 @@ contract VaultEdgeLens {
     /// This view covers only the epoch move budget. Other guard and vault checks
     /// still apply, including shutdown: on a shut-down vault a debt increase
     /// reverts `Closed()` even when `safeRemaining > 0`, while a decrease still works.
+    /// That note describes this repo's `TestnetVault`. Live v2
+    /// `0xf12bbAFe6C26C402aF2C056080bf2bD682E040D0` runs older bytecode, where an
+    /// increase within `safeRemaining` can succeed during shutdown and a decrease
+    /// can still revert `EpochMoveExceeded`.
     function epochBudget(address vault, address guard) external view returns (EpochBudgetView memory e) {
         return _epochBudget(vault, guard);
     }
