@@ -19,7 +19,7 @@ import { SOLANA_TOKENS } from '../app/solana/_lib/tokens.js';
 import { simRpcUrls } from '../app/api/solana-upstream.js';
 
 const WALLET = 'HYumVSYbkdCe7zcPDMAWxYhaNgEAwYAeyc9iRVwkP9Xv';
-const RESERVE = 'D6q6wuobro6MPQbGCq2w8C1z3p5s5h3k3k3k3k3k3k3k';
+const RESERVE = 'D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59';
 const USDC = SOLANA_TOKENS.find((token) => token.symbol === 'USDC');
 
 function request(url, headers = {}) {

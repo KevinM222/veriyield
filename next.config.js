@@ -3,14 +3,16 @@ const { CONTENT_SECURITY_POLICY_REPORT_ONLY, REPORT_TO_HEADER } = require('./con
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  // Keep Kamino/Orca wasm beside the Node package. Bundling rewrites the loader
-  // to read the .wasm from the Next chunk directory, where the file is absent.
+  // Keep only the Orca wasm package external so its loader still reads the
+  // .wasm beside the Node package. Bundling the Kamino SDKs avoids Vercel's
+  // Node require() of rpc-websockets' CJS build, which loads an ESM-only uuid.
   serverExternalPackages: [
-    '@kamino-finance/klend-sdk',
-    '@kamino-finance/scope-sdk',
-    '@kamino-finance/kliquidity-sdk',
     '@orca-so/whirlpools-core',
   ],
+  outputFileTracingIncludes: {
+    '/api/kamino-positions': ['./node_modules/@orca-so/whirlpools-core/dist/nodejs/**/*'],
+    '/api/kamino-simulate': ['./node_modules/@orca-so/whirlpools-core/dist/nodejs/**/*'],
+  },
   webpack: (config) => {
     config.resolve.fallback = {
       ...config.resolve.fallback,

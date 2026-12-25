@@ -286,9 +286,13 @@ test('client Solana modules do not import klend-sdk', () => {
     assert.equal(source.includes('@kamino-finance/klend-sdk'), false, file);
   }
   const server = readFileSync(join(process.cwd(), 'app/api/kamino-positions/_lib/load.js'), 'utf8');
-  assert.equal(server.includes('@kamino-finance/klend-sdk'), true);
+  const market = readFileSync(join(process.cwd(), 'app/api/kamino-market.js'), 'utf8');
+  assert.equal(market.includes('@kamino-finance/klend-sdk'), true);
+  assert.equal(market.includes('getProgramAccounts'), false);
   assert.equal(server.includes('signTransaction'), false);
   assert.equal(server.includes('sendTransaction'), false);
+  assert.equal(market.includes('signTransaction'), false);
+  assert.equal(market.includes('sendTransaction'), false);
 });
 
 test('klend program and main market accounts match onchain when RPC is reachable', async (t) => {

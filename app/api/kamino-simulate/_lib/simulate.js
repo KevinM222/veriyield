@@ -2,13 +2,9 @@
 // Nothing here signs a transaction or sends one.
 
 import {
-  KLEND_PROGRAM_ID,
   amountToRaw,
-  isAllowedMarket,
-  isAllowedProgram,
   isListedMint,
   listedTokenByMint,
-  KAMINO_MAIN_MARKET,
   SCOPE_PROGRAM_ID,
 } from '../../../solana/_lib/kaminoSimulateInput';
 import { computeUnitLimitForSend } from '../../../solana/_lib/cuBudget';
@@ -20,18 +16,8 @@ import {
   simulationResourceLimits,
 } from '../../../solana/_lib/txMessage';
 import { buildPreSignReview } from '../../../solana/_lib/txReview';
-
-const SLOT_DURATION_MS = 300;
-const MARKET_TTL_MS = 20_000;
-const LOAD_TIMEOUT_MS = 20_000;
-
-function cacheState() {
-  const root = globalThis;
-  if (!root.__veriyieldKaminoSimulate) {
-    root.__veriyieldKaminoSimulate = { market: null };
-  }
-  return root.__veriyieldKaminoSimulate;
-}
+import { logKaminoFailure } from '../../kamino-log';
+import { loadKaminoMarket, pickKaminoRpc, resetKaminoMarketCache } from '../../kamino-market';
 
 async function loadKit() {
   return import('@solana/kit');
@@ -46,43 +32,16 @@ async function loadSdk() {
 }
 
 async function pickRpc(urls) {
-  const kit = await loadKit();
-  for (const url of urls) {
-    try {
-      const rpc = kit.createSolanaRpc(url);
-      await rpc.getSlot({ commitment: 'confirmed' }).send({ abortSignal: AbortSignal.timeout(8_000) });
-      return rpc;
-    } catch {
-      // Try the next configured RPC. Do not include the host in the error.
-    }
-  }
-  return null;
+  return pickKaminoRpc(urls, 'kamino-simulate');
 }
 
 async function loadMarket(rpc, cacheKey) {
-  const state = cacheState();
-  if (state.market && state.market.expires > Date.now() && state.market.key === cacheKey) {
-    return state.market.value;
-  }
-  const { klend } = await loadSdk();
-  const kit = await loadKit();
-  const market = await Promise.race([
-    klend.KaminoMarket.load(
-      rpc,
-      kit.address(KAMINO_MAIN_MARKET),
-      SLOT_DURATION_MS,
-      kit.address(KLEND_PROGRAM_ID),
-    ),
-    new Promise((_, reject) => {
-      setTimeout(() => reject(new Error('timeout')), LOAD_TIMEOUT_MS);
-    }),
-  ]);
-  if (!market) return null;
-  if (!isAllowedMarket(String(market.getAddress())) || !isAllowedProgram(String(market.programId))) {
+  try {
+    return await loadKaminoMarket(rpc, cacheKey, 'kamino-simulate');
+  } catch (error) {
+    logKaminoFailure('kamino-simulate', 'market', error);
     return null;
   }
-  state.market = { key: cacheKey, expires: Date.now() + MARKET_TTL_MS, value: market };
-  return market;
 }
 
 function reserveFromMarket(market, reserveAddress) {
@@ -312,5 +271,5 @@ function unitsFromSimulation(value) {
 }
 
 export function resetSimulateCache() {
-  cacheState().market = null;
+  resetKaminoMarketCache();
 }

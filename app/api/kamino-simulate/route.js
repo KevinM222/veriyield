@@ -3,6 +3,7 @@ import { isSameOrigin } from '../solana-rpc/route';
 import { proxySecret, simRpcUrls } from '../solana-upstream';
 import { parsePreviewRequest } from '../../solana/_lib/kaminoSimulateInput';
 import { simulateKaminoAction } from './_lib/simulate.js';
+import { logKaminoFailure } from '../kamino-log';
 
 const COOKIE_NAME = 'veriyield_solana_rpc';
 const SESSION_TTL_MS = 10 * 60 * 1000;
@@ -191,9 +192,13 @@ export async function POST(request) {
     const input = parsePreviewRequest(parsed);
     if (!input.ok) return json(400, { ok: false, error: input.error });
     const result = await simulateKaminoAction(input, simRpcUrls());
-    if (!result.ok) return json(result.status || 503, { ok: false, error: result.error || 'unavailable' });
+    if (!result.ok) {
+      logKaminoFailure('kamino-simulate', 'simulate', new Error(result.error || 'unavailable'));
+      return json(result.status || 503, { ok: false, error: result.error || 'unavailable' });
+    }
     return json(200, { ok: true, preview: result.preview });
-  } catch {
+  } catch (error) {
+    logKaminoFailure('kamino-simulate', 'route', error);
     return json(503, { ok: false, error: 'unavailable' });
   } finally {
     releaseIp(ipSlot);
