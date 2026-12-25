@@ -1235,6 +1235,8 @@ test('Solana shows Coming soon on disabled deposit and withdraw', { timeout: 600
     await expectText(session.page, 'Deposit, withdraw, borrow, and repay stay off.');
     await expectText(session.page, 'Preview (simulation only)');
     await expectText(session.page, 'Nothing is signed or sent.');
+    await expectText(session.page, 'Kamino Lend positions');
+    await expectText(session.page, 'Connect a wallet to see Kamino Lend positions.');
     const signButtons = await session.page.$$eval('button', (nodes) => nodes
       .map((node) => node.textContent.trim())
       .filter((label) => /^(Sign|Send|Confirm)$/i.test(label)));

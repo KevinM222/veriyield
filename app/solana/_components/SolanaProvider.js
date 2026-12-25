@@ -7,6 +7,7 @@ import { clientReadKey, coalesceClientRead } from '../_lib/clientReads';
 import { installWalletStandardGuard } from '../_lib/guardWalletStandard';
 import { registerLegacyInjectedWallets } from '../_lib/legacyInjectedWallet';
 import { isSolanaMainnetChain, SOLANA_WALLET_STORAGE_KEY } from '../_lib/mobileWallet';
+import { refreshRpcSession } from '../_lib/rpcSession';
 
 const SolanaRpcContext = createContext(null);
 const SolanaSessionContext = createContext('pending');
@@ -80,30 +81,8 @@ function sendRpcCookies() {
   };
 }
 
-const SESSION_TIMEOUT_MS = 12_000;
-
-function savedWalletAddress() {
-  if (typeof window === 'undefined') return '';
-  try {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (typeof saved !== 'string') return '';
-    const splitAt = saved.indexOf(':');
-    return splitAt > 0 ? saved.slice(splitAt + 1) : '';
-  } catch {
-    return '';
-  }
-}
-
 async function refreshSessionCookie() {
-  const wallet = savedWalletAddress();
-  const path = wallet ? `/api/solana-rpc?wallet=${encodeURIComponent(wallet)}` : '/api/solana-rpc';
-  const response = await fetch(path, {
-    method: 'GET',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    signal: AbortSignal.timeout(SESSION_TIMEOUT_MS),
-  });
-  return response;
+  return refreshRpcSession();
 }
 
 export function SolanaProvider({ children }) {

@@ -5,6 +5,7 @@ import { useSelectedWalletAccount } from '@solana/react';
 import { useDisconnect } from '@wallet-standard/react';
 import { shortenAddress } from '../_lib/format';
 import { restoreWalletAccount, SOLANA_WALLET_STORAGE_KEY, suppressWalletReconnect } from '../_lib/mobileWallet';
+import { refreshRpcSession } from '../_lib/rpcSession';
 import { recordConnectedWalletCapabilities } from '../_lib/walletCapabilities';
 import { CopyAddressButton } from './CopyAddressButton';
 import { SolanaWalletAutoConnect, SolanaWalletPicker } from './SolanaWalletPicker';
@@ -44,11 +45,7 @@ export function SolanaConnectButton() {
   useEffect(() => {
     if (!mounted || !selectedAccount?.address) return undefined;
     const wallet = selectedAccount.address;
-    fetch(`/api/solana-rpc?wallet=${encodeURIComponent(wallet)}`, {
-      method: 'GET',
-      credentials: 'same-origin',
-      cache: 'no-store',
-    }).catch(() => {
+    refreshRpcSession(wallet).catch(() => {
       // Reads keep the previous session if this bind request fails.
     });
     return undefined;

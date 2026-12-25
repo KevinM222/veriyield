@@ -2,6 +2,7 @@ import { address } from '@solana/kit';
 import { TOKEN_PROGRAM_ADDRESS } from '@solana-program/token';
 import { TOKEN_2022_PROGRAM_ADDRESS } from '@solana-program/token-2022';
 import { clientReadKey, coalesceClientRead } from './clientReads';
+import { refreshRpcSession } from './rpcSession';
 import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from './tokens';
 
 const failedSol = { ok: false, raw: null };
@@ -12,7 +13,7 @@ function balanceSignal() {
   return AbortSignal.timeout(BALANCE_TIMEOUT_MS);
 }
 
-async function postRpc(body) {
+async function postRpc(body, wallet) {
   const response = await fetch('/api/solana-rpc', {
     method: 'POST',
     credentials: 'include',
@@ -22,12 +23,7 @@ async function postRpc(body) {
     signal: balanceSignal(),
   });
   if (response.status === 403) {
-    const refresh = await fetch('/api/solana-rpc', {
-      method: 'GET',
-      credentials: 'same-origin',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(12_000),
-    });
+    const refresh = await refreshRpcSession(wallet);
     if (!refresh.ok) throw new Error('session');
     const retry = await fetch('/api/solana-rpc', {
       method: 'POST',
@@ -73,7 +69,7 @@ async function readBalancesBatch(ownerAddress) {
       method: 'getTokenAccountsByOwner',
       params: [ownerAddress, { programId: TOKEN_2022_PROGRAM_ID }, { encoding: 'jsonParsed' }],
     },
-  ]);
+  ], ownerAddress);
   const solItem = resultOf(payload, 1);
   const splItem = resultOf(payload, 2);
   const token2022Item = resultOf(payload, 3);

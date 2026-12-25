@@ -136,6 +136,7 @@ function sessionCookies(request, wallet) {
     sessionCookie(request, token, '/api/kamino-simulate'),
     sessionCookie(request, token, '/api/solana-send'),
     sessionCookie(request, token, '/api/solana-assets'),
+    sessionCookie(request, token, '/api/kamino-positions'),
   ];
 }
 
