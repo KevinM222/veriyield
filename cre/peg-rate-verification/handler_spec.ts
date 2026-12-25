@@ -460,17 +460,19 @@ test("sepolia v2: live state passes 31/31 (+2 informational) with one check read
   const { out, logs } = run(parseOpenV2(), FIXTURE_NOW);
   expect(out.summary).toBe("PASS: 31/31 checks passed (+2 informational: v2-timelock-min-delay, v2-temp-signers)");
   expect(out.severity).toBe("ok");
-  expect(out.checks).toHaveLength(33);
+  expect(out.checks).toHaveLength(34);
   expect(out.facts.feed).toMatchObject({ hookAccepts: true, cutoffSeconds: 90_000 });
   expect(out.facts.timelocks.tl48).toEqual({ minDelay: 60, floor: 60, expected: 172_800 });
   // one EVM read for the checks + one isolated Agent 2 keeper read (2 of CRE's 15 per run)
-  expect(f.seen).toHaveLength(2);
+  expect(f.seen).toHaveLength(3);
   expect(f.seen[0]).toMatchObject({ chain: cfg.chainName, block: "latest", to: cfg.multicall3.toLowerCase() });
   expect(f.seen[1]).toMatchObject({ chain: cfg.chainName, block: "latest", to: cfg.multicall3.toLowerCase(), subcalls: 16 });
   // keeper: nothing due on the live 9 Dec state; nothing signed or sent
   expect(out.keeper).toMatchObject({ schema: "veriyield.keeper/v1", due: [], broadcast: false, requiresSignature: true });
   expect(out.keeper.skipped.map((k: { action: string; code: string }) => k.action + ":" + k.code)).toEqual(["reportStrategy:NOTHING_TO_BOOK", "reportVaultIdle:NOTHING_TO_BOOK", "tend:TEND_UNSUPPORTED"]);
   expect(logs.some((l) => l.includes("keeper v2: nothing due"))).toBe(true);
+  expect(out.rebalancerExecute).toMatchObject({ schema: "veriyield.rebalancer-execute/v1", sent: false, broadcast: false, mode: "simulation", executeEnabled: false, deployed: false });
+  expect(logs.some((l) => l.includes("3b ") && l.includes("sent false"))).toBe(true);
   expect(out.alertDelivery).toEqual({ status: "disabled", detail: "alerting is disabled in config" });
   expect(sent).toHaveLength(0);
   expect(logs.some((l) => l.includes("PASS: 31/31"))).toBe(true);

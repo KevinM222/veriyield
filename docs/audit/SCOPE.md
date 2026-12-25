@@ -16,6 +16,7 @@ Solidity under `contracts/src/`, including interfaces and libraries:
 - `VeriYieldAaveV3Lender.sol`
 - `VeriYieldBoundedTradingStrategy.sol`
 - `VeriYieldCreKeeperAdapter.sol`
+- `VeriYieldCreRebalancerAdapter.sol`
 - `VeriYieldCreReceiver.sol`
 - `VeriYieldRoleManager.sol`
 - `VeriYieldTimelock.sol`

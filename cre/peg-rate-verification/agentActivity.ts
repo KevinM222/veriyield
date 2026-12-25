@@ -20,7 +20,8 @@ import { type DueAction, type KeeperResult, type SkipCode, type SkippedAction } 
 import { buildKeeperReport, keeperCalls, keeperTargetV2 } from "./keeperRead";
 import { type Call, type CallResult, decodeAggregate3, encodeAggregate3, errorText } from "./multicall";
 import { type HoldCode, type RebalancerResult } from "./rebalancer";
-import { buildRebalancerReport, rebalancerCalls, rebalancerTargetV2 } from "./rebalancerRead";
+import { evaluateRebalancerExecute, type RebalancerExecuteResult } from "./rebalancerExecute";
+import { buildRebalancerReport, decodeRebalancer, rebalancerCalls, rebalancerTargetV2 } from "./rebalancerRead";
 import { TIERS, type SentinelResult, type Tier } from "./sentinel";
 import { buildV2Report, v2Calls } from "./v2";
 import type { Transport } from "./live";
@@ -40,7 +41,7 @@ export type ActivitySource = (typeof SOURCES)[number];
 export const OUTCOMES = ["ok", "blocked", "warning", "critical", "error", "info"] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 
-export const AGENT_IDS = { sentinel: "agent-1-sentinel", keeper: "agent-2-keeper", rebalancer: "agent-3a-rebalancer" } as const;
+export const AGENT_IDS = { sentinel: "agent-1-sentinel", keeper: "agent-2-keeper", rebalancer: "agent-3a-rebalancer", rebalancerExecute: "agent-3b-rebalancer" } as const;
 export type AgentId = (typeof AGENT_IDS)[keyof typeof AGENT_IDS];
 
 export const DEFAULT_LIMIT = 50;
@@ -64,6 +65,7 @@ export type AgentRun = {
   sentinel: SentinelResult | null;
   keeper: KeeperResult | null;
   rebalancer: RebalancerResult | null;
+  rebalancerExecute: RebalancerExecuteResult | null;
   /** Which of the three reads returned data. When none did the route reports unavailable. */
   reads: { check: boolean; keeper: boolean | null; rebalancer: boolean | null };
   errors: string[];
@@ -107,6 +109,7 @@ export async function collectAgentRun(cfg: SepoliaV2Config, read: Reader, nowMs:
     keeperOk = results !== null;
   };
   let rebalancer: RebalancerResult | null = null;
+  let rebalancerExecute: RebalancerExecuteResult | null = null;
   let rebalancerOk: boolean | null = null;
   const rTask = async () => {
     if (!cfg.rebalancer) return;
@@ -119,9 +122,13 @@ export async function collectAgentRun(cfg: SepoliaV2Config, read: Reader, nowMs:
       error = errorText(e);
       errors.push("rebalancer read: " + error);
     }
+    const snapshot = decodeRebalancer(target, results, error, nowSeconds, tier);
     const { markdown: _m, ...r } = buildRebalancerReport(target, cfg.rebalancer, results, error, nowSeconds, tier);
     rebalancer = r;
     rebalancerOk = results !== null;
+    if (cfg.rebalancerExecute) {
+      rebalancerExecute = evaluateRebalancerExecute(snapshot, r, cfg.rebalancerExecute, null);
+    }
   };
   await Promise.all([kTask(), rTask()]);
 
@@ -135,6 +142,7 @@ export async function collectAgentRun(cfg: SepoliaV2Config, read: Reader, nowMs:
     sentinel,
     keeper,
     rebalancer,
+    rebalancerExecute,
     reads: { check: checkResults !== null, keeper: keeperOk, rebalancer: rebalancerOk },
     errors,
   };
@@ -285,6 +293,22 @@ export function buildActivityEntries(run: AgentRun, nowMs: number = run.readAtMs
       });
     }
   }
+
+  const x = run.rebalancerExecute;
+  if (x) {
+    const c = common(AGENT_IDS.rebalancerExecute, x.schema);
+    const code = x.hold?.code ?? "ENCODED";
+    out.push({
+      ...c,
+      id: idFor(AGENT_IDS.rebalancerExecute, code, x.blockNumber, "setTargetDebt", seen),
+      category: "rebalance_execute",
+      title: "Rebalancer execute holds (" + code + ")",
+      outcome: x.hold ? "blocked" : "info",
+      reasoning: (x.hold?.detail ?? "report encoded") + " Adapter " + (x.adapter ?? "not deployed") + ". Mode simulation, sent false.",
+      intentId: null,
+      decision: { code, action: "setTargetDebt", nonce: x.nonce, payload: x.payload, report: x.report, deliverable: false, blockNumber: x.blockNumber, sent: false, requiresHumanSignature: false },
+    });
+  }
   return out;
 }
 
@@ -400,6 +424,7 @@ export function buildPolicySnapshot(cfg: SepoliaV2Config, nowMs: number) {
     { agentId: AGENT_IDS.sentinel, proposeOnly: true, blockedFromTier: null, maxAllowedTier: null, settings: { proposals: "unsigned GuardianModule calls; a human signs", chainId: cfg.sentinel?.chainId ?? null } },
     ...(keeper ? [{ agentId: AGENT_IDS.keeper, proposeOnly: true, blockedFromTier: keeper.tendBlockedFromTier, maxAllowedTier: maxAllowedTierFor(keeper.tendBlockedFromTier), settings: { reportIntervalSeconds: keeper.reportIntervalSeconds, preflight: keeper.preflight, note: "reports are accounting-only and never held; tend is held from blockedFromTier" } }] : []),
     ...(reb ? [{ agentId: AGENT_IDS.rebalancer, proposeOnly: true, blockedFromTier: reb.proposalBlockedFromTier, maxAllowedTier: maxAllowedTierFor(reb.proposalBlockedFromTier), settings: { targetDebtBps: reb.targetDebtBps, idleBufferBps: reb.idleBufferBps, minMoveBps: reb.minMoveBps, minMoveUnits: reb.minMoveUnits, reportExpirySeconds: reb.reportExpirySeconds, receiverConfigured: reb.receiver !== null, tradingConfigured: reb.tradingStrategy !== null } }] : []),
+    ...(cfg.rebalancerExecute ? [{ agentId: AGENT_IDS.rebalancerExecute, proposeOnly: true, blockedFromTier: reb?.proposalBlockedFromTier ?? null, maxAllowedTier: reb ? maxAllowedTierFor(reb.proposalBlockedFromTier) : null, settings: { executeEnabled: cfg.rebalancerExecute.executeEnabled, adapterConfigured: cfg.rebalancerExecute.adapter !== null, maxDeltaBps: cfg.rebalancerExecute.maxDeltaBps, mode: "simulation", sent: false } }] : []),
   ];
   const policy = {
     enabled: false,

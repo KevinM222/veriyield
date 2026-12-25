@@ -16,6 +16,7 @@
     "keeper:run": "bun ../scripts/keeper-run.ts",
     "keeper:cre": "bun ../scripts/keeper-cre.ts",
     "rebalancer:propose": "bun ../scripts/rebalancer-propose.ts",
+    "rebalancer:execute": "bun ../scripts/rebalancer-execute.ts",
     "probe:rpcs": "node ../scripts/probe-rpcs.mjs"
   },
   "dependencies": {

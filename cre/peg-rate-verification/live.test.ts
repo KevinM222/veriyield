@@ -31,12 +31,12 @@ describe("runLive on the fake chain", () => {
     expect(env.profiles.monitor!.checks).toHaveLength(39);
     expect(env.profiles.sepolia!.checks).toHaveLength(26);
     expect(env.profiles.solana!.checks).toHaveLength(5);
-    expect(env.profiles.sepoliaV2!.checks).toHaveLength(33);
+    expect(env.profiles.sepoliaV2!.checks).toHaveLength(34);
     expect(env.profiles.sepoliaV2!.summary).toContain("(+2 informational: v2-timelock-min-delay, v2-temp-signers)");
     // mainnet: six chains read at finalized; sepolia: three multicalls for v1 plus ONE check read and ONE Agent 2 keeper
     // read for v2, at the configured "latest"
     const sepoliaReads = f.seen.filter((s) => s.chain === "ethereum-testnet-sepolia-base-1");
-    expect(sepoliaReads).toHaveLength(5);
+    expect(sepoliaReads).toHaveLength(6);
     expect(sepoliaReads.every((s) => s.block === "latest")).toBe(true);
     expect(f.seen.filter((s) => s.chain === "ethereum-mainnet-base-1").every((s) => s.block === "finalized")).toBe(true);
     for (const p of PROFILES) expect(env.profiles[p]!.alertDelivery).toEqual({ status: "disabled", detail: "alerting is disabled in config" });
@@ -614,8 +614,8 @@ describe("sepoliaV2 profile in the live harness and CLI", () => {
     expect(p.checks.filter((c) => c.status === "fail").map((c) => c.name)).toEqual(["v2-timelock-min-delay", "v2-temp-signers"]);
     expect(p.failedChecks).toEqual([]);
     expect(toMarkdown(env)).toContain("[informational] TL48 minDelay is 60s on-chain");
-    // one read for the v2 checks plus one isolated Agent 2 keeper read (16 sub-calls), both at the configured block tag
-    expect(f.seen).toHaveLength(2);
+    // one read for the v2 checks, one Agent 2 keeper read, and one Agent 3A/3B rebalancer read
+    expect(f.seen).toHaveLength(3);
     expect(f.seen[0]).toMatchObject({ chain: "ethereum-testnet-sepolia-base-1", block: "latest" });
     expect(f.seen[1]).toMatchObject({ chain: "ethereum-testnet-sepolia-base-1", block: "latest", subcalls: 16 });
     // the live 9 Dec state: nothing due (no debt to book, TestnetVault rejects reportVaultIdle, no tendTrigger)

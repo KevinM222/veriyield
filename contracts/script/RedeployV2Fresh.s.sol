@@ -14,6 +14,7 @@ import {OracleDepositHook} from "../src/OracleDepositHook.sol";
 import {Reporter} from "../src/Reporter.sol";
 import {VaultRoles} from "../src/libraries/VaultRoles.sol";
 import {VeriYieldCreKeeperAdapter} from "../src/VeriYieldCreKeeperAdapter.sol";
+import {VeriYieldCreRebalancerAdapter} from "../src/VeriYieldCreRebalancerAdapter.sol";
 import {VeriYieldRoleManager} from "../src/VeriYieldRoleManager.sol";
 import {VeriYieldTimelock} from "../src/VeriYieldTimelock.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
@@ -67,12 +68,16 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
         bytes32 workflowId;
         string workflowName;
         address workflowOwner;
+        bytes32 rebalancerWorkflowId;
+        string rebalancerWorkflowName;
+        address rebalancerWorkflowOwner;
     }
 
     Actors public actors;
     TestnetDeployment internal system;
     address public keeper;
     address public adapter;
+    address public rebalancerAdapter;
     uint256 public forkBlock;
     bool public wroteCandidate;
 
@@ -160,6 +165,7 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
 
         _deployStack();
         _deployKeeperAndAdapter();
+        _deployRebalancerAdapter();
         _grantKeeperAllocator();
         _assertFinalState();
 
@@ -293,6 +299,32 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
         vm.stopPrank();
     }
 
+    /// @dev Rebalancer adapter is deployed after the guard and the keeper adapter.
+    /// It is not granted allocator. That `setAllocator` waits for Kevin.
+    function _deployRebalancerAdapter() internal {
+        vm.startPrank(actors.signer);
+        address[] memory forwarders = new address[](1);
+        forwarders[0] = TestnetConstants.CRE_FORWARDER;
+        rebalancerAdapter = address(
+            new VeriYieldCreRebalancerAdapter(
+                VeriYieldCreRebalancerAdapter.Init({
+                    vault: system.vault,
+                    strategy: system.strategy,
+                    guard: system.allocatorGuard,
+                    guardianModule: system.guardianModule,
+                    timelock: system.timelock72,
+                    priceFeed: TestnetConstants.USDC_USD_FEED,
+                    chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
+                    workflowId: actors.rebalancerWorkflowId,
+                    workflowName: actors.rebalancerWorkflowName,
+                    workflowOwner: actors.rebalancerWorkflowOwner
+                }),
+                forwarders
+            )
+        );
+        vm.stopPrank();
+    }
+
     /// @dev Same TL72 `setAllocator` path as `PrepareV2Keeper` and `EnableTestnetKeeper`.
     /// Fork-only: prank the proposer, warp the delay, prank the executor. Nothing is sent.
     function _grantKeeperAllocator() internal {
@@ -322,6 +354,15 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
         if (!AllocatorGuard(system.allocatorGuard).allocators(actors.allocator)) revert NotWired();
         if (!AllocatorGuard(system.allocatorGuard).allocators(keeper)) revert NotWired();
         if (AllocatorGuard(system.allocatorGuard).allocators(adapter)) revert NotWired();
+        if (AllocatorGuard(system.allocatorGuard).allocators(rebalancerAdapter)) revert NotWired();
+        if (VeriYieldCreRebalancerAdapter(payable(rebalancerAdapter)).GUARD() != system.allocatorGuard) revert NotWired();
+        if (VeriYieldCreRebalancerAdapter(payable(rebalancerAdapter)).STRATEGY() != system.strategy) revert NotWired();
+        if (!VeriYieldCreRebalancerAdapter(payable(rebalancerAdapter)).isForwarder(TestnetConstants.CRE_FORWARDER)) {
+            revert NotWired();
+        }
+        if (VeriYieldCreRebalancerAdapter(payable(rebalancerAdapter)).isForwarder(TestnetConstants.CRE_SIM_FORWARDER)) {
+            revert NotWired();
+        }
         if (AllocatorGuard(system.allocatorGuard).bootstrapper() != address(0)) revert NotWired();
         if (VeriYieldCreKeeperAdapter(payable(adapter)).KEEPER() != keeper) revert NotWired();
         if (!VeriYieldCreKeeperAdapter(payable(adapter)).isForwarder(TestnetConstants.CRE_FORWARDER)) revert NotWired();
@@ -362,6 +403,9 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
         a.workflowId = _requiredBytes32("CRE_KEEPER_WORKFLOW_ID");
         a.workflowName = _requiredName("CRE_KEEPER_WORKFLOW_NAME");
         a.workflowOwner = _requiredAddr("CRE_KEEPER_WORKFLOW_OWNER");
+        a.rebalancerWorkflowId = _requiredBytes32("CRE_REBALANCER_WORKFLOW_ID");
+        a.rebalancerWorkflowName = _requiredName("CRE_REBALANCER_WORKFLOW_NAME");
+        a.rebalancerWorkflowOwner = _requiredAddr("CRE_REBALANCER_WORKFLOW_OWNER");
     }
 
     function _requireActors(Actors memory a) internal pure {
@@ -371,6 +415,8 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
                 || a.workflowOwner == address(0)
         ) revert ZeroAddress();
         _requireWorkflow(a.workflowId, a.workflowName, a.workflowOwner);
+        _requireWorkflow(a.rebalancerWorkflowId, a.rebalancerWorkflowName, a.rebalancerWorkflowOwner);
+        if (a.rebalancerWorkflowOwner == address(0)) revert ZeroAddress();
         if (a.ownerSafe == a.guardian || a.ownerSafe == a.allocator || a.guardian == a.allocator) {
             revert DuplicateActor();
         }
@@ -385,6 +431,7 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
             ) revert DuplicateActor();
         }
         if (a.workflowOwner == a.signer) revert DuplicateActor();
+        if (a.rebalancerWorkflowOwner == a.signer) revert DuplicateActor();
     }
 
     function _requiredAddr(string memory key) internal view returns (address who) {
@@ -458,6 +505,7 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
         json = _pair(json, "timelock72", system.timelock72);
         json = _pair(json, "keeper", keeper);
         json = _pair(json, "keeperAdapter", adapter);
+        json = _pair(json, "rebalancerAdapter", rebalancerAdapter);
         json = _pair(json, "owner", actors.ownerSafe);
         json = _pair(json, "guardian", actors.guardian);
         json = _pair(json, "allocator", actors.allocator);
@@ -514,6 +562,7 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
         console2.log("timelock72", system.timelock72);
         console2.log("keeper", keeper);
         console2.log("keeper adapter", adapter);
+        console2.log("rebalancer adapter", rebalancerAdapter);
         console2.log("candidate", CANDIDATE_PATH);
         console2.log("live manifest unchanged");
         console2.log("no broadcast");

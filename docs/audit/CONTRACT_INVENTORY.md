@@ -88,6 +88,12 @@ CRE consumer for keeper `poke` (action 4). Holds no tokens and no allocator role
 **External calls:** `TestnetKeeper.poke`.
 **Depends on:** keeper, module, TL72, production forwarder.
 
+### VeriYieldCreRebalancerAdapter
+CRE consumer for Agent 3B `setTargetDebt` (action 5). Holds no tokens. Not an allocator until TL72 grants that role.
+**Roles:** allow-listed forwarder; guardian or module can pause; TL72 manages forwarders and workflows.
+**External calls:** `AllocatorGuard.setTargetDebt`; vault, strategy, guard, and USDC/USD views.
+**Depends on:** vault, strategy, guard, module, TL72, USDC/USD feed, production forwarder.
+
 ### CreSimThrowaway
 Simulation-only receiver. Must not be granted trader or allocator.
 

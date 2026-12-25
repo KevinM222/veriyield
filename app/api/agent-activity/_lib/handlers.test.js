@@ -43,7 +43,7 @@ describe('GET /api/agent-activity handler (mocked chain, the same decision code 
       expect(e.source).toBe('chainlink');
       expect(e.decision.sent).toBe(false);
     }
-    expect(new Set(j.entries.map((e) => e.agentId))).toEqual(new Set(['agent-1-sentinel', 'agent-2-keeper', 'agent-3a-rebalancer']));
+    expect(new Set(j.entries.map((e) => e.agentId))).toEqual(new Set(['agent-1-sentinel', 'agent-2-keeper', 'agent-3a-rebalancer', 'agent-3b-rebalancer']));
   });
 
   it('is eth_call only: three Multicall3 reads to the Base Sepolia chain, nothing else', async () => {
