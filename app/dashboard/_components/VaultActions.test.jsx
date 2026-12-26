@@ -7,7 +7,18 @@ const mocks = vi.hoisted(() => ({
   writes: [],
   receipts: new Map(),
   receiptCalls: [],
+  holdRefresh: false,
+  holdBudget: 0,
+  refreshWaiters: [],
 }));
+
+function mockRefetch() {
+  if (!mocks.holdRefresh || mocks.holdBudget <= 0) return Promise.resolve();
+  mocks.holdBudget -= 1;
+  return new Promise((resolve) => {
+    mocks.refreshWaiters.push(resolve);
+  });
+}
 
 vi.mock("wagmi", () => ({
   usePublicClient: () => ({
@@ -26,15 +37,15 @@ vi.mock("wagmi", () => ({
   useReadContracts: ({ contracts }) => {
     const list = contracts || [];
     if (list.some((c) => c.functionName === "convertToAssets")) {
-      return { data: [{ status: "success", result: 2_000_000n }], refetch: async () => {}, isError: false, isPlaceholderData: false };
+      return { data: [{ status: "success", result: 2_000_000n }], refetch: mockRefetch, isError: false, isPlaceholderData: false };
     }
     if (!list.length) {
-      return { data: undefined, refetch: async () => {}, isError: false, isPlaceholderData: false };
+      return { data: undefined, refetch: mockRefetch, isError: false, isPlaceholderData: false };
     }
     const values = [5_000_000_000n, 10n ** 30n, 2_000_000n, 5_000_000_000n, 2_000_000n, 2_000_000n];
     return {
       data: values.map((result) => ({ status: "success", result })),
-      refetch: async () => {},
+      refetch: mockRefetch,
       isError: false,
       isPlaceholderData: false,
     };
@@ -125,6 +136,8 @@ beforeEach(() => {
   mocks.writes.length = 0;
   mocks.receipts.clear();
   mocks.receiptCalls.length = 0;
+  mocks.holdRefresh = false;
+  mocks.refreshWaiters.length = 0;
 });
 
 afterEach(() => {
@@ -347,4 +360,68 @@ describe("VaultActions wallet timeout and Retry", () => {
     await flush();
     expect(screen.getByText("Withdrawal confirmed.")).toBeTruthy();
   });
+
+  it("M-1b: A settling after refreshReads does not clear B's stalled slot, so B sends once", async () => {
+    const view = mount(A);
+    await flush();
+    // A withdraw stalls with no wallet answer, then A's hash arrives late.
+    await stallWithdraw();
+    await act(async () => {
+      mocks.writes[0].resolve(HASH_A);
+    });
+    await flush();
+    expect(mocks.receiptCalls.map((h) => h.toLowerCase())).toContain(HASH_A);
+
+    // A's receipt arrives and A starts refreshing reads. Hold only that refresh.
+    mocks.holdRefresh = true;
+    mocks.holdBudget = 2;
+    await act(async () => {
+      mocks.receipts.get(HASH_A).resolve({ status: "success", transactionHash: HASH_A });
+    });
+    await flush();
+    expect(mocks.refreshWaiters.length).toBe(2);
+
+    // While A's refresh is open, switch to B. B withdraws and its wallet never answers.
+    await act(async () => {
+      view.rerender(createElement(VaultActions, props(B)));
+    });
+    await flush();
+    await startWithdraw("1");
+    expect(mocks.writes.length).toBe(2);
+    expect(mocks.writes[1].request.account).toBe(B);
+    await advance(TIMEOUT + 10);
+    expect(screen.getByText("No response from your wallet.")).toBeTruthy();
+    expect(submitButton("USDC assets").disabled).toBe(true);
+
+    // Now let A's refresh finish. A must not touch B's stalled flow.
+    mocks.holdRefresh = false;
+    await act(async () => {
+      for (const resolve of mocks.refreshWaiters.splice(0)) resolve();
+    });
+    await flush();
+    expect(screen.getByText("No response from your wallet.")).toBeTruthy();
+    expect(screen.queryByText("Withdrawal confirmed.")).toBeNull();
+    expect(submitButton("USDC assets").disabled).toBe(true);
+    expect(retryButton()).toBeTruthy();
+
+    // Retry on B keeps waiting on B's open wallet request and never resends.
+    await click(retryButton());
+    expect(mocks.writes.length).toBe(2);
+    await advance(TIMEOUT + 10);
+    expect(mocks.writes.length).toBe(2);
+
+    // B's wallet answers late with its own hash. It is adopted and tracked.
+    await act(async () => {
+      mocks.writes[1].resolve(HASH_B);
+    });
+    await flush();
+    expect(mocks.receiptCalls.map((h) => h.toLowerCase())).toContain(HASH_B);
+    await act(async () => {
+      mocks.receipts.get(HASH_B).resolve({ status: "success", transactionHash: HASH_B });
+    });
+    await flush();
+    expect(screen.getByText("Withdrawal confirmed.")).toBeTruthy();
+    expect(mocks.writes.filter((w) => w.request.account === B).length).toBe(1);
+  });
+
 });

@@ -239,6 +239,9 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     if (flowTokenRef.current !== flowToken) return;
     setPhase("");
     await refreshReads();
+    // The account or network can change while the reads refresh. If a newer
+    // flow owns the panel now, do not write any state for this old flow.
+    if (flowTokenRef.current !== flowToken) return;
     // Only a receipt timeout or a receipt read error leaves the result
     // unknown, so only those stall the panel for a Retry re-check.
     if (failure || !receipt) {
@@ -408,7 +411,11 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
         const receiptStep = typeof step === "string" ? step : kind;
         if (typeof hash === "string") submittedHash = hash;
         const receipt = publicClient.waitForTransactionReceipt({ hash });
-        trackedRef.current = { kind: "receipt", hash, step: receiptStep, receipt };
+        // A newer flow may own the panel after an account or network change.
+        // Do not replace its tracked request with this old flow's receipt.
+        if (flowTokenRef.current === flowToken) {
+          trackedRef.current = { kind: "receipt", hash, step: receiptStep, receipt };
+        }
         return receipt;
       },
       refreshReads,
