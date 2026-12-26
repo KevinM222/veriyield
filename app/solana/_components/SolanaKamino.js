@@ -154,11 +154,11 @@ export function SolanaKamino() {
         </button>
       </div>
       <p className="text-sm text-gray-300">
-        Supply rates are informational, variable, and not guaranteed. Lending and vault rates move with utilization. This is not financial advice, and this page does not deposit, withdraw, or sign.
+        Rates are variable. Read-only: nothing is signed or sent.
       </p>
       <p role="status" aria-live="polite" className="mt-2 text-xs text-gray-400">
         {updatedLabel ? `Last updated ${updatedLabel}. ` : ''}
-        {stale ? 'Rates may be stale. Refresh to read them again.' : ''}
+        {stale ? 'Rates may be stale. Refresh.' : ''}
         {loading ? 'Loading Kamino rates.' : ''}
       </p>
       {loading ? <Skeleton /> : null}
@@ -203,7 +203,7 @@ export function SolanaKamino() {
                 ))}
               </ul>
             ) : (
-              <p className="mt-2 text-sm text-gray-300">Nothing watched yet. Star a product to keep it on this device.</p>
+              <p className="mt-2 text-sm text-gray-300">No watched products. Tap ☆ to watch.</p>
             )}
           </div>
           <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Filter products">
@@ -316,18 +316,18 @@ export function SolanaKamino() {
           ) : (
             <p className="mt-2 text-sm text-gray-300">
               {kind === 'watching' && !watch.ids.length
-                ? 'Nothing watched yet. Star a product to keep it on this device.'
+                ? 'No watched products. Tap ☆ to watch.'
                 : 'No products match this filter.'}
             </p>
           )}
           <p className="mt-3 text-xs text-gray-400">
-            Hand-checked tokens only: USDC, USDT, PYUSD, USD1, JitoSOL, mSOL, and JUP. Other Kamino markets stay hidden. The largest earn vault for each token is shown when its TVL is material.
+            Tokens shown: USDC, USDT, PYUSD, USD1, JitoSOL, mSOL, JUP.
           </p>
           <div className="mt-4" role="region" aria-labelledby="kamino-compare-title">
             <h3 id="kamino-compare-title" className="text-sm font-semibold uppercase tracking-wide text-gray-300">Compare</h3>
-            <p className="mt-1 text-xs text-gray-300">Choose up to 3 products. Rates are variable and delayed. This is not a quote.</p>
+            <p className="mt-1 text-xs text-gray-300">Up to 3 products. Delayed rates, not a quote.</p>
             {compared.length < 2 ? (
-              <p className="mt-2 text-sm text-gray-300">Add at least two products to compare them.</p>
+              <p className="mt-2 text-sm text-gray-300">Add two products to compare.</p>
             ) : (
               <div className="mt-3 grid grid-cols-1 gap-3 min-[431px]:grid-cols-3">
                 {compared.map((product) => (
@@ -355,17 +355,14 @@ export function SolanaKamino() {
           />
           <h3 className="mt-5 text-sm font-semibold uppercase tracking-wide text-gray-400">Your position</h3>
           {data.positionState === 'disconnected' ? (
-            <p className="mt-2 text-sm text-gray-300">Connect a wallet to see a Kamino position.</p>
+            <p className="mt-2 text-sm text-gray-300">Connect a wallet.</p>
           ) : null}
           {data.positionState === 'unavailable' ? (
             <p className="mt-2 text-sm text-gray-300">Kamino positions could not be loaded.</p>
           ) : null}
           {data.positionState === 'empty' ? (
             <div className="mt-3 rounded-xl border border-gray-700 bg-gray-900/70 p-4">
-              <p className="text-sm font-medium text-white">No Kamino position yet</p>
-              <p className="mt-2 text-sm text-gray-300">
-                This wallet has no Kamino lend deposit or earn-vault balance in this read. Sending a deposit stays off.
-              </p>
+              <p className="text-sm font-medium text-white">No Kamino position.</p>
             </div>
           ) : null}
           {data.positionState === 'ready' ? (
@@ -384,7 +381,7 @@ export function SolanaKamino() {
                 </div>
               ))}
               {data.earnInterestUsd ? (
-                <p className="mt-3 text-sm text-gray-300">Interest earned across earn vaults: {data.earnInterestUsd}</p>
+                <p className="mt-3 text-sm text-gray-300">Earn interest: {data.earnInterestUsd}</p>
               ) : null}
             </div>
           ) : null}
