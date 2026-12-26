@@ -45,9 +45,18 @@ function decodeBrowseTarget(href) {
   };
 }
 
+function connectButtonReady() {
+  const button = [...document.querySelectorAll('button')].find((node) => (
+    node.textContent.trim() === 'Connect Solana wallet'
+  ));
+  return Boolean(button && Object.keys(button).some((key) => key.startsWith('__reactProps')));
+}
+
 async function openSolana({ userAgent, touchPoints = 5, injectPhantom = false, width = 390, height = 844 }) {
   const context = await browser.createBrowserContext();
   const page = await context.newPage();
+  const pageErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
   await page.setUserAgent(userAgent);
   await page.setViewport({ width, height, isMobile: touchPoints > 1, hasTouch: touchPoints > 1 });
   await page.evaluateOnNewDocument((points, inject, address) => {
@@ -70,24 +79,31 @@ async function openSolana({ userAgent, touchPoints = 5, injectPhantom = false, w
     };
   }, touchPoints, injectPhantom, ADDRESS);
   await page.goto(`${BASE_URL}/solana`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await page.waitForFunction(() => (
-    [...document.querySelectorAll('button')].some((node) => node.textContent.trim() === 'Connect Solana wallet')
-  ), { timeout: 20000 });
+  // The connect button is in the server HTML. A click before React hydrates is
+  // discarded, and the picker never opens. Wait until the button has props.
+  await page.waitForFunction(connectButtonReady, { timeout: 20000 });
   return {
     page,
+    pageErrors,
     async close() {
       await context.close();
     },
   };
 }
 
-async function openPicker(page) {
+async function openPicker(page, pageErrors = []) {
+  await page.waitForFunction(connectButtonReady, { timeout: 20000 });
   await page.$$eval('button', (nodes) => {
     const button = nodes.find((node) => node.textContent.trim() === 'Connect Solana wallet');
     if (!button) throw new Error('Connect Solana wallet button missing');
     button.click();
   });
-  await page.waitForSelector('[role="dialog"]', { timeout: 10000 });
+  try {
+    await page.waitForSelector('[role="dialog"]', { timeout: 15000 });
+  } catch (error) {
+    const text = await page.evaluate(() => document.body?.innerText || '').catch(() => '');
+    throw new Error(`Wallet picker did not open. pageErrors=${pageErrors.join(' | ') || 'none'}\n${text.slice(0, 800)}`, { cause: error });
+  }
   await new Promise((resolve) => setTimeout(resolve, 800));
 }
 
@@ -111,7 +127,7 @@ async function pickerSnapshot(page) {
 test('iPhone Safari offers Open in Phantom and Solflare browse links for the current page', { timeout: 60000 }, async () => {
   const session = await openSolana({ userAgent: IPHONE_SAFARI });
   try {
-    await openPicker(session.page);
+    await openPicker(session.page, session.pageErrors);
     const snap = await pickerSnapshot(session.page);
     if (!snap.text.includes('Open in Phantom') || !snap.text.includes('Open in Solflare')) {
       throw new Error(`iPhone Safari picker was ${JSON.stringify(snap)}`);
@@ -143,7 +159,7 @@ test('iPhone Safari offers Open in Phantom and Solflare browse links for the cur
 test('iPhone Chrome offers browse links and does not list Mobile Wallet Adapter', { timeout: 60000 }, async () => {
   const session = await openSolana({ userAgent: IPHONE_CHROME });
   try {
-    await openPicker(session.page);
+    await openPicker(session.page, session.pageErrors);
     const snap = await pickerSnapshot(session.page);
     if (!snap.text.includes('Open in Phantom')) throw new Error(`iPhone Chrome picker was ${snap.text}`);
     if (snap.text.includes('Install Phantom') || snap.text.includes('Use Installed Wallet')) {
@@ -162,7 +178,7 @@ test('iPad Safari with a desktop-class UA offers browse links instead of install
     height: 1180,
   });
   try {
-    await openPicker(session.page);
+    await openPicker(session.page, session.pageErrors);
     const snap = await pickerSnapshot(session.page);
     if (!snap.text.includes('Open in Phantom') || snap.text.includes('Install Phantom')) {
       throw new Error(`iPad desktop-class picker was ${snap.text}`);
@@ -175,7 +191,7 @@ test('iPad Safari with a desktop-class UA offers browse links instead of install
 test('Android Chrome keeps Use Installed Wallet and still offers browse links', { timeout: 60000 }, async () => {
   const session = await openSolana({ userAgent: ANDROID_CHROME });
   try {
-    await openPicker(session.page);
+    await openPicker(session.page, session.pageErrors);
     const snap = await pickerSnapshot(session.page);
     if (!snap.text.includes('Use Installed Wallet')) {
       throw new Error(`Android Chrome picker was ${snap.text}`);
@@ -195,7 +211,7 @@ test('Phantom in-app browser connects the injected wallet without a browse link'
   const session = await openSolana({ userAgent: PHANTOM_IOS, injectPhantom: true });
   try {
     await session.page.waitForFunction(() => Boolean(window.phantom?.solana), { timeout: 5000 });
-    await openPicker(session.page);
+    await openPicker(session.page, session.pageErrors);
     const snap = await pickerSnapshot(session.page);
     if (snap.text.includes('Open in Phantom') || snap.text.includes('Install Phantom')) {
       throw new Error(`in-app picker deep-linked: ${snap.text}`);
@@ -228,7 +244,7 @@ test('desktop Chrome still offers install links and hides Mobile Wallet Adapter'
     height: 900,
   });
   try {
-    await openPicker(session.page);
+    await openPicker(session.page, session.pageErrors);
     const snap = await pickerSnapshot(session.page);
     if (!snap.text.includes('Install Phantom') || !snap.text.includes('Install Solflare')) {
       throw new Error(`desktop picker was ${snap.text}`);
