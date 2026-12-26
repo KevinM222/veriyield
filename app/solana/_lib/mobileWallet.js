@@ -1,4 +1,10 @@
 import { SOLANA_MAINNET_CHAIN } from './tokens';
+import {
+  PHANTOM_INSTALL_URL,
+  SOLFLARE_INSTALL_URL,
+  phantomBrowseUrl,
+  solflareBrowseUrl,
+} from './walletDeeplinks';
 
 // Selected-account key written by SolanaProvider. Value shape is `WalletName:address`
 // (see getUiWalletAccountStorageKey). Only the wallet name is read here.
@@ -6,46 +12,70 @@ export const SOLANA_WALLET_STORAGE_KEY = 'veriyield.solana.wallet';
 
 export const WALLET_MARKER_PARAM = 'wallet';
 
-// Browse deeplinks open the current page in the wallet's in-app browser.
-// Phantom: https://docs.phantom.com/phantom-deeplinks/other-methods/browse
-//   https://phantom.com/ul/browse/<url>?ref=<ref>
-// Solflare: https://docs.solflare.com/solflare/technical/deeplinks/other-methods/browse
-//   https://solflare.com/ul/v1/browse/<url>?ref=<ref>
 const PINNED_WALLETS = [
   {
     key: 'phantom',
     label: 'Phantom',
-    installUrl: 'https://phantom.com/download',
+    installUrl: PHANTOM_INSTALL_URL,
     test: (name) => /^phantom\b/i.test(name),
-    browseUrl(pageUrl, origin) {
-      return `https://phantom.com/ul/browse/${encodeURIComponent(pageUrl)}?ref=${encodeURIComponent(origin)}`;
-    },
+    browseUrl: phantomBrowseUrl,
   },
   {
     key: 'solflare',
     label: 'Solflare',
-    installUrl: 'https://solflare.com/download',
+    installUrl: SOLFLARE_INSTALL_URL,
     test: (name) => /^solflare\b/i.test(name),
-    browseUrl(pageUrl, origin) {
-      return `https://solflare.com/ul/v1/browse/${encodeURIComponent(pageUrl)}?ref=${encodeURIComponent(origin)}`;
-    },
+    browseUrl: solflareBrowseUrl,
   },
 ];
 
-export function isMobileUserAgent(userAgent) {
-  return /Android|iPhone|iPad|iPod/i.test(String(userAgent || ''));
+const WALLET_BROWSER_UA = /Phantom|Solflare|Backpack/i;
+
+// iPadOS 13+ Safari and iPhone "Request Desktop Website" present as Macintosh.
+// A Mac reports maxTouchPoints 0; those iOS browsers report more than one.
+export function isMobileUserAgent(userAgent, maxTouchPoints = 0) {
+  const ua = String(userAgent || '');
+  if (/Android|iPhone|iPad|iPod/i.test(ua)) return true;
+  return /Macintosh/i.test(ua) && Number(maxTouchPoints) > 1;
 }
 
-export function isInWalletBrowser(userAgent, scope) {
-  if (/Phantom|Solflare/i.test(String(userAgent || ''))) return true;
-  const target = scope || (typeof window === 'undefined' ? null : window);
-  if (!target) return false;
+function injectedWalletPresent(scope) {
+  if (!scope) return false;
   try {
-    if (target.phantom?.solana || target.solflare) return true;
+    if (scope.phantom?.solana || scope.solflare || scope.backpack) return true;
+    const legacy = scope.solana;
+    if (legacy && (legacy.isPhantom || legacy.isSolflare || legacy.isBackpack)) return true;
   } catch {
     return true;
   }
   return false;
+}
+
+export function isInWalletBrowser(userAgent, scope) {
+  if (WALLET_BROWSER_UA.test(String(userAgent || ''))) return true;
+  const target = scope !== undefined
+    ? scope
+    : (typeof window === 'undefined' ? null : window);
+  return injectedWalletPresent(target);
+}
+
+export function readWalletConnectEnv() {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return {
+      userAgent: '',
+      maxTouchPoints: 0,
+      isMobile: false,
+      inWalletBrowser: false,
+    };
+  }
+  const userAgent = String(navigator.userAgent || '');
+  const maxTouchPoints = Number(navigator.maxTouchPoints || 0);
+  return {
+    userAgent,
+    maxTouchPoints,
+    isMobile: isMobileUserAgent(userAgent, maxTouchPoints),
+    inWalletBrowser: isInWalletBrowser(userAgent, window),
+  };
 }
 
 export function isSolanaMainnetChain(chain) {
