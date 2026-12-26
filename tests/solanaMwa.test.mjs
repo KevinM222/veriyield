@@ -101,7 +101,7 @@ function mockMwaWallet(registry, config) {
 function pickerListing(wallets, env) {
   const allowMwa = shouldRegisterMobileWalletAdapter(env);
   const rows = arrangeWalletRows(walletsForPicker(wallets, { allowMwa }), {
-    isMobile: isMobileUserAgent(env.userAgent),
+    isMobile: isMobileUserAgent(env.userAgent, env.maxTouchPoints || 0),
     inWalletBrowser: env.inWalletBrowser,
     deferMissing: false,
   });

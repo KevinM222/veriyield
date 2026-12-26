@@ -84,6 +84,7 @@ async function main() {
     '--test-concurrency=1',
     '--test-force-exit',
     'tests/e2e/smoke.mjs',
+    'tests/e2e/solana-mobile.mjs',
   ], { env: testEnv, stdio: 'inherit' });
   let code = 1;
   try {
