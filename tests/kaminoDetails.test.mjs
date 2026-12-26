@@ -44,7 +44,7 @@ test('reserve details use only fields that are present', () => {
   assert.equal(partial.totalSupplied, null);
   assert.equal(/safe|guaranteed/i.test(WITHDRAWAL_NOTE), false);
   assert.match(WITHDRAWAL_NOTE, /available liquidity/);
-  assert.match(WITHDRAWAL_NOTE, /variable and delayed/);
+  assert.equal(WITHDRAWAL_NOTE, 'Withdrawals may be limited by available liquidity.');
 });
 
 test('vault details keep utilization and available liquidity and skip a missing borrow rate', () => {

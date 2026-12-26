@@ -26,10 +26,10 @@ function apyRatio(apyDecimal) {
 }
 
 export function compareNote(kind) {
-  if (kind === 'Earn') {
-    return 'Variable rate. Earn vault, strategy managed. Rates are delayed.';
+  if (kind === 'Earn' || kind === 'Lend' || kind) {
+    return 'Variable rate. Delayed.';
   }
-  return 'Variable rate. Lending rate moves with utilization. Rates are delayed.';
+  return 'Variable rate. Delayed.';
 }
 
 export function toggleCompare(current, key) {
