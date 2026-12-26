@@ -26,7 +26,7 @@ function apyRatio(apyDecimal) {
 }
 
 export function compareNote(kind) {
-  if (kind === 'Earn' || kind === 'Lend' || kind) {
+  if (kind === 'Earn') {
     return 'Variable rate. Delayed.';
   }
   return 'Variable rate. Delayed.';
