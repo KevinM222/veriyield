@@ -210,7 +210,7 @@ export function SolanaKaminoPreview({ product }) {
             <div>
               <dt className="text-xs text-gray-300">Wallet send path</dt>
               <dd className="text-sm text-gray-200">
-                {signPath?.ok ? signPath.path : 'No sign path.'}
+                {signPath?.ok ? signPath.path : "Wallet can't sign."}
               </dd>
             </div>
             <div>
