@@ -245,5 +245,5 @@ export function formatChangeSummary(moves) {
   if (!rows.length) return '';
   const parts = rows.slice(0, 3).map((move) => `${move.name} is ${move.direction} ${move.points} pts`);
   const extra = rows.length > 3 ? `, and ${rows.length - 3} more` : '';
-  return `What changed: ${parts.join(', ')}${extra}. Rates are delayed and variable.`;
+  return `What changed: ${parts.join(', ')}${extra}. Rates are variable.`;
 }

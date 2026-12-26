@@ -7,7 +7,7 @@ test('compare keeps at most three products and describes rates as variable', () 
   assert.deepEqual(toggleCompare(['a', 'b'], 'c'), ['a', 'b', 'c']);
   assert.deepEqual(toggleCompare(['a', 'b', 'c'], 'd'), ['a', 'b', 'c']);
   assert.match(compareNote('Lend'), /Variable rate/);
-  assert.match(compareNote('Earn'), /Earn vault, strategy managed/);
+  assert.match(compareNote('Earn'), /Variable rate/);
   assert.equal(/safe|guaranteed/i.test(compareNote('Lend')), false);
   assert.equal(/safe|guaranteed/i.test(compareNote('Earn')), false);
 });

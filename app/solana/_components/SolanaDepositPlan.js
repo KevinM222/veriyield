@@ -18,21 +18,21 @@ const WITHDRAW_STEPS = ['Choose position', 'Enter amount', 'Review', 'Confirm in
 
 function messageFor(plan, connected, mode) {
   if (!plan) return '';
-  if (plan.status === 'empty') return mode === 'withdraw' ? 'Enter an amount to estimate the withdrawal.' : 'Enter an amount to estimate yield.';
-  if (plan.status === 'invalid') return 'Enter a plain number using this token’s decimals.';
+  if (plan.status === 'empty') return 'Enter an amount.';
+  if (plan.status === 'invalid') return 'Enter a number.';
   if (plan.status === 'zero') return 'Enter an amount greater than zero.';
-  if (plan.status === 'no-position') return 'No Kamino position yet.';
+  if (plan.status === 'no-position') return 'No Kamino position.';
   if (plan.status === 'insufficient') {
     return mode === 'withdraw'
-      ? 'That amount is larger than the Kamino position.'
-      : 'That amount is larger than the wallet balance.';
+      ? 'Amount is above the position.'
+      : 'Amount is above the balance.';
   }
   if (plan.status === 'balance-unavailable') {
     return connected
-      ? 'This token’s balance could not be read, so the amount cannot be checked.'
+      ? 'Balance unavailable.'
       : 'Connect wallet';
   }
-  if (mode === 'deposit' && plan.status === 'ok' && !plan.yields) return 'This product has no supply APY, so a yield estimate is unavailable.';
+  if (mode === 'deposit' && plan.status === 'ok' && !plan.yields) return 'No supply APY.';
   return '';
 }
 
@@ -195,12 +195,11 @@ export function SolanaDepositPlan({ product, positions, kaminoUpdatedAt = 0 }) {
       </div>
       <h3 className="mt-3 text-base font-semibold text-white">{mode === 'withdraw' ? 'Withdraw' : 'Deposit'}</h3>
       <p className="mt-1 text-sm text-gray-300">
-        Estimate only. Nothing is signed or sent. {mode === 'withdraw' ? 'Coming soon: Withdraw.' : 'The supply APY is variable and not guaranteed.'}
+        Estimate only. Nothing is signed or sent.
       </p>
       {!product ? (
         <p className="mt-3 text-sm text-gray-300">
-          {address ? 'Choose a lend or earn row.' : 'Connect wallet'}
-          {mode === 'withdraw' ? ' A withdraw plan needs a Kamino position for that row.' : ' Nothing is signed or sent.'}
+          {address ? 'Choose a product.' : 'Connect wallet'}
         </p>
       ) : (
         <>
@@ -217,7 +216,7 @@ export function SolanaDepositPlan({ product, positions, kaminoUpdatedAt = 0 }) {
           </ol>
           <p className="mt-3 text-sm text-white">{product.name}</p>
           <p className="text-xs text-gray-400">
-            {mode === 'withdraw' ? 'Position' : 'Wallet balance'} {mode === 'withdraw' ? (plan?.current || 'No Kamino position yet') : balanceLabel}
+            {mode === 'withdraw' ? 'Position' : 'Wallet balance'} {mode === 'withdraw' ? (plan?.current ? `${plan.current} ${product.symbol}` : 'No Kamino position.') : balanceLabel}
             {' · '}Supply APY {product.supplyApy || 'unavailable'}
           </p>
           <label className="mt-4 block text-sm text-gray-300" htmlFor="kamino-amount">
@@ -250,9 +249,9 @@ export function SolanaDepositPlan({ product, positions, kaminoUpdatedAt = 0 }) {
           {mode === 'deposit' ? (
             <div className="mt-3">
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <p className="text-sm text-gray-200">Daily {depositPlan?.yields?.daily ?? '—'}</p>
-                <p className="text-sm text-gray-200">Monthly {depositPlan?.yields?.monthly ?? '—'}</p>
-                <p className="text-sm text-gray-200">Yearly {depositPlan?.yields?.yearly ?? '—'}</p>
+                <p className="text-sm text-gray-200">Daily {depositPlan?.yields?.daily ?? '—'} {product.symbol}</p>
+                <p className="text-sm text-gray-200">Monthly {depositPlan?.yields?.monthly ?? '—'} {product.symbol}</p>
+                <p className="text-sm text-gray-200">Yearly {depositPlan?.yields?.yearly ?? '—'} {product.symbol}</p>
               </div>
               <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <label className="text-sm text-gray-300" htmlFor="kamino-target">
@@ -280,24 +279,24 @@ export function SolanaDepositPlan({ product, positions, kaminoUpdatedAt = 0 }) {
               </div>
               <p className="mt-2 text-sm text-gray-200" role="status" aria-live="polite">
                 {goal?.status === 'ok' ? `Estimated time: ${goal.timeLabel}. ` : ''}
-                Simple estimate, not compounded. Rates change.
+                Simple estimate. Rates change.
               </p>
               {goal?.status === 'ok' && goal.rows.length ? (
                 <table className="mt-2 w-full text-left text-sm text-gray-200">
-                  <caption className="sr-only">Month by month estimate, not compounded</caption>
+                  <caption className="sr-only">Month by month estimate in {product.symbol}</caption>
                   <thead>
                     <tr>
                       <th scope="col" className="py-2 font-semibold">Month</th>
-                      <th scope="col" className="py-2 font-semibold">Added</th>
-                      <th scope="col" className="py-2 font-semibold">Balance</th>
+                      <th scope="col" className="py-2 font-semibold">Added ({product.symbol})</th>
+                      <th scope="col" className="py-2 font-semibold">Balance ({product.symbol})</th>
                     </tr>
                   </thead>
                   <tbody>
                     {goal.rows.map((row) => (
                       <tr key={row.month} className="border-t border-gray-700">
                         <th scope="row" className="py-2 font-medium">{row.month}</th>
-                        <td className="py-2">{row.gained}</td>
-                        <td className="py-2">{row.balance}</td>
+                        <td className="py-2">{row.gained} {product.symbol}</td>
+                        <td className="py-2">{row.balance} {product.symbol}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -324,10 +323,10 @@ export function SolanaDepositPlan({ product, positions, kaminoUpdatedAt = 0 }) {
               <h4 className="text-sm font-semibold text-cyan">{mode === 'withdraw' ? 'Coming soon: Withdraw' : 'Coming soon: Deposit'}</h4>
               <p className="mt-2 text-sm text-gray-200">
                 {mode === 'withdraw'
-                  ? `A later release would ask your wallet to withdraw ${amount} ${product.symbol} from ${product.name}. Estimated value ${withdrawPlan?.valueLabel || 'unavailable'}. Projected position ${plan?.projected ?? 'unavailable'} ${product.symbol}.`
-                  : `A later release would ask your wallet to supply ${amount} ${product.symbol} to ${product.name}. Estimated yearly yield ${depositPlan?.yields?.yearly ?? 'unavailable'} ${product.symbol}. Projected position ${plan?.projected ?? 'unavailable'} ${product.symbol}.`}
+                  ? `Withdraw ${amount} ${product.symbol} from ${product.name}. Value ${withdrawPlan?.valueLabel || 'unavailable'}. Projected ${plan?.projected ?? 'unavailable'} ${product.symbol}.`
+                  : `Supply ${amount} ${product.symbol} to ${product.name}. Yearly yield ${depositPlan?.yields?.yearly ?? 'unavailable'} ${product.symbol}. Projected ${plan?.projected ?? 'unavailable'} ${product.symbol}.`}
               </p>
-              <p className="mt-2 text-sm text-gray-300">What will happen today: nothing. This page does not build, sign, or send that {mode === 'withdraw' ? 'withdrawal' : 'supply'}.</p>
+              <p className="mt-2 text-sm text-gray-300">Nothing is signed or sent.</p>
               <div className="mt-4 flex flex-wrap gap-2">
                 <button type="button" onClick={() => setStep(1)} className="min-h-11 rounded-lg border border-gray-600 bg-gray-800 px-4 text-sm font-semibold text-white hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan">Edit amount</button>
                 <button type="button" disabled aria-disabled="true" className="min-h-11 cursor-not-allowed rounded-lg border border-gray-600 bg-slate-700 px-4 text-sm font-semibold text-slate-100">Coming soon</button>

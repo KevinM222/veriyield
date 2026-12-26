@@ -10,9 +10,9 @@ import {
   consumeWalletMarker,
   findPinnedWallet,
   isInWalletBrowser,
-  isMobileUserAgent,
   pickMainnetAccount,
   preferredPinKey,
+  readWalletConnectEnv,
   walletReconnectSuppressed,
 } from '../_lib/mobileWallet';
 import { noWalletMessage, walletOpenMessage, walletReconnectMessage } from '../_lib/connectCopy';
@@ -79,9 +79,10 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
   const [error, setError] = useState('');
   const [probe, setProbe] = useState(0);
   const [missingReady, setMissingReady] = useState(false);
-  const userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent;
-  const isMobile = typeof navigator !== 'undefined' && isMobileUserAgent(userAgent);
-  const inWalletBrowser = isInWalletBrowser(userAgent);
+  const env = readWalletConnectEnv();
+  const userAgent = env.userAgent;
+  const isMobile = env.isMobile;
+  const inWalletBrowser = env.inWalletBrowser;
   const allowMwa = shouldRegisterMobileWalletAdapter();
   const pickerWallets = useMemo(
     () => walletsForPicker(wallets, { allowMwa }),
@@ -179,6 +180,7 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
                 <a
                   key={row.pin.key}
                   href={href}
+                  target="_self"
                   className={undiscoveredRowClass}
                 >
                   <span>{row.pin.label}</span>

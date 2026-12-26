@@ -50,7 +50,10 @@ export function readMwaBrowserEnv() {
   return {
     hasWindow: true,
     userAgent,
-    inWalletBrowser: isInWalletBrowser(userAgent),
+    inWalletBrowser: isInWalletBrowser(
+      userAgent,
+      typeof window === 'undefined' ? null : window,
+    ),
     isSecureContext: Boolean(window.isSecureContext),
   };
 }

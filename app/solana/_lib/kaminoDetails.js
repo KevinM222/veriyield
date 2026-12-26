@@ -1,7 +1,7 @@
 import { shortenAddress } from './format';
 import { formatRate, formatUiAmount, formatUsd, isAddress } from './kaminoView';
 
-export const WITHDRAWAL_NOTE = 'Withdrawals depend on available liquidity. If liquidity is in use, a withdrawal can be limited to what is available. Supply and borrow rates are variable and delayed.';
+export const WITHDRAWAL_NOTE = 'Withdrawals may be limited by available liquidity.';
 
 export const DETAIL_FIELDS = [
   ['supplyApy', 'Supply APY'],

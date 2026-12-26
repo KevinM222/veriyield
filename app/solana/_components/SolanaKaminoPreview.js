@@ -6,7 +6,6 @@ import { previewKaminoAction } from '../_lib/kaminoTxPlan';
 import { shouldApplyPreviewResult } from '../_lib/kaminoPreviewState';
 import { recordedWalletCapabilities } from '../_lib/walletCapabilities';
 import { chooseSignPath } from '../_lib/txSignPath';
-import { clientTxSigningEnabled } from '../_lib/txSigningFlag';
 import { useSolanaSessionReady } from './SolanaProvider';
 
 const ACTIONS = [
@@ -36,7 +35,6 @@ export function SolanaKaminoPreview({ product }) {
 
   const address = selectedAccount?.address;
   const lend = product?.kind === 'Lend';
-  const signingEnabled = clientTxSigningEnabled();
   const currentRequest = {
     reserve: product?.id || '',
     wallet: address || '',
@@ -100,7 +98,7 @@ export function SolanaKaminoPreview({ product }) {
         ? 'The preview is busy. Try again.'
         : caught?.message === 'reserve not allowed' || caught?.message === 'invalid amount' || caught?.message === 'invalid action' || caught?.message === 'invalid address'
           ? 'That preview request was rejected.'
-          : 'The simulation preview could not be loaded.');
+          : 'Preview failed.');
     } finally {
       if (requestId === requestIdRef.current) setPending(false);
     }
@@ -117,13 +115,13 @@ export function SolanaKaminoPreview({ product }) {
     <div className="mt-5 rounded-xl border border-gray-700 p-4" role="region" aria-labelledby="kamino-preview-title">
       <h3 id="kamino-preview-title" className="text-sm font-semibold tracking-wide text-gray-300">Preview (simulation only)</h3>
       <p className="mt-2 text-sm text-gray-300">
-        Builds a Kamino lend transaction on the server and simulates it. The review below is what a later signature would approve. Nothing is signed or sent. Deposit, withdraw, borrow, and repay stay off.
+        Preview (simulation only). Nothing is signed or sent.
       </p>
       {!lend ? (
-        <p className="mt-3 text-sm text-gray-300">Select a lend reserve to preview a simulation.</p>
+        <p className="mt-3 text-sm text-gray-300">Select a lend product.</p>
       ) : null}
       {lend && !address ? (
-        <p className="mt-3 text-sm text-gray-300">Connect a wallet to preview a simulation for that address.</p>
+        <p className="mt-3 text-sm text-gray-300">Connect a wallet to preview.</p>
       ) : null}
       {lend && address ? (
         <>
@@ -168,8 +166,7 @@ export function SolanaKaminoPreview({ product }) {
         <div className="mt-4" role="region" aria-labelledby="kamino-review-title">
           <h4 id="kamino-review-title" className="text-sm font-semibold tracking-wide text-gray-300">Pre-sign review</h4>
           <p className="mt-2 text-sm text-gray-300">
-            {review?.summary || `${preview.action} ${preview.amount} ${preview.symbol}`}. Signing stays off
-            {signingEnabled ? '' : ' while the signing flag is unset'}.
+            {review?.summary || `${preview.action} ${preview.amount} ${preview.symbol}`}. Signing stays off.
           </p>
           <dl className="mt-4 grid grid-cols-1 gap-2 min-[431px]:grid-cols-2">
             <div>
@@ -213,7 +210,7 @@ export function SolanaKaminoPreview({ product }) {
             <div>
               <dt className="text-xs text-gray-300">Wallet send path</dt>
               <dd className="text-sm text-gray-200">
-                {signPath?.ok ? signPath.path : 'Connect a wallet that can sign later'}
+                {signPath?.ok ? signPath.path : 'No sign path.'}
               </dd>
             </div>
             <div>
@@ -221,7 +218,7 @@ export function SolanaKaminoPreview({ product }) {
               <dd className="text-sm text-gray-200">
                 {preview.scope?.feed
                   ? `${preview.scope.fresh ? 'Fresh' : 'Not fresh'} · ${preview.scope.status}`
-                  : 'No Scope feed on this reserve'}
+                  : 'No Scope feed.'}
               </dd>
             </div>
           </dl>
@@ -234,7 +231,7 @@ export function SolanaKaminoPreview({ product }) {
                 ))}
               </ul>
             ) : (
-              <p className="mt-1 text-sm text-gray-200">No instruction list was reported.</p>
+              <p className="mt-1 text-sm text-gray-200">No instructions.</p>
             )}
           </div>
           <div className="mt-3">
@@ -248,7 +245,7 @@ export function SolanaKaminoPreview({ product }) {
                 ))}
               </ul>
             ) : (
-              <p className="mt-1 text-sm text-gray-200">No simulated balance change was reported.</p>
+              <p className="mt-1 text-sm text-gray-200">No balance change.</p>
             )}
           </div>
         </div>
