@@ -21,6 +21,7 @@ import {
   testnetVaultGate,
   vaultUserAbi,
   vaultWrite,
+  REPLACED_TX_MESSAGE,
 } from "../_lib/vaultActions";
 import { deriveVaultPanelState, reduceVaultNotice } from "../_lib/vaultPanelState";
 import {
@@ -225,6 +226,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   }
 
   async function settleTrackedReceipt(hash, step, kind, flowToken) {
+    if (flowTokenRef.current !== flowToken) return;
     setStalled(false);
     setPhase(step === "approve" ? "approve-pending" : `${step}-pending`);
     let receipt = null;
@@ -237,14 +239,31 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     if (flowTokenRef.current !== flowToken) return;
     setPhase("");
     await refreshReads();
-    if (failure || !receipt || receipt.status !== "success") {
+    // Only a receipt timeout or a receipt read error leaves the result
+    // unknown, so only those stall the panel for a Retry re-check.
+    if (failure || !receipt) {
       trackedRef.current = { kind: "receipt", hash, step };
       stalledOwnerRef.current = { address, chainId, connected: isConnected };
       setStalled(true);
       const message = isReceiptTimeout(failure)
         ? RECEIPT_NOT_CONFIRMED
-        : failure ? txFailureMessage(failure, kind) : "Transaction failed.";
+        : failure ? txFailureMessage(failure, kind) : RECEIPT_NOT_CONFIRMED;
       showNotice(reduceVaultNotice(null, { type: "flow-error", message, hash }));
+      return;
+    }
+    // A reverted receipt is final: show the failure, do not stall.
+    if (receipt.status !== "success") {
+      trackedRef.current = null;
+      setStalled(false);
+      showNotice(reduceVaultNotice(null, { type: "flow-error", message: "Transaction failed.", hash }));
+      return;
+    }
+    // A replaced or cancelled transaction returns a receipt for another hash.
+    const receiptHash = typeof receipt.transactionHash === "string" ? receipt.transactionHash : "";
+    if (receiptHash && receiptHash.toLowerCase() !== String(hash).toLowerCase()) {
+      trackedRef.current = null;
+      setStalled(false);
+      showNotice(reduceVaultNotice(null, { type: "flow-error", message: REPLACED_TX_MESSAGE, hash }));
       return;
     }
     trackedRef.current = null;
@@ -279,12 +298,18 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       setStalled(false);
       setPhase(slot.step === "approve" ? "approve" : slot.step);
       showNotice(reduceVaultNotice(null, { type: "start" }));
+      // Capture the flow token before waiting. If the account or network
+      // changes and a new flow starts meanwhile, this answer belongs to the
+      // old flow and must not touch the new one.
+      const flowToken = flowTokenRef.current;
       try {
         const hash = await waitForWalletAnswer(slot.answer);
+        if (flowTokenRef.current !== flowToken) return;
         slot.settled = true;
         if (typeof hash === "string") slot.hash = hash;
-        await settleTrackedReceipt(hash, slot.step, slot.step, flowTokenRef.current);
+        await settleTrackedReceipt(hash, slot.step, slot.step, flowToken);
       } catch (error) {
+        if (flowTokenRef.current !== flowToken) return;
         if (isNoWalletResponse(error)) {
           setPhase("");
           stalledOwnerRef.current = { address, chainId, connected: isConnected };
