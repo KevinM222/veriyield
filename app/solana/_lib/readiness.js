@@ -26,14 +26,16 @@ export function depositReadiness({
   }
 
   let amount;
-  if (!connected || typeof tokenRaw !== 'bigint') {
+  if (!connected) {
     amount = item('amount', 'warn', 'Amount not checked', 'Connect a wallet.');
+  } else if (typeof tokenRaw !== 'bigint') {
+    amount = item('amount', 'warn', 'Amount not checked', 'Refresh balances.');
   } else if (typeof amountRaw !== 'bigint') {
     amount = item('amount', 'warn', 'Enter an amount', 'Enter an amount.');
   } else if (amountRaw > tokenRaw) {
     amount = item('amount', 'warn', 'Amount is above the balance', 'Lower the amount or tap Max.');
   } else {
-    amount = item('amount', 'pass', 'Amount fits the balance', 'Amount fits.');
+    amount = item('amount', 'pass', 'Amount fits the balance', 'Within wallet balance.');
   }
 
   let sol;
@@ -70,6 +72,9 @@ export function planReadiness({
       if (typeof tokenRaw !== 'bigint') return { ...row, label: 'Kamino position unavailable', next: 'Refresh Kamino.' };
       if (tokenRaw <= 0n) return { ...row, label: 'No Kamino position.', next: 'Nothing to withdraw.' };
       return { ...row, label: 'Kamino position is available', next: 'Stay within the position.' };
+    }
+    if (row.id === 'amount' && connected && typeof tokenRaw !== 'bigint') {
+      return { ...row, next: 'Refresh Kamino.' };
     }
     if (row.id === 'amount' && typeof tokenRaw === 'bigint' && typeof amountRaw === 'bigint' && amountRaw > tokenRaw) {
       return { ...row, label: 'Amount is above the position', next: 'Lower the amount or tap Max.' };
