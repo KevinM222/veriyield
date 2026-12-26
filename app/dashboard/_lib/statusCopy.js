@@ -12,6 +12,8 @@ export const WALLET_FUNDS = 'This wallet does not have enough funds for this tra
 export const WALLET_RPC = 'The network request failed. Try again.';
 export const WALLET_FAILED = 'The transaction could not be completed.';
 export const WALLET_CHAIN_MISMATCH = 'Switch back to Base Sepolia and the same account, then retry.';
+export const WALLET_BAD_AMOUNT_DEPOSIT = 'Deposit at least 0.000002 USDC while the share price is below 1.';
+export const WALLET_BAD_AMOUNT_REDEEM = 'Redeem your full share balance, or a larger share amount.';
 export const WALLET_BAD_AMOUNT = 'The vault rejected this amount because of rounding (BadAmount). Withdraw a little less, raise max loss up to 100 bps, or redeem all shares. 10000 bps is not allowed.';
 export const WALLET_TOO_MUCH_LOSS = 'The vault rejected this withdrawal because the shortfall is above max loss (TooMuchLoss). A 0 bps withdraw can be 1 wei short at Aave. Redeem all at the default 10 bps completes. 10000 bps is not allowed.';
 export const WALLET_PAUSED = 'The vault is paused, so this action is unavailable.';
@@ -193,7 +195,7 @@ function hasChainNotAddedCode(error) {
   return false;
 }
 
-export function humanizeWalletError(error) {
+export function humanizeWalletError(error, kind) {
   const parts = [];
   const seen = new Set();
   let current = error;
@@ -221,7 +223,11 @@ export function humanizeWalletError(error) {
   if (REJECTED.test(blob)) return WALLET_REJECTED;
   if (FUNDS.test(blob)) return WALLET_FUNDS;
   if (TOO_MUCH_LOSS.test(blob)) return WALLET_TOO_MUCH_LOSS;
-  if (BAD_AMOUNT.test(blob)) return WALLET_BAD_AMOUNT;
+  if (BAD_AMOUNT.test(blob)) {
+    if (kind === 'deposit' || kind === 'approve') return WALLET_BAD_AMOUNT_DEPOSIT;
+    if (kind === 'redeem') return WALLET_BAD_AMOUNT_REDEEM;
+    return WALLET_BAD_AMOUNT;
+  }
   if (PAUSED.test(blob)) return WALLET_PAUSED;
   if (RPC.test(blob)) return WALLET_RPC;
   return WALLET_FAILED;

@@ -27,8 +27,8 @@ test('a saved risk profile survives a later read in the same session', () => {
   assert.match(guardrailSessionCopy(saved.risk, saved.maxExposure), /browser session on this device/);
   assert.equal(guardrailExposureLabel(saved.maxExposure), 'max exposure 12%');
   assert.match(guardrailSessionCopy(saved.risk, saved.maxExposure), /max exposure 12%/);
-  assert.equal(guardrailCardExposure(saved.maxExposure), 'Max exposure 12% (simulated)');
-  assert.equal(guardrailCardExposure(DEFAULT_GUARDRAILS.maxExposure), 'Max exposure 30% (simulated)');
+  assert.equal(guardrailCardExposure(saved.maxExposure), 'Max exposure 12% (Preview)');
+  assert.equal(guardrailCardExposure(DEFAULT_GUARDRAILS.maxExposure), 'Max exposure 30% (Preview)');
   assert.equal(box.getItem(GUARDRAIL_STORAGE_KEY).includes('Conservative'), true);
 });
 

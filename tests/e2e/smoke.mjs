@@ -312,13 +312,13 @@ test('landing page does not prompt a wallet and links both dashboards', { timeou
   const session = await openSession();
   try {
     await goto(session.page, '/');
-    await expectText(session.page, 'Multichain EVM Dashboard');
+    await expectText(session.page, 'Multichain Dashboard');
     await expectText(session.page, 'Solana Dashboard');
     const links = await session.page.$$eval('a', (nodes) => nodes.map((node) => ({
       text: node.textContent.trim(),
       href: node.getAttribute('href'),
     })));
-    const evm = links.find((link) => link.text === 'Multichain EVM Dashboard');
+    const evm = links.find((link) => link.text === 'Multichain Dashboard');
     const solana = links.find((link) => link.text === 'Solana Dashboard');
     if (!evm || evm.href !== '/dashboard') throw new Error(`EVM link was ${JSON.stringify(evm)}`);
     if (!solana || solana.href !== '/solana') throw new Error(`Solana link was ${JSON.stringify(solana)}`);
@@ -357,8 +357,8 @@ test('dashboard checklist starts disconnected and does not request a wallet', { 
     await assertAbsent(session.page, 'Not running yet');
     await assertAbsent(session.page, 'Not monitoring');
     await expectText(session.page, '"Chainlink Secured" is preview only');
-    await expectText(session.page, '"CRE Verified" is preview only');
-    await expectText(session.page, 'Illustrative sample (30d)');
+    await expectText(session.page, 'CRE Verified: Preview, not live');
+    await expectText(session.page, 'Sample chart (Preview)');
     await assertAbsent(session.page, 'Vault limits could not be read.');
     const early = await pageText(session.page);
     if (early.includes('Wallet connected')) throw new Error('checklist claimed a wallet before connect');
@@ -395,7 +395,7 @@ test('SI Agent panel says the checks are unavailable when the status route fails
     await goto(session.page, '/dashboard');
     await expectText(session.page, 'Chainlink checks unavailable');
     await expectText(session.page, 'nothing is being reported right now');
-    await expectText(session.page, '"CRE Verified" is preview only');
+    await expectText(session.page, 'CRE Verified: Preview, not live');
     await assertAbsent(session.page, 'checks: 31/32');
     await assertNeverSigned(session);
   } finally {
@@ -415,7 +415,7 @@ test('RainbowKit connect moves the checklist through connecting and connected', 
     await expectText(session.page, SHORT);
     await expectText(session.page, '1. Done');
     await expectText(session.page, '2. Now');
-    await expectText(session.page, 'network dropdown at the top of the page');
+    await expectText(session.page, 'network menu');
     const chainButtons = await session.page.$$eval('[data-testid="rk-chain-button"]', (nodes) => nodes.length);
     if (chainButtons !== 1) throw new Error(`expected one chain button, saw ${chainButtons}`);
     const text = await pageText(session.page);
@@ -446,7 +446,7 @@ test('the one network dropdown lists every chain and switching updates the page'
     await assertAbsent(session.page, 'EVM Chains');
     await chooseChain(session.page, 8453);
     await expectText(session.page, 'Aave V3 USDC supply rate (live)');
-    await expectText(session.page, 'variable · sourced from Aave, not Chainlink, not vault earnings');
+    await expectText(session.page, 'variable · from Aave');
     await expectText(session.page, 'the official mainnet vault is not deployed');
     await expectText(session.page, 'The Base Sepolia testnet vault below is live.');
     const onBase = await session.page.evaluate(() => window.__veriyieldMock.chainId);
@@ -465,7 +465,7 @@ test('the one network dropdown lists every chain and switching updates the page'
 
     await chooseChain(session.page, 84532);
     await expectText(session.page, 'This wallet is on Base Sepolia.');
-    await expectText(session.page, 'Sequencer check bypassed on Base Sepolia');
+    await expectText(session.page, 'Sequencer check: bypassed (testnet)');
     await expectText(session.page, 'Hook cap 1,000,000,000 USDC');
     await expectText(session.page, 'USDC/USD $1.00');
     await expectText(session.page, 'Aave V3 USDC supply rate (live)');
@@ -476,23 +476,23 @@ test('the one network dropdown lists every chain and switching updates the page'
       return heading?.parentElement?.innerText || '';
     });
     if (riskCard.includes('remaining room')) throw new Error('the risk card repeated the vault card remaining room');
-    await expectText(session.page, 'Idle floor 0 USDC (20% of assets) · vault minimum idle 0 USDC');
+    await expectText(session.page, 'Idle floor: 0 USDC (20%)');
     await expectText(session.page, 'Epoch move cap 25% · cooldown 1 hour');
-    await expectText(session.page, 'Illustrative sample (30d)');
-    await expectText(session.page, '"CRE Verified" is preview only');
+    await expectText(session.page, 'Sample chart (Preview)');
+    await expectText(session.page, 'CRE Verified: Preview, not live');
     await expectText(session.page, '"Chainlink Secured" is preview only');
     await expectText(session.page, 'Strategy is not active');
     await expectText(session.page, 'No report has been recorded yet. Stale.');
     await expectText(session.page, 'Idle 0 USDC · In the strategy 0 USDC.');
-    await expectText(session.page, 'No automated keeper is registered.');
+    await expectText(session.page, 'No keeper registered.');
     const keeperText = await pageText(session.page);
     if (keeperText.includes('running on a schedule')) throw new Error('the keeper line still claims a schedule');
-    await expectText(session.page, 'The published allocator address is not registered.');
+    await expectText(session.page, 'Allocator not registered.');
     const sepoliaCard = await pageText(session.page);
     if (sepoliaCard.includes('Not running yet')) throw new Error('Base Sepolia still uses the preview agent headline');
     if (/\bActive\b/.test(sepoliaCard)) throw new Error('Base Sepolia labeled the agent Active');
     await expectText(session.page, 'Withdraw or redeem');
-    await expectText(session.page, 'Base Sepolia testnet: use the Testnet vault panel');
+    await expectText(session.page, 'Use the Testnet vault above.');
     const onSepolia = await session.page.evaluate(() => window.__veriyieldMock.chainId);
     if (onSepolia !== '0x14a34') throw new Error(`Base Sepolia switch left chain ${onSepolia}`);
     const text = await pageText(session.page);
@@ -565,11 +565,11 @@ test('Base Sepolia position is pending, then a nonzero position enables deposit,
     await goto(session.page, '/dashboard');
     await connect(session.page, { chainId: '0x14a34' });
     await expectText(session.page, 'Reading vault balances…');
-    await expectText(session.page, 'Vault shares: …');
+    await expectText(session.page, 'Your vault shares: …');
     await expectText(session.page, 'Share value: …');
-    await expectText(session.page, 'Wallet USDC: …');
+    await expectText(session.page, 'Wallet USDC (Base Sepolia): …');
     const pendingText = await pageText(session.page);
-    if (pendingText.includes('Vault shares: 0')) throw new Error('a pending read was shown as zero shares');
+    if (pendingText.includes('Your vault shares: 0')) throw new Error('a pending read was shown as zero shares');
     if (pendingText.includes('Share value: 0')) throw new Error('a pending share value was shown as zero');
     await typeAmount(session.page, 'USDC amount', '1');
     await typeAmount(session.page, 'USDC assets', '1');
@@ -587,13 +587,13 @@ test('Base Sepolia position is pending, then a nonzero position enables deposit,
     }
 
     session.scenario.release();
-    await expectText(session.page, 'Vault shares: 1.5');
+    await expectText(session.page, 'Your vault shares: 1.5');
     await expectText(session.page, 'Share value: 1.5 USDC');
-    await expectText(session.page, 'Wallet USDC: 2 USDC');
+    await expectText(session.page, 'Wallet USDC (Base Sepolia): 2 USDC');
     await expectText(session.page, '4. Done');
-    await expectText(session.page, 'You hold 1.5 shares from a deposit.');
+    await expectText(session.page, 'Your vault shares: 1.5.');
     await expectText(session.page, '5. Done');
-    await expectText(session.page, 'kept on this device only');
+    await expectText(session.page, 'Saved on this device only');
     await expectText(session.page, '6. Now');
     await expectText(session.page, '1.0000 ETH');
     for (const token of FAUCET) {
@@ -653,12 +653,12 @@ test('a failed Base Sepolia read stays unavailable and disables the vault button
     await goto(session.page, '/dashboard');
     await connect(session.page, { chainId: '0x14a34' });
     await expectText(session.page, 'The vault balances could not be read.');
-    await expectText(session.page, 'Vault shares: Unavailable');
+    await expectText(session.page, 'Your vault shares: Unavailable');
     await expectText(session.page, 'Share value: Unavailable');
-    await expectText(session.page, 'Wallet USDC: Unavailable');
+    await expectText(session.page, 'Wallet USDC (Base Sepolia): Unavailable');
     const text = await pageText(session.page);
-    if (text.includes('Vault shares: 0')) throw new Error('a failed read was shown as zero shares');
-    if (text.includes('Vault shares: 1.5')) throw new Error('a failed read was shown as a balance');
+    if (text.includes('Your vault shares: 0')) throw new Error('a failed read was shown as zero shares');
+    if (text.includes('Your vault shares: 1.5')) throw new Error('a failed read was shown as a balance');
     const retry = await session.page.$$eval('button', (nodes) => nodes
       .filter((node) => node.textContent.trim() === 'Retry')
       .map((node) => node.disabled));
@@ -687,15 +687,15 @@ test('a full withdraw reads back as a true zero, not a pending or failed positio
     session.scenario.totalAssets = 0n;
     await goto(session.page, '/dashboard');
     await connect(session.page, { chainId: '0x14a34' });
-    await expectText(session.page, 'Vault shares: 0');
+    await expectText(session.page, 'Your vault shares: 0');
     await expectText(session.page, 'Share value: 0 USDC');
-    await expectText(session.page, 'Wallet USDC: 5 USDC');
+    await expectText(session.page, 'Wallet USDC (Base Sepolia): 5 USDC');
     await expectText(session.page, 'Max withdraw: 0 USDC');
     await expectText(session.page, 'Withdraw limit: 0 USDC');
     await expectText(session.page, 'Redeem limit: 0 shares');
     await expectText(session.page, 'No vault shares yet.');
     const text = await pageText(session.page);
-    if (text.includes('Vault shares: …') || text.includes('Vault shares: Unavailable')) {
+    if (text.includes('Your vault shares: …') || text.includes('Your vault shares: Unavailable')) {
       throw new Error('a confirmed zero position was still pending or failed');
     }
     if (text.includes('Share value: …') || text.includes('Share value: Unavailable')) {
@@ -795,7 +795,7 @@ test('a rejected vault prompt is shown once and clears on the next action', { ti
     session.scenario.maxRedeem = 2_500_000n;
     await goto(session.page, '/dashboard');
     await connect(session.page, { chainId: '0x14a34' });
-    await expectText(session.page, 'Vault shares: 2.5');
+    await expectText(session.page, 'Your vault shares: 2.5');
     await session.page.evaluate(() => {
       window.__veriyieldMock.txMode = 'reject';
     });
@@ -943,9 +943,9 @@ test('switching chains updates tokens, the vault panel, and the checklist', { ti
     fundFaucet(session.scenario);
     await goto(session.page, '/dashboard');
     await connect(session.page, { chainId: '0x14a34' });
-    await expectText(session.page, 'You hold 1.5 shares from a deposit.');
+    await expectText(session.page, 'Your vault shares: 1.5.');
     await expectText(session.page, '1.5000 vyUSDC-test');
-    await expectText(session.page, 'Illustrative sample (30d)');
+    await expectText(session.page, 'Sample chart (Preview)');
     let previousAsset = 'vyUSDC-test';
     for (const marker of markers) {
       await chooseChain(session.page, marker.id);
@@ -957,7 +957,7 @@ test('switching chains updates tokens, the vault panel, and the checklist', { ti
       );
       await expectText(session.page, marker.headline);
       await expectText(session.page, marker.text);
-      await expectText(session.page, 'Illustrative sample (30d)');
+      await expectText(session.page, 'Sample chart (Preview)');
       const headline = await portfolioHeadlineText(session.page);
       if (headline !== marker.headline) throw new Error(`chain ${marker.id} headline was ${JSON.stringify(headline)}`);
       const body = await pageText(session.page);
@@ -966,7 +966,7 @@ test('switching chains updates tokens, the vault panel, and the checklist', { ti
         if (body.includes('Target ~8.4% APY')) throw new Error('Base Sepolia showed the mainnet preview APY');
         if (!body.includes('1.5000 vyUSDC-test')) throw new Error('Base Sepolia dropped the vault share balance');
         if (body.includes('USDG')) throw new Error('Base Sepolia still listed USDG');
-      } else if (body.includes('You hold 1.5 shares from a deposit.') || body.includes('1.5000 vyUSDC-test')) {
+      } else if (body.includes('Your vault shares: 1.5.') || body.includes('1.5000 vyUSDC-test')) {
         throw new Error(`chain ${marker.id} kept a Base Sepolia share balance`);
       }
       if (body.includes('This wallet is on Base Sepolia.') && marker.id !== 84532) {
@@ -1009,7 +1009,7 @@ test('vault buttons explain disconnected, wrong network, and a zero USDC balance
     if (!disconnected?.[0]?.disabled) throw new Error(`disconnected deposit was ${JSON.stringify(disconnected)}`);
 
     await connect(session.page);
-    await expectText(session.page, 'Choose Base Sepolia in the network dropdown');
+    await expectText(session.page, 'Choose Base Sepolia in the network menu');
     await typeAmount(session.page, 'USDC amount', '1');
     await session.page.waitForFunction(() => !document.body.innerText.includes('Vault limit is still loading.'), { timeout: 10000 });
     const wrong = await vaultButtons(session.page, 'Deposit');
@@ -1025,8 +1025,8 @@ test('vault buttons explain disconnected, wrong network, and a zero USDC balance
     session.scenario.maxWithdraw = 0n;
     session.scenario.maxRedeem = 0n;
     await chooseChain(session.page, 84532);
-    await expectText(session.page, 'Vault shares: 0');
-    await expectText(session.page, 'Wallet USDC: 0 USDC');
+    await expectText(session.page, 'Your vault shares: 0');
+    await expectText(session.page, 'Wallet USDC (Base Sepolia): 0 USDC');
     await replaceAmount(session.page, 'USDC amount', '1');
     await expectText(session.page, 'Amount is above your balance.');
     const deposit = await vaultButtons(session.page, 'Deposit');
@@ -1066,7 +1066,7 @@ test('the dashboard header scrolls away on a phone', { timeout: 60000 }, async (
       }).slice(0, 5).map((node) => `${node.tagName} ${(node.textContent || '').trim().slice(0, 48)}`);
     });
     if (overflow.length) throw new Error(`phone layout overflowed: ${overflow.join(' | ')}`);
-    await expectText(session.page, 'Illustrative sample (30d) — not account performance');
+    await expectText(session.page, 'Sample chart (Preview)');
     await assertNeverSigned(session);
   } finally {
     await session.close();
@@ -1129,10 +1129,10 @@ test('Base Sepolia charts price per share when the window is at least 12 hours',
     await goto(session.page, '/dashboard');
     await connect(session.page, { chainId: '0x14a34' });
     await expectText(session.page, 'Vault price per share');
-    await expectText(session.page, 'Realized vault return 0.00% over 30 days (price per share). Not the Aave supply rate.');
+    await expectText(session.page, 'Vault return (30 days): 0.00%');
     await expectText(session.page, 'Aave V3 USDC supply rate (live)');
     const text = await pageText(session.page);
-    if (text.includes('Illustrative sample (30d)')) throw new Error('a real price series still showed the sample chart');
+    if (text.includes('Sample chart (Preview)')) throw new Error('a real price series still showed the sample chart');
     if (text.includes('Target ~8.4% APY')) throw new Error('the chart still names the old APY target');
     if (text.includes('EVM Chains')) throw new Error('chain list introduced EVM Chains wording');
     await assertNeverSigned(session);
@@ -1149,7 +1149,7 @@ test('a keeper found in AllocatorSet logs is named without claiming a schedule',
     await goto(session.page, '/dashboard');
     await connect(session.page, { chainId: '0x14a34' });
     await expectText(session.page, 'Keeper 0x11…11 is registered as an allocator. No guarded strategy move yet.');
-    await expectText(session.page, 'The published allocator address is not registered.');
+    await expectText(session.page, 'Allocator not registered.');
     const text = await pageText(session.page);
     if (text.includes('No automated keeper is registered')) throw new Error('a granted keeper was reported missing');
     if (text.includes('schedule')) throw new Error('the keeper line claimed a schedule');
@@ -1170,17 +1170,17 @@ test('Base Sepolia shows the wallet position, deposit room, feed age, and no rea
     session.scenario.usdcBalance = 2_000_000n;
     await goto(session.page, '/dashboard');
     await connect(session.page, { chainId: '0x14a34' });
-    await expectText(session.page, 'Vault shares: 1.5');
+    await expectText(session.page, 'Your vault shares: 1.5');
     await expectText(session.page, 'Assets: 1.5 USDC');
     await expectText(session.page, 'Max withdraw: 10 USDC');
     await expectText(session.page, 'Hook cap 1,000,000,000 USDC · remaining room 997,490 USDC');
-    await expectText(session.page, 'Fresh. The deposit hook treats this feed as stale after 25 hours.');
+    await expectText(session.page, 'Fresh. Stale after 25 hours.');
     const fresh = await pageText(session.page);
-    if (!/USDC\/USD feed updated (less than a minute|1 minute) ago\. Fresh\./.test(fresh)) {
+    if (!/USDC\/USD updated (less than a minute|1 minute) ago · Fresh\./.test(fresh)) {
       throw new Error('a fresh USDC/USD round did not show its age');
     }
-    await expectText(session.page, 'Realized vault APY unavailable until a VaultLens address is published. The realized return over the readable window is shown with the portfolio.');
-    await expectText(session.page, '"CRE Verified" is preview only');
+    await expectText(session.page, 'Vault APY: unavailable.');
+    await expectText(session.page, 'CRE Verified: Preview, not live');
     await expectText(session.page, '"Chainlink Secured" is preview only');
     const text = await pageText(session.page);
     if (text.includes('Target ~8.4% APY')) throw new Error('the sample chart was presented as the vault APY');
@@ -1216,9 +1216,9 @@ test('a Chainlink round older than 25 hours is marked stale', { timeout: 60000 }
     await goto(session.page, '/dashboard');
     await connect(session.page, { chainId: '0x14a34' });
     await expectText(session.page, 'USDC/USD stale');
-    await expectText(session.page, 'USDC/USD feed updated 1 day ago. Stale. The deposit hook treats this feed as stale after 25 hours.');
+    await expectText(session.page, 'USDC/USD updated 1 day ago · Stale. Stale after 25 hours.');
     const text = await pageText(session.page);
-    if (text.includes('USDC/USD feed updated 1 day ago. Fresh')) {
+    if (text.includes('USDC/USD updated 1 day ago · Fresh')) {
       throw new Error('a 25 hour old round was still fresh');
     }
     await assertNeverSigned(session);

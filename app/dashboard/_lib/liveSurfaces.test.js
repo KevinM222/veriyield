@@ -55,14 +55,14 @@ describe("network action mode", () => {
       loading: false,
       balance: oneUsdc,
     })).toBe("");
-    expect(SEPOLIA_PANEL_ACTION).toMatch(/Testnet vault panel/);
+    expect(SEPOLIA_PANEL_ACTION).toMatch(/Testnet vault/);
   });
 });
 
 describe("portfolio yield copy", () => {
   it("labels a live Aave supply rate as variable and drops the hardcoded target", () => {
     expect(showsHardcodedTargetApy()).toBe(false);
-    expect(aaveRateDetail("live")).toBe(" · variable · sourced from Aave, not Chainlink, not vault earnings");
+    expect(aaveRateDetail("live")).toBe(" · variable · from Aave");
     expect(aaveRateDetail("loading")).toBe("");
     expect(aaveRateDetail("none")).toBe("");
     const page = readFileSync(new URL("../page.js", import.meta.url), "utf8");

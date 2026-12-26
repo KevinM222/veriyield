@@ -24,7 +24,7 @@ describe("vault accounting reads", () => {
     expect(loading.totalAssets).toBeNull();
     const html = renderToStaticMarkup(createElement(VaultAccountingView, { model: loading }));
     expect(html).toContain("Price per share: …");
-    expect(html).toContain("convertToAssets");
+    expect(html).toContain("USDC per share");
     expect(html).toContain("Total assets: …");
     expect(html).not.toContain("1.000000");
 

@@ -78,7 +78,7 @@ export function formatVaultLimits({
     status: "live",
     lines: [
       `Deposit cap ${formatUsdcCap(cap)}`,
-      `Idle floor ${formatUsdcCap(floor)} (${floorPercent} of assets) · vault minimum idle ${formatUsdcCap(minimumIdle)}`,
+      `Idle floor: ${formatUsdcCap(floor)} (${floorPercent})`,
       `Epoch move cap ${epoch} · cooldown ${wait}`,
     ],
   };

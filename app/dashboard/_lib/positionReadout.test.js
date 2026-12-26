@@ -232,7 +232,7 @@ describe("vault status copy", () => {
   it("replaces the internal deployment note and points Base Sepolia at the testnet panel", () => {
     expect(NO_VAULT_PUBLISHED).toMatch(/official mainnet vault is not deployed/);
     expect(NO_VAULT_PUBLISHED).not.toMatch(/Vault bot/i);
-    expect(TESTNET_PANEL_POINTER).toMatch(/Testnet vault panel/);
+    expect(TESTNET_PANEL_POINTER).toMatch(/Testnet vault/);
     expect(TESTNET_PANEL_POINTER).not.toMatch(/EVM Chains/);
 
     const mainnet = vaultStatusCopy(8453, "not_deployed");

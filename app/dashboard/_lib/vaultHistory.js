@@ -16,8 +16,8 @@ export const NOT_ENOUGH_HISTORY = "Realized vault return: not enough price-per-s
 export const HISTORY_UNREADABLE = "Realized vault return: price-per-share history could not be read.";
 export const HISTORY_LOADING = "Realized vault return …";
 
-export const SAMPLE_CAPTION = "Hypothetical sample data. Not past or future results, not account performance, and not a vault return.";
-export const LIVE_SERIES_CAPTION = "Read from the vault over this window. Not account performance, and not the Aave supply rate.";
+export const SAMPLE_CAPTION = "Sample data only.";
+export const LIVE_SERIES_CAPTION = "Price per share, not your returns.";
 
 export function historyBlockNumbers(head, offsets = HISTORY_OFFSETS_SECONDS) {
   if (typeof head !== "bigint" || head < 0n) return [];
@@ -98,7 +98,7 @@ export function formatRealizedReturn(series) {
   const percent = formatShareReturn(oldest.pps, newest.pps);
   const age = formatHistoryAge(series.elapsed);
   if (!percent || !age) return NOT_ENOUGH_HISTORY;
-  return `Realized vault return ${percent} over ${age} (price per share). Not the Aave supply rate.`;
+  return `Vault return (${age}): ${percent}`;
 }
 
 export function performanceView({ enabled, status, series }) {

@@ -323,7 +323,7 @@ test('activity-log import follows the data-feed imports and does not collide wit
   const hook = readFileSync(new URL('../app/dashboard/_lib/useActivityLog.js', import.meta.url), 'utf8');
   assert.match(hook, /confirmedActivityLink/);
   assert.match(page, /subscribeVaultReads/);
-  assert.match(page, /Illustrative sample \(30d\) — not account performance/);
+  assert.match(page, /Sample chart \(Preview\)/);
   assert.match(page, /data=\{mockPerformance\}/);
   assert.match(hook, /clearAddressActivity/);
   assert.match(hook, /Clear log/);

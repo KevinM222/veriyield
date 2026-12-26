@@ -16,7 +16,7 @@ export default function Home() {
             href="/dashboard"
             className="inline-flex h-full w-full items-center justify-center border-2 border-transparent bg-cyan px-10 py-4 text-center text-lg font-bold text-navy rounded-xl shadow-lg shadow-cyan/30 transition hover:bg-cyan/90 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-navy"
           >
-            Multichain EVM Dashboard
+            Multichain Dashboard
           </Link>
           <p className="text-sm leading-snug text-gray-300">
             Base · Ethereum · Arbitrum · Optimism · Polygon · Avalanche · Robinhood Chain

@@ -3,7 +3,7 @@ import { formatFeedAge } from "./vaultLiveFacts";
 import { BASE_SEPOLIA_CHAIN_ID } from "./vaultDeployments";
 
 /** Base Sepolia has no Chainlink L2 sequencer feed. The vault hook bypasses that check. */
-export const BASE_SEPOLIA_SEQUENCER_COPY = "Sequencer check bypassed on Base Sepolia. No Chainlink L2 sequencer feed applies here.";
+export const BASE_SEPOLIA_SEQUENCER_COPY = "Sequencer check: bypassed (testnet)";
 
 function freshnessLabel(quote) {
   if (!quote || quote.status === "loading") return { text: "USDC/USD …", status: "loading" };

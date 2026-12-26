@@ -17,7 +17,7 @@ export function testUsdcFaucetDetail() {
   const tokenLine = token
     ? `The vault token is Aave mock USDC ${token} (6 decimals). If the balance looks blank, import that address with 6 decimals.`
     : "The vault token is the Aave mock USDC in the Base Sepolia deployment (6 decimals).";
-  return `Get Base Sepolia ETH for gas first, unless your wallet sponsors gas. Aave asks you to connect the same wallet again. That is expected. In Aave Settings, turn Test Mode on first. Confirm the page says Base Sepolia Faucet. Click Faucet on the USDC row and confirm in your wallet. Do not use faucet.circle.com or a Circle or Coinbase 20 USDC faucet. That mints a different token this vault will not accept. ${tokenLine}`;
+  return `Get test USDC from the Aave faucet with Test Mode on. Not Circle or Coinbase faucets. ${tokenLine}`;
 }
 
 export const FIRST_RUN_DISMISS_KEY = "veriyield.firstRun.dismissed.v1";
@@ -29,7 +29,7 @@ export function emptyFirstRunProgress() {
   return { deposit: false, activity: false, redeem: false };
 }
 
-export const BASE_SEPOLIA_DROPDOWN_HINT = "The testnet vault is on Base Sepolia. Choose Base Sepolia in the network dropdown at the top of the page.";
+export const BASE_SEPOLIA_DROPDOWN_HINT = "Choose Base Sepolia in the network menu.";
 
 export const CONNECTING_TITLE = "Connecting… check your wallet";
 
@@ -79,7 +79,7 @@ const STEPS = [
   {
     id: "redeem",
     title: "Withdraw or redeem",
-    detail: "After the deposit, withdraw or redeem in the Testnet vault panel. An exact withdraw can revert from Aave rounding. Redeem all uses every share with the max loss shown on the Redeem card. The default is 10 bps, the cap is 100 bps, and 10000 bps is not allowed.",
+    detail: "After the deposit, withdraw or redeem in the Testnet vault.",
   },
 ];
 
@@ -178,7 +178,7 @@ export function deriveFirstRunSteps(input = {}) {
   } else if (usdcStep && usdcStep.status === "current" && onSepolia && readStatus === "error" && usdc == null && !obtainedUsdc) {
     usdcStep.detail = "The USDC balance could not be read. That is not a zero balance. Retry the vault read, then check this step again.";
   } else if (usdcStep && ready && usdc != null) {
-    const line = `Wallet USDC on Base Sepolia: ${formatTokenAmount(usdc)}.`;
+    const line = `Wallet USDC (Base Sepolia): ${formatTokenAmount(usdc)}.`;
     usdcStep.detail = usdc === 0n && usdcStep.status !== "done"
       ? `${line} ${testUsdcFaucetDetail()}`
       : line;
@@ -200,13 +200,13 @@ export function deriveFirstRunSteps(input = {}) {
     }
   }
   if (depositStep && depositStep.status === "done" && onSepolia && shares != null) {
-    depositStep.detail = `You hold ${formatTokenAmount(shares)} shares from a deposit.`;
+    depositStep.detail = `Your vault shares: ${formatTokenAmount(shares)}.`;
   }
 
   const activityStep = steps.find((step) => step.id === "activity");
   if (activityStep && ready) {
     if (activityStep.status === "done" && holdsShares && !depositInLog && !redeemed) {
-      activityStep.detail = "You hold shares from a deposit. The activity log is kept on this device only.";
+      activityStep.detail = "Your vault shares show a deposit. Saved on this device only.";
     } else if (activityStep.status === "done") {
       activityStep.detail = "The deposit is in the activity log.";
     } else if (holdsShares && !depositInLog) {
@@ -218,8 +218,8 @@ export function deriveFirstRunSteps(input = {}) {
 
   const redeemStep = steps.find((step) => step.id === "redeem");
   if (redeemStep && (redeemed || (onSepolia && shares != null))) {
-    const sharesLine = `Vault shares: ${formatTokenAmount(shares)}.`;
-    const loss = "The default is 10 bps, the cap is 100 bps, and 10000 bps is not allowed.";
+    const sharesLine = `Your vault shares: ${formatTokenAmount(shares)}.`;
+    const loss = "Default max loss 10 bps, max 100 bps.";
     // A redeem that just landed still has the previous share balance until the
     // refetch returns. Keep the done sentence, and wait for the fresh read
     // before quoting a share count. A balance from another chain is not quoted.
