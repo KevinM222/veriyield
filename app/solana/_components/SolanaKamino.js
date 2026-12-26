@@ -154,7 +154,7 @@ export function SolanaKamino() {
         </button>
       </div>
       <p className="text-sm text-gray-300">
-        Rates are variable. Read-only: nothing is signed or sent.
+        Rates are variable, not guaranteed. Read-only: nothing is signed or sent.
       </p>
       <p role="status" aria-live="polite" className="mt-2 text-xs text-gray-400">
         {updatedLabel ? `Last updated ${updatedLabel}. ` : ''}

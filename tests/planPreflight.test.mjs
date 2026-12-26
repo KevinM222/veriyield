@@ -77,6 +77,55 @@ test('combined readiness blocks an unverified token and a stale Kamino read', ()
   assert.equal(missingPrice.find((row) => row.id === 'price').state, 'warn');
 });
 
+test('amount readiness copy follows connection and readable balance', () => {
+  const disconnectedDeposit = planReadiness({ mode: 'deposit', connected: false });
+  assert.equal(disconnectedDeposit.find((row) => row.id === 'amount').next, 'Connect a wallet.');
+  assert.equal(disconnectedDeposit.find((row) => row.id === 'token').next, 'Connect a wallet.');
+  assert.equal(disconnectedDeposit.find((row) => row.id === 'sol').next, 'Connect a wallet.');
+  assert.equal(disconnectedDeposit.find((row) => row.id === 'wallet').next, 'Connect a wallet.');
+
+  const connectedUnreadDeposit = planReadiness({
+    mode: 'deposit',
+    connected: true,
+    tokenRaw: null,
+    amountRaw: null,
+    solRaw: SOL_FEE_RESERVE,
+  });
+  assert.equal(connectedUnreadDeposit.find((row) => row.id === 'amount').label, 'Amount not checked');
+  assert.equal(connectedUnreadDeposit.find((row) => row.id === 'amount').next, 'Refresh balances.');
+  assert.equal(connectedUnreadDeposit.find((row) => row.id === 'token').next, 'Refresh balances.');
+  assert.notEqual(connectedUnreadDeposit.find((row) => row.id === 'amount').next, 'Connect a wallet.');
+
+  const connectedDeposit = planReadiness({
+    mode: 'deposit',
+    connected: true,
+    tokenRaw: 5_000_000n,
+    amountRaw: 1_000_000n,
+    solRaw: SOL_FEE_RESERVE,
+    kaminoUpdatedAt: 1_000_000,
+    now: 1_000_000,
+    priceText: '1',
+    verified: true,
+  });
+  assert.equal(connectedDeposit.find((row) => row.id === 'amount').next, 'Within wallet balance.');
+
+  const disconnectedWithdraw = planReadiness({ mode: 'withdraw', connected: false });
+  assert.equal(disconnectedWithdraw.find((row) => row.id === 'amount').next, 'Connect a wallet.');
+  assert.equal(disconnectedWithdraw.find((row) => row.id === 'token').next, 'Connect a wallet.');
+
+  const connectedUnreadWithdraw = planReadiness({
+    mode: 'withdraw',
+    connected: true,
+    tokenRaw: null,
+    amountRaw: null,
+    solRaw: SOL_FEE_RESERVE,
+  });
+  assert.equal(connectedUnreadWithdraw.find((row) => row.id === 'amount').label, 'Amount not checked');
+  assert.equal(connectedUnreadWithdraw.find((row) => row.id === 'amount').next, 'Refresh Kamino.');
+  assert.equal(connectedUnreadWithdraw.find((row) => row.id === 'token').next, 'Refresh Kamino.');
+  assert.notEqual(connectedUnreadWithdraw.find((row) => row.id === 'amount').next, 'Connect a wallet.');
+});
+
 test('the copied summary is plain text and carries no secret', () => {
   const text = planSummaryText({
     mode: 'withdraw',

@@ -94,6 +94,10 @@ test('deposit readiness covers connection, balance, amount, and the SOL fee rese
   assert.equal(empty.find((row) => row.id === 'amount').state, 'warn');
   const disconnected = depositReadiness({ connected: false });
   assert.deepEqual(disconnected.map((row) => row.state), ['warn', 'warn', 'warn', 'warn']);
+  assert.equal(disconnected.find((row) => row.id === 'amount').next, 'Connect a wallet.');
+  const unread = depositReadiness({ connected: true, tokenRaw: null, amountRaw: null, solRaw: SOL_FEE_RESERVE });
+  assert.equal(unread.find((row) => row.id === 'amount').next, 'Refresh balances.');
+  assert.equal(ready.find((row) => row.id === 'amount').next, 'Within wallet balance.');
 });
 
 test('the price route only accepts the fixed public read', () => {
