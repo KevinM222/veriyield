@@ -91,3 +91,61 @@ export function retryPlan({ hash = "", walletPending = false } = {}) {
   if (walletPending) return "wait";
   return "reset";
 }
+
+export const RECEIPT_RECHECK_TIMEOUT_MS = 100_000;
+export const RECEIPT_NOT_CONFIRMED = "The transaction is not confirmed yet.";
+
+/**
+ * Bound a receipt wait (the re-check after Retry, or a late hash). Resolves
+ * with the receipt, rejects with the receipt error, or rejects with
+ * RECEIPT_TIMEOUT when the limit passes. Never sends anything.
+ */
+export function waitForReceiptBounded(promise, {
+  timeoutMs = RECEIPT_RECHECK_TIMEOUT_MS,
+  schedule = setTimeout,
+  cancel = clearTimeout,
+} = {}) {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const timer = schedule(() => {
+      if (done) return;
+      done = true;
+      const error = new Error(RECEIPT_NOT_CONFIRMED);
+      error.code = "RECEIPT_TIMEOUT";
+      reject(error);
+    }, timeoutMs);
+    Promise.resolve(promise).then(
+      (value) => {
+        if (done) return;
+        done = true;
+        cancel(timer);
+        resolve(value);
+      },
+      (error) => {
+        if (done) return;
+        done = true;
+        cancel(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+export function isReceiptTimeout(error) {
+  return Boolean(error && typeof error === "object" && error.code === "RECEIPT_TIMEOUT");
+}
+
+/**
+ * True when a stalled vault flow belongs to another account, network, or
+ * connection state than the one on screen now. The stalled state is then
+ * cleared so the buttons are usable again. Nothing is resent.
+ */
+export function stalledOwnerChanged(owner, current) {
+  if (!owner || !current) return false;
+  const key = (value) => (typeof value === "string" ? value.toLowerCase() : "");
+  return (
+    key(owner.address) !== key(current.address)
+    || Number(owner.chainId ?? 0) !== Number(current.chainId ?? 0)
+    || Boolean(owner.connected) !== Boolean(current.connected)
+  );
+}

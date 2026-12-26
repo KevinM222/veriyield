@@ -591,7 +591,7 @@ test('Base Sepolia position is pending, then a nonzero position enables deposit,
     await expectText(session.page, 'Share value: 1.5 USDC');
     await expectText(session.page, 'Wallet USDC (Base Sepolia): 2 USDC');
     await expectText(session.page, '4. Done');
-    await expectText(session.page, 'Your vault shares: 1.5.');
+    await expectText(session.page, 'Your vault shares: 1.5 vyUSDC-test.');
     await expectText(session.page, '5. Done');
     await expectText(session.page, 'Saved on this device only');
     await expectText(session.page, '6. Now');
@@ -692,7 +692,7 @@ test('a full withdraw reads back as a true zero, not a pending or failed positio
     await expectText(session.page, 'Wallet USDC (Base Sepolia): 5 USDC');
     await expectText(session.page, 'Max withdraw: 0 USDC');
     await expectText(session.page, 'Withdraw limit: 0 USDC');
-    await expectText(session.page, 'Redeem limit: 0 shares');
+    await expectText(session.page, 'Redeem limit: 0 vyUSDC-test');
     await expectText(session.page, 'No vault shares yet.');
     const text = await pageText(session.page);
     if (text.includes('Your vault shares: …') || text.includes('Your vault shares: Unavailable')) {
@@ -943,7 +943,7 @@ test('switching chains updates tokens, the vault panel, and the checklist', { ti
     fundFaucet(session.scenario);
     await goto(session.page, '/dashboard');
     await connect(session.page, { chainId: '0x14a34' });
-    await expectText(session.page, 'Your vault shares: 1.5.');
+    await expectText(session.page, 'Your vault shares: 1.5 vyUSDC-test.');
     await expectText(session.page, '1.5000 vyUSDC-test');
     await expectText(session.page, 'Sample chart (Preview)');
     let previousAsset = 'vyUSDC-test';
@@ -966,7 +966,7 @@ test('switching chains updates tokens, the vault panel, and the checklist', { ti
         if (body.includes('Target ~8.4% APY')) throw new Error('Base Sepolia showed the mainnet preview APY');
         if (!body.includes('1.5000 vyUSDC-test')) throw new Error('Base Sepolia dropped the vault share balance');
         if (body.includes('USDG')) throw new Error('Base Sepolia still listed USDG');
-      } else if (body.includes('Your vault shares: 1.5.') || body.includes('1.5000 vyUSDC-test')) {
+      } else if (body.includes('Your vault shares: 1.5 vyUSDC-test.') || body.includes('1.5000 vyUSDC-test')) {
         throw new Error(`chain ${marker.id} kept a Base Sepolia share balance`);
       }
       if (body.includes('This wallet is on Base Sepolia.') && marker.id !== 84532) {

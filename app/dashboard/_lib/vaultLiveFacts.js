@@ -229,7 +229,7 @@ export function derivePositionLines({
 } = {}) {
   if (!connected) return [POSITION_CONNECT];
   return [
-    formatPositionField("Your vault shares", shares, "", { pending: pendingShares, failed: failedShares }),
+    formatPositionField("Your vault shares", shares, "vyUSDC-test", { pending: pendingShares, failed: failedShares }),
     formatPositionField("Assets", assets, "USDC", { pending: pendingAssets, failed: failedAssets }),
     formatPositionField("Max withdraw", maxWithdraw, "USDC", { pending: pendingWithdraw, failed: failedWithdraw }),
   ];

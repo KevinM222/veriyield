@@ -37,7 +37,11 @@ import { vaultNoticeKey, vaultNoticeVisible } from "../_lib/vaultPanelState";
 import {
   NO_WALLET_RESPONSE,
   isNoWalletResponse,
+  RECEIPT_NOT_CONFIRMED,
+  isReceiptTimeout,
   retryPlan,
+  stalledOwnerChanged,
+  waitForReceiptBounded,
   waitForWalletAnswer,
 } from "../_lib/walletWait";
 
@@ -88,6 +92,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   // Retry reads this so it never sends a second transaction.
   const trackedRef = useRef(null);
   const [stalled, setStalled] = useState(false);
+  const stalledOwnerRef = useRef(null);
 
   const reads = useMemo(() => {
     if (!canRead) return [];
@@ -170,6 +175,20 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     void refreshReads();
   }, [chainId, phase, refreshReads]);
 
+
+  // If the account, network, or connection changes while the panel is stalled,
+  // drop the stalled flow so the buttons are usable again. Nothing is resent.
+  // A late answer from the old flow is ignored because the flow token moves on.
+  useEffect(() => {
+    if (!stalled && !phase) return;
+    if (!stalledOwnerChanged(stalledOwnerRef.current, { address, chainId, connected: isConnected })) return;
+    flowTokenRef.current += 1;
+    trackedRef.current = null;
+    stalledOwnerRef.current = null;
+    setStalled(false);
+    setPhase("");
+  }, [stalled, phase, address, chainId, isConnected]);
+
   const busy = Boolean(phase);
   const withdrawParsed = parseTokenAmount(withdrawText);
 
@@ -211,7 +230,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     let receipt = null;
     let failure = null;
     try {
-      receipt = await publicClient.waitForTransactionReceipt({ hash });
+      receipt = await waitForReceiptBounded(publicClient.waitForTransactionReceipt({ hash }));
     } catch (error) {
       failure = error;
     }
@@ -220,8 +239,11 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     await refreshReads();
     if (failure || !receipt || receipt.status !== "success") {
       trackedRef.current = { kind: "receipt", hash, step };
+      stalledOwnerRef.current = { address, chainId, connected: isConnected };
       setStalled(true);
-      const message = failure ? txFailureMessage(failure, kind) : "Transaction failed.";
+      const message = isReceiptTimeout(failure)
+        ? RECEIPT_NOT_CONFIRMED
+        : failure ? txFailureMessage(failure, kind) : "Transaction failed.";
       showNotice(reduceVaultNotice(null, { type: "flow-error", message, hash }));
       return;
     }
@@ -265,6 +287,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       } catch (error) {
         if (isNoWalletResponse(error)) {
           setPhase("");
+          stalledOwnerRef.current = { address, chainId, connected: isConnected };
           setStalled(true);
           showNotice(reduceVaultNotice(null, { type: "flow-error", message: NO_WALLET_RESPONSE }));
           return;
@@ -296,6 +319,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
 
     const flowToken = flowTokenRef.current + 1;
     flowTokenRef.current = flowToken;
+    stalledOwnerRef.current = { address, chainId, connected: isConnected };
     showNotice(reduceVaultNotice(null, { type: "start" }));
     let submittedHash = "";
     const result = await runVaultFlow({
@@ -369,6 +393,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     if (result.error === NO_WALLET_RESPONSE) {
       // Keep the phase so the buttons stay off until Retry. A second tap
       // while the first wallet request is open could send twice.
+      stalledOwnerRef.current = { address, chainId, connected: isConnected };
       setStalled(true);
       const slot = trackedRef.current;
       if (slot?.kind === "wallet") adoptLateAnswer(slot, flowToken, kind);
@@ -509,7 +534,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
         shareValue: position.shareValue.text,
         maxDeposit: depositLimitText(data?.[3], { pending: readsPending, failed: readsFailed }),
         maxWithdraw: actionLimitText(data?.[4], "USDC", { pending: readsPending, failed: readsFailed }),
-        maxRedeem: actionLimitText(data?.[5], "shares", { pending: readsPending, failed: readsFailed }),
+        maxRedeem: actionLimitText(data?.[5], "vyUSDC-test", { pending: readsPending, failed: readsFailed }),
         pending: (readsPending && !readsFailed) || position.loading,
       } : null}
       feedback={message ? { tone, text: message } : null}

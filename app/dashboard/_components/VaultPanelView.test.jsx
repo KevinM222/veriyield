@@ -280,4 +280,31 @@ describe("VaultPanelView", () => {
     expect(html.split(rejected).length - 1).toBe(1);
     expect(html).not.toContain("Transaction rejected.");
   });
+
+  it("gives every balance an explicit unit and labels available amounts", () => {
+    const html = htmlFor(state(), {
+      stats: {
+        usdc: "4900 USDC",
+        shares: "99.99889",
+        shareValue: "99.999999 USDC",
+        maxDeposit: "5 USDC",
+        maxWithdraw: "99.999999 USDC",
+        maxRedeem: "99.99889 shares",
+        pending: false,
+      },
+    }).replaceAll("<!-- -->", "");
+    expect(html).toContain("Your vault shares: 99.99889 vyUSDC-test (≈ 99.999999 USDC)");
+    expect(html).toContain("Wallet USDC (Base Sepolia): 4900 USDC");
+    expect(html).toContain("Available: 4900 USDC (wallet USDC)");
+    expect(html).toContain("Withdrawable: 99.999999 USDC (from your vault shares)");
+    expect(html).not.toContain("Your vault shares: 99.99889<");
+  });
+
+  it("does not add units to a loading or unavailable share balance", () => {
+    const loading = htmlFor(state(), {
+      stats: { usdc: "…", shares: "…", shareValue: "…", maxDeposit: "…", maxWithdraw: "…", maxRedeem: "…", pending: true },
+    });
+    expect(loading).toContain("Your vault shares: …");
+    expect(loading).not.toContain("… vyUSDC-test");
+  });
 });

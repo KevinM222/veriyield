@@ -540,12 +540,13 @@ export default function Dashboard() {
               <p className="text-sm text-gray-400 mt-3">…</p>
             ) : (
               <div className="mt-3 space-y-1">
+                <p className="text-xs text-gray-400">Wallet balances (this network)</p>
                 {visibleHoldings.showNative ? (
                   <p className="text-sm text-gray-300">{nativeLine}</p>
                 ) : null}
                 {visibleHoldings.tokens.map((token) => (
                   <p key={token.symbol} className="text-sm text-gray-300">
-                    {token.display} {token.symbol}
+                    {token.display} {token.symbol}{token.symbol === 'vyUSDC-test' ? ' · Your vault shares' : ''}
                     {token.quote.status === 'live' ? (
                       <>
                         {' · '}{token.quote.display}{' '}

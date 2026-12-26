@@ -178,7 +178,7 @@ export function deriveFirstRunSteps(input = {}) {
   } else if (usdcStep && usdcStep.status === "current" && onSepolia && readStatus === "error" && usdc == null && !obtainedUsdc) {
     usdcStep.detail = "The USDC balance could not be read. That is not a zero balance. Retry the vault read, then check this step again.";
   } else if (usdcStep && ready && usdc != null) {
-    const line = `Wallet USDC (Base Sepolia): ${formatTokenAmount(usdc)}.`;
+    const line = `Wallet USDC (Base Sepolia): ${formatTokenAmount(usdc)} USDC.`;
     usdcStep.detail = usdc === 0n && usdcStep.status !== "done"
       ? `${line} ${testUsdcFaucetDetail()}`
       : line;
@@ -200,7 +200,7 @@ export function deriveFirstRunSteps(input = {}) {
     }
   }
   if (depositStep && depositStep.status === "done" && onSepolia && shares != null) {
-    depositStep.detail = `Your vault shares: ${formatTokenAmount(shares)}.`;
+    depositStep.detail = `Your vault shares: ${formatTokenAmount(shares)} vyUSDC-test.`;
   }
 
   const activityStep = steps.find((step) => step.id === "activity");
@@ -210,7 +210,7 @@ export function deriveFirstRunSteps(input = {}) {
     } else if (activityStep.status === "done") {
       activityStep.detail = "The deposit is in the activity log.";
     } else if (holdsShares && !depositInLog) {
-      activityStep.detail = "Vault shares show a deposit. The activity log does not have that deposit yet.";
+      activityStep.detail = "Your vault shares show a deposit. The activity log does not have that deposit yet.";
     } else if (!depositInLog) {
       activityStep.detail = "No deposit is in the activity log yet. The activity log records the USDC approval and the deposit, including the transaction hash.";
     }
@@ -218,7 +218,7 @@ export function deriveFirstRunSteps(input = {}) {
 
   const redeemStep = steps.find((step) => step.id === "redeem");
   if (redeemStep && (redeemed || (onSepolia && shares != null))) {
-    const sharesLine = `Your vault shares: ${formatTokenAmount(shares)}.`;
+    const sharesLine = `Your vault shares: ${formatTokenAmount(shares)} vyUSDC-test.`;
     const loss = "Default max loss 10 bps, max 100 bps.";
     // A redeem that just landed still has the previous share balance until the
     // refetch returns. Keep the done sentence, and wait for the fresh read

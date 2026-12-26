@@ -3,7 +3,12 @@ import {
   NO_WALLET_RESPONSE,
   WALLET_REQUEST_TIMEOUT_MS,
   isNoWalletResponse,
+  RECEIPT_NOT_CONFIRMED,
+  RECEIPT_RECHECK_TIMEOUT_MS,
+  isReceiptTimeout,
   retryPlan,
+  stalledOwnerChanged,
+  waitForReceiptBounded,
   waitForWalletAnswer,
 } from "./walletWait";
 import { runVaultFlow, txFailureMessage, withdrawFailureMessage } from "./vaultActions";
@@ -234,5 +239,60 @@ describe("action-specific BadAmount copy", () => {
     const redeem = await runVaultFlow({ ...base, kind: "redeem", functionName: "redeem" });
     expect(deposit.error).toBe(WALLET_BAD_AMOUNT_DEPOSIT);
     expect(redeem.error).toBe(WALLET_BAD_AMOUNT_REDEEM);
+  });
+});
+
+describe("receipt re-check timeout", () => {
+  it("uses a bounded timeout of about 100 seconds", () => {
+    expect(RECEIPT_RECHECK_TIMEOUT_MS).toBeGreaterThanOrEqual(90_000);
+    expect(RECEIPT_RECHECK_TIMEOUT_MS).toBeLessThanOrEqual(120_000);
+  });
+
+  it("ends a receipt that never arrives with a clear not-confirmed error", async () => {
+    const clock = fakeClock();
+    const receipt = deferred();
+    const waiting = waitForReceiptBounded(receipt.promise, { schedule: clock.schedule, cancel: clock.cancel });
+    expect(clock.lastMs()).toBe(RECEIPT_RECHECK_TIMEOUT_MS);
+    clock.fire();
+    await expect(waiting).rejects.toSatisfy((error) => isReceiptTimeout(error) && error.message === RECEIPT_NOT_CONFIRMED);
+    expect(RECEIPT_NOT_CONFIRMED).toBe("The transaction is not confirmed yet.");
+  });
+
+  it("returns the receipt when it arrives in time", async () => {
+    const clock = fakeClock();
+    const receipt = deferred();
+    const waiting = waitForReceiptBounded(receipt.promise, { schedule: clock.schedule, cancel: clock.cancel });
+    receipt.resolve({ status: "success", transactionHash: HASH });
+    await expect(waiting).resolves.toEqual({ status: "success", transactionHash: HASH });
+    expect(clock.count()).toBe(0);
+  });
+
+  it("passes a receipt error through", async () => {
+    const clock = fakeClock();
+    const receipt = deferred();
+    const waiting = waitForReceiptBounded(receipt.promise, { schedule: clock.schedule, cancel: clock.cancel });
+    receipt.reject(new Error("rpc down"));
+    await expect(waiting).rejects.toThrow("rpc down");
+  });
+
+  it("lets Retry re-check the same hash after a timeout, without a send", () => {
+    expect(retryPlan({ hash: HASH, walletPending: false })).toBe("receipt");
+  });
+});
+
+describe("stalled flow owner change", () => {
+  const owner = { address: OWNER, chainId: 84532, connected: true };
+  it("stays stalled while the same account and network are on screen", () => {
+    expect(stalledOwnerChanged(owner, { address: OWNER.toUpperCase().replace("0X", "0x"), chainId: 84532, connected: true })).toBe(false);
+  });
+  it("clears when the network changes", () => {
+    expect(stalledOwnerChanged(owner, { address: OWNER, chainId: 8453, connected: true })).toBe(true);
+  });
+  it("clears when the account changes or the wallet disconnects", () => {
+    expect(stalledOwnerChanged(owner, { address: "0x2222222222222222222222222222222222222222", chainId: 84532, connected: true })).toBe(true);
+    expect(stalledOwnerChanged(owner, { address: OWNER, chainId: 84532, connected: false })).toBe(true);
+  });
+  it("does nothing without a recorded owner", () => {
+    expect(stalledOwnerChanged(null, owner)).toBe(false);
   });
 });

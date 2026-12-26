@@ -43,7 +43,7 @@ describe("6-decimal USDC position math", () => {
     expect(actionLimitText({ status: "failure" }, "shares", { pending: false, failed: true })).toBe("Unavailable");
     const panel = readFileSync(new URL("../_components/VaultActions.js", import.meta.url), "utf8");
     expect(panel).toContain('actionLimitText(data?.[4], "USDC"');
-    expect(panel).toContain('actionLimitText(data?.[5], "shares"');
+    expect(panel).toContain('actionLimitText(data?.[5], "vyUSDC-test"');
     expect(panel).not.toContain("zeroMeansUnavailable");
     expect(formatUsdcCap(1_500_000n)).toBe("1.5 USDC");
     expect(formatUsdcCap(null)).toBe("Unavailable");

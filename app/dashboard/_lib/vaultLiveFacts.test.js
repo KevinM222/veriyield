@@ -116,13 +116,13 @@ describe("deposit cap and position", () => {
       shares: 1_500_000n,
       assets: 1_500_000n,
       maxWithdraw: 10_000_000n,
-    })).toEqual(["Your vault shares: 1.5", "Assets: 1.5 USDC", "Max withdraw: 10 USDC"]);
+    })).toEqual(["Your vault shares: 1.5 vyUSDC-test", "Assets: 1.5 USDC", "Max withdraw: 10 USDC"]);
     expect(derivePositionLines({
       connected: true,
       shares: 0n,
       assets: 0n,
       maxWithdraw: 0n,
-    })).toEqual(["Your vault shares: 0", "Assets: 0 USDC", "Max withdraw: 0 USDC"]);
+    })).toEqual(["Your vault shares: 0 vyUSDC-test", "Assets: 0 USDC", "Max withdraw: 0 USDC"]);
     expect(derivePositionLines({
       connected: true,
       failedShares: true,

@@ -135,7 +135,7 @@ describe("deriveFirstRunSteps", () => {
     });
     expect(step(sharesOnly, "usdc").status).toBe("done");
     expect(step(sharesOnly, "deposit").status).toBe("done");
-    expect(step(sharesOnly, "deposit").detail).toBe("Your vault shares: 1.");
+    expect(step(sharesOnly, "deposit").detail).toBe("Your vault shares: 1 vyUSDC-test.");
     expect(step(sharesOnly, "activity").status).toBe("done");
     expect(step(sharesOnly, "activity").detail).toMatch(/this device only/);
     expect(sharesOnly.currentId).toBe("redeem");
@@ -274,7 +274,7 @@ describe("deriveFirstRunSteps", () => {
       allowance: 0n,
       shares: 0n,
     });
-    expect(step(empty, "usdc").detail).toMatch(/Wallet USDC \(Base Sepolia\): 0\./);
+    expect(step(empty, "usdc").detail).toMatch(/Wallet USDC \(Base Sepolia\): 0 USDC\./);
     expect(step(empty, "usdc").href).toBe("https://app.aave.com/faucet/?marketName=proto_base_sepolia_v3");
     expect(step(empty, "usdc").detail).toMatch(/Test Mode/);
     expect(step(empty, "usdc").detail).toMatch(/Not Circle or Coinbase faucets/);
@@ -285,7 +285,7 @@ describe("deriveFirstRunSteps", () => {
     expect(step(empty, "deposit").detail).toMatch(/USDC allowance for the vault: 0\./);
     expect(step(empty, "deposit").statusLabel).toBe("To do");
     expect(step(empty, "activity").detail).toMatch(/No deposit is in the activity log yet/);
-    expect(step(empty, "redeem").detail).toMatch(/Your vault shares: 0\./);
+    expect(step(empty, "redeem").detail).toMatch(/Your vault shares: 0 vyUSDC-test\./);
     expect(step(empty, "redeem").detail).toMatch(/100 bps/);
 
     const funded = base({
@@ -298,12 +298,12 @@ describe("deriveFirstRunSteps", () => {
       shares: 1_000_000n,
     });
     expect(step(funded, "usdc").status).toBe("done");
-    expect(step(funded, "usdc").detail).toBe("Wallet USDC (Base Sepolia): 2.");
+    expect(step(funded, "usdc").detail).toBe("Wallet USDC (Base Sepolia): 2 USDC.");
     expect(step(funded, "deposit").status).toBe("done");
-    expect(step(funded, "deposit").detail).toBe("Your vault shares: 1.");
+    expect(step(funded, "deposit").detail).toBe("Your vault shares: 1 vyUSDC-test.");
     expect(step(funded, "activity").status).toBe("done");
     expect(step(funded, "activity").detail).toMatch(/this device only/);
-    expect(step(funded, "redeem").detail).toMatch(/Your vault shares: 1\./);
+    expect(step(funded, "redeem").detail).toMatch(/Your vault shares: 1 vyUSDC-test\./);
   });
 
   it("keeps activity and redeem done after the log that proved them is cleared", () => {
@@ -319,7 +319,7 @@ describe("deriveFirstRunSteps", () => {
     });
     expect(step(finished, "activity").status).toBe("done");
     expect(step(finished, "redeem").status).toBe("done");
-    expect(step(finished, "redeem").detail).toMatch(/Your vault shares: 0\. Redeemed\./);
+    expect(step(finished, "redeem").detail).toMatch(/Your vault shares: 0 vyUSDC-test\. Redeemed\./);
 
     const store = new Map();
     const storage = {
@@ -388,7 +388,7 @@ describe("deriveFirstRunSteps", () => {
       activityEntries: [{ event: "Redeem" }],
       sharesFresh: true,
     });
-    expect(step(settled, "redeem").detail).toMatch(/^Your vault shares: 0\. Redeemed\./);
+    expect(step(settled, "redeem").detail).toMatch(/^Your vault shares: 0 vyUSDC-test\. Redeemed\./);
   });
 
   it("explains an unpublished vault without marking the deposit done", () => {
