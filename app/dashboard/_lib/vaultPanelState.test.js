@@ -92,7 +92,7 @@ describe("deriveVaultPanelState", () => {
     const wrong = panel({ chainId: 1, readStatus: "off" });
     expect(wrong.id).toBe("wrong-network");
     expect(wrong.copy).toBe(VAULT_COPY.wrongNetwork);
-    expect(wrong.copy).toMatch(/network dropdown at the top of the page/);
+    expect(wrong.copy).toMatch(/network menu/);
     expect(wrong.switchChain).toBeUndefined();
     expect(enabled(wrong).deposit).toBe(false);
     expect(enabled(wrong).withdraw).toBe(false);
@@ -101,7 +101,7 @@ describe("deriveVaultPanelState", () => {
     const mid = panel({ chainId: 8453, phase: "deposit-pending", readStatus: "ready" });
     expect(mid.id).toBe("switch-chain-mid-flow");
     expect(mid.copy).toBe(NETWORK_CHANGED_MESSAGE);
-    expect(mid.copy).toMatch(/network dropdown/);
+    expect(mid.copy).toMatch(/network menu/);
     expect(mid.switchChain).toBeUndefined();
     expect(enabled(mid)).toMatchObject({ deposit: false, withdraw: false, redeem: false, redeemAll: false });
   });
@@ -141,7 +141,7 @@ describe("deriveVaultPanelState", () => {
     expect(zeroUsdc.id).toBe("zero-usdc");
     expect(zeroUsdc.copy).toBe(VAULT_COPY.zeroUsdc);
     expect(zeroUsdc.copy).toMatch(/Test Mode/);
-    expect(zeroUsdc.copy).toMatch(/faucet\.circle\.com/);
+    expect(zeroUsdc.copy).toMatch(/Not Circle or Coinbase faucets/);
     expect(zeroUsdc.copy).toContain(readTestnetVaultDeployment().usdc);
     expect(zeroUsdc.faucetUrl).toBe("https://app.aave.com/faucet/?marketName=proto_base_sepolia_v3");
     expect(zeroUsdc.faucetLabel).toBe("Aave Base Sepolia faucet");

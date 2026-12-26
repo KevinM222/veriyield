@@ -298,7 +298,7 @@ describe("Base Sepolia network copy", () => {
     expect(unsupportedNetworkCopy(84532, portfolio)).toBe(BASE_SEPOLIA_PANEL_NOTICE);
     expect(unsupportedNetworkCopy(84532, actions)).toBe(BASE_SEPOLIA_PANEL_NOTICE);
     expect(unsupportedNetworkCopy(84532, "Unsupported network")).toBe(BASE_SEPOLIA_PANEL_NOTICE);
-    expect(BASE_SEPOLIA_PANEL_NOTICE).toBe("Base Sepolia testnet: use the Testnet vault panel");
+    expect(BASE_SEPOLIA_PANEL_NOTICE).toBe("Use the Testnet vault above.");
     for (const chainId of [1, 8453, 4663, 999, undefined, null]) {
       expect(unsupportedNetworkCopy(chainId, portfolio)).toBe(portfolio);
       expect(unsupportedNetworkCopy(chainId, actions)).toBe(actions);
@@ -322,7 +322,7 @@ describe("Base Sepolia network copy", () => {
     expect(panel).toContain("maxLoss: redeemLoss");
     expect(panel).toContain("withdrawSubmitLabel");
     expect(panel).not.toContain("runMaxRedeem");
-    expect(REDEEM_ALL_HINT).toMatch(/max loss shown here/);
+    expect(REDEEM_ALL_HINT).toMatch(/every share/);
   });
 
   it("documents the live manifest addresses and leaves out the old simulation addresses", () => {

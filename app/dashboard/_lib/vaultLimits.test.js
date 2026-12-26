@@ -15,7 +15,7 @@ describe("vault limit lines", () => {
     expect(live.status).toBe("live");
     expect(live.lines).toEqual([
       "Deposit cap 1,000,000 USDC",
-      "Idle floor 2 USDC (20% of assets) · vault minimum idle 0 USDC",
+      "Idle floor: 2 USDC (20%)",
       "Epoch move cap 25% · cooldown 1 hour",
     ]);
   });
@@ -32,7 +32,7 @@ describe("vault limit lines", () => {
     });
     expect(empty.lines[0]).toBe("Deposit cap 1,000,000,000 USDC");
     expect(empty.lines.join(" ")).not.toMatch(/remaining room/);
-    expect(empty.lines[1]).toBe("Idle floor 0 USDC (20% of assets) · vault minimum idle 0 USDC");
+    expect(empty.lines[1]).toBe("Idle floor: 0 USDC (20%)");
     expect(formatVaultLimits({ pending: true }).lines).toEqual([LIMITS_LOADING]);
     expect(formatVaultLimits({ failed: true }).lines).toEqual([LIMITS_UNAVAILABLE]);
     expect(formatVaultLimits({ cap: 1n }).status).toBe("unavailable");

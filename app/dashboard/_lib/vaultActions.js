@@ -11,6 +11,7 @@ import {
   WALLET_SWITCH_NOT_APPROVED,
   humanizeWalletError,
 } from "./statusCopy";
+import { NO_WALLET_RESPONSE, isNoWalletResponse } from "./walletWait";
 import {
   BASE_SEPOLIA_CHAIN_ID,
   TESTNET_VAULT_NOT_DEPLOYED,
@@ -24,7 +25,7 @@ export const WITHDRAW_DEFAULT_MAX_LOSS_BPS = 0n;
 export const REDEEM_DEFAULT_MAX_LOSS_BPS = 10n;
 export const MAX_LOSS_BPS_LIMIT = 100n;
 export const FORBIDDEN_MAX_LOSS_BPS = 10_000n;
-export const NETWORK_CHANGED_MESSAGE = "Network changed during the transaction. Choose Base Sepolia in the network dropdown at the top of the page and try again.";
+export const NETWORK_CHANGED_MESSAGE = "Network changed. Choose Base Sepolia in the network menu and try again.";
 export const CHAIN_ACCOUNT_MISMATCH_MESSAGE = WALLET_CHAIN_MISMATCH;
 export const REPLACED_TX_MESSAGE = "Transaction was replaced and was not confirmed.";
 
@@ -39,11 +40,12 @@ const WITHDRAW_FINAL_MESSAGE = new Set([
   WALLET_BAD_AMOUNT,
   WALLET_TOO_MUCH_LOSS,
   WALLET_PAUSED,
+  NO_WALLET_RESPONSE,
 ]);
 export const WITHDRAW_REVERT_HINT = "If it reverts, raise max loss slightly (max 100 bps).";
-export const WITHDRAW_ROUNDING_HINT = "Rounding may return slightly less than the amount deposited.";
-export const REDEEM_ALL_HINT = "Redeem all uses every share with the max loss shown here.";
-export const BASE_SEPOLIA_PANEL_NOTICE = "Base Sepolia testnet: use the Testnet vault panel";
+export const WITHDRAW_ROUNDING_HINT = "May return slightly less.";
+export const REDEEM_ALL_HINT = "Redeem all uses every share.";
+export const BASE_SEPOLIA_PANEL_NOTICE = "Use the Testnet vault above.";
 
 const KEEP = new Map([
   ["asset", 0],
@@ -225,8 +227,9 @@ export function realActivityCopy(kind, amountLabel, hash) {
   return { event, detail };
 }
 
-export function txFailureMessage(error) {
-  const message = humanizeWalletError(error);
+export function txFailureMessage(error, kind) {
+  if (isNoWalletResponse(error)) return NO_WALLET_RESPONSE;
+  const message = humanizeWalletError(error, kind);
   // Unnamed reverts keep the flow string the vault tests lock.
   // Named cases (rejection, gas, chain, timeout, BadAmount, pause) stay on the helper.
   if (message === "The transaction could not be completed.") return "Transaction failed.";
@@ -234,7 +237,7 @@ export function txFailureMessage(error) {
 }
 
 export function withdrawFailureMessage(error) {
-  const base = txFailureMessage(error);
+  const base = txFailureMessage(error, "withdraw");
   if (WITHDRAW_FINAL_MESSAGE.has(base)) return base;
   return `${base} ${WITHDRAW_REVERT_HINT}`;
 }
@@ -328,7 +331,7 @@ export async function runVaultFlow(input) {
 
   async function readReceipt(hash) {
     try {
-      const receipt = await input.waitForReceipt(hash);
+      const receipt = await input.waitForReceipt(hash, input.receiptStep);
       return { receipt: receipt ?? null, error: null };
     } catch (error) {
       return { receipt: null, error };
@@ -388,6 +391,7 @@ export async function runVaultFlow(input) {
       input.onPhase?.("approve");
       const approveHash = await input.writeContract(approve.request);
       if (!switched()) input.onPhase?.("approve-pending");
+      input.receiptStep = "approve";
       const waited = await readReceipt(approveHash);
       await refresh("approve-receipt");
       const approved = applyReceipt(
@@ -416,6 +420,7 @@ export async function runVaultFlow(input) {
     input.onPhase?.(input.kind);
     const hash = await input.writeContract(main.request);
     if (!switched()) input.onPhase?.(`${input.kind}-pending`);
+    input.receiptStep = input.kind;
     const waited = await readReceipt(hash);
     const settled = applyReceipt(input.kind, hash, input.amountLabel, waited.receipt);
     if (settled?.ok) {
@@ -430,7 +435,7 @@ export async function runVaultFlow(input) {
     outcome = await attempt();
   } catch (error) {
     await refresh("catch");
-    const mapped = txFailureMessage(error);
+    const mapped = txFailureMessage(error, input.kind);
     const wrongChain = error?.code === "CHAIN_CHANGED" || switched();
     if (wrongChain && mapped !== CHAIN_ACCOUNT_MISMATCH_MESSAGE) {
       outcome = { ok: false, error: NETWORK_CHANGED_MESSAGE, refreshEvents };

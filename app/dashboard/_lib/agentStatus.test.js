@@ -83,10 +83,10 @@ describe("formatAgentStatus", () => {
       keeper: { status: "none" },
     });
     expect(status.mode).toBe("live");
-    expect(status.headline).toBe("Strategy is active");
+    expect(status.headline).toBe("v1 strategy active (testnet)");
     expect(status.lines[0]).toBe("Last reported 1 hour ago.");
     expect(status.lines[1]).toBe("Idle 1.5 USDC · In the strategy 4 USDC.");
-    expect(status.lines[2]).toBe("The published allocator address is registered.");
+    expect(status.lines[2]).toBe("Allocator registered.");
     expect(status.lines[3]).toBe(NO_KEEPER);
     const text = [status.headline, ...status.lines].join(" ");
     expect(text).not.toMatch(/Chainlink Secured|CRE Verified|Not monitoring|schedule/);
@@ -104,7 +104,7 @@ describe("formatAgentStatus", () => {
       now: NOW,
     });
     expect(stale.lines[0]).toBe("Last reported 12 hours ago. Stale.");
-    expect(stale.lines[2]).toBe("The published allocator address is not registered.");
+    expect(stale.lines[2]).toBe("Allocator not registered.");
 
     const none = formatAgentStatus({
       enabled: true,
@@ -120,7 +120,7 @@ describe("formatAgentStatus", () => {
     const data = liveData();
     data[0] = { status: "success", result: [1n, BigInt(NOW - 120), 1_000_000n, 2_000_000n] };
     const tuple = formatAgentStatus({ enabled: true, data, now: NOW });
-    expect(tuple.headline).toBe("Strategy is active");
+    expect(tuple.headline).toBe("v1 strategy active (testnet)");
     expect(tuple.lines[0]).toBe("Last reported 2 minutes ago.");
 
     const broken = liveData();
@@ -181,6 +181,6 @@ describe("deriveAgentStatus", () => {
   it("derives the live card only on Base Sepolia once the batch has settled", () => {
     const status = deriveAgentStatus({ chainId: 84532, gate, data: liveData(), now: NOW });
     expect(status.mode).toBe("live");
-    expect(status.headline).toBe("Strategy is active");
+    expect(status.headline).toBe("v1 strategy active (testnet)");
   });
 });

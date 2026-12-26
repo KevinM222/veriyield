@@ -6,7 +6,7 @@ import { BASE_SEPOLIA_CHAIN_ID } from "./vaultDeployments";
 export const REPORT_STALE_AFTER_SECONDS = 12 * 60 * 60;
 
 export const UNAVAILABLE_AGENT_HEADLINE = "Base Sepolia vault status could not be read.";
-export const NO_KEEPER = "No automated keeper is registered.";
+export const NO_KEEPER = "No keeper registered.";
 export const KEEPER_READING = "Reading keeper registration…";
 export const KEEPER_UNREADABLE = "Keeper registration could not be read.";
 
@@ -205,13 +205,13 @@ export function formatAgentStatus({ enabled, pending, failed, data, now, keeper 
   }
   lines.push(`Idle ${idleText} USDC · In the strategy ${debtText} USDC.`);
   lines.push(allocator
-    ? "The published allocator address is registered."
-    : "The published allocator address is not registered.");
+    ? "Allocator registered."
+    : "Allocator not registered.");
   lines.push(formatKeeperStatus({ ...keeper, now }));
 
   return {
     mode: "live",
-    headline: strategy.activation > 0n ? "Strategy is active" : "Strategy is not active",
+    headline: strategy.activation > 0n ? "v1 strategy active (testnet)" : "Strategy is not active",
     lines,
   };
 }

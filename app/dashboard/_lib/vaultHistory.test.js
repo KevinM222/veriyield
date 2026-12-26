@@ -39,7 +39,7 @@ describe("vault price history", () => {
     expect(series.status).toBe("live");
     expect(series.points).toHaveLength(3);
     expect(formatRealizedReturn(series)).toBe(
-      "Realized vault return 0.00% over 30 days (price per share). Not the Aave supply rate.",
+      "Vault return (30 days): 0.00%",
     );
     const view = performanceView({ enabled: true, status: "live", series });
     expect(view.mode).toBe("live");

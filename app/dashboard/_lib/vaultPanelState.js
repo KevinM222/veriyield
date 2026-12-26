@@ -20,7 +20,7 @@ import {
 export const SEPOLIA_TX_EXPLORER = "https://sepolia.basescan.org/tx/";
 
 export const VAULT_COPY = {
-  disconnected: "Connect a wallet, then choose Base Sepolia in the network dropdown at the top of the page.",
+  disconnected: "Connect a wallet, then choose Base Sepolia in the network menu.",
   wrongNetwork: BASE_SEPOLIA_DROPDOWN_HINT,
   inactiveDetail: "Deposit and withdraw stay off until a broadcast deployment is published for Base Sepolia.",
   loading: "Reading vault balances…",
@@ -145,7 +145,7 @@ export function deriveVaultPanelState(input = {}) {
   const onSepolia = Number(input.chainId) === BASE_SEPOLIA_CHAIN_ID;
   const canRead = Boolean(gateEnabled && connected && onSepolia && address);
   const phase = typeof input.phase === "string" ? input.phase : "";
-  const busy = Boolean(phase);
+  const busy = Boolean(phase) || Boolean(input.stalled);
   const readStatus = input.readStatus || (canRead ? "loading" : "off");
   const usdc = canRead ? bigintOrNull(input.usdcBalance) : null;
   const shares = canRead ? bigintOrNull(input.shares) : null;
@@ -332,8 +332,10 @@ export function deriveVaultPanelState(input = {}) {
     ariaLive: id === "failed" ? "assertive" : "polite",
     showStats: canRead,
     retry: {
-      visible: id === "read-error",
-      enabled: id === "read-error" && !busy,
+      // Read errors, failed or timed-out transactions, and a wallet request
+      // that never answered all offer Retry.
+      visible: id === "read-error" || id === "failed" || (Boolean(input.stalled) && canRead),
+      enabled: !phase && (id === "read-error" || id === "failed" || Boolean(input.stalled)),
       label: VAULT_COPY.retry,
     },
     buttons,

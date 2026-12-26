@@ -8,6 +8,7 @@ import {
   USDC_DECIMALS,
   WITHDRAW_DEFAULT_MAX_LOSS_BPS,
   canSubmitAmount,
+  txFailureMessage,
   clampWithdrawAssets,
   erc20Abi,
   formatTokenAmount,
@@ -20,6 +21,7 @@ import {
   testnetVaultGate,
   vaultUserAbi,
   vaultWrite,
+  REPLACED_TX_MESSAGE,
 } from "../_lib/vaultActions";
 import { deriveVaultPanelState, reduceVaultNotice } from "../_lib/vaultPanelState";
 import {
@@ -33,6 +35,16 @@ import { VaultPanelView } from "./VaultPanelView";
 import { useDepositLimitReason } from "../_hooks/useDepositLimitReason";
 import { bindRefetchOnWindowFocus, notifyVaultReads } from "../_lib/vaultReads";
 import { vaultNoticeKey, vaultNoticeVisible } from "../_lib/vaultPanelState";
+import {
+  NO_WALLET_RESPONSE,
+  isNoWalletResponse,
+  RECEIPT_NOT_CONFIRMED,
+  isReceiptTimeout,
+  retryPlan,
+  stalledOwnerChanged,
+  waitForReceiptBounded,
+  waitForWalletAnswer,
+} from "../_lib/walletWait";
 
 function pickBigint(data, index) {
   const entry = data?.[index];
@@ -77,6 +89,11 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   const chainIdRef = useRef(chainId);
   chainIdRef.current = chainId;
   const flowTokenRef = useRef(0);
+  // The wallet request or receipt the panel is still tracking after a timeout.
+  // Retry reads this so it never sends a second transaction.
+  const trackedRef = useRef(null);
+  const [stalled, setStalled] = useState(false);
+  const stalledOwnerRef = useRef(null);
 
   const reads = useMemo(() => {
     if (!canRead) return [];
@@ -159,6 +176,20 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     void refreshReads();
   }, [chainId, phase, refreshReads]);
 
+
+  // If the account, network, or connection changes while the panel is stalled,
+  // drop the stalled flow so the buttons are usable again. Nothing is resent.
+  // A late answer from the old flow is ignored because the flow token moves on.
+  useEffect(() => {
+    if (!stalled && !phase) return;
+    if (!stalledOwnerChanged(stalledOwnerRef.current, { address, chainId, connected: isConnected })) return;
+    flowTokenRef.current += 1;
+    trackedRef.current = null;
+    stalledOwnerRef.current = null;
+    setStalled(false);
+    setPhase("");
+  }, [stalled, phase, address, chainId, isConnected]);
+
   const busy = Boolean(phase);
   const withdrawParsed = parseTokenAmount(withdrawText);
 
@@ -169,8 +200,142 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     setOutcome(next.outcome);
   }
 
+
+  // After a wallet timeout the original request keeps running. If it answers
+  // later, adopt that answer: track its receipt, or report the wallet error.
+  // Nothing is sent again.
+  function adoptLateAnswer(slot, flowToken, kind) {
+    if (!slot || slot.adopted) return;
+    slot.adopted = true;
+    slot.answer.then(
+      async (hash) => {
+        if (flowTokenRef.current !== flowToken) return;
+        if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) return;
+        slot.hash = hash;
+        await settleTrackedReceipt(hash, slot.step, kind, flowToken);
+      },
+      (error) => {
+        if (flowTokenRef.current !== flowToken) return;
+        trackedRef.current = null;
+        setStalled(false);
+        setPhase("");
+        const message = txFailureMessage(error, slot.step === "approve" ? "deposit" : slot.step);
+        showNotice(reduceVaultNotice(null, { type: "flow-error", message }));
+      },
+    );
+  }
+
+  async function settleTrackedReceipt(hash, step, kind, flowToken) {
+    if (flowTokenRef.current !== flowToken) return;
+    setStalled(false);
+    setPhase(step === "approve" ? "approve-pending" : `${step}-pending`);
+    let receipt = null;
+    let failure = null;
+    try {
+      receipt = await waitForReceiptBounded(publicClient.waitForTransactionReceipt({ hash }));
+    } catch (error) {
+      failure = error;
+    }
+    if (flowTokenRef.current !== flowToken) return;
+    setPhase("");
+    await refreshReads();
+    // The account or network can change while the reads refresh. If a newer
+    // flow owns the panel now, do not write any state for this old flow.
+    if (flowTokenRef.current !== flowToken) return;
+    // Only a receipt timeout or a receipt read error leaves the result
+    // unknown, so only those stall the panel for a Retry re-check.
+    if (failure || !receipt) {
+      trackedRef.current = { kind: "receipt", hash, step };
+      stalledOwnerRef.current = { address, chainId, connected: isConnected };
+      setStalled(true);
+      const message = isReceiptTimeout(failure)
+        ? RECEIPT_NOT_CONFIRMED
+        : failure ? txFailureMessage(failure, kind) : RECEIPT_NOT_CONFIRMED;
+      showNotice(reduceVaultNotice(null, { type: "flow-error", message, hash }));
+      return;
+    }
+    // A reverted receipt is final: show the failure, do not stall.
+    if (receipt.status !== "success") {
+      trackedRef.current = null;
+      setStalled(false);
+      showNotice(reduceVaultNotice(null, { type: "flow-error", message: "Transaction failed.", hash }));
+      return;
+    }
+    // A replaced or cancelled transaction returns a receipt for another hash.
+    const receiptHash = typeof receipt.transactionHash === "string" ? receipt.transactionHash : "";
+    if (receiptHash && receiptHash.toLowerCase() !== String(hash).toLowerCase()) {
+      trackedRef.current = null;
+      setStalled(false);
+      showNotice(reduceVaultNotice(null, { type: "flow-error", message: REPLACED_TX_MESSAGE, hash }));
+      return;
+    }
+    trackedRef.current = null;
+    if (step === "approve") {
+      showNotice(reduceVaultNotice(null, {
+        type: "flow-ok",
+        message: "USDC approval confirmed. Tap Deposit to continue.",
+        hash,
+      }));
+      return;
+    }
+    const label = step === "withdraw" ? "Withdrawal" : step === "redeem" ? "Redeem" : "Deposit";
+    showNotice(reduceVaultNotice(null, { type: "flow-ok", message: `${label} confirmed.`, hash }));
+    if (step === "deposit") setDepositText("");
+    if (step === "withdraw") setWithdrawText("");
+    if (step === "redeem") setRedeemText("");
+  }
+
+  async function onRetry() {
+    const slot = trackedRef.current;
+    const plan = retryPlan({
+      hash: slot?.hash || "",
+      walletPending: slot?.kind === "wallet" && !slot.settled,
+    });
+    if (plan === "receipt") {
+      const flowToken = flowTokenRef.current;
+      await settleTrackedReceipt(slot.hash, slot.step || "deposit", slot.step || "deposit", flowToken);
+      return;
+    }
+    if (plan === "wait") {
+      // The wallet request is still open. Keep waiting on it. Do not resend.
+      setStalled(false);
+      setPhase(slot.step === "approve" ? "approve" : slot.step);
+      showNotice(reduceVaultNotice(null, { type: "start" }));
+      // Capture the flow token before waiting. If the account or network
+      // changes and a new flow starts meanwhile, this answer belongs to the
+      // old flow and must not touch the new one.
+      const flowToken = flowTokenRef.current;
+      try {
+        const hash = await waitForWalletAnswer(slot.answer);
+        if (flowTokenRef.current !== flowToken) return;
+        slot.settled = true;
+        if (typeof hash === "string") slot.hash = hash;
+        await settleTrackedReceipt(hash, slot.step, slot.step, flowToken);
+      } catch (error) {
+        if (flowTokenRef.current !== flowToken) return;
+        if (isNoWalletResponse(error)) {
+          setPhase("");
+          stalledOwnerRef.current = { address, chainId, connected: isConnected };
+          setStalled(true);
+          showNotice(reduceVaultNotice(null, { type: "flow-error", message: NO_WALLET_RESPONSE }));
+          return;
+        }
+        slot.settled = true;
+        trackedRef.current = null;
+        setPhase("");
+        setStalled(false);
+        showNotice(reduceVaultNotice(null, { type: "flow-error", message: txFailureMessage(error, slot.step) }));
+      }
+      return;
+    }
+    trackedRef.current = null;
+    setStalled(false);
+    showNotice(reduceVaultNotice(null, { type: "start" }));
+    await refreshReads();
+  }
+
   async function execute(kind, write, amountLabel, approveLabel, needsApprove, approveAmount) {
-    if (!gate.enabled || !canRead || !address || busy) return;
+    if (!gate.enabled || !canRead || !address || busy || stalled) return;
     if (!write?.ok) {
       showNotice(reduceVaultNotice(null, { type: "local-error", message: write?.error || "Transaction failed." }));
       return;
@@ -182,6 +347,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
 
     const flowToken = flowTokenRef.current + 1;
     flowTokenRef.current = flowToken;
+    stalledOwnerRef.current = { address, chainId, connected: isConnected };
     showNotice(reduceVaultNotice(null, { type: "start" }));
     let submittedHash = "";
     const result = await runVaultFlow({
@@ -205,7 +371,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
         if (pending) onActivity?.(pending.event, pending.detail, pending.chainId);
       },
       writeContract: async (request) => {
-        const hash = await writeContractAsync({
+        const answer = writeContractAsync({
           address: request.address,
           abi: request.functionName === "approve" ? erc20Abi : vaultUserAbi,
           functionName: request.functionName,
@@ -213,14 +379,61 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
           chainId: request.chainId,
           account: request.account,
         });
+        const slot = {
+          kind: "wallet",
+          step: request.functionName === "approve" ? "approve" : kind,
+          answer,
+          hash: "",
+          settled: false,
+          adopted: false,
+        };
+        trackedRef.current = slot;
+        answer.then(
+          (hash) => {
+            slot.settled = true;
+            if (typeof hash === "string") slot.hash = hash;
+          },
+          () => {
+            slot.settled = true;
+          },
+        );
+        let hash;
+        try {
+          hash = await waitForWalletAnswer(answer);
+        } catch (error) {
+          if (isNoWalletResponse(error)) slot.timedOut = true;
+          throw error;
+        }
         if (typeof hash === "string") submittedHash = hash;
         return hash;
       },
-      waitForReceipt: (hash) => publicClient.waitForTransactionReceipt({ hash }),
+      waitForReceipt: async (hash, step) => {
+        const receiptStep = typeof step === "string" ? step : kind;
+        if (typeof hash === "string") submittedHash = hash;
+        const receipt = publicClient.waitForTransactionReceipt({ hash });
+        // A newer flow may own the panel after an account or network change.
+        // Do not replace its tracked request with this old flow's receipt.
+        if (flowTokenRef.current === flowToken) {
+          trackedRef.current = { kind: "receipt", hash, step: receiptStep, receipt };
+        }
+        return receipt;
+      },
       refreshReads,
       onActivity,
     });
     if (flowTokenRef.current !== flowToken) return;
+    if (result.error === NO_WALLET_RESPONSE) {
+      // Keep the phase so the buttons stay off until Retry. A second tap
+      // while the first wallet request is open could send twice.
+      stalledOwnerRef.current = { address, chainId, connected: isConnected };
+      setStalled(true);
+      const slot = trackedRef.current;
+      if (slot?.kind === "wallet") adoptLateAnswer(slot, flowToken, kind);
+      showNotice(reduceVaultNotice(null, { type: "flow-error", message: NO_WALLET_RESPONSE, hash: submittedHash }));
+      return;
+    }
+    if (result.ok || !submittedHash) trackedRef.current = null;
+    else if (trackedRef.current?.kind === "receipt") trackedRef.current.step = trackedRef.current.step || kind;
     const lifecycle = vaultLifecycleEntry({
       kind,
       error: result.ok ? "" : result.error,
@@ -238,7 +451,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   }
 
   async function runWrite(kind, text, lossText, limit, balance) {
-    if (!gate.enabled || !canRead || !address || busy) return;
+    if (!gate.enabled || !canRead || !address || busy || stalled) return;
     showNotice(reduceVaultNotice(null, { type: "start" }));
     const parsed = parseTokenAmount(text, USDC_DECIMALS);
     const blocker = kind === "withdraw"
@@ -281,7 +494,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
   }
 
   async function runRedeemAll() {
-    if (!gate.enabled || !canRead || !address || busy) return;
+    if (!gate.enabled || !canRead || !address || busy || stalled) return;
     showNotice(reduceVaultNotice(null, { type: "start" }));
     const write = redeemMaxShares({
       shares,
@@ -328,6 +541,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     maxWithdraw,
     maxRedeem,
     phase: noticeOn ? phase : "",
+    stalled: noticeOn && stalled,
     outcome: noticeOn ? outcome : null,
     depositText,
     withdrawText,
@@ -352,7 +566,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
         shareValue: position.shareValue.text,
         maxDeposit: depositLimitText(data?.[3], { pending: readsPending, failed: readsFailed }),
         maxWithdraw: actionLimitText(data?.[4], "USDC", { pending: readsPending, failed: readsFailed }),
-        maxRedeem: actionLimitText(data?.[5], "shares", { pending: readsPending, failed: readsFailed }),
+        maxRedeem: actionLimitText(data?.[5], "vyUSDC-test", { pending: readsPending, failed: readsFailed }),
         pending: (readsPending && !readsFailed) || position.loading,
       } : null}
       feedback={message ? { tone, text: message } : null}
@@ -372,7 +586,7 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       onWithdraw={() => runWrite("withdraw", withdrawText, withdrawLoss, maxWithdraw, undefined)}
       onRedeem={() => runWrite("redeem", redeemText, redeemLoss, maxRedeem, shares)}
       onRedeemAll={runRedeemAll}
-      onRetry={() => { void refreshReads(); }}
+      onRetry={() => { void onRetry(); }}
     />
   );
 }

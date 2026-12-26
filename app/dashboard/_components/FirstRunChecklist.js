@@ -165,7 +165,7 @@ export function FirstRunChecklist({ connected, address, chainId, status, activit
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h2 id="first-run-title" className="text-sm text-cyan-400">First run on Base Sepolia</h2>
-          <p className="text-xs text-gray-400 mt-1">Steps follow this wallet, the selected network, and vault reads. Nothing here is sample data.</p>
+          <p className="text-xs text-gray-400 mt-1">Follows your wallet and network.</p>
         </div>
         <button
           type="button"

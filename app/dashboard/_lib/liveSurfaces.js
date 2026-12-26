@@ -36,7 +36,7 @@ export function simulatedActionCopy(kind, amount, asset) {
  */
 export function aaveRateDetail(status) {
   if (status !== "live") return "";
-  return " · variable · sourced from Aave, not Chainlink, not vault earnings";
+  return " · variable · from Aave";
 }
 
 export function showsHardcodedTargetApy() {

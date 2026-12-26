@@ -6,7 +6,7 @@ import { formatUsdcAmount, formatUsdcCap } from "./positionReadout";
 export const BASE_SEPOLIA_FEED_STALE_AFTER_SECONDS = 90_000;
 export const FEED_STALE_MARGIN_SECONDS = 60 * 60;
 
-export const NO_REALIZED_APY = "Realized vault APY unavailable until a VaultLens address is published. The realized return over the readable window is shown with the portfolio.";
+export const NO_REALIZED_APY = "Vault APY: unavailable.";
 export const REALIZED_APY_UNREADABLE = "Realized vault APY unavailable. The price-per-share history could not be read.";
 export const POSITION_CONNECT = "Connect a wallet to read your Base Sepolia vault shares, assets, and max withdraw.";
 
@@ -162,9 +162,9 @@ export function formatFeedStaleness({
   if (quote.status === "none") return null;
   const limit = formatDurationLimit(limitSeconds);
   const limitSentence = depositHook && limit
-    ? ` The deposit hook treats this feed as stale after ${limit}.`
+    ? ` Stale after ${limit}.`
     : limit
-      ? ` This feed is stale after ${limit}.`
+      ? ` Stale after ${limit}.`
       : "";
   const updated = Number(quote.updatedAt);
   if (quote.status === "unavailable" || !Number.isFinite(updated)) {
@@ -179,7 +179,7 @@ export function formatFeedStaleness({
   const stale = quote.status === "stale" || (typeof limitSeconds === "number" && age > limitSeconds);
   return {
     status: stale ? "stale" : "fresh",
-    text: `USDC/USD feed updated ${ageLabel} ago. ${stale ? "Stale" : "Fresh"}.${limitSentence}`,
+    text: `USDC/USD updated ${ageLabel} ago · ${stale ? "Stale" : "Fresh"}.${limitSentence}`,
   };
 }
 
@@ -229,7 +229,7 @@ export function derivePositionLines({
 } = {}) {
   if (!connected) return [POSITION_CONNECT];
   return [
-    formatPositionField("Vault shares", shares, "", { pending: pendingShares, failed: failedShares }),
+    formatPositionField("Your vault shares", shares, "vyUSDC-test", { pending: pendingShares, failed: failedShares }),
     formatPositionField("Assets", assets, "USDC", { pending: pendingAssets, failed: failedAssets }),
     formatPositionField("Max withdraw", maxWithdraw, "USDC", { pending: pendingWithdraw, failed: failedWithdraw }),
   ];

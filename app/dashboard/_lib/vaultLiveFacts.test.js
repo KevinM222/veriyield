@@ -44,8 +44,7 @@ describe("published VaultLens", () => {
 
 describe("realized APY", () => {
   it("stays unavailable until two checkpoint points exist", () => {
-    expect(NO_REALIZED_APY).toMatch(/VaultLens address is published/);
-    expect(NO_REALIZED_APY).toMatch(/realized return over the readable window/);
+    expect(NO_REALIZED_APY).toMatch(/Vault APY: unavailable/);
     expect(NO_REALIZED_APY).not.toMatch(/No price-per-share history|\d+(\.\d+)?%/);
     expect(formatRealizedApy(null)).toBe(NO_REALIZED_APY);
     expect(formatRealizedApy({
@@ -110,27 +109,27 @@ describe("deposit cap and position", () => {
       pendingAssets: true,
       pendingWithdraw: true,
     });
-    expect(pending).toEqual(["Vault shares: …", "Assets: …", "Max withdraw: …"]);
+    expect(pending).toEqual(["Your vault shares: …", "Assets: …", "Max withdraw: …"]);
     expect(presentPositionLines(pending)).toEqual(["Reading your Base Sepolia position…"]);
     expect(derivePositionLines({
       connected: true,
       shares: 1_500_000n,
       assets: 1_500_000n,
       maxWithdraw: 10_000_000n,
-    })).toEqual(["Vault shares: 1.5", "Assets: 1.5 USDC", "Max withdraw: 10 USDC"]);
+    })).toEqual(["Your vault shares: 1.5 vyUSDC-test", "Assets: 1.5 USDC", "Max withdraw: 10 USDC"]);
     expect(derivePositionLines({
       connected: true,
       shares: 0n,
       assets: 0n,
       maxWithdraw: 0n,
-    })).toEqual(["Vault shares: 0", "Assets: 0 USDC", "Max withdraw: 0 USDC"]);
+    })).toEqual(["Your vault shares: 0 vyUSDC-test", "Assets: 0 USDC", "Max withdraw: 0 USDC"]);
     expect(derivePositionLines({
       connected: true,
       failedShares: true,
       failedAssets: true,
       failedWithdraw: true,
     })).toEqual([
-      "Vault shares: Unavailable",
+      "Your vault shares: Unavailable",
       "Assets: Unavailable",
       "Max withdraw: Unavailable",
     ]);
@@ -148,7 +147,7 @@ describe("Chainlink feed staleness", () => {
     });
     expect(fresh.status).toBe("fresh");
     expect(fresh.text).toBe(
-      "USDC/USD feed updated 1 day ago. Fresh. The deposit hook treats this feed as stale after 25 hours.",
+      "USDC/USD updated 1 day ago · Fresh. Stale after 25 hours.",
     );
     const stale = formatFeedStaleness({
       quote: { status: "stale", updatedAt: NOW - 90_001 },
@@ -164,7 +163,7 @@ describe("Chainlink feed staleness", () => {
       nowSeconds: NOW,
       staleAfterSeconds: 90_000,
       depositHook: true,
-    }).text).toMatch(/less than a minute ago\. Fresh/);
+    }).text).toMatch(/less than a minute ago · Fresh/);
   });
 
   it("does not claim a deposit-hook limit on a chain with a different heartbeat", () => {

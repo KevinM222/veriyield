@@ -118,7 +118,7 @@ describe("VaultPanelView", () => {
       withdrawText: "",
       redeemText: "",
     }), { depositText: "", withdrawText: "", redeemText: "" });
-    expect(disconnected).toContain("network dropdown at the top of the page");
+    expect(disconnected).toContain("network menu");
     allDisabled(disconnected, "Deposit");
     expect(disconnected).not.toContain("Switch to Base Sepolia");
 
@@ -129,7 +129,7 @@ describe("VaultPanelView", () => {
       withdrawText: "",
       redeemText: "",
     }), { depositText: "", withdrawText: "", redeemText: "" });
-    expect(wrong).toContain("Choose Base Sepolia in the network dropdown at the top of the page.");
+    expect(wrong).toContain("Choose Base Sepolia in the network menu.");
     expect(controls(wrong, "Switch to Base Sepolia")).toEqual([]);
     expect(wrong).not.toContain("Switch to Base Sepolia");
     allDisabled(wrong, "Deposit");
@@ -137,8 +137,8 @@ describe("VaultPanelView", () => {
     allDisabled(wrong, "Redeem");
 
     const mid = htmlFor(state({ chainId: 1, phase: "approve-pending" }));
-    expect(mid).toContain("Network changed during the transaction.");
-    expect(mid).toContain("network dropdown at the top of the page");
+    expect(mid).toContain("Network changed.");
+    expect(mid).toContain("network menu");
     expect(controls(mid, "Switch to Base Sepolia")).toEqual([]);
     allDisabled(mid, "Approval pending…");
   });
@@ -157,9 +157,9 @@ describe("VaultPanelView", () => {
     }), { depositText: "", withdrawText: "", redeemText: "" });
     expect(loading).toContain("Reading vault balances…");
     expect(loading).toContain("Your position");
-    expect(loading).toContain("Wallet USDC: …");
+    expect(loading).toContain("Wallet USDC (Base Sepolia): …");
     expect(loading).toContain("Share value: …");
-    expect(loading).not.toContain("Wallet USDC: 0");
+    expect(loading).not.toContain("Wallet USDC (Base Sepolia): 0");
     expect(loading).not.toContain("Share value: 0");
     allDisabled(loading, "Deposit");
     expect(controls(loading, "Retry")).toEqual([]);
@@ -190,9 +190,9 @@ describe("VaultPanelView", () => {
       },
     });
     expect(html).toContain("Your position");
-    expect(html).toContain("Vault shares: 0");
+    expect(html).toContain("Your vault shares: 0");
     expect(html).toContain("Share value: Unavailable");
-    expect(html).toContain("Wallet USDC: 0 USDC");
+    expect(html).toContain("Wallet USDC (Base Sepolia): 0 USDC");
     expect(html).not.toContain("Share value: 0");
     expect(html).not.toContain("Share value: 2");
   });
@@ -206,7 +206,7 @@ describe("VaultPanelView", () => {
     }));
     expect(zero).toContain("0 vault USDC");
     expect(zero).toContain("https://app.aave.com/faucet/?marketName=proto_base_sepolia_v3");
-    expect(zero).toContain("faucet.circle.com");
+    expect(zero).toContain("Not Circle or Coinbase faucets");
     expect(zero).toContain("Test Mode");
     expect((zero.match(/app\.aave\.com\/faucet/g) || []).length).toBe(1);
     expect(zero).toContain("No vault shares yet.");
@@ -279,5 +279,32 @@ describe("VaultPanelView", () => {
     });
     expect(html.split(rejected).length - 1).toBe(1);
     expect(html).not.toContain("Transaction rejected.");
+  });
+
+  it("gives every balance an explicit unit and labels available amounts", () => {
+    const html = htmlFor(state(), {
+      stats: {
+        usdc: "4900 USDC",
+        shares: "99.99889",
+        shareValue: "99.999999 USDC",
+        maxDeposit: "5 USDC",
+        maxWithdraw: "99.999999 USDC",
+        maxRedeem: "99.99889 shares",
+        pending: false,
+      },
+    }).replaceAll("<!-- -->", "");
+    expect(html).toContain("Your vault shares: 99.99889 vyUSDC-test (≈ 99.999999 USDC)");
+    expect(html).toContain("Wallet USDC (Base Sepolia): 4900 USDC");
+    expect(html).toContain("Available: 4900 USDC (wallet USDC)");
+    expect(html).toContain("Withdrawable: 99.999999 USDC (from your vault shares)");
+    expect(html).not.toContain("Your vault shares: 99.99889<");
+  });
+
+  it("does not add units to a loading or unavailable share balance", () => {
+    const loading = htmlFor(state(), {
+      stats: { usdc: "…", shares: "…", shareValue: "…", maxDeposit: "…", maxWithdraw: "…", maxRedeem: "…", pending: true },
+    });
+    expect(loading).toContain("Your vault shares: …");
+    expect(loading).not.toContain("… vyUSDC-test");
   });
 });

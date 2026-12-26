@@ -133,7 +133,7 @@ export function ActivityLogList({ isConnected, entries, onClear, status }) {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-lg text-cyan-400">Activity Log</h2>
-          <p className="text-xs text-gray-400 mt-1">Local session log on this device. Not on-chain history.</p>
+          <p className="text-xs text-gray-400 mt-1">Saved on this device only.</p>
         </div>
         {canClear ? (
           <button

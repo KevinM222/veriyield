@@ -9,6 +9,20 @@ import {
 const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950";
 const fieldClass = `mt-1 w-full min-h-11 p-2 text-base bg-gray-800 rounded-lg text-white border border-gray-600 disabled:opacity-60 ${focusRing}`;
 
+// Every balance carries its unit. Shares are vyUSDC-test, not USDC.
+function sharesWithUnit(shares, shareValue) {
+  const text = String(shares ?? "");
+  if (!/^\d/.test(text)) return text;
+  const value = String(shareValue ?? "");
+  const approx = /^\d/.test(value) ? `(≈ ${value})` : "";
+  return `${text} vyUSDC-test ${approx}`;
+}
+
+function walletUsdcText(usdc) {
+  const text = String(usdc ?? "");
+  return /^\d/.test(text) && !/USDC$/.test(text) ? `${text} USDC` : text;
+}
+
 function ActionField({
   title,
   text,
@@ -27,6 +41,7 @@ function ActionField({
   onMax,
   maxLabel,
   maxDisabled,
+  available,
 }) {
   const hintId = hint ? `vault-${title}-hint` : undefined;
   return (
@@ -46,6 +61,7 @@ function ActionField({
           className={fieldClass}
         />
       </label>
+      {available ? <p className="text-xs text-gray-300 mt-1 break-words">{available}</p> : null}
       {lossLabel ? (
         <label className="block mt-2 text-xs text-gray-400">
           {lossLabel}
@@ -177,7 +193,7 @@ export function VaultPanelView({
   return (
     <section className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
       <h2 className="text-sm mb-2 text-cyan-400">Testnet vault</h2>
-      <p className="text-xs text-gray-400 mb-3">Base Sepolia USDC vault. Amounts use 6 decimals. Nothing here runs on any other network.</p>
+      <p className="text-xs text-gray-400 mb-3">Base Sepolia USDC vault.</p>
       <StatusBlock state={state} />
       {feedbackText ? (
         <p role={feedback.tone === "error" ? "alert" : "status"} aria-live={feedback.tone === "error" ? "assertive" : "polite"} className={`text-sm mb-3 break-words ${feedback.tone === "error" ? "text-amber-200" : "text-gray-300"}`}>{feedbackText}</p>
@@ -202,9 +218,9 @@ export function VaultPanelView({
       {state.showStats && stats ? (
         <div className="space-y-1 mb-4" role="status" aria-live="polite" aria-busy={stats.pending ? "true" : "false"}>
           <h3 className="text-sm font-semibold text-white">Your position</h3>
-          <p className="text-sm text-gray-300">Vault shares: {stats.shares}</p>
+          <p className="text-sm text-gray-300">Your vault shares: {sharesWithUnit(stats.shares, stats.shareValue)}</p>
           <p className="text-sm text-gray-300">Share value: {stats.shareValue}</p>
-          <p className="text-sm text-gray-300">Wallet USDC: {stats.usdc}</p>
+          <p className="text-sm text-gray-300">Wallet USDC (Base Sepolia): {stats.usdc}</p>
           <p className="text-xs text-gray-400">Deposit limit: {stats.maxDeposit}</p>
           <p className="text-xs text-gray-400">Withdraw limit: {stats.maxWithdraw}</p>
           <p className="text-xs text-gray-400">Redeem limit: {stats.maxRedeem}</p>
@@ -213,6 +229,7 @@ export function VaultPanelView({
       <div className="grid gap-4 md:grid-cols-3">
         <ActionField
           title="Deposit"
+          available={stats ? `Available: ${walletUsdcText(stats.usdc)} (wallet USDC)` : null}
           text={depositText}
           onText={onDepositText}
           placeholder="USDC amount"
@@ -224,6 +241,7 @@ export function VaultPanelView({
         />
         <ActionField
           title="Withdraw"
+          available={stats ? `Withdrawable: ${stats.maxWithdraw} (from your vault shares)` : null}
           text={withdrawText}
           onText={onWithdrawText}
           placeholder="USDC assets"
@@ -232,7 +250,7 @@ export function VaultPanelView({
           lossLabel="Max loss (bps)"
           lossValue={withdrawLoss}
           onLoss={onWithdrawLoss}
-          lossNote="Default 0 bps. 10000 bps is not allowed."
+          lossNote="Max loss 0–100 bps."
           disabled={!state.buttons.withdraw.enabled}
           pending={state.buttons.withdraw.pending}
           label={withdrawLabel || state.buttons.withdraw.label}
@@ -240,6 +258,7 @@ export function VaultPanelView({
         />
         <ActionField
           title="Redeem"
+          available={stats ? `Your vault shares: ${sharesWithUnit(stats.shares, stats.shareValue)}` : null}
           text={redeemText}
           onText={onRedeemText}
           placeholder="Shares"
@@ -248,7 +267,7 @@ export function VaultPanelView({
           lossValue={redeemLoss}
           onLoss={onRedeemLoss}
           extraNote={REDEEM_ALL_HINT}
-          lossNote={`Default ${REDEEM_DEFAULT_MAX_LOSS_BPS.toString()} bps (0.10%). 10000 bps is not allowed.`}
+          lossNote={`Default ${REDEEM_DEFAULT_MAX_LOSS_BPS.toString()} bps, max 100 bps.`}
           disabled={!state.buttons.redeem.enabled}
           pending={state.buttons.redeem.pending}
           label={state.buttons.redeem.label}
