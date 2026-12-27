@@ -179,14 +179,28 @@ async function openSession() {
   };
 }
 
+// Closed <details> content is not in innerText. Read the page as if every
+// Details section were open, without changing what the user sees.
 async function pageText(page) {
-  return page.evaluate(() => document.body?.innerText || '');
+  return page.evaluate(() => {
+    const closed = [...document.querySelectorAll('details:not([open])')];
+    closed.forEach((node) => { node.open = true; });
+    const text = document.body?.innerText || '';
+    closed.forEach((node) => { node.open = false; });
+    return text;
+  });
 }
 
 async function expectText(page, value, timeout = 20000) {
   try {
     await page.waitForFunction(
-      (expected) => (document.body?.innerText || '').includes(expected),
+      (expected) => {
+        const closed = [...document.querySelectorAll('details:not([open])')];
+        closed.forEach((node) => { node.open = true; });
+        const found = (document.body?.innerText || '').includes(expected);
+        closed.forEach((node) => { node.open = false; });
+        return found;
+      },
       { timeout },
       value,
     );
@@ -282,24 +296,63 @@ async function chainOptions(page) {
     })));
 }
 
+// Deposit and Withdraw forms sit behind the Deposit | Withdraw tabs.
+async function setActionTab(page, tab) {
+  await page.evaluate((wanted) => {
+    const button = [...document.querySelectorAll('[aria-label="Vault action"] button')]
+      .find((node) => node.textContent.trim() === (wanted === 'withdraw' ? 'Withdraw' : 'Deposit'));
+    if (button && button.getAttribute('aria-pressed') !== 'true') button.click();
+  }, tab);
+}
+
+async function setWithdrawMode(page, mode) {
+  await page.evaluate((wanted) => {
+    const button = [...document.querySelectorAll('[aria-label="Amount in"] button')]
+      .find((node) => node.textContent.trim() === (wanted === 'shares' ? 'Shares' : 'USDC'));
+    if (button && button.getAttribute('aria-pressed') !== 'true') button.click();
+  }, mode);
+}
+
+// Redeem lives in the one Withdraw panel, behind "Amount in: Shares".
 async function vaultButtons(page, title) {
-  return page.evaluate((heading) => {
+  const redeem = title === 'Redeem';
+  await setActionTab(page, title === 'Deposit' ? 'deposit' : 'withdraw');
+  if (redeem) await setWithdrawMode(page, 'shares');
+  const buttons = await page.evaluate((heading) => {
     const node = [...document.querySelectorAll('h3')].find((item) => item.textContent.trim() === heading);
-    if (!node || !node.parentElement) return null;
-    return [...node.parentElement.querySelectorAll('button')].map((button) => ({
-      text: button.textContent.trim(),
-      disabled: button.disabled,
-    }));
-  }, title);
+    // The heading sits in a small flex row next to its "?" help button.
+    const field = node?.parentElement?.parentElement;
+    if (!field) return null;
+    return [...field.querySelectorAll('button')]
+      .filter((button) => button.textContent.trim() !== '?')
+      .map((button) => ({
+        text: button.textContent.trim(),
+        disabled: button.disabled,
+      }));
+  }, redeem ? 'Withdraw' : title);
+  if (redeem) {
+    await setWithdrawMode(page, 'usdc');
+  }
+  if (title !== 'Deposit') await setActionTab(page, 'deposit');
+  if (redeem) return buttons ? buttons.filter((button) => button.text !== 'Withdraw') : null;
+  return buttons;
+}
+
+async function openFieldTab(page, placeholder) {
+  if (placeholder === 'USDC assets' || placeholder === 'Shares') await setActionTab(page, 'withdraw');
+  if (placeholder === 'Shares') await setWithdrawMode(page, 'shares');
+  else if (placeholder === 'USDC amount') await setActionTab(page, 'deposit');
 }
 
 async function typeAmount(page, placeholder, value) {
+  await openFieldTab(page, placeholder);
   const input = await page.waitForSelector(`input[placeholder="${placeholder}"]`, { timeout: 15000 });
   await input.click({ clickCount: 3 });
   await input.type(value);
 }
 
 async function replaceAmount(page, placeholder, value) {
+  await openFieldTab(page, placeholder);
   await page.waitForSelector(`input[placeholder="${placeholder}"]`, { timeout: 15000 });
   await page.$eval(`input[placeholder="${placeholder}"]`, (node, next) => {
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
@@ -492,7 +545,24 @@ test('the one network dropdown lists every chain and switching updates the page'
     if (sepoliaCard.includes('Not running yet')) throw new Error('Base Sepolia still uses the preview agent headline');
     if (/\bActive\b/.test(sepoliaCard)) throw new Error('Base Sepolia labeled the agent Active');
     await expectText(session.page, 'Withdraw or redeem');
-    await expectText(session.page, 'Use the Testnet vault above.');
+    // On Base Sepolia the Testnet vault panel is the only Deposit and Withdraw.
+    await assertAbsent(session.page, 'Use the Testnet vault above.');
+    const sepoliaActions = await session.page.$$eval('button', (nodes) => nodes
+      .filter((node) => !node.hasAttribute('aria-pressed'))
+      .map((node) => node.textContent.trim())
+      .filter((text) => text === 'Deposit' || text === 'Withdraw'));
+    if (sepoliaActions.filter((text) => text === 'Deposit').length !== 1 || sepoliaActions.filter((text) => text === 'Withdraw').length !== 0) {
+      throw new Error('Base Sepolia Deposit tab should show one Deposit action: ' + JSON.stringify(sepoliaActions));
+    }
+    await setActionTab(session.page, 'withdraw');
+    const sepoliaWithdraw = await session.page.$$eval('button', (nodes) => nodes
+      .filter((node) => !node.hasAttribute('aria-pressed'))
+      .map((node) => node.textContent.trim())
+      .filter((text) => text === 'Deposit' || text === 'Withdraw'));
+    if (sepoliaWithdraw.filter((text) => text === 'Withdraw').length !== 1 || sepoliaWithdraw.filter((text) => text === 'Deposit').length !== 0) {
+      throw new Error('Base Sepolia Withdraw tab should show one Withdraw action: ' + JSON.stringify(sepoliaWithdraw));
+    }
+    await setActionTab(session.page, 'deposit');
     const onSepolia = await session.page.evaluate(() => window.__veriyieldMock.chainId);
     if (onSepolia !== '0x14a34') throw new Error(`Base Sepolia switch left chain ${onSepolia}`);
     const text = await pageText(session.page);
@@ -573,7 +643,9 @@ test('Base Sepolia position is pending, then a nonzero position enables deposit,
     if (pendingText.includes('Share value: 0')) throw new Error('a pending share value was shown as zero');
     await typeAmount(session.page, 'USDC amount', '1');
     await typeAmount(session.page, 'USDC assets', '1');
+    await setWithdrawMode(session.page, 'shares');
     await typeAmount(session.page, 'Shares', '1');
+    await setWithdrawMode(session.page, 'usdc');
     await expectText(session.page, 'Vault limit is still loading.');
     const pendingButtons = {
       deposit: await vaultButtons(session.page, 'Deposit'),
@@ -621,19 +693,12 @@ test('Base Sepolia position is pending, then a nonzero position enables deposit,
     if (!redeemAll || redeemAll.disabled || !redeemSubmit || redeemSubmit.disabled) {
       throw new Error(`redeem buttons were ${JSON.stringify(redeem)}`);
     }
-    const simulated = await session.page.$$eval('button.px-8, button.border', (nodes) => nodes
+    const simulated = await session.page.$$eval('button.px-8', (nodes) => nodes
       .filter((node) => node.textContent.trim() === 'Deposit' || node.textContent.trim() === 'Withdraw')
       .map((node) => ({ text: node.textContent.trim(), disabled: node.disabled })));
-    if (!simulated.some((button) => button.text === 'Deposit' && !button.disabled)) {
-      throw new Error(`panel deposit shortcut was ${JSON.stringify(simulated)}`);
+    if (simulated.length !== 0) {
+      throw new Error('Base Sepolia still shows the duplicate Deposit/Withdraw buttons: ' + JSON.stringify(simulated));
     }
-    if (!simulated.some((button) => button.text === 'Withdraw' && !button.disabled)) {
-      throw new Error(`panel withdraw shortcut was ${JSON.stringify(simulated)}`);
-    }
-    await session.page.evaluate(() => {
-      const button = [...document.querySelectorAll('button')].find((node) => node.className.includes('px-8') && node.textContent.trim() === 'Deposit');
-      button?.click();
-    });
     const afterShortcut = await pageText(session.page);
     if (afterShortcut.includes('no vault is deployed here')) {
       throw new Error('Base Sepolia opened the no-vault deposit form');
@@ -802,12 +867,12 @@ test('a rejected vault prompt is shown once and clears on the next action', { ti
     await typeAmount(session.page, 'USDC amount', '1');
     await session.page.waitForFunction(() => {
       const heading = [...document.querySelectorAll('h3')].find((item) => item.textContent.trim() === 'Deposit');
-      const button = heading && [...heading.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Approve, then deposit');
+      const button = heading && [...heading.parentElement.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Approve, then deposit');
       return Boolean(button && !button.disabled);
     }, { timeout: 15000 });
     const clicked = await session.page.evaluate(() => {
       const heading = [...document.querySelectorAll('h3')].find((item) => item.textContent.trim() === 'Deposit');
-      const button = [...heading.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Approve, then deposit');
+      const button = [...heading.parentElement.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Approve, then deposit');
       if (!button || button.disabled) return false;
       button.click();
       return true;
@@ -826,12 +891,12 @@ test('a rejected vault prompt is shown once and clears on the next action', { ti
     await typeAmount(session.page, 'USDC assets', '1');
     await session.page.waitForFunction(() => {
       const heading = [...document.querySelectorAll('h3')].find((item) => item.textContent.trim() === 'Withdraw');
-      const button = heading && [...heading.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Withdraw');
+      const button = heading && [...heading.parentElement.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Withdraw');
       return Boolean(button && !button.disabled);
     }, { timeout: 15000 });
     const withdrew = await session.page.evaluate(() => {
       const heading = [...document.querySelectorAll('h3')].find((item) => item.textContent.trim() === 'Withdraw');
-      const button = [...heading.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Withdraw');
+      const button = [...heading.parentElement.parentElement.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Withdraw');
       if (!button || button.disabled) return false;
       button.click();
       return true;
@@ -1033,6 +1098,7 @@ test('vault buttons explain disconnected, wrong network, and a zero USDC balance
     if (!deposit || deposit[0].text !== 'Deposit' || !deposit[0].disabled) {
       throw new Error(`zero-balance deposit was ${JSON.stringify(deposit)}`);
     }
+    await setWithdrawMode(session.page, 'shares');
     await replaceAmount(session.page, 'Shares', '1');
     await expectText(session.page, 'No vault shares yet.');
     const redeem = await vaultButtons(session.page, 'Redeem');
