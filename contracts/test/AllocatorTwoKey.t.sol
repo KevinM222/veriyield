@@ -306,20 +306,27 @@ contract AllocatorTwoKeyTest is Test {
     }
 
     function test_staleConfirmDoesNotSurviveTimelockRemove() public {
+        TwoKeyVault v = new TwoKeyVault();
+        AllocatorGuard g = new AllocatorGuard(address(v), address(module), timelock, allocator, strategy);
         address who = makeAddr("stale-confirm");
         vm.prank(guardian);
-        guard.confirmAllocator(who);
+        g.confirmAllocator(who);
+        uint256 beforeBootstrap = g.allocatorAddGeneration(who);
+        g.bootstrapAllocator(who);
+        // Bootstrap must drop the early guardian approval. Otherwise a later
+        // removal that also skipped its clear would let TL72 finish the add.
+        (uint64 pendingExpiry,, bool guardianApproved,) = g.pendingAllocatorAdds(who);
+        assertEq(pendingExpiry, 0);
+        assertFalse(guardianApproved);
+        assertEq(g.allocatorAddGeneration(who), beforeBootstrap + 1);
+        g.sealBootstrap();
+        uint256 beforeRemove = g.allocatorAddGeneration(who);
         vm.prank(timelock);
-        guard.proposeAllocator(who);
-        assertTrue(guard.allocators(who));
+        g.setAllocator(who, false);
+        assertEq(g.allocatorAddGeneration(who), beforeRemove + 1);
         vm.prank(timelock);
-        guard.setAllocator(who, false);
-        vm.prank(timelock);
-        guard.proposeAllocator(who);
-        assertFalse(guard.allocators(who));
-        vm.prank(guardian);
-        guard.confirmAllocator(who);
-        assertTrue(guard.allocators(who));
+        g.proposeAllocator(who);
+        assertFalse(g.allocators(who));
     }
 
     function test_generationBumpsOnCancelAndComplete() public {
