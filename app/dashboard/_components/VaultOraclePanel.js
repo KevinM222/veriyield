@@ -29,6 +29,10 @@ export function VaultOraclePanel({ chainId, chainlink, peg, address, connected }
   const onSepolia = Number(chainId) === BASE_SEPOLIA_CHAIN_ID;
   const positionLines = presentPositionLines(useVaultPosition(chainId, address, connected));
   const heartbeat = getPriceFeed(chainId, "USDC/USD")?.heartbeat;
+  // The sequencer line stays in Details only while it is fine: up, or bypassed
+  // on Base Sepolia. Down, loading, unavailable, or no feed shows in the main view.
+  const sequencerStatus = health.sequencer?.status;
+  const sequencerFine = sequencerStatus === "live" || sequencerStatus === "bypassed";
   const feedLine = formatFeedStaleness({
     quote: chainlink?.usdcUsd,
     nowSeconds: Math.floor(Date.now() / 1000),
@@ -69,7 +73,10 @@ export function VaultOraclePanel({ chainId, chainlink, peg, address, connected }
           </Line>
         ))}
         {feedLine ? <Line muted={feedLine.status !== "fresh"} live>{feedLine.text}</Line> : null}
-        {statusLines.some((line) => line.id === "sequencer") ? (
+        {!sequencerFine ? statusLines.filter((line) => line.id === "sequencer").map((line) => (
+          <Line key={line.id} muted={line.muted} live>{line.text}</Line>
+        )) : null}
+        {sequencerFine && statusLines.some((line) => line.id === "sequencer") ? (
           <DetailsSection>
             {statusLines.filter((line) => line.id === "sequencer").map((line) => (
               <Line key={line.id} muted={line.muted}>{line.text}</Line>

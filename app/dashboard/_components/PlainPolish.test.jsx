@@ -186,3 +186,19 @@ describe("Status, feedback, and Retry stay visible on either tab", () => {
     expect(screen.getAllByText("Withdrawal pending…").length).toBeGreaterThan(0);
   });
 });
+
+describe("Withdraw hints (L-2)", () => {
+  it("keeps the withdraw rounding hint visible under the USDC form", () => {
+    renderPanel();
+    openTab("Withdraw");
+    const hint = screen.getByText("May return slightly less.");
+    expect(hint.closest("details")).toBeNull();
+  });
+
+  it("keeps the redeem-all hint out of the inline Shares form", () => {
+    renderPanel();
+    openTab("Withdraw");
+    fireEvent.click(screen.getByRole("button", { name: "Shares" }));
+    expect(screen.queryByText("Redeem all uses every share.")).toBeNull();
+  });
+});

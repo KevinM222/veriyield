@@ -198,6 +198,25 @@ describe("VaultActions wallet timeout and Retry", () => {
     expect(mocks.writes.length).toBe(1);
   });
 
+  it("I-1: while stalled, the inline Retry and the no-response message stay visible on the Withdraw tab and the Deposit tab", async () => {
+    mount();
+    await flush();
+    await stallWithdraw();
+    const tabButton = (name) => [...document.querySelectorAll('[aria-label="Vault action"] button')]
+      .find((node) => node.textContent.trim() === name);
+    for (const name of ["Withdraw", "Deposit", "Withdraw"]) {
+      await click(tabButton(name));
+      expect(tabButton(name).getAttribute("aria-pressed")).toBe("true");
+      const message = screen.getByText("No response from your wallet.");
+      expect(message).toBeTruthy();
+      expect(message.closest("details")).toBeNull();
+      const retries = screen.getAllByRole("button").filter((b) => b.textContent.trim() === "Retry");
+      expect(retries.length).toBeGreaterThan(0);
+      expect(retries.some((b) => !b.closest("details"))).toBe(true);
+    }
+    expect(mocks.writes.length).toBe(1);
+  });
+
   it("Retry keeps waiting on the open wallet request and never resends", async () => {
     mount();
     await flush();

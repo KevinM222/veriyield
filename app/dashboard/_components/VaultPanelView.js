@@ -48,6 +48,7 @@ function ActionField({
   lossPercent,
   collapseLoss = false,
   compact = false,
+  showExtraNote = false,
 }) {
   const hintId = hint ? `vault-${title}-hint` : undefined;
   const lossFields = (
@@ -97,7 +98,7 @@ function ActionField({
           {lossFields}
         </details>
       ) : lossFields}
-      {extraNote && !compact ? <p className="text-xs text-gray-500 mt-1">{extraNote}</p> : null}
+      {extraNote && (!compact || showExtraNote) ? <p className="text-xs text-gray-500 mt-1">{extraNote}</p> : null}
       {hint ? <p id={hintId} role="status" aria-live="polite" className="text-xs text-gray-300 mt-2 break-words">{hint}</p> : null}
       <div className="mt-3 flex gap-2">
         {onMax ? (
@@ -382,6 +383,7 @@ function ActivePanel({
               placeholder="USDC assets"
               hint={state.buttons.withdraw.hint}
               extraNote={WITHDRAW_ROUNDING_HINT}
+              showExtraNote
               lossLabel="Max loss (bps)"
               lossValue={withdrawLoss}
               onLoss={onWithdrawLoss}
