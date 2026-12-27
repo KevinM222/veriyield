@@ -307,6 +307,7 @@ test('activity-log import follows the data-feed imports and does not collide wit
     "import { useVaultLimits } from './_hooks/useVaultLimits';",
     "import { useAgentStatus } from './_hooks/useAgentStatus';",
     "import { portfolioSnapshotReady, readQueryAccount } from './_lib/portfolioBalances';",
+    "import { DetailsSection, InfoTip } from './_components/PlainHelp';",
   ]);
 
   const activitySource = [

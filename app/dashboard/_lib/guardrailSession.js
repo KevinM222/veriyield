@@ -8,7 +8,7 @@ export function guardrailExposureLabel(maxExposure) {
 
 /** Closed risk card. The profile is a browser-session setting, not a vault limit. */
 export function guardrailCardExposure(maxExposure) {
-  return `Max exposure ${maxExposure}% (Preview)`;
+  return `Max exposure ${maxExposure}% · Preview limit (browser only, not enforced on-chain)`;
 }
 
 export function guardrailSessionCopy(risk, maxExposure) {
