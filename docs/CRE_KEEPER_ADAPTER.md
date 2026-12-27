@@ -6,7 +6,7 @@ Kevin's decision on 16 Dec 2026: use CRE for the keeper instead of Chainlink Aut
 
 Nothing here is a broadcast, a workflow registration, or a role grant. `script/DeployCreKeeperAdapter.s.sol` forks Base Sepolia and deploys in the simulation. `--broadcast` reverts. Registration waits for Kevin's go-ahead. The keeper address is a constructor immutable. The dry-run binds the live v1 keeper `0x50fbcf3d2BF63C923b8f710A82AA919714B06513`, because no v2 keeper is set. A later v2 keeper is a new deployment of this same contract.
 
-The adapter holds no tokens and grants no roles. It does not need trader or allocator. `poke()` is permissionless. The keeper, not the adapter, is the allocator. `AllocatorGuard.setAllocator` is unchanged: it still does not consult the guardian two-key switch.
+The adapter holds no tokens and grants no roles. It does not need trader or allocator. `poke()` is permissionless. The keeper, not the adapter, is the allocator. On a freshly deployed guard, granting that keeper needs `proposeAllocator` from timelock 72 and `confirmAllocator` from the guardian. Deploy-time bootstrap can write an initial allocator only before `sealBootstrap`.
 
 The JSON ABI is [contracts/abi/VeriYieldCreKeeperAdapter.json](../contracts/abi/VeriYieldCreKeeperAdapter.json). The off-chain encoder is `cre/peg-rate-verification/creKeeperReport.ts` (`npm run keeper:cre` from that directory). It builds this body, reads `preview()` to decide if a poke is due, and prints what a workflow would transmit. It does not sign, broadcast, or deploy. The command and a sample are in [agent-2-keeper.md](agent-2-keeper.md). When the adapter address is unset, that command is a labeled preview and does not invent a receiver.
 
@@ -44,7 +44,7 @@ Before any contract is granted trader or allocator:
 - That call must finish inside the 50,000 gas `CreSimGuard` probe. A proxy whose `isForwarder` is a fallback plus a delegatecall is often refused, even when the answer would have been false. Give that contract its own cheap `isForwarder` that returns false.
 - A revert, a short or long return, or true is refused. An EOA is still allowed.
 
-`setAllocator` does not consult two-key. TL72 is the boundary. The probe is only a guardrail.
+On a fresh guard, `setAllocator(who, true)` reverts `TwoKeyRequired`. The add path is `proposeAllocator` plus `confirmAllocator`. The probe is still a guardrail on that add.
 
 The live v1 keeper was deployed before `isForwarder` existed. A call to `isForwarder` on `0x50fbcf3d2BF63C923b8f710A82AA919714B06513` hits the fallback and reverts `NoCustody` (`0x8ff99c6e`). A new `setAllocator(keeper, true)` would fail that probe. The keeper is already an allocator on the v1 guard, and this adapter does not grant the role again. A replacement keeper compiled from the current `TestnetKeeper` returns false from `isForwarder`.
 

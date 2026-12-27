@@ -3,7 +3,7 @@ pragma solidity 0.8.28;
 
 import {TestnetConstants} from "../testnet/TestnetConstants.sol";
 
-/// @notice Guardrail on `setTrader` and `setAllocator`. TL72, and two-key on
+/// @notice Guardrail on `setTrader` and allocator adds. TL72, and two-key on
 /// the paths that already require it, is the real boundary. This check only
 /// refuses a contract that does not clearly say it has not allow-listed the
 /// Base Sepolia simulation forwarder. An EOA is allowed. A keeper EOA is a

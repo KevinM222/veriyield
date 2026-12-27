@@ -38,7 +38,8 @@ uint256 constant REDEPLOY_V2_FORK_BLOCK = 72_539_000;
 /// candidate is `deployments/base-sepolia.v2.redeploy.json`.
 ///
 /// `OWNER_SAFE` is Kevin's Safe (Dec 14). This file does not hardcode it.
-/// Two-key shutdown is not enabled. `setAllocator` stays one-key (TL72).
+/// Two-key shutdown is not enabled. Adding an allocator needs TL72 and the
+/// guardian. Removing one needs either key.
 contract RedeployV2Fresh is Script, TestnetDeployer {
     using Strings for address;
     using Strings for uint256;
@@ -325,17 +326,45 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
         vm.stopPrank();
     }
 
-    /// @dev Same TL72 `setAllocator` path as `PrepareV2Keeper` and `EnableTestnetKeeper`.
-    /// Fork-only: prank the proposer, warp the delay, prank the executor. Nothing is sent.
+    /// @dev Fresh-guard path: TL72 proposes the keeper, then the guardian confirms.
+    /// Fork-only: prank the proposer, warp the delay, prank the executor, then
+    /// prank the guardian. Nothing is sent. Live v1/v2 guards still use the old
+    /// one-key `setAllocator(keeper, true)` until those stacks are replaced.
     function _grantKeeperAllocator() internal {
+        _scheduleKeeperPropose();
+        _executeKeeperPropose();
+        _confirmKeeperAllocator();
+    }
+
+    function _scheduleKeeperPropose() internal {
         TimelockController tl = TimelockController(payable(system.timelock72));
-        bytes memory data = abi.encodeCall(AllocatorGuard.setAllocator, (keeper, true));
         uint256 delay = tl.getMinDelay();
         vm.prank(actors.proposer);
-        tl.schedule(system.allocatorGuard, 0, data, bytes32(0), KEEPER_SALT, delay);
-        vm.warp(block.timestamp + delay);
+        tl.schedule(
+            system.allocatorGuard,
+            0,
+            abi.encodeCall(AllocatorGuard.proposeAllocator, (keeper)),
+            bytes32(0),
+            KEEPER_SALT,
+            delay
+        );
+    }
+
+    function _executeKeeperPropose() internal {
+        vm.warp(block.timestamp + TimelockController(payable(system.timelock72)).getMinDelay());
         vm.prank(actors.executor);
-        tl.execute(system.allocatorGuard, 0, data, bytes32(0), KEEPER_SALT);
+        TimelockController(payable(system.timelock72)).execute(
+            system.allocatorGuard,
+            0,
+            abi.encodeCall(AllocatorGuard.proposeAllocator, (keeper)),
+            bytes32(0),
+            KEEPER_SALT
+        );
+    }
+
+    function _confirmKeeperAllocator() internal {
+        vm.prank(actors.guardian);
+        AllocatorGuard(system.allocatorGuard).confirmAllocator(keeper);
     }
 
     function _assertFinalState() internal view {

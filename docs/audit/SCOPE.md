@@ -58,4 +58,4 @@ Yearn VaultV3 and TokenizedStrategy v3.1.1 are in scope as deployed dependencies
 
 ## Commit note
 
-Start from `98c0eba`, then review the in-scope `contracts/src/` bytecode. This coverage package adds tests and NatSpec on `TestnetVault.maxRedeem` and does not change other in-scope logic. A later adapter change owned by the Chainlink bot is a separate diff and should be re-scoped when it lands.
+Start from `98c0eba`, then review the in-scope `contracts/src/` bytecode. Allocator adds on a newly deployed `AllocatorGuard` need timelock 72 and the guardian. Allocator removes need either key. Live v1 and v2 guards are unchanged until redeploy. `app/**` stays out of scope.

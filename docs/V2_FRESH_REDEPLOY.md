@@ -2,7 +2,7 @@
 
 Build-only package for a new VeriYield v2 stack on chain **84532**. Nothing in this page has been broadcast. No private key is read. The dashboard still reads `contracts/deployments/base-sepolia.json` (v1). This rehearsal does not switch that file.
 
-Kevin's Safe is the `GuardianModule` owner (Dec 14). Pass it as `OWNER_SAFE`. The script does not hardcode that address. Two-key shutdown stays off. `setAllocator` stays one-key: only timelock 72 can call it. See [SETALLOCATOR_TWO_KEY.md](SETALLOCATOR_TWO_KEY.md).
+Kevin's Safe is the `GuardianModule` owner (Dec 14). Pass it as `OWNER_SAFE`. The script does not hardcode that address. Two-key shutdown stays off. Adding an allocator needs timelock 72 and the guardian. Removing one needs either key. See [SETALLOCATOR_TWO_KEY.md](SETALLOCATOR_TWO_KEY.md).
 
 The CRE keeper adapter source is unchanged on this branch. The constructor stays `constructor(Init memory init, address[] memory forwarders)` with `Init = (keeper, guardianModule, timelock, chainSelector, workflowId, workflowName, workflowOwner)`. This script reads that tuple from `CRE_KEEPER_WORKFLOW_ID`, `CRE_KEEPER_WORKFLOW_NAME`, and `CRE_KEEPER_WORKFLOW_OWNER`, and reverts on a missing, zero, whitespace-only, placeholder, or simulation-forwarder value. It then passes the tuple into the adapter constructor, which is what the K-1 note asks for.
 
@@ -30,7 +30,7 @@ Every role and address is required. A missing or zero value reverts. Chain 8453 
 | `OWNER_SAFE` | GuardianModule owner. Must be a contract whose `getThreshold()` is at least 2. Must not be the guardian. |
 | `VERIYIELD_GUARDIAN` | Guardian EOA on the new module. |
 | `VERIYIELD_ALLOCATOR` | First allocator written in the guard constructor. |
-| `VERIYIELD_PROPOSER` | Proposer (and executor) on both timelocks. Schedules `setAllocator(keeper, true)`. |
+| `VERIYIELD_PROPOSER` | Proposer (and executor) on both timelocks. Schedules `proposeAllocator(keeper)`. |
 | `VERIYIELD_EXECUTOR` | Executor (and proposer) on both timelocks. Executes that grant. |
 | `VERIYIELD_SIGNER` | Testnet signer / deployer. Must hold no vault role and no timelock role after setup. |
 | `VERIYIELD_PROPOSER2` | Optional second proposer and executor. Zero skips it. |
@@ -69,12 +69,12 @@ Do these in order. The fork dry-run follows the same order.
 6. **Sequencer bypass**, then **deposit hook**. Module `setHook` and `close`.
 7. **Strategy** (`TestnetDirectAaveStrategy`). Emergency admin is the module. Aave supply can credit 1–2 units less than the amount sent. The vault books the credited amount, so booked debt does not exceed what the strategy can return. That drop also shrinks `totalAssets` by 1–2 units. A later manual `setTargetDebt` in the same epoch that asks for the previous amount can revert `EpochMoveExceeded` because the 25% budget is computed from the lower `totalAssets`. Re-read `totalAssets` and `movedThisEpoch` and leave 2 units of headroom. The CRE rebalancer already caps to the remaining budget.
 8. **Reporter**.
-9. **AllocatorGuard**. Constructor allocator is `VERIYIELD_ALLOCATOR`. `sealBootstrap`.
+9. **AllocatorGuard**. Constructor allocator is `VERIYIELD_ALLOCATOR`. That address is the deploy-time bootstrap allocator. `sealBootstrap` closes further bootstrap adds. A later keeper grant uses two keys.
 10. **Role manager**. Seed 10 USDC to `0xdead`. Set the deposit hook. Add the strategy and max debt. Hand the vault role manager over. `grantLaunchRoles`. Close. Signer vault roles become 0. TL72 gets 3207. TL48 gets 256. Guard gets 64. Reporter gets 32. Module gets 8384.
 11. **TestnetKeeper**, bound to the new vault, strategy, reporter, and guard. Deployed only after those four exist.
 12. **CRE keeper adapter**, bound to that keeper, the new module, and timelock 72, with the workflow tuple from env. Production forwarder only.
 13. **CRE rebalancer adapter**, bound to the new vault, strategy, guard, module, and timelock 72, with `CRE_REBALANCER_WORKFLOW_*`. Production forwarder only. Not granted allocator.
-14. **Role grant.** Proposer schedules `AllocatorGuard.setAllocator(keeper, true)` on timelock 72. After the delay, executor executes. Neither CRE adapter is made an allocator. The original allocator stays.
+14. **Role grant.** Proposer schedules `AllocatorGuard.proposeAllocator(keeper)` on timelock 72. After the delay, executor executes. The guardian then calls `confirmAllocator(keeper)`. Neither CRE adapter is made an allocator. The original allocator stays. The keeper adapter does not need the allocator role.
 14. **Post-checks** below. Write `deployments/base-sepolia.v2.redeploy.json` with `"broadcast": false`.
 15. Stop. Do not copy the candidate over `base-sepolia.json`. Do not enable two-key. Do not register the CRE workflow until Kevin says so.
 

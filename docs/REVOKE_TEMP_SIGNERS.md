@@ -213,7 +213,7 @@ cast call "$GMOD" "guardian()(address)" --rpc-url "$RPC"
 
 The new guardian must not be `OWNER_SAFE` and must not be the zero address. The module rejects both. Fund `$NEW_GUARDIAN` before it has to send a transaction. It has no timelock role to renounce.
 
-Allocator, `setAllocator(address,bool)` on the v2 guard. Clear the temporary allocator and set Kevin's.
+Allocator, `setAllocator(address,bool)` on the live v2 guard. Clear the temporary allocator and set Kevin's. That live guard is still one-key. A freshly deployed guard removes with `setAllocator(who, false)` and adds with `proposeAllocator` plus `confirmAllocator`.
 
 ```bash
 data=$(cast calldata "setAllocator(address,bool)" "$ALLOCATOR" false)

@@ -221,7 +221,7 @@ That calls `setAllocator(keeper, false)` through timelock 72. It does not touch 
 
 Dry-run only. Forks Base Sepolia, deploys `VeriYieldCreKeeperAdapter` bound to the live v1 keeper `0x50fbcf3d2BF63C923b8f710A82AA919714B06513`, and allow-lists only the production forwarder. `--broadcast` reverts. No key is read. The manifest is not read or written. The workflow is not registered. That waits for Kevin. The encoding is in [../docs/CRE_KEEPER_ADAPTER.md](../docs/CRE_KEEPER_ADAPTER.md).
 
-Before any later grant of trader or allocator, that contract's `isForwarder` for the simulation forwarder returns an exact false inside the 50,000 gas probe. `setAllocator` still does not consult two-key. A Safe guardian arms receiver or adapter loosenings by calling that contract's `confirm*` functions directly. `GuardianModule.confirmOperation` does not arm them. The mainnet profile sets `requiresLooseningConfirm()` true. This testnet profile leaves it false.
+Before any later grant of trader or allocator, that contract's `isForwarder` for the simulation forwarder returns an exact false inside the 50,000 gas probe. The live v1 guard still grants with one-key `setAllocator`. A freshly deployed guard needs `proposeAllocator` and `confirmAllocator` to add, and one key to remove. A Safe guardian arms receiver or adapter loosenings by calling that contract's `confirm*` functions directly. `GuardianModule.confirmOperation` does not arm them. The mainnet profile sets `requiresLooseningConfirm()` true. This testnet profile leaves it false.
 
 The adapter constructor rejects the script's placeholder tuple. The go-ahead dry-run sets a test-only `CRE_KEEPER_WORKFLOW_ID` / `NAME` / `OWNER`. A later real deploy uses the tuple `cre workflow deploy` prints.
 

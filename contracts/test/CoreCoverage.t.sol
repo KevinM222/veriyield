@@ -1189,6 +1189,9 @@ contract AllocatorCoverageTest is Test {
         vm.expectRevert(AllocatorGuard.BadParams.selector);
         guard.setAllocator(address(0), true);
         vm.prank(timelock);
+        vm.expectRevert(AllocatorGuard.TwoKeyRequired.selector);
+        guard.setAllocator(makeAddr("fresh-allocator"), true);
+        vm.prank(timelock);
         guard.setAllocator(allocator, false);
         assertFalse(guard.allocators(allocator));
     }

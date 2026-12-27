@@ -66,7 +66,7 @@ contract AllocatorGuardTest is Test {
         CreSimThrowaway sim = new CreSimThrowaway(TestnetConstants.CRE_SIM_FORWARDER);
         vm.prank(timelock);
         vm.expectRevert(CreSimGuard.SimForwarder.selector);
-        guard.setAllocator(address(sim), true);
+        guard.proposeAllocator(address(sim));
         assertFalse(guard.allocators(address(sim)));
     }
 
@@ -80,19 +80,24 @@ contract AllocatorGuardTest is Test {
         for (uint256 i = 0; i < refused.length; ++i) {
             vm.prank(timelock);
             vm.expectRevert(CreSimGuard.SimForwarder.selector);
-            guard.setAllocator(refused[i], true);
+            guard.proposeAllocator(refused[i]);
             assertFalse(guard.allocators(refused[i]));
         }
 
         address honest = address(new FalseSimProbe());
-        vm.prank(timelock);
-        guard.setAllocator(honest, true);
+        _addAllocator(honest);
         assertTrue(guard.allocators(honest));
 
         address keeper = makeAddr("keeper-eoa");
-        vm.prank(timelock);
-        guard.setAllocator(keeper, true);
+        _addAllocator(keeper);
         assertTrue(guard.allocators(keeper));
+    }
+
+    function _addAllocator(address who) internal {
+        vm.prank(timelock);
+        guard.proposeAllocator(who);
+        vm.prank(address(twoKey));
+        guard.confirmAllocator(who);
     }
 
     function testFuzz_setTargetDebt(uint128 assets, uint128 current, uint128 target, uint16 loss) public {

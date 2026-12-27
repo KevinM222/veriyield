@@ -131,8 +131,14 @@ contract CreRebalancerAdapterTest is Test {
         guard = new AllocatorGuard(address(vault), address(twoKey), timelock, makeAddr("seed-allocator"), address(strategy));
         adapter = _newAdapter();
         name = adapter.encodeWorkflowName("veriyield-rebalancer");
+        _addAllocator(address(adapter));
+    }
+
+    function _addAllocator(address who) internal {
         vm.prank(timelock);
-        guard.setAllocator(address(adapter), true);
+        guard.proposeAllocator(who);
+        vm.prank(address(twoKey));
+        guard.confirmAllocator(who);
     }
 
     function test_nameEncodingAndInterface() public view {
@@ -166,8 +172,7 @@ contract CreRebalancerAdapterTest is Test {
         assertEq(adapter.lastNonce(), 0);
         assertEq(vault.debt(), 0);
 
-        vm.prank(timelock);
-        guard.setAllocator(address(adapter), true);
+        _addAllocator(address(adapter));
         vm.prank(forwarder);
         adapter.onReport(_meta(), _report(5, 1, _payload(address(strategy), 10_000_000, 0)));
         assertEq(adapter.lastNonce(), 1);
@@ -443,7 +448,9 @@ contract CreRebalancerGuardInvariantTest is Test {
             fw
         );
         vm.prank(timelock);
-        guard.setAllocator(address(adapter), true);
+        guard.proposeAllocator(address(adapter));
+        vm.prank(address(twoKey));
+        guard.confirmAllocator(address(adapter));
         handler = new CreRebalancerAdapterHandler(
             vault, adapter, strategy, forwarder, workflowId, adapter.encodeWorkflowName("veriyield-rebalancer"), owner
         );

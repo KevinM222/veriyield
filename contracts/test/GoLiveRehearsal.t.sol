@@ -6,6 +6,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {stdJson} from "forge-std/StdJson.sol";
 import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
 
 import {AllocatorGuard} from "../src/AllocatorGuard.sol";
 import {GuardianModule} from "../src/GuardianModule.sol";
@@ -115,8 +116,15 @@ contract GoLiveRehearsalForkTest is Test {
         EnableTestnetKeeper enabler = new EnableTestnetKeeper();
         VerifyLiveSepolia.Manifest memory bound = _bound(system);
         keeper = enabler.deployKeeper(false, bound);
-        enabler.scheduleStep(false, system.ownerSafe, bound, keeper, enabler.allocatorCalldata(keeper), enabler.SALT());
-        enabler.warpAndExecute(system.ownerSafe, bound, keeper, enabler.allocatorCalldata(keeper), enabler.SALT(), true);
+        bytes memory propose = abi.encodeCall(AllocatorGuard.proposeAllocator, (keeper));
+        enabler.scheduleStep(false, system.ownerSafe, bound, keeper, propose, enabler.SALT());
+        TimelockController tl = TimelockController(payable(bound.timelock72));
+        vm.warp(block.timestamp + tl.getMinDelay());
+        vm.startPrank(system.ownerSafe);
+        tl.execute(bound.allocatorGuard, 0, propose, bytes32(0), enabler.SALT());
+        vm.stopPrank();
+        vm.prank(system.guardian);
+        AllocatorGuard(system.allocatorGuard).confirmAllocator(keeper);
         assertTrue(AllocatorGuard(system.allocatorGuard).allocators(keeper), "keeper not granted");
         assertEq(address(TestnetKeeper(payable(keeper)).vault()), system.vault, "keeper vault drifted");
         assertEq(address(TestnetKeeper(payable(keeper)).guard()), system.allocatorGuard, "keeper guard drifted");

@@ -1,41 +1,42 @@
-# Who should be allowed to add an allocator
+# Allocator add and remove
 
-This note is for Kevin. It does not change any contract. Two-key is not turned on.
+Kevin's decision, 26 Dec 2026: **two keys to add, one key to remove.**
 
-## What `setAllocator` does
+This page replaces the earlier one-key / two-key comparison. The live v1 and live v2 guards still run the old one-key `setAllocator`. A fresh deploy of `AllocatorGuard` uses the rule below.
 
-The vault lets only a short list of contracts move money into or out of the Aave strategy. An **allocator** is an address on that list. The keeper is meant to be one. A person or a bot that is not on the list cannot move that money.
+## What changed
 
-`setAllocator` is the switch that adds or removes an address from the list. Today only the 72-hour timelock can flip it. After the timelock delay, one authorized executor can finish the call. The guardian does not have to agree a second time.
+An allocator is an address that may call `AllocatorGuard.setTargetDebt`. Adding one now needs both:
 
-Adding an allocator does not by itself move funds. It gives that address the right to ask the guard to move funds, still inside the caps, the idle floor, the daily budget, and the cooldown.
+1. Timelock 72 (`proposeAllocator`)
+2. The guardian EOA or the guardian module (`confirmAllocator`)
 
-## Option A — keep one key (today)
+Either key may go first. The add lands when both have approved and the pending round has not expired. Pending adds last `BaseConstants.ALLOCATOR_ADD_TTL` (7 days), the same window as shutdown. The timelock or the guardian may `cancelAllocatorAdd`. An expired round cannot be completed; cancel it, then start a new one. Generation counters stop a cancelled or completed round from being replayed.
 
-The owner path (the timelock, driven by the proposer and the executor) can add or remove an allocator alone.
+`setAllocator(who, true)` reverts `TwoKeyRequired`. `setAllocator(who, false)` removes with one key: timelock 72, the guardian, or the guardian module. A compromised allocator can be cut off without waiting for the second key.
 
-**What this is good at.** Replacing a keeper, or turning a keeper off, can finish after the timelock delay without waiting for a second person. Testnet drills stay short. The live v2 keeper grant was designed this way.
+`GuardianModule.confirmOperation` does not arm an allocator add. The guardian calls `confirmAllocator` on the guard, the same pattern as the CRE adapter `confirm*` functions.
 
-**What can go wrong.** If the proposer and executor keys are stolen, or if one person holds both, that person can add a bad allocator after the delay. The delay is the only pause. On testnet the delay is 60 seconds, so the pause is short. A bad allocator still cannot ignore the guard's caps, but it can move funds inside those caps.
+This rule does not wait for `enableTwoKeyShutdown`. Loosening a cap still does.
 
-## Option B — require two keys
+## Role matrix
 
-Adding an allocator would also need the guardian (or Kevin's Safe) to confirm, the same idea as shutdown after two-key is latched.
-
-**What this is good at.** A stolen timelock key is not enough to add a new allocator. Someone else has to agree. That matches the rule already used when a limit is loosened.
-
-**What can go wrong.** A lost or busy second key can block a needed keeper swap, including an emergency removal if removal is put behind the same rule. The extra step is easy to skip in a hurry, or to rubber-stamp. Testnet delay plus a second signature makes every drill slower. Removing an allocator is a safety action; putting removal behind two keys can slow a response.
-
-## Neutral comparison
-
-| | One key (timelock alone) | Two keys (timelock plus guardian) |
+| Action | Who | Keys |
 | --- | --- | --- |
-| Speed to add or replace a keeper | Faster after the delay | Slower; needs a second confirmation |
-| Stolen timelock key | Can add an allocator after the delay | Cannot add one without the second key |
-| Lost guardian / Safe | Does not block allocator changes | Can block allocator changes |
-| Matches current code | Yes | Needs a contract change and a new deploy |
-| Testnet 60-second delay | Short pause only | Short pause plus a second party |
+| Constructor allocator | Deployer, once | Deploy ceremony |
+| `bootstrapAllocator` before `sealBootstrap` | Deployer, once | Deploy ceremony |
+| Propose or finish an add | Timelock 72 | One of the two add keys |
+| Confirm or finish an add | Guardian or guardian module | The other add key |
+| Cancel a pending add | Timelock 72 or guardian / module | One key |
+| Remove an allocator | Timelock 72 or guardian / module | One key |
+| `VeriYieldRoleManager` launch bits | Deployer, then TL72 for later role writes | Unchanged. The manager pins `DEBT_MANAGER` to the guard. It does not keep the allocator allow-list. |
 
-Neither option moves funds by itself. Neither option replaces the caps on the guard. The choice is how many people must agree before a new address is trusted to use those caps.
+## Deploy-time setup
 
-This repository leaves the one-key path in place. Kevin decides whether a later change should require two keys, and whether that rule should cover adding an allocator, removing one, or both.
+The constructor writes the first allocator and marks `allocatorAddApproved`. Before `sealBootstrap`, the deployer may call `bootstrapAllocator` for any extra initial allocator, including a keeper that must exist at deploy. After the seal, bootstrap reverts. Later adds use the two-key path.
+
+The CRE keeper adapter does not need the allocator role. The keeper does. On a fresh v2 redeploy the constructor allocator is `VERIYIELD_ALLOCATOR`. After the keeper is deployed and bootstrap is already sealed, timelock 72 schedules `proposeAllocator(keeper)`, the executor finishes that call, and the guardian calls `confirmAllocator(keeper)`. Neither CRE adapter is made an allocator.
+
+## Live stacks
+
+`PrepareV2Keeper`, `EnableTestnetKeeper`, and `RotateV2Signers` still target the live guards, which do not have `proposeAllocator`. Those scripts keep the old `setAllocator` selector. Do not point them at a freshly deployed guard.

@@ -72,7 +72,7 @@ After debt is pulled to 0, the strategy can still hold a few aUSDC units (9 on o
 ## Other open items already recorded
 
 - Live v2 `OWNER_SAFE` is still the temporary Security EOA. A Safe owner needs a fresh module (this redeploy) because `OWNER_SAFE` is immutable and the role manager pins the live module.
-- `setAllocator` does not consult two-key. Decision left to Kevin: [SETALLOCATOR_TWO_KEY.md](../SETALLOCATOR_TWO_KEY.md).
+- Fresh `AllocatorGuard` bytecode requires two keys to add an allocator and one key to remove one. See [SETALLOCATOR_TWO_KEY.md](../SETALLOCATOR_TWO_KEY.md). The live v1 and v2 guards still run the old one-key `setAllocator` until those stacks are replaced.
 - K-1: adapter dry-run used a placeholder workflow id. The fresh redeploy script reads the real tuple from env. The adapter contract itself is unchanged in this package.
 - Idle can be taken first when Aave cannot pay the rest of a withdraw. A withdraw-limit role is forbidden.
 - Testnet vault is a stand-in, not Yearn VaultV3.
