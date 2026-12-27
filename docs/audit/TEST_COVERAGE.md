@@ -86,4 +86,4 @@ These are outside the core list above. Reasons:
 
 ## Suite
 
-`forge build` succeeded. `forge test` from `contracts/` with `BASE_SEPOLIA_RPC_URL=https://sepolia.base.org` and `BASE_RPC_URL=https://mainnet.base.org`: 534 passed, 1 failed, 0 skipped, 91 suites, 535 tests. The failure is `CreKeeperAdapterForkTest.test_livePokeThroughTheForwarderFitsTheWorkflowGasLimit`. That test forks the current Base Sepolia tip and requires the live keeper to report or allocate. At the tip used here, preview returned `canReport` false and `canAllocate` false (`TOO_SOON` and `COOLDOWN`). The same test fails on `main` at `35bf6ca`. Every other test passed, including the new stale-approval regressions.
+`forge build` succeeded. `forge test` from `contracts/` with `BASE_SEPOLIA_RPC_URL=https://sepolia.base.org` and `BASE_RPC_URL=https://mainnet.base.org`: 535 passed, 0 failed, 0 skipped, 91 suites. `test_livePokeThroughTheForwarderFitsTheWorkflowGasLimit` warps and rolls past the 12h report pace, the 24h move window, and the 1h cooldown when the live tip can neither report nor allocate, then still asserts the production-forwarder poke stays under the 950,000 workflow gas limit.
