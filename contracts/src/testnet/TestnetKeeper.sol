@@ -17,8 +17,8 @@ import {TestnetDirectAaveStrategy} from "./TestnetDirectAaveStrategy.sol";
 /// cooldown is a no-op. An increase never leaves idle under the floor.
 ///
 /// This contract does not custody tokens, has no owner, and cannot change
-/// roles. `allocate` works only after TL72 calls `AllocatorGuard.setAllocator`
-/// for this address. That step is not done here.
+/// roles. `allocate` works only after this address is an allocator on the
+/// guard. On a fresh guard that grant is two-key. That step is not done here.
 contract TestnetKeeper {
     uint256 internal constant BASE_MAINNET = 8453;
     uint256 internal constant BASE_SEPOLIA = 84532;

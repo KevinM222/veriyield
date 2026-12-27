@@ -15,6 +15,8 @@ interface ITwoKey {
 /// @notice The vault's DEBT_MANAGER. Allocators can move debt only inside
 /// per-strategy caps, an idle floor, a 24h movement budget, a cooldown, and a
 /// loss cap. Loosening a limit requires the guardian two-key switch.
+/// Adding an allocator needs two keys: TL72 and the guardian. Removing one
+/// needs either of those keys. Pending adds expire and can be cancelled.
 contract AllocatorGuard is ReentrancyGuard {
     struct StrategyConfig {
         bool approved;
@@ -43,6 +45,20 @@ contract AllocatorGuard is ReentrancyGuard {
     mapping(address => bool) public allocators;
     mapping(address => uint256) public lastMove;
 
+    /// @dev Pending two-key add. `expiry` 0 means there is no live proposal.
+    struct PendingAllocatorAdd {
+        uint64 expiry;
+        bool timelockApproved;
+        bool guardianApproved;
+        uint256 generation;
+    }
+
+    mapping(address => PendingAllocatorAdd) public pendingAllocatorAdds;
+    mapping(address => uint256) public allocatorAddGeneration;
+    /// @dev True while this address is an allocator that was added by the
+    /// constructor, {bootstrapAllocator}, or a completed two-key add.
+    mapping(address => bool) public allocatorAddApproved;
+
     uint256 public movedThisEpoch;
     uint256 public epochStart;
     uint256 public epochMoveBps;
@@ -61,9 +77,13 @@ contract AllocatorGuard is ReentrancyGuard {
         uint256 maxLossBps
     );
     event AllocatorSet(address indexed who, bool ok);
+    event AllocatorAddProposed(address indexed who, address indexed by, uint256 expiresAt);
+    event AllocatorAddConfirmed(address indexed who, address indexed by);
+    event AllocatorAddCancelled(address indexed who, address indexed by);
 
     error NotAllocator();
     error NotTimelock();
+    error NotGuardian();
     error NotApproved();
     error NoChange();
     error AboveCapAbs();
@@ -74,6 +94,7 @@ contract AllocatorGuard is ReentrancyGuard {
     error LossTooHigh();
     error AllocationUnchanged();
     error TwoKeyRequired();
+    error NoProposal();
     error BadParams();
 
     /// @dev Deployer that may approve one extra strategy before {sealBootstrap}.
@@ -89,6 +110,7 @@ contract AllocatorGuard is ReentrancyGuard {
         GUARDIAN_MODULE = guardianModule_;
         TIMELOCK = timelock_;
         allocators[allocator_] = true;
+        allocatorAddApproved[allocator_] = true;
         bootstrapper = msg.sender;
         configs[aaveStrategy_] = StrategyConfig({
             approved: true,
@@ -131,6 +153,17 @@ contract AllocatorGuard is ReentrancyGuard {
         bootstrapper = address(0);
     }
 
+    /// @notice Add one allocator during deploy, before {sealBootstrap}. This is
+    /// the only path that writes an allocator without a live two-key round.
+    /// After the seal, every later add needs {proposeAllocator} and
+    /// {confirmAllocator}.
+    function bootstrapAllocator(address who) external {
+        if (msg.sender != bootstrapper) revert NotTimelock();
+        _checkNewAllocator(who);
+        _clearPendingAdd(who);
+        _writeAllocator(who);
+    }
+
     function setTargetDebt(address strategy, uint256 targetDebt, uint256 maxLossBps) external nonReentrant {
         if (!allocators[msg.sender]) revert NotAllocator();
         StrategyConfig memory cfg = configs[strategy];
@@ -170,12 +203,47 @@ contract AllocatorGuard is ReentrancyGuard {
         emit AllocationExecuted(strategy, current, updated);
     }
 
+    /// @notice Remove an allocator with one key. The timelock or the guardian
+    /// (or the guardian module) may call this. Adding is not done here:
+    /// an unauthorized caller reverts {NotTimelock} first, and `ok == true`
+    /// from an authorized caller reverts {TwoKeyRequired}. Use
+    /// {proposeAllocator} and {confirmAllocator}.
     function setAllocator(address who, bool ok) external {
-        if (msg.sender != TIMELOCK) revert NotTimelock();
+        if (msg.sender != TIMELOCK && !_isGuardian(msg.sender)) revert NotTimelock();
         if (who == address(0)) revert BadParams();
-        if (ok) CreSimGuard.rejectSimReceiver(who);
-        allocators[who] = ok;
-        emit AllocatorSet(who, ok);
+        if (ok) revert TwoKeyRequired();
+        _removeAllocator(who);
+    }
+
+    /// @notice Timelock approval for a pending add. Either key may go first.
+    /// The add lands when both keys have approved and the pending round has
+    /// not expired. A second call from the same key reverts {BadParams}.
+    function proposeAllocator(address who) external {
+        if (msg.sender != TIMELOCK) revert NotTimelock();
+        _approveAllocatorAdd(who, true);
+    }
+
+    /// @notice Guardian approval for a pending add. The guardian EOA or the
+    /// guardian module may call this, matching the adapter `confirm*` pattern.
+    /// `GuardianModule.confirmOperation` does not arm this mapping.
+    function confirmAllocator(address who) external {
+        if (!_isGuardian(msg.sender)) revert NotGuardian();
+        _approveAllocatorAdd(who, false);
+    }
+
+    /// @notice Drop a pending add. The timelock or the guardian may cancel.
+    /// A missing proposal reverts {NoProposal}. An expired proposal can still
+    /// be cancelled so a later round can start.
+    function cancelAllocatorAdd(address who) external {
+        if (msg.sender != TIMELOCK && !_isGuardian(msg.sender)) revert NotTimelock();
+        if (who == address(0)) revert BadParams();
+        if (pendingAllocatorAdds[who].expiry == 0 || pendingAllocatorAdds[who].generation != allocatorAddGeneration[who])
+        {
+            revert NoProposal();
+        }
+        delete pendingAllocatorAdds[who];
+        allocatorAddGeneration[who] += 1;
+        emit AllocatorAddCancelled(who, msg.sender);
     }
 
     /// @notice Absolute caps, the epoch budget, the cooldown, and the idle floor.
@@ -221,6 +289,69 @@ contract AllocatorGuard is ReentrancyGuard {
     function _requireTwoKey(bytes32 op) internal view {
         if (!ITwoKey(GUARDIAN_MODULE).twoKeyShutdown()) revert TwoKeyRequired();
         if (!_looseningOk(op)) revert TwoKeyRequired();
+    }
+
+    function _approveAllocatorAdd(address who, bool fromTimelock) internal {
+        _checkNewAllocator(who);
+        if (pendingAllocatorAdds[who].expiry != 0 && !_pendingLive(who)) revert NoProposal();
+        if (pendingAllocatorAdds[who].expiry == 0) {
+            pendingAllocatorAdds[who].expiry = uint64(block.timestamp + BaseConstants.ALLOCATOR_ADD_TTL);
+            pendingAllocatorAdds[who].generation = allocatorAddGeneration[who];
+        }
+        if (fromTimelock) {
+            if (pendingAllocatorAdds[who].timelockApproved) revert BadParams();
+            pendingAllocatorAdds[who].timelockApproved = true;
+            emit AllocatorAddProposed(who, msg.sender, pendingAllocatorAdds[who].expiry);
+        } else {
+            if (pendingAllocatorAdds[who].guardianApproved) revert BadParams();
+            pendingAllocatorAdds[who].guardianApproved = true;
+            emit AllocatorAddConfirmed(who, msg.sender);
+        }
+        if (pendingAllocatorAdds[who].timelockApproved && pendingAllocatorAdds[who].guardianApproved) {
+            delete pendingAllocatorAdds[who];
+            allocatorAddGeneration[who] += 1;
+            _writeAllocator(who);
+        }
+    }
+
+    function _checkNewAllocator(address who) internal view {
+        if (who == address(0) || allocators[who]) revert BadParams();
+        CreSimGuard.rejectSimReceiver(who);
+    }
+
+    function _writeAllocator(address who) internal {
+        allocators[who] = true;
+        allocatorAddApproved[who] = true;
+        emit AllocatorSet(who, true);
+    }
+
+    function _removeAllocator(address who) internal {
+        if (!allocators[who]) revert BadParams();
+        allocators[who] = false;
+        allocatorAddApproved[who] = false;
+        _clearPendingAdd(who);
+        emit AllocatorSet(who, false);
+    }
+
+    /// @dev Drop any one-sided approval and bump the generation so a later
+    /// confirm or propose cannot finish a stale round.
+    function _clearPendingAdd(address who) internal {
+        delete pendingAllocatorAdds[who];
+        allocatorAddGeneration[who] += 1;
+    }
+
+    function _pendingLive(address who) internal view returns (bool) {
+        uint64 expiry = pendingAllocatorAdds[who].expiry;
+        return expiry != 0 && block.timestamp <= expiry
+            && pendingAllocatorAdds[who].generation == allocatorAddGeneration[who];
+    }
+
+    /// @dev Same guardian test as the CRE adapters: the module, or `guardian()`.
+    function _isGuardian(address who) internal view returns (bool) {
+        if (who == GUARDIAN_MODULE) return true;
+        (bool ok, bytes memory data) = GUARDIAN_MODULE.staticcall(abi.encodeWithSignature("guardian()"));
+        if (!ok || data.length < 32) return false;
+        return abi.decode(data, (address)) == who;
     }
 
     function _paramsHash(Params calldata next) internal pure returns (bytes32) {

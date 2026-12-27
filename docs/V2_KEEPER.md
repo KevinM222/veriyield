@@ -48,7 +48,7 @@ bash script/dry-run-v2-keeper.sh
 
 The wrapper forks Base Sepolia through `BASE_SEPOLIA_RPC_URL` (default `https://sepolia.base.org`). It sets `VERIYIELD_ENABLE_V2_KEEPER=false`, unsets `VERIYIELD_TESTNET_PRIVATE_KEY` and `PRIVATE_KEY`, and does not pass `--broadcast`. `PrepareV2Keeper` reverts a broadcast unless `VERIYIELD_ENABLE_V2_KEEPER=true`. Chain 8453 reverts. `all` together with a broadcast reverts, because a live run cannot warp the 60 second delay: schedule, then execute, are separate transactions.
 
-On the fork the script deploys `TestnetKeeper` bound to the v2 vault, strategy, reporter, and guard, schedules `setAllocator(keeper, true)` on v2 timelock 72, warps 60 seconds, executes, and calls `poke` across 24 hour epochs until idle is on the floor. It then checks:
+On the fork the script deploys `TestnetKeeper` bound to the live v2 vault, strategy, reporter, and guard, schedules the live one-key `setAllocator(keeper, true)` on v2 timelock 72, warps 60 seconds, executes, and calls `poke` across 24 hour epochs until idle is on the floor. A fresh redeploy uses `proposeAllocator` plus guardian `confirmAllocator` instead. It then checks:
 
 - the new keeper is an allocator on the v2 guard, and the v1 keeper still is not
 - the keeper's vault is the v2 vault

@@ -279,7 +279,7 @@ contract DeployFreshStack is Script, TestnetDeployer {
     function _grantReceiver() internal {
         TimelockController tl = TimelockController(payable(system.timelock72));
         bytes memory traderData = abi.encodeCall(VeriYieldBoundedTradingStrategy.setTrader, (creReceiver, true));
-        bytes memory allocData = abi.encodeCall(AllocatorGuard.setAllocator, (creReceiver, true));
+        bytes memory allocData = abi.encodeCall(AllocatorGuard.proposeAllocator, (creReceiver));
         bytes32 traderSalt = keccak256("veriyield.cre.trader");
         bytes32 allocSalt = keccak256("veriyield.cre.allocator");
         uint256 delay = tl.getMinDelay();
@@ -290,6 +290,8 @@ contract DeployFreshStack is Script, TestnetDeployer {
         tl.execute(system.tradingStrategy, 0, traderData, bytes32(0), traderSalt);
         tl.execute(system.allocatorGuard, 0, allocData, bytes32(0), allocSalt);
         vm.stopPrank();
+        vm.prank(PLACEHOLDER_GUARDIAN);
+        AllocatorGuard(system.allocatorGuard).confirmAllocator(creReceiver);
     }
 
     function _exec(address to, bytes memory data, bool both) internal {

@@ -1,6 +1,6 @@
 # Contract inventory
 
-Baseline `96a32cb`. Privileged roles are the addresses that can change state. External calls are the main outbound calls.
+Baseline `c48ce18`, with the allocator two-key change on this branch. Privileged roles are the addresses that can change state. External calls are the main outbound calls.
 
 ## Testnet vault stack (Base Sepolia)
 
@@ -46,8 +46,8 @@ De-risk only: pause deposits, lower cap, lower max debt, deallocate, shut strate
 
 ### AllocatorGuard
 Debt manager. Caps, idle floor, 24h budget, cooldown, loss cap.
-**Roles:** constructor allocator; TL72 for `setAllocator`, `setParams`, `setMaxLossBps`; deployer seals bootstrap.
-**External calls:** vault `strategies` / `totalAssets` / `totalIdle` / `update_debt`; guardian `twoKeyShutdown` and loosening confirm; `CreSimGuard` probe on a new allocator contract.
+**Roles:** constructor allocator; deployer `bootstrapAllocator` before `sealBootstrap`; TL72 `proposeAllocator`, `setParams`, `setMaxLossBps`; guardian or module `confirmAllocator`; TL72 or guardian may `cancelAllocatorAdd` and `setAllocator(who, false)`.
+**External calls:** vault `strategies` / `totalAssets` / `totalIdle` / `update_debt`; guardian `twoKeyShutdown`, `guardian()`, and loosening confirm; `CreSimGuard` probe on a new allocator contract.
 **Depends on:** vault, guardian module, TL72.
 
 ### OracleDepositHook

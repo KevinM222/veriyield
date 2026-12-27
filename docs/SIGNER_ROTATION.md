@@ -58,7 +58,7 @@ The deployer holds none of those four roles on either v2 timelock. The v1 keeper
 | --- | --- | --- |
 | Timelock proposer, executor, canceller | SEC and CL on both timelocks. The module also holds canceller. | One `scheduleBatch` on each timelock: grant the new roles, then revoke SEC and CL. This rehearsal does that. |
 | Guardian | `guardian()` is `0xb1d573Af3cD813530858E675a977DC9D29E51d89`. `setGuardian(address)` accepts calls from timelock 72 only. It rejects the zero address and `OWNER_SAFE`. | Appended to the timelock 72 batch when `NEW_GUARDIAN` is set. |
-| Allocator | `allocators(0x269fF19bF193aF132cE31f906C94FeBb25383A4c)` is true. `setAllocator(address,bool)` accepts calls from the guard's `TIMELOCK`, which is timelock 72. | Appended to the timelock 72 batch when `NEW_ALLOCATOR` is set: clear the current allocator, then set the new one. |
+| Allocator | `allocators(0x269fF19bF193aF132cE31f906C94FeBb25383A4c)` is true. The live v2 guard still accepts one-key `setAllocator(address,bool)` from timelock 72. A freshly deployed guard removes with one key and adds only through `proposeAllocator` plus guardian `confirmAllocator`. | Live rotation still appends the old clear-then-set pair. After a fresh redeploy, clear with `setAllocator(old, false)` and add with the two-key path. |
 | `OWNER_SAFE` | Immutable `0x4b7a2251F58d5f0472c144e6b4DdF6365000AbD2`. `GuardianModule` has no owner setter. | Redeploy the module. The constructor receives the new owner. |
 | Role manager owner | Immutable `OWNER()` = timelock 72. There is no ownership transfer and no `transfer_role_manager` on this manager. | Redeploy `VeriYieldRoleManager` and hand the vault to it. The owner is already timelock 72, which is the account the launch is built to keep. |
 

@@ -22,7 +22,7 @@ The TL72 timelock adds or removes forwarders. Adding one needs the guardian two-
 
 The guardian, or the guardian module, can `pause()`. A paused receiver discards reports. The timelock can `unpause()` as well.
 
-Swapping the receiver is `setTrader` and `setAllocator` on TL72. Adding the new receiver as a trader needs two-key, same as any new trader. The old receiver is removed with `setTrader(old, false)` and `setAllocator(old, false)`.
+Swapping the receiver is `setTrader` and an allocator add on TL72. Adding the new receiver as a trader needs two-key, same as any new trader. Adding it as an allocator needs `proposeAllocator` and `confirmAllocator`. The old receiver is removed with `setTrader(old, false)` and `setAllocator(old, false)`.
 
 ## Metadata
 

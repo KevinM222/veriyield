@@ -38,7 +38,8 @@ uint256 constant REDEPLOY_V2_FORK_BLOCK = 72_539_000;
 /// candidate is `deployments/base-sepolia.v2.redeploy.json`.
 ///
 /// `OWNER_SAFE` is Kevin's Safe (Dec 14). This file does not hardcode it.
-/// Two-key shutdown is not enabled. `setAllocator` stays one-key (TL72).
+/// Two-key shutdown is not enabled. Adding an allocator needs TL72 and the
+/// guardian. Removing one needs either key.
 contract RedeployV2Fresh is Script, TestnetDeployer {
     using Strings for address;
     using Strings for uint256;
@@ -134,6 +135,12 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
 
     /// @notice Reject a zero owner, the guardian, an account with no code, and
     /// a Safe whose `getThreshold()` is below 2.
+    /// @notice The guardian must not be either freshly deployed timelock.
+    function requireGuardianNotTimelocks(address guardian_, address timelock48, address timelock72) public pure {
+        if (guardian_ == address(0) || timelock48 == address(0) || timelock72 == address(0)) revert ZeroAddress();
+        if (guardian_ == timelock48 || guardian_ == timelock72) revert DuplicateActor();
+    }
+
     function requireSafeOwner(address owner, address guardian_) public view {
         if (owner == address(0)) revert ZeroAddress();
         if (owner == guardian_) revert OwnerIsGuardian(owner);
@@ -201,6 +208,7 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
         d.priceFeed = TestnetConstants.USDC_USD_FEED;
 
         (d.timelock48, d.timelock72) = _timelocksSplit(actor);
+        requireGuardianNotTimelocks(actors.guardian, d.timelock48, d.timelock72);
         d.vault = address(new TestnetVault(TestnetConstants.USDC, actor, FACTORY_MARKER));
         d.guardianModule = _guardian(actors.ownerSafe, actors.guardian, d.vault, d.timelock48, d.timelock72, actor);
         _grantCanceller(d.timelock48, d.guardianModule, actor);
@@ -325,17 +333,45 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
         vm.stopPrank();
     }
 
-    /// @dev Same TL72 `setAllocator` path as `PrepareV2Keeper` and `EnableTestnetKeeper`.
-    /// Fork-only: prank the proposer, warp the delay, prank the executor. Nothing is sent.
+    /// @dev Fresh-guard path: TL72 proposes the keeper, then the guardian confirms.
+    /// Fork-only: prank the proposer, warp the delay, prank the executor, then
+    /// prank the guardian. Nothing is sent. Live v1/v2 guards still use the old
+    /// one-key `setAllocator(keeper, true)` until those stacks are replaced.
     function _grantKeeperAllocator() internal {
+        _scheduleKeeperPropose();
+        _executeKeeperPropose();
+        _confirmKeeperAllocator();
+    }
+
+    function _scheduleKeeperPropose() internal {
         TimelockController tl = TimelockController(payable(system.timelock72));
-        bytes memory data = abi.encodeCall(AllocatorGuard.setAllocator, (keeper, true));
         uint256 delay = tl.getMinDelay();
         vm.prank(actors.proposer);
-        tl.schedule(system.allocatorGuard, 0, data, bytes32(0), KEEPER_SALT, delay);
-        vm.warp(block.timestamp + delay);
+        tl.schedule(
+            system.allocatorGuard,
+            0,
+            abi.encodeCall(AllocatorGuard.proposeAllocator, (keeper)),
+            bytes32(0),
+            KEEPER_SALT,
+            delay
+        );
+    }
+
+    function _executeKeeperPropose() internal {
+        vm.warp(block.timestamp + TimelockController(payable(system.timelock72)).getMinDelay());
         vm.prank(actors.executor);
-        tl.execute(system.allocatorGuard, 0, data, bytes32(0), KEEPER_SALT);
+        TimelockController(payable(system.timelock72)).execute(
+            system.allocatorGuard,
+            0,
+            abi.encodeCall(AllocatorGuard.proposeAllocator, (keeper)),
+            bytes32(0),
+            KEEPER_SALT
+        );
+    }
+
+    function _confirmKeeperAllocator() internal {
+        vm.prank(actors.guardian);
+        AllocatorGuard(system.allocatorGuard).confirmAllocator(keeper);
     }
 
     function _assertFinalState() internal view {

@@ -60,6 +60,8 @@ library BaseConstants {
     /// been up for months. Base Sepolia has no code at this address.
     uint256 internal constant PAUSE_MAX = 14 days;
     uint256 internal constant SHUTDOWN_TTL = 7 days;
+    /// @dev Pending allocator adds expire after this window, same TTL as shutdown.
+    uint256 internal constant ALLOCATOR_ADD_TTL = 7 days;
 
     string internal constant VAULT_NAME = "VeriYield USDC";
     string internal constant VAULT_SYMBOL = "vyUSDC";

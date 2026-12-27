@@ -4,6 +4,7 @@ pragma solidity 0.8.28;
 import {console2} from "forge-std/console2.sol";
 
 import {AllocatorGuard} from "../src/AllocatorGuard.sol";
+import {BaseConstants} from "../src/libraries/BaseConstants.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 import {TestnetKeeper} from "../src/testnet/TestnetKeeper.sol";
 import {VeriYieldCreKeeperAdapter} from "../src/VeriYieldCreKeeperAdapter.sol";
@@ -65,6 +66,7 @@ contract CreKeeperAdapterForkTest is CreForwarderFixture {
     function test_livePokeThroughTheForwarderFitsTheWorkflowGasLimit() public {
         DeployCreKeeperAdapter script = new DeployCreKeeperAdapter();
         TestnetKeeper live = TestnetKeeper(payable(script.KEEPER()));
+        _ensureLivePokeCanWork(live);
         _measureDirectPokes(live);
         VeriYieldCreKeeperAdapter wired = _deployLiveAdapter(script);
         _deliverLiveAndReplay(live, wired);
@@ -86,6 +88,21 @@ contract CreKeeperAdapterForkTest is CreForwarderFixture {
             }),
             fw
         );
+    }
+
+    /// @dev The live tip can sit inside the 12h report pace, the 1h cooldown,
+    /// and a spent 24h move window. Warp and roll past all three so the poke
+    /// does real work, then keep the gas-limit check.
+    function _ensureLivePokeCanWork(TestnetKeeper live) internal {
+        TestnetKeeper.Preview memory head = live.preview();
+        if (head.canReport || head.canAllocate) return;
+        uint256 jump = BaseConstants.EPOCH + 1;
+        vm.warp(block.timestamp + jump);
+        vm.roll(block.number + (jump / 2) + 1);
+        head = live.preview();
+        console2.log("warped canReport", head.canReport);
+        console2.log("warped canAllocate", head.canAllocate);
+        assertTrue(head.canReport || head.canAllocate, "poke still idle after warp");
     }
 
     function _measureDirectPokes(TestnetKeeper live) internal {

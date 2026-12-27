@@ -134,6 +134,22 @@ contract RedeployV2FreshGuardTest is Test {
         script.dryRunFor(actors, false);
     }
 
+    function test_guardianCannotBeEitherTimelock() public {
+        address guardian = makeAddr("fresh-guardian");
+        address tl48 = makeAddr("fresh-tl48");
+        address tl72 = makeAddr("fresh-tl72");
+        script.requireGuardianNotTimelocks(guardian, tl48, tl72);
+
+        vm.expectRevert(RedeployV2Fresh.DuplicateActor.selector);
+        script.requireGuardianNotTimelocks(tl48, tl48, tl72);
+
+        vm.expectRevert(RedeployV2Fresh.DuplicateActor.selector);
+        script.requireGuardianNotTimelocks(tl72, tl48, tl72);
+
+        vm.expectRevert(RedeployV2Fresh.ZeroAddress.selector);
+        script.requireGuardianNotTimelocks(address(0), tl48, tl72);
+    }
+
     function test_writeManifestFlagIsRefused() public {
         vm.setEnv("VERIYIELD_WRITE_MANIFEST", "true");
         vm.expectRevert(RedeployV2Fresh.ManifestRefused.selector);

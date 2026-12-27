@@ -14,7 +14,7 @@ Nothing in this package is deployed, broadcast, or registered. `executeEnabled` 
 - Replay protection is the adapter's own nonce stream.
 - `maxDeltaBps` defaults to `BaseConstants.EPOCH_MOVE_BPS` (2500).
 - USDC/USD must be fresh (`BaseConstants.STALENESS`) and inside `DEPEG_MIN`/`DEPEG_MAX`.
-- The adapter is not an allocator at deploy. `AllocatorGuard.setAllocator` waits for Kevin.
+- The adapter is not an allocator at deploy. A later grant waits for Kevin and, on a fresh guard, needs timelock 72 plus the guardian.
 
 Dry-run deploy: `contracts/script/DeployCreRebalancerAdapter.s.sol`. `--broadcast` reverts. The v2 fresh redeploy deploys the adapter after the keeper adapter and does not grant it allocator.
 
@@ -43,7 +43,7 @@ Fail-closed holds include stale feeds, depeg, a 3A hold, a guard check that woul
 ## Approvals Kevin still needs
 
 1. Deploy `VeriYieldCreRebalancerAdapter` on Base Sepolia with the real workflow tuple.
-2. `AllocatorGuard.setAllocator(adapter, true)` through timelock 72.
+2. On a fresh guard: timelock 72 `proposeAllocator(adapter)`, then guardian `confirmAllocator(adapter)`. The live guards still use one-key `setAllocator` until redeploy.
 3. Hosted CRE workflow registration and a later decision to set `executeEnabled`.
 
 Until those three, status and `/api/agent-activity` show 3B as not deployed, simulation, `sent: false`, with the informational note `v2-3b-execute-pending`.

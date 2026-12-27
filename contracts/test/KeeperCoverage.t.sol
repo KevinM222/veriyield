@@ -180,7 +180,8 @@ contract KeeperCoverageTest is Test {
         Reporter r = new Reporter(address(empty));
         AllocatorGuard g = new AllocatorGuard(address(empty), address(this), address(this), allocator, address(idle));
         TestnetKeeper k = new TestnetKeeper(address(empty), address(idle), address(r), address(g));
-        g.setAllocator(address(k), true);
+        g.proposeAllocator(address(k));
+        g.confirmAllocator(address(k));
         TestnetKeeper.Preview memory plan = k.preview();
         assertFalse(plan.canReport);
         assertEq(plan.reportSkip, k.SKIP_INACTIVE());
@@ -199,7 +200,8 @@ contract KeeperCoverageTest is Test {
         TestnetKeeper.Preview memory plan = keeper.preview();
         assertEq(plan.allocateSkip, keeper.SKIP_NOT_ALLOCATOR());
 
-        guard.setAllocator(address(keeper), true);
+        guard.proposeAllocator(address(keeper));
+        guard.confirmAllocator(address(keeper));
         plan = keeper.preview();
         assertEq(plan.allocateSkip, keeper.SKIP_IDLE_FLOOR());
 
@@ -245,7 +247,8 @@ contract KeeperCoverageTest is Test {
     }
 
     function test_previewPullAndPushBranches() public {
-        guard.setAllocator(address(keeper), true);
+        guard.proposeAllocator(address(keeper));
+        guard.confirmAllocator(address(keeper));
         vm.mockCall(address(strategy), abi.encodeWithSignature("estimatedAssets()"), abi.encode(uint256(50e6)));
 
         // Cap is 80 on 100 assets. Debt 110 is 30 above the cap, shortfall is 20,
