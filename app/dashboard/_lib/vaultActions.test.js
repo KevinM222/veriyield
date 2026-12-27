@@ -305,13 +305,15 @@ describe("Base Sepolia network copy", () => {
     }
   });
 
-  it("reads the Base Sepolia portfolio from the helper and leaves the old buttons disabled", () => {
+  it("reads the Base Sepolia portfolio from the helper and drops the old standalone buttons", () => {
     const source = readFileSync(new URL("../page.js", import.meta.url), "utf8");
     expect(source).toContain("portfolioTokensForChain");
     expect(source).toContain("const portfolioSupported = chainTokens.length > 0");
     expect(source).toContain("unsupportedNetworkCopy");
-    expect(source).toContain("disabled={actionsBlocked && actionMode !== 'vault-panel'}");
-    expect(source).toContain("const actionsBlocked = isConnected && !networkSupported");
+    // The standalone Deposit/Withdraw pair is gone on every network.
+    expect(source).not.toContain("actionMode");
+    expect(source).not.toContain("actionsBlocked");
+    expect(source).not.toContain("px-8");
     expect(source).not.toMatch(/84532\s*:/);
     expect(source).not.toContain("EVM Chains");
   });

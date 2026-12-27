@@ -262,11 +262,10 @@ const DATA_FEED_IMPORTS = [
   "import { useAccount, useBalance, useChainId, useReadContracts } from 'wagmi';",
   "import { ChainlinkEthUsdLine } from './_lib/useChainlinkEthUsd';",
   "import { ChainlinkStatusLines } from './_lib/useChainlinkStatus';",
-  "import { parseUnits } from 'viem';",
   "import { useChainlinkPrices, usdcPegStatus, formatUsd, usdNotional } from './_hooks/useChainlinkPrices';",
   "import { hasAnyPriceFeed } from './_lib/chainlinkFeeds';",
   "import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';",
-  "import { Shield, Activity, TrendingUp, Zap, Wallet } from 'lucide-react';",
+  "import { Shield, Activity, TrendingUp, Wallet } from 'lucide-react';",
 ];
 
 const ACTIVITY_IMPORT = "import { ActivityLogList, useActivityLog } from './_lib/useActivityLog';";
@@ -300,9 +299,9 @@ test('activity-log import follows the data-feed imports and does not collide wit
     "import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings, showNativeNotional } from './_lib/statusCopy';",
     "import { VaultAccounting } from './_components/VaultAccounting';",
     "import { subscribeVaultReads } from './_lib/vaultReads';",
-    "import { aaveRateDetail, networkActionMode, simulatedActionCopy, simulatedModalTitle } from './_lib/liveSurfaces';",
+    "import { aaveRateDetail } from './_lib/liveSurfaces';",
     "import { useVaultHistory } from './_hooks/useVaultHistory';",
-    "import { useVaultLimits } from './_hooks/useVaultLimits';",
+    "import { useOnchainGuardrails } from './_hooks/useOnchainGuardrails';",
     "import { useAgentStatus } from './_hooks/useAgentStatus';",
     "import { portfolioSnapshotReady, readQueryAccount } from './_lib/portfolioBalances';",
     "import { DetailsSection, InfoTip } from './_components/PlainHelp';",
