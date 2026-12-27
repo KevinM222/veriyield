@@ -42,6 +42,17 @@ const readAbi = [
   { type: 'function', name: 'minIdleBps', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'epochMoveBps', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'cooldown', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  {
+    type: 'function',
+    name: 'configs',
+    stateMutability: 'view',
+    inputs: [{ type: 'address' }],
+    outputs: [
+      { name: 'approved', type: 'bool' },
+      { name: 'capAbs', type: 'uint256' },
+      { name: 'capBps', type: 'uint256' },
+    ],
+  },
   { type: 'function', name: 'totalIdle', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'totalDebt', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   {
@@ -216,6 +227,9 @@ function answerDecoded(decoded, target, scenario) {
   if (name === 'minIdleBps') return encode(readAbi, name, scenario.minIdleBps ?? 2_000n);
   if (name === 'epochMoveBps') return encode(readAbi, name, scenario.epochMoveBps ?? 2_500n);
   if (name === 'cooldown') return encode(readAbi, name, scenario.cooldown ?? 3_600n);
+  if (name === 'configs') {
+    return encode(readAbi, name, [scenario.strategyApproved ?? true, scenario.strategyCapAbs ?? 40_000_000_000n, scenario.strategyCapBps ?? 8_000n]);
+  }
   if (name === 'totalIdle') return encode(readAbi, name, scenario.totalIdle ?? 0n);
   if (name === 'totalDebt') return encode(readAbi, name, scenario.totalDebt ?? 0n);
   if (name === 'strategies') {

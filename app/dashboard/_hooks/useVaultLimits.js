@@ -5,7 +5,7 @@ import { zeroAddress } from "viem";
 import { useReadContracts } from "wagmi";
 import { subscribeVaultReads } from "../_lib/vaultReads";
 import baseSepoliaManifest from "../../../contracts/deployments/base-sepolia.json";
-import { selectVaultLimits } from "../_lib/vaultLimits";
+import { selectGuardrailRows, selectVaultLimits } from "../_lib/vaultLimits";
 import { BASE_SEPOLIA_CHAIN_ID, isConfiguredAddress, readTestnetVaultDeployment } from "../_lib/vaultDeployments";
 
 const vaultAbi = [
@@ -59,6 +59,19 @@ const guardAbi = [
   },
   {
     type: "function",
+    // The live v1 guard returns (approved, capAbs, capBps). Later source adds
+    // maxLossBps; decoding the first three words works for both.
+    name: "configs",
+    stateMutability: "view",
+    inputs: [{ type: "address" }],
+    outputs: [
+      { name: "approved", type: "bool" },
+      { name: "capAbs", type: "uint256" },
+      { name: "capBps", type: "uint256" },
+    ],
+  },
+  {
+    type: "function",
     name: "cooldown",
     stateMutability: "view",
     inputs: [],
@@ -73,6 +86,7 @@ function asBigint(entry) {
 export function useVaultLimits(chainId) {
   const gate = readTestnetVaultDeployment();
   const guard = isConfiguredAddress(baseSepoliaManifest.allocatorGuard) ? baseSepoliaManifest.allocatorGuard : null;
+  const strategy = isConfiguredAddress(baseSepoliaManifest.strategy) ? baseSepoliaManifest.strategy : null;
   const enabled = Boolean(
     gate.enabled
     && gate.vault
@@ -96,8 +110,11 @@ export function useVaultLimits(chainId) {
       { address: guard, abi: guardAbi, chainId: BASE_SEPOLIA_CHAIN_ID, functionName: "minIdleBps" },
       { address: guard, abi: guardAbi, chainId: BASE_SEPOLIA_CHAIN_ID, functionName: "epochMoveBps" },
       { address: guard, abi: guardAbi, chainId: BASE_SEPOLIA_CHAIN_ID, functionName: "cooldown" },
+      ...(strategy
+        ? [{ address: guard, abi: guardAbi, chainId: BASE_SEPOLIA_CHAIN_ID, functionName: "configs", args: [strategy] }]
+        : []),
     ];
-  }, [enabled, gate.hook, gate.vault, guard]);
+  }, [enabled, gate.hook, gate.vault, guard, strategy]);
 
   const { data, isError, isPlaceholderData, refetch } = useReadContracts({
     contracts,
@@ -110,7 +127,7 @@ export function useVaultLimits(chainId) {
   }), [enabled, refetch]);
   const pending = enabled && (Boolean(isPlaceholderData) || !Array.isArray(data));
   const failed = enabled && Boolean(isError) && !Array.isArray(data) && !isPlaceholderData;
-  return selectVaultLimits({
+  const limits = selectVaultLimits({
     enabled,
     pending,
     failed,
@@ -122,4 +139,16 @@ export function useVaultLimits(chainId) {
     epochMoveBps: asBigint(data?.[5]),
     cooldown: asBigint(data?.[6]),
   });
+  const guardrails = selectGuardrailRows({
+    enabled,
+    pending,
+    failed,
+    cap: asBigint(data?.[0]),
+    totalAssets: asBigint(data?.[2]),
+    minIdleBps: asBigint(data?.[4]),
+    epochMoveBps: asBigint(data?.[5]),
+    cooldown: asBigint(data?.[6]),
+    strategyConfig: data?.[7] && data[7].status === "success" ? data[7].result : null,
+  });
+  return { ...limits, guardrails };
 }

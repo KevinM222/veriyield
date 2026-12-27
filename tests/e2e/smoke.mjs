@@ -324,7 +324,7 @@ async function vaultButtons(page, title) {
     const field = node?.parentElement?.parentElement;
     if (!field) return null;
     return [...field.querySelectorAll('button')]
-      .filter((button) => button.textContent.trim() !== '?')
+      .filter((button) => !['?', 'ⓘ'].includes(button.textContent.trim()))
       .map((button) => ({
         text: button.textContent.trim(),
         disabled: button.disabled,
@@ -523,14 +523,14 @@ test('the one network dropdown lists every chain and switching updates the page'
     await expectText(session.page, 'USDC/USD $1.00');
     await expectText(session.page, 'Aave V3 USDC supply rate (live)');
     await expectText(session.page, 'Realized vault return: not enough price-per-share history.');
-    await expectText(session.page, 'Deposit cap 1,000,000,000 USDC');
+    await expectText(session.page, 'Deposit cap: 1,000,000,000 USDC');
     const riskCard = await session.page.evaluate(() => {
-      const heading = [...document.querySelectorAll('h2')].find((node) => node.textContent.includes('Risk Profile'));
+      const heading = [...document.querySelectorAll('h2')].find((node) => node.textContent.includes('Guardrails (on-chain)'));
       return heading?.parentElement?.innerText || '';
     });
     if (riskCard.includes('remaining room')) throw new Error('the risk card repeated the vault card remaining room');
-    await expectText(session.page, 'Idle floor: 0 USDC (20%)');
-    await expectText(session.page, 'Epoch move cap 25% · cooldown 1 hour');
+    await expectText(session.page, 'Idle floor: 20% (0 USDC now)');
+    await expectText(session.page, 'Epoch move cap: 25% · cooldown 1 hour');
     await expectText(session.page, 'Sample chart (Preview)');
     await expectText(session.page, 'CRE Verified: Preview, not live');
     await expectText(session.page, '"Chainlink Secured" is preview only');
@@ -1139,49 +1139,39 @@ test('the dashboard header scrolls away on a phone', { timeout: 60000 }, async (
   }
 });
 
-test('guardrail Save keeps the profile for this browser session', { timeout: 60000 }, async () => {
+test('Guardrails (on-chain) card replaces the browser-only risk preview', { timeout: 60000 }, async () => {
   const session = await openSession();
   try {
     await goto(session.page, '/dashboard');
-    await expectText(session.page, 'Adjust Guardrails');
-    await session.page.waitForFunction(() => {
-      const button = [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Adjust Guardrails');
-      if (!button) return false;
-      if (!document.querySelector('select')) button.click();
-      return Boolean(document.querySelector('select'));
-    }, { timeout: 10000 });
-    await session.page.select('select', 'Conservative');
     await session.page.evaluate(() => {
-      const label = [...document.querySelectorAll('label')].find((node) => node.textContent.includes('Max Exposure'));
-      const input = label.parentElement.querySelector('input');
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-      setter.call(input, '12');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+      window.sessionStorage.setItem('veriyield.guardrails.v1', '{"risk":"Aggressive","maxExposure":"90"}');
     });
-    await session.page.waitForFunction(() => {
-      const label = [...document.querySelectorAll('label')].find((node) => node.textContent.includes('Max Exposure'));
-      return label?.parentElement?.querySelector('input')?.value === '12';
+    await connect(session.page, { chainId: '0x14a34' });
+    await expectText(session.page, 'Guardrails (on-chain)');
+    await expectText(session.page, 'Strategy cap: 80% of vault assets · up to 40,000 USDC');
+    await expectText(session.page, 'Idle floor:');
+    await expectText(session.page, 'Epoch move cap');
+    await expectText(session.page, 'Deposit cap');
+    const text = await pageText(session.page);
+    for (const gone of ['Risk Profile', 'Adjust Guardrails', 'Max exposure', 'Preview limit (browser only']) {
+      if (text.includes(gone)) throw new Error('the browser-only risk preview is still shown: ' + gone);
+    }
+    const card = await session.page.evaluate(() => {
+      const heading = [...document.querySelectorAll('h2')].find((node) => node.textContent.includes('Guardrails (on-chain)'));
+      const root = heading?.parentElement;
+      return {
+        text: root?.innerText || '',
+        controls: root ? root.querySelectorAll('button:not([aria-label^="What does"]), select, input').length : -1,
+        tips: root ? root.querySelectorAll('button[aria-label^="What does"]').length : -1,
+      };
     });
-    await expectText(session.page, 'Robinhood Chain, Base Sepolia');
+    if (card.controls !== 0) throw new Error('the guardrails card is not read-only: ' + card.controls + ' controls');
+    if (card.tips !== 4) throw new Error('expected one tip per guardrail row, saw ' + card.tips);
+    if (/Aggressive|90%/.test(card.text)) throw new Error('a stale browser preview value leaked into the card: ' + card.text);
+    const stale = await session.page.evaluate(() => window.sessionStorage.getItem('veriyield.guardrails.v1'));
+    if (stale !== null) throw new Error('stale guardrail preview state was not cleared: ' + stale);
     const networks = await pageText(session.page);
     if (networks.includes('EVM Chains')) throw new Error('guardrails introduced EVM Chains wording');
-    await session.page.evaluate(() => {
-      const button = [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Save');
-      button.click();
-    });
-    await expectText(session.page, 'Guardrails saved for this browser session (simulated): Conservative, max exposure 12%.');
-    const stored = await session.page.evaluate(() => window.sessionStorage.getItem('veriyield.guardrails.v1'));
-    if (stored !== '{"risk":"Conservative","maxExposure":"12"}') {
-      throw new Error(`guardrails were not stored: ${stored}`);
-    }
-    await session.page.reload({ waitUntil: 'networkidle0' });
-    await expectText(session.page, 'Conservative');
-    const profile = await session.page.evaluate(() => {
-      const heading = [...document.querySelectorAll('h2')].find((node) => node.textContent.includes('Risk Profile'));
-      return heading?.parentElement?.innerText || '';
-    });
-    if (!profile.includes('Conservative')) throw new Error(`profile was not restored: ${profile}`);
-    if (/\bBalanced\b/.test(profile)) throw new Error(`profile still showed Balanced: ${profile}`);
     await assertNeverSigned(session);
   } finally {
     await session.close();

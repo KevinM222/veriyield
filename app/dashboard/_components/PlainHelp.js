@@ -5,26 +5,37 @@ import { useId, useState } from "react";
 const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950";
 
 /**
- * Small tap-for-info "?" control. A tap or click toggles a one-line plain
- * explanation, so it works on mobile where hover does not exist.
+ * Small inline tap-for-info icon. A tap, click, Enter, or Space toggles a
+ * one-line plain explanation, so it works on mobile where hover does not exist.
+ *
+ * The icon is about 15px and sits on the text baseline. It has no pill, border,
+ * or background. The visible button is small, and a transparent ::before
+ * pseudo-element widens the tap area to 44px without changing the layout.
+ * The global .dashboard-shell button { min-height: 44px } rule is overridden
+ * with !min-h-0 so the icon does not make its line taller.
+ *
+ * The leading word joiner (U+2060) glues the icon to the character before it,
+ * so the icon never wraps onto a line by itself. Callers should render
+ * <InfoTip> directly after the label text, with no space or newline between.
  */
 export function InfoTip({ term, text }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
-    <span className="inline">
+    <span className="inline whitespace-nowrap">
+      {"\u2060"}
       <button
         type="button"
         aria-label={"What does " + term + " mean?"}
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((value) => !value)}
-        className={"ml-1 inline-flex h-6 w-6 items-center justify-center rounded-full border border-gray-600 bg-gray-800 text-xs font-semibold text-cyan align-middle " + focusRing}
+        className={"relative ml-0.5 inline-block !min-h-0 border-0 bg-transparent p-0 align-baseline text-[15px] font-normal leading-none text-cyan before:absolute before:left-1/2 before:top-1/2 before:h-11 before:w-11 before:-translate-x-1/2 before:-translate-y-1/2 before:content-[''] " + focusRing}
       >
-        ?
+        <span aria-hidden="true">ⓘ</span>
       </button>
       {open ? (
-        <span id={id} role="note" className="block text-xs text-gray-400 mt-1 break-words">
+        <span id={id} role="note" className="block whitespace-normal text-xs text-gray-400 mt-1 break-words">
           {text}
         </span>
       ) : null}

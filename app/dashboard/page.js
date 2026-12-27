@@ -24,9 +24,7 @@ import { allListedBalancesZero, balanceEntriesFromReads, holdingsStatusMessage, 
 import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings, showNativeNotional } from './_lib/statusCopy';
 import { VaultAccounting } from './_components/VaultAccounting';
 import { subscribeVaultReads } from './_lib/vaultReads';
-import { guardrailCardExposure, guardrailSessionCopy, readGuardrails, writeGuardrails } from './_lib/guardrailSession';
 import { aaveRateDetail, networkActionMode, simulatedActionCopy, simulatedModalTitle } from './_lib/liveSurfaces';
-import { selectorChainList } from './_lib/selectorChains';
 import { useVaultHistory } from './_hooks/useVaultHistory';
 import { useVaultLimits } from './_hooks/useVaultLimits';
 import { useAgentStatus } from './_hooks/useAgentStatus';
@@ -205,6 +203,7 @@ export default function Dashboard() {
   const aaveApy = useAaveUsdcSupplyApy(activeChainId);
   const vaultHistory = useVaultHistory(activeChainId);
   const vaultLimits = useVaultLimits(activeChainId);
+  const guardrails = vaultLimits.guardrails || { status: 'off', rows: [] };
   const agentStatus = useAgentStatus(activeChainId);
 
   const actionsBlocked = isConnected && !networkSupported;
@@ -226,20 +225,18 @@ export default function Dashboard() {
     address,
     ...(portfolioSupported ? { chainId: activeChainId } : {}),
   });
-  const [risk, setRisk] = useState('Balanced');
-  const [maxExposure, setMaxExposure] = useState('30');
-  const [draftRisk, setDraftRisk] = useState('Balanced');
-  const [draftExposure, setDraftExposure] = useState('30');
+  // The browser-only risk preview is gone. Drop its stale saved value if present.
   useEffect(() => {
-    const saved = readGuardrails(window.sessionStorage);
-    setRisk(saved.risk);
-    setMaxExposure(saved.maxExposure);
-    setDraftRisk(saved.risk);
-    setDraftExposure(saved.maxExposure);
+    for (const storage of [window.sessionStorage, window.localStorage]) {
+      try {
+        storage.removeItem('veriyield.guardrails.v1');
+      } catch {
+        // Storage can be blocked; a stale value is ignored either way.
+      }
+    }
   }, []);
   const [showDeposit, setShowDeposit] = useState(false);
   const [showWithdraw, setShowWithdraw] = useState(false);
-  const [showGuardrails, setShowGuardrails] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [depositAmount, setDepositAmount] = useState('');
   const [depositAsset, setDepositAsset] = useState('');
@@ -478,6 +475,10 @@ export default function Dashboard() {
           ? ''
           : 'Unavailable';
   const peg = usdcPegStatus(pricesLoading ? { status: 'loading' } : chainlink.usdcUsd);
+  // On Base Sepolia the SI Agent card repeated the Portfolio card's live USDC/USD
+  // price. Keep that repeat inside the card's collapsed Details while the price
+  // is live and in band, and show it in the main view otherwise.
+  const duplicateUsdcLine = Number(activeChainId) === BASE_SEPOLIA_CHAIN_ID && peg.live === true && peg.inBand !== false;
 
   return (
     <main className="dashboard-shell min-h-screen min-w-0 overflow-x-clip bg-gradient-to-br from-slate-950 via-gray-900 to-black text-white p-4 sm:p-6 max-w-7xl mx-auto">
@@ -617,93 +618,38 @@ export default function Dashboard() {
               ))}
             </>
           )}
+          {duplicateUsdcLine ? null : (
+            <ChainlinkEthUsdLine key={isConnected ? String(activeChainId) : 'disconnected'} chainId={activeChainId} connected={isConnected} usdcPeg={peg} />
+          )}
           <DetailsSection>
             <p className="text-xs text-gray-400">Off-chain runner: checks run on the VeriYield server. CRE DON: a Chainlink network of nodes that can run the same checks. The runner is not a CRE DON run.</p>
+            {duplicateUsdcLine ? (
+              <ChainlinkEthUsdLine key={isConnected ? String(activeChainId) : 'disconnected'} chainId={activeChainId} connected={isConnected} usdcPeg={peg} />
+            ) : null}
           </DetailsSection>
-          <ChainlinkEthUsdLine key={isConnected ? String(activeChainId) : 'disconnected'} chainId={activeChainId} connected={isConnected} usdcPeg={peg} />
           <p className="text-xs text-emerald-400 mt-3">CRE Verified: Preview, not live</p>
         </div>
 
         <div className="min-w-0 bg-slate-700 p-6 rounded-2xl border-2 border-slate-200 shadow-xl hover:border-white transition-all duration-300">
-          <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Shield size={20} /> Risk Profile</h2>
-          <p className="text-2xl font-semibold">{risk}</p>
-          <p className="text-sm text-gray-300 mt-1">
-            {guardrailCardExposure(maxExposure)}
-            <InfoTip term="max exposure" text="Preview limit (browser only, not enforced on-chain). It is saved in this browser session only and does not limit any vault transaction." />
-          </p>
-          {vaultLimits.lines?.length ? (
-            <div className="mt-3 space-y-1">
-              {vaultLimits.lines.map((line) => (
-                <p key={line} className="text-xs text-gray-300 break-words">
-                  {line}
-                  {line.startsWith("Idle floor") ? <InfoTip term="idle floor" text="Idle floor: the share of vault USDC kept unlent in the vault so withdrawals can be paid quickly." /> : null}
-                  {line.startsWith("Epoch move cap") ? <InfoTip term="epoch move cap" text="Epoch move cap: the most the vault may move in one period, and the cooldown is the wait between moves." /> : null}
-                  {line.startsWith("Deposit cap") ? <InfoTip term="deposit cap" text="Deposit cap: the most USDC the vault will hold in total." /> : null}
-                </p>
-              ))}
-            </div>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => {
-              const opening = !showGuardrails;
-              if (opening) {
-                setDraftRisk(risk);
-                setDraftExposure(maxExposure);
-              }
-              setShowGuardrails(opening);
-              setFeedback(opening ? 'Guardrails opened' : 'Guardrails closed');
-            }}
-            className="mt-4 bg-cyan text-navy text-sm px-5 py-2 rounded-lg font-semibold transition hover:bg-white focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-navy"
-          >
-            Adjust Guardrails
-          </button>
-          {showGuardrails && (
-            <div className="mt-4 p-4 bg-gray-800/90 rounded-xl text-sm border border-cyan-500/30">
-              <label className="block mb-1 text-gray-300">Risk Profile</label>
-              <select
-                value={draftRisk}
-                onChange={(e) => setDraftRisk(e.target.value)}
-                className="w-full min-h-11 p-2 text-base bg-gray-700 rounded mb-2 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
-              >
-                <option value="Conservative">Conservative</option>
-                <option value="Balanced">Balanced</option>
-                <option value="Aggressive">Aggressive</option>
-              </select>
-              <label className="block mb-1 text-gray-300">Max Exposure (%)</label>
-              <input
-                type="text"
-                inputMode="decimal"
-                value={draftExposure}
-                onChange={(e) => setDraftExposure(e.target.value)}
-                className="w-full min-h-11 p-2 text-base bg-gray-700 rounded mb-2 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
-              />
-              <p className="text-xs text-gray-400 mb-3">{selectorChainList()}</p>
-              <button
-                type="button"
-                onClick={() => {
-                  const trimmed = draftExposure.trim();
-                  const numeric = Number(trimmed);
-                  if (!/^\d+(\.\d+)?$/.test(trimmed) || numeric < 0 || numeric > 100) {
-                    setFeedback('Enter a max exposure from 0 to 100.');
-                    return;
-                  }
-                  const saved = writeGuardrails(window.sessionStorage, { risk: draftRisk, maxExposure: trimmed });
-                  if (!saved.ok) {
-                    setFeedback('Guardrails could not be saved in this browser session.');
-                    return;
-                  }
-                  setRisk(saved.risk);
-                  setMaxExposure(saved.maxExposure);
-                  setShowGuardrails(false);
-                  setFeedback(`Guardrails saved for this browser session (simulated): ${saved.risk}, max exposure ${saved.maxExposure}%.`);
-                  activity.log('Guardrails saved', guardrailSessionCopy(saved.risk, saved.maxExposure));
-                }}
-                className="w-full bg-cyan text-black py-2 rounded-lg font-semibold"
-              >
-                Save
-              </button>
-            </div>
+          <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Shield size={20} /> Guardrails (on-chain)</h2>
+          {guardrails.status === 'off' ? (
+            <p className="text-sm text-gray-300">Preview: on-chain guardrails are shown on Base Sepolia, where the testnet vault is live.</p>
+          ) : guardrails.status === 'loading' ? (
+            <p role="status" aria-live="polite" className="text-sm text-gray-400">Reading on-chain guardrails…</p>
+          ) : (
+            <>
+              <p className="text-xs text-gray-300">Read from the Base Sepolia testnet vault and its guard. Read-only.</p>
+              <div className="mt-3 space-y-1">
+                {guardrails.rows.map((row) => (
+                  <p key={row.id} className={"text-xs break-words " + (row.muted ? "text-gray-400" : "text-gray-300")}>
+                    {row.label}: {row.value}<InfoTip term={row.label.toLowerCase()} text={row.tip} />
+                  </p>
+                ))}
+              </div>
+              {guardrails.status === 'unavailable' ? (
+                <p role="status" aria-live="polite" className="text-xs text-gray-400 mt-2">Vault limits could not be read.</p>
+              ) : null}
+            </>
           )}
         </div>
       </div>
