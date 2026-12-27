@@ -508,13 +508,15 @@ test('the one network dropdown lists every chain and switching updates the page'
 
     await chooseChain(session.page, 137);
     await expectText(session.page, 'Aave V3 USDC supply rate (live)');
-    const deposit = await session.page.waitForSelector('button.px-8');
-    await deposit.click();
-    await expectText(session.page, 'Deposit on this network (no vault is deployed here)');
-    const assets = await session.page.$$eval('select option', (nodes) => nodes.map((node) => node.textContent.trim()));
-    if (!assets.some((label) => label.startsWith('POL'))) throw new Error(`POL missing from ${assets.join(', ')}`);
-    if (!assets.some((label) => label.startsWith('WPOL'))) throw new Error(`WPOL missing from ${assets.join(', ')}`);
-    await session.page.click('button.bg-gray-700');
+    await expectText(session.page, '1.0000 POL');
+    const polygonText = await pageText(session.page);
+    if (polygonText.includes('MATIC') || polygonText.includes('WMATIC')) throw new Error('Polygon used a MATIC name');
+    await assertNoStandaloneActions(session.page, 'Polygon');
+    // Off Base Sepolia the Guardrails card still reads the Base Sepolia testnet vault.
+    await expectText(session.page, 'Strategy cap: 80% of vault assets · up to 40,000 USDC');
+    const polygonGuardrails = await guardrailsCardText(session.page);
+    if (!polygonGuardrails.includes('Base Sepolia testnet')) throw new Error('Polygon guardrails were not labeled Base Sepolia testnet: ' + polygonGuardrails);
+    if (polygonGuardrails.includes('Preview: on-chain guardrails')) throw new Error('Polygon guardrails card was blank: ' + polygonGuardrails);
 
     await chooseChain(session.page, 84532);
     await expectText(session.page, 'This wallet is on Base Sepolia.');
@@ -925,24 +927,26 @@ async function portfolioHeadlineText(page) {
   });
 }
 
-async function simulatedAssets(page) {
-  const opened = await page.evaluate(() => {
-    const button = [...document.querySelectorAll('button')].find((node) => (
-      node.className.includes('px-8') && node.textContent.trim() === 'Deposit' && !node.disabled
-    ));
-    if (!button) return false;
-    button.click();
-    return true;
+async function standaloneActions(page) {
+  return page.$$eval('button.px-8', (nodes) => nodes
+    .map((node) => node.textContent.trim())
+    .filter((text) => text === 'Deposit' || text === 'Withdraw'));
+}
+
+async function assertNoStandaloneActions(page, where) {
+  const standalone = await standaloneActions(page);
+  if (standalone.length !== 0) {
+    throw new Error(`${where} shows the standalone Deposit/Withdraw buttons: ${JSON.stringify(standalone)}`);
+  }
+  const text = await pageText(page);
+  if (text.includes('no vault is deployed here')) throw new Error(`${where} still has the simulated deposit form`);
+}
+
+async function guardrailsCardText(page) {
+  return page.evaluate(() => {
+    const heading = [...document.querySelectorAll('h2')].find((node) => node.textContent.includes('Guardrails (on-chain)'));
+    return (heading?.parentElement?.innerText || '').replace(/\s+/g, ' ').trim();
   });
-  if (!opened) return null;
-  const menu = await page.waitForSelector('select option', { timeout: 1500 }).catch(() => null);
-  if (!menu) return null;
-  const assets = await page.$$eval('select option', (nodes) => nodes.map((node) => node.textContent.trim()));
-  await page.evaluate(() => {
-    const cancel = [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Cancel');
-    cancel?.click();
-  });
-  return assets;
 }
 
 test('portfolio shows the native balance and only deposit tokens the wallet holds', { timeout: 90000 }, async () => {
@@ -980,9 +984,7 @@ test('portfolio shows the native balance and only deposit tokens the wallet hold
     const cleared = await pageText(session.page);
     if (cleared.includes('2.5000 USDC')) throw new Error('Polygon still showed the Ethereum USDC balance');
     if (cleared.includes('MATIC') || cleared.includes('WMATIC')) throw new Error('Polygon used a MATIC name');
-    const assets = await simulatedAssets(session.page);
-    if (!assets?.some((label) => label.startsWith('POL'))) throw new Error(`POL missing from ${assets}`);
-    if (!assets?.some((label) => label.startsWith('WPOL'))) throw new Error(`WPOL missing from ${assets}`);
+    await assertNoStandaloneActions(session.page, 'Polygon');
     await assertNeverSigned(session);
   } finally {
     await session.close();
@@ -1011,7 +1013,6 @@ test('switching chains updates tokens, the vault panel, and the checklist', { ti
     await expectText(session.page, 'Your vault shares: 1.5 vyUSDC-test.');
     await expectText(session.page, '1.5000 vyUSDC-test');
     await expectText(session.page, 'Sample chart (Preview)');
-    let previousAsset = 'vyUSDC-test';
     for (const marker of markers) {
       await chooseChain(session.page, marker.id);
       const hex = `0x${marker.id.toString(16)}`;
@@ -1037,20 +1038,12 @@ test('switching chains updates tokens, the vault panel, and the checklist', { ti
       if (body.includes('This wallet is on Base Sepolia.') && marker.id !== 84532) {
         throw new Error(`chain ${marker.id} still said the wallet was on Base Sepolia`);
       }
-      let assets = null;
-      for (let attempt = 0; attempt < 8; attempt += 1) {
-        assets = await simulatedAssets(session.page);
-        if (marker.id === 84532 || assets?.some((label) => label.startsWith(marker.asset))) break;
-        await new Promise((resolve) => setTimeout(resolve, 250));
+      // The Testnet vault panel is the only Deposit and Withdraw on every chain.
+      await assertNoStandaloneActions(session.page, `chain ${marker.id}`);
+      const guardrailsText = await guardrailsCardText(session.page);
+      if (!guardrailsText.includes('Strategy cap: 80% of vault assets · up to 40,000 USDC')) {
+        throw new Error(`chain ${marker.id} guardrails card was ${JSON.stringify(guardrailsText)}`);
       }
-      if (marker.id === 84532) {
-        if (assets) throw new Error('Base Sepolia opened the simulated deposit menu');
-      } else if (!assets?.some((label) => label.startsWith(marker.asset))) {
-        throw new Error(`chain ${marker.id} options were ${JSON.stringify(assets)}`);
-      } else if (previousAsset && assets.some((label) => label.startsWith(previousAsset))) {
-        throw new Error(`chain ${marker.id} still listed ${previousAsset}`);
-      }
-      previousAsset = marker.asset;
     }
     const chainButtons = await session.page.$$eval('[data-testid="rk-chain-button"]', (nodes) => nodes.length);
     if (chainButtons !== 1) throw new Error(`expected one chain button, saw ${chainButtons}`);
@@ -1412,5 +1405,35 @@ test('Vault card shows the pause warning in the main view when deposits are not 
     await assertNeverSigned(session);
   } finally {
     await session.close();
+  }
+});
+
+test('Guardrails card reads the Base Sepolia testnet while disconnected, and says so honestly when reads fail', { timeout: 90000 }, async () => {
+  const session = await openSession();
+  try {
+    await session.page.setViewport({ width: 390, height: 844 });
+    await goto(session.page, '/dashboard');
+    await expectText(session.page, 'Strategy cap: 80% of vault assets · up to 40,000 USDC');
+    const card = await guardrailsCardText(session.page);
+    if (!card.includes('Base Sepolia testnet')) throw new Error('disconnected guardrails were not labeled Base Sepolia testnet: ' + card);
+    if (card.includes('Preview: on-chain guardrails')) throw new Error('disconnected guardrails card was blank: ' + card);
+    await assertNoStandaloneActions(session.page, 'disconnected dashboard');
+    const tabs = await session.page.$$eval('[aria-label="Vault action"] button', (nodes) => nodes.map((node) => node.textContent.trim()));
+    if (tabs.join(',') !== 'Deposit,Withdraw') throw new Error('Testnet vault tabs were ' + JSON.stringify(tabs));
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+
+  const failing = await openSession();
+  try {
+    failing.scenario.failCalls = true;
+    await goto(failing.page, '/dashboard');
+    await expectText(failing.page, 'Vault limits could not be read.');
+    const card = await guardrailsCardText(failing.page);
+    if (/80%|1,000,000 USDC/.test(card)) throw new Error('failed guardrail reads showed values: ' + card);
+    await assertNeverSigned(failing);
+  } finally {
+    await failing.close();
   }
 });

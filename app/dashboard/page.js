@@ -6,11 +6,10 @@ import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { useAccount, useBalance, useChainId, useReadContracts } from 'wagmi';
 import { ChainlinkEthUsdLine } from './_lib/useChainlinkEthUsd';
 import { ChainlinkStatusLines } from './_lib/useChainlinkStatus';
-import { parseUnits } from 'viem';
 import { useChainlinkPrices, usdcPegStatus, formatUsd, usdNotional } from './_hooks/useChainlinkPrices';
 import { hasAnyPriceFeed } from './_lib/chainlinkFeeds';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { Shield, Activity, TrendingUp, Zap, Wallet } from 'lucide-react';
+import { Shield, Activity, TrendingUp, Wallet } from 'lucide-react';
 import { ActivityLogList, useActivityLog } from './_lib/useActivityLog';
 import { useAaveUsdcSupplyApy } from './_hooks/useAaveUsdcSupplyApy';
 import { VaultOraclePanel } from './_components/VaultOraclePanel';
@@ -24,9 +23,9 @@ import { allListedBalancesZero, balanceEntriesFromReads, holdingsStatusMessage, 
 import { portfolioHeadline, portfolioHeadlineChoices, portfolioVisibleHoldings, showNativeNotional } from './_lib/statusCopy';
 import { VaultAccounting } from './_components/VaultAccounting';
 import { subscribeVaultReads } from './_lib/vaultReads';
-import { aaveRateDetail, networkActionMode, simulatedActionCopy, simulatedModalTitle } from './_lib/liveSurfaces';
+import { aaveRateDetail } from './_lib/liveSurfaces';
 import { useVaultHistory } from './_hooks/useVaultHistory';
-import { useVaultLimits } from './_hooks/useVaultLimits';
+import { useOnchainGuardrails } from './_hooks/useOnchainGuardrails';
 import { useAgentStatus } from './_hooks/useAgentStatus';
 import { portfolioSnapshotReady, readQueryAccount } from './_lib/portfolioBalances';
 import { DetailsSection, InfoTip } from './_components/PlainHelp';
@@ -108,23 +107,6 @@ const erc20Abi = [
   },
 ];
 
-function normalizeAmount(value) {
-  let normalized = String(value ?? '').trim();
-  if (normalized.startsWith('.')) normalized = `0${normalized}`;
-  if (normalized.endsWith('.')) normalized = normalized.slice(0, -1);
-  return normalized;
-}
-
-function amountShapeError(value) {
-  const trimmed = String(value ?? '').trim();
-  if (trimmed === '') return 'Enter an amount.';
-  if (trimmed.startsWith('-')) return 'Amount must be greater than zero.';
-  const normalized = normalizeAmount(trimmed);
-  if (!/^\d+(\.\d+)?$/.test(normalized)) return 'Enter a valid amount.';
-  if (/^0+(\.0+)?$/.test(normalized)) return 'Amount must be greater than zero.';
-  return '';
-}
-
 function sameBalances(left, right) {
   const leftKeys = Object.keys(left);
   const rightKeys = Object.keys(right);
@@ -136,25 +118,6 @@ function sameBalances(left, right) {
   }
   return true;
 }
-
-function validateAction({ kind, connected, supported, amount, loading, balance }) {
-  if (connected && !supported) return "This network isn't supported.";
-  if (!connected) return `Connect a wallet to ${kind}.`;
-  const shape = amountShapeError(amount);
-  if (shape) return shape;
-  if (loading) return 'Loading balance…';
-  if (!balance || !balance.ok || balance.raw == null) return 'Balance unavailable.';
-  try {
-    const raw = parseUnits(normalizeAmount(amount), balance.decimals);
-    if (raw <= 0n) return 'Amount must be greater than zero.';
-    if (raw > balance.raw) return 'Amount exceeds available balance.';
-  } catch {
-    return 'Enter a valid amount.';
-  }
-  return '';
-}
-
-
 
 function priceStatusCopy(status) {
   if (status === 'loading') return '…';
@@ -202,12 +165,10 @@ export default function Dashboard() {
   const chainlink = useChainlinkPrices(activeChainId);
   const aaveApy = useAaveUsdcSupplyApy(activeChainId);
   const vaultHistory = useVaultHistory(activeChainId);
-  const vaultLimits = useVaultLimits(activeChainId);
-  const guardrails = vaultLimits.guardrails || { status: 'off', rows: [] };
+  // Always the live Base Sepolia testnet guardrails, whatever network is selected.
+  const guardrails = useOnchainGuardrails();
   const agentStatus = useAgentStatus(activeChainId);
 
-  const actionsBlocked = isConnected && !networkSupported;
-  const actionMode = networkActionMode(activeChainId, networkSupported);
   const activity = useActivityLog({
     address,
     chainId: isConnected ? activeChainId : null,
@@ -235,23 +196,12 @@ export default function Dashboard() {
       }
     }
   }, []);
-  const [showDeposit, setShowDeposit] = useState(false);
-  const [showWithdraw, setShowWithdraw] = useState(false);
-  const [feedback, setFeedback] = useState('');
-  const [depositAmount, setDepositAmount] = useState('');
-  const [depositAsset, setDepositAsset] = useState('');
-  const [withdrawAmount, setWithdrawAmount] = useState('');
   const [balanceSnapshot, setBalanceSnapshot] = useState({
     chainId: null,
     address: '',
     status: 'idle',
     bySymbol: {},
   });
-
-  const availableAssets = (networkSupported ? tokensByChain[activeChainId] : []).map((token) => token.symbol);
-  const selectedAsset = availableAssets.includes(depositAsset)
-    ? depositAsset
-    : (availableAssets[0] || '');
 
   const contracts = chainTokens
     .filter((token) => token.address)
@@ -362,12 +312,6 @@ export default function Dashboard() {
     portfolioSupported,
   ]);
 
-  useEffect(() => {
-    const symbols = (tokensByChain[activeChainId] || []).map((token) => token.symbol);
-    if (symbols.length === 0) return;
-    setDepositAsset((current) => (symbols.includes(current) ? current : symbols[0]));
-  }, [activeChainId]);
-
   const balancesReady = portfolioSnapshotReady({
     connected: isConnected,
     portfolioSupported,
@@ -377,35 +321,8 @@ export default function Dashboard() {
   });
   const visibleBalances = balancesReady ? balanceSnapshot.bySymbol : {};
   const balancesLoading = Boolean(isConnected && portfolioSupported && !balancesReady);
-  const selectedBalance = selectedAsset ? visibleBalances[selectedAsset] : undefined;
-
-  const depositError = validateAction({
-    kind: 'deposit',
-    connected: isConnected,
-    supported: networkSupported,
-    amount: depositAmount,
-    loading: balancesLoading,
-    balance: selectedBalance,
-  });
-  const withdrawError = validateAction({
-    kind: 'withdraw',
-    connected: isConnected,
-    supported: networkSupported,
-    amount: withdrawAmount,
-    loading: balancesLoading,
-    balance: selectedBalance,
-  });
-
   const nativeToken = chainTokens.find((token) => token.address == null);
   const nativeEntry = nativeToken ? visibleBalances[nativeToken.symbol] : undefined;
-
-  const availableText = !selectedAsset
-    ? ''
-    : !isConnected
-      ? '—'
-      : balancesLoading
-        ? '…'
-        : (selectedBalance?.ok && typeof selectedBalance.raw === 'bigint' ? selectedBalance.display : 'Unavailable');
 
   const portfolioHoldings = balancesReady
     ? portfolioListedHoldings(chainTokens, visibleBalances)
@@ -503,12 +420,6 @@ export default function Dashboard() {
         connector={connector}
         activityEntries={activity.entries}
       />
-
-      {feedback && (
-        <div role="status" aria-live="polite" className="mb-6 p-4 bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-300 rounded-xl text-sm border border-cyan-500/40 flex items-center gap-2">
-          <Zap size={16} /> {feedback}
-        </div>
-      )}
 
       {/* CRE Verified stays preview copy. The Aave line is a supply rate, not vault earnings. */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
@@ -665,130 +576,7 @@ export default function Dashboard() {
       </div>
       <VaultAccounting chainId={activeChainId} />
 
-      {/* On Base Sepolia the Testnet vault panel is the only Deposit and Withdraw. */}
-      {actionMode === 'vault-panel' ? null : (
-      <div className="mb-8">
-        <div className="flex flex-col sm:flex-row gap-4">
-          <button
-            type="button"
-            disabled={actionsBlocked && actionMode !== 'vault-panel'}
-            onClick={() => {
-              if (actionMode === 'vault-panel') {
-                setShowDeposit(false);
-                setShowWithdraw(false);
-                document.getElementById('testnet-vault')?.scrollIntoView({ block: 'start' });
-                setFeedback('Use the Testnet vault panel for a Base Sepolia deposit or withdraw.');
-                return;
-              }
-              setShowDeposit(!showDeposit);
-              setShowWithdraw(false);
-              setFeedback(showDeposit ? 'Deposit closed' : 'Deposit opened');
-            }}
-            className="bg-cyan text-navy px-8 py-4 rounded-xl font-bold text-lg shadow-lg shadow-cyan/40 transition hover:bg-white focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-navy disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-100 disabled:shadow-none disabled:hover:bg-slate-700 disabled:ring-2 disabled:ring-slate-200"
-          >
-            Deposit
-          </button>
-          <button
-            type="button"
-            disabled={actionsBlocked && actionMode !== 'vault-panel'}
-            onClick={() => {
-              if (actionMode === 'vault-panel') {
-                setShowDeposit(false);
-                setShowWithdraw(false);
-                document.getElementById('testnet-vault')?.scrollIntoView({ block: 'start' });
-                setFeedback('Use the Testnet vault panel for a Base Sepolia deposit or withdraw.');
-                return;
-              }
-              setShowWithdraw(!showWithdraw);
-              setShowDeposit(false);
-              setFeedback(showWithdraw ? 'Withdraw closed' : 'Withdraw opened');
-            }}
-            className="min-h-11 bg-gray-800 hover:bg-gray-700 px-8 py-4 rounded-xl font-bold text-lg transition border border-gray-600 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan"
-          >
-            Withdraw
-          </button>
-        </div>
-
-        {actionsBlocked && (
-          <p className="mt-4 text-sm text-gray-300">{unsupportedNetworkCopy(activeChainId, "This network isn't supported. Switch to a supported network to deposit or withdraw.")}</p>
-        )}
-
-        {showDeposit && actionMode === 'simulated' && (
-          <div className="mt-5 p-6 bg-gray-900/90 rounded-2xl border border-cyan-500/40 shadow-2xl">
-            <h3 className="text-xl mb-4 font-semibold text-cyan-300">{simulatedModalTitle('deposit')}</h3>
-            <label className="block mb-2 text-sm text-gray-300">Asset</label>
-            <select value={selectedAsset} onChange={(e) => setDepositAsset(e.target.value)} className="w-full min-h-11 p-3 text-base bg-gray-800 rounded-lg mb-4 text-white border border-cyan-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan">
-              {availableAssets.map((asset) => {
-                const bal = visibleBalances[asset];
-                return (
-                  <option key={asset} value={asset}>
-                    {asset}{bal ? ` (${bal.display})` : ''}
-                  </option>
-                );
-              })}
-            </select>
-            {selectedAsset && (
-              <p className="text-sm text-cyan-400 mb-3">Available: {availableText} {selectedAsset}</p>
-            )}
-            <input aria-label={selectedAsset ? `Deposit amount (${selectedAsset})` : 'Deposit amount'} type="text" inputMode="decimal" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} placeholder={`Amount (${selectedAsset})`} className="w-full min-h-11 p-3 text-base bg-gray-800 rounded-lg mb-4 text-white border border-cyan-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan" />
-            {depositError && (
-              <p role="status" aria-live="polite" className="text-sm text-gray-300 -mt-2 mb-4">{depositError}</p>
-            )}
-            <div className="flex gap-3">
-              <button type="button" onClick={() => { setShowDeposit(false); setFeedback('Deposit cancelled'); }} className="flex-1 bg-gray-700 py-3 rounded-lg">Cancel</button>
-              <button
-                type="button"
-                disabled={Boolean(depositError)}
-                onClick={() => {
-                  if (depositError || !selectedAsset) return;
-                  const message = simulatedActionCopy('deposit', depositAmount, selectedAsset);
-                  activity.log('Simulated deposit', message);
-                  setShowDeposit(false);
-                  setFeedback(message);
-                  setDepositAmount('');
-                }}
-                aria-label={depositError === 'Loading balance…' ? 'Loading balance before you deposit.' : !isConnected ? 'Connect a wallet to deposit.' : 'Confirm deposit'}
-                className="flex-1 bg-cyan text-black py-3 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {depositError === 'Loading balance…' ? 'Loading balance…' : !isConnected ? 'Connect wallet' : 'Confirm'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {showWithdraw && actionMode === 'simulated' && (
-          <div className="mt-5 p-6 bg-gray-900/90 rounded-2xl border border-gray-600 shadow-2xl">
-            <h3 className="text-xl mb-4 font-semibold">{simulatedModalTitle('withdraw')}</h3>
-            {selectedAsset && (
-              <p className="text-sm text-cyan-400 mb-3">Available: {availableText} {selectedAsset}</p>
-            )}
-            <input aria-label={selectedAsset ? `Withdraw amount (${selectedAsset})` : 'Withdraw amount'} type="text" inputMode="decimal" value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} placeholder={selectedAsset ? `Amount (${selectedAsset})` : 'Amount'} className="w-full min-h-11 p-3 text-base bg-gray-800 rounded-lg mb-4 text-white border border-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan" />
-            {withdrawError && (
-              <p role="status" aria-live="polite" className="text-sm text-gray-300 -mt-2 mb-4">{withdrawError}</p>
-            )}
-            <div className="flex gap-3">
-              <button type="button" onClick={() => { setShowWithdraw(false); setFeedback('Withdraw cancelled'); }} className="flex-1 bg-gray-700 py-3 rounded-lg">Cancel</button>
-              <button
-                type="button"
-                disabled={Boolean(withdrawError)}
-                onClick={() => {
-                  if (withdrawError || !selectedAsset) return;
-                  const message = simulatedActionCopy('withdraw', withdrawAmount, selectedAsset);
-                  activity.log('Simulated withdrawal', message);
-                  setShowWithdraw(false);
-                  setFeedback(message);
-                  setWithdrawAmount('');
-                }}
-                aria-label={withdrawError === 'Loading balance…' ? 'Loading balance before you withdraw.' : !isConnected ? 'Connect a wallet to withdraw.' : 'Confirm withdrawal'}
-                className="flex-1 bg-cyan text-black py-3 rounded-lg font-semibold disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {withdrawError === 'Loading balance…' ? 'Loading balance…' : !isConnected ? 'Connect wallet' : 'Confirm'}
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-      )}
+      {/* The Testnet vault panel is the only Deposit and Withdraw, on every network. */}
 
       <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
         <h2 className="text-lg mb-2 text-cyan-400">{vaultHistory.view.mode === 'sample' ? 'Sample chart (Preview)' : vaultHistory.view.title}</h2>
