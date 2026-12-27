@@ -42,6 +42,17 @@ const readAbi = [
   { type: 'function', name: 'minIdleBps', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'epochMoveBps', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'cooldown', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  {
+    type: 'function',
+    name: 'configs',
+    stateMutability: 'view',
+    inputs: [{ type: 'address' }],
+    outputs: [
+      { name: 'approved', type: 'bool' },
+      { name: 'capAbs', type: 'uint256' },
+      { name: 'capBps', type: 'uint256' },
+    ],
+  },
   { type: 'function', name: 'totalIdle', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'totalDebt', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   {
@@ -216,6 +227,9 @@ function answerDecoded(decoded, target, scenario) {
   if (name === 'minIdleBps') return encode(readAbi, name, scenario.minIdleBps ?? 2_000n);
   if (name === 'epochMoveBps') return encode(readAbi, name, scenario.epochMoveBps ?? 2_500n);
   if (name === 'cooldown') return encode(readAbi, name, scenario.cooldown ?? 3_600n);
+  if (name === 'configs') {
+    return encode(readAbi, name, [scenario.strategyApproved ?? true, scenario.strategyCapAbs ?? 40_000_000_000n, scenario.strategyCapBps ?? 8_000n]);
+  }
   if (name === 'totalIdle') return encode(readAbi, name, scenario.totalIdle ?? 0n);
   if (name === 'totalDebt') return encode(readAbi, name, scenario.totalDebt ?? 0n);
   if (name === 'strategies') {
@@ -244,7 +258,7 @@ function answerDecoded(decoded, target, scenario) {
   if (name === 'vault') return encode(readAbi, name, scenario.vaultAddress);
   if (name === 'cap') return encode(readAbi, name, scenario.cap);
   if (name === 'pausedUntil') return encode(readAbi, name, scenario.pausedUntil);
-  if (name === 'launchUnpaused') return encode(readAbi, name, true);
+  if (name === 'launchUnpaused') return encode(readAbi, name, scenario.launchUnpaused ?? true);
   if (name === 'VAULT') return encode(readAbi, name, scenario.vaultAddress);
   if (name === 'asset') return encode(readAbi, name, scenario.usdcAddress);
   if (name === 'available_deposit_limit') return encode(readAbi, name, scenario.maxDeposit);
@@ -253,7 +267,7 @@ function answerDecoded(decoded, target, scenario) {
     if (SEQUENCERS.has(to)) {
       return encode(readAbi, name, [1n, 0n, now - 7_200n, now - 7_200n, 1n]);
     }
-    const answer = to === scenario.usdcFeed ? 100_000_000n : 300_000_000_000n;
+    const answer = to === scenario.usdcFeed ? (scenario.usdcAnswer ?? 100_000_000n) : 300_000_000_000n;
     const age = BigInt(scenario.feedAgeSeconds || 0);
     const updated = age > 0n && now > age ? now - age : now;
     return encode(readAbi, name, [1n, answer, updated, updated, 1n]);

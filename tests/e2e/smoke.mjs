@@ -324,7 +324,7 @@ async function vaultButtons(page, title) {
     const field = node?.parentElement?.parentElement;
     if (!field) return null;
     return [...field.querySelectorAll('button')]
-      .filter((button) => button.textContent.trim() !== '?')
+      .filter((button) => !['?', 'ⓘ'].includes(button.textContent.trim()))
       .map((button) => ({
         text: button.textContent.trim(),
         disabled: button.disabled,
@@ -523,14 +523,14 @@ test('the one network dropdown lists every chain and switching updates the page'
     await expectText(session.page, 'USDC/USD $1.00');
     await expectText(session.page, 'Aave V3 USDC supply rate (live)');
     await expectText(session.page, 'Realized vault return: not enough price-per-share history.');
-    await expectText(session.page, 'Deposit cap 1,000,000,000 USDC');
+    await expectText(session.page, 'Deposit cap: 1,000,000,000 USDC');
     const riskCard = await session.page.evaluate(() => {
-      const heading = [...document.querySelectorAll('h2')].find((node) => node.textContent.includes('Risk Profile'));
+      const heading = [...document.querySelectorAll('h2')].find((node) => node.textContent.includes('Guardrails (on-chain)'));
       return heading?.parentElement?.innerText || '';
     });
     if (riskCard.includes('remaining room')) throw new Error('the risk card repeated the vault card remaining room');
-    await expectText(session.page, 'Idle floor: 0 USDC (20%)');
-    await expectText(session.page, 'Epoch move cap 25% · cooldown 1 hour');
+    await expectText(session.page, 'Idle floor: 20% (0 USDC now)');
+    await expectText(session.page, 'Epoch move cap: 25% · cooldown 1 hour');
     await expectText(session.page, 'Sample chart (Preview)');
     await expectText(session.page, 'CRE Verified: Preview, not live');
     await expectText(session.page, '"Chainlink Secured" is preview only');
@@ -1139,49 +1139,39 @@ test('the dashboard header scrolls away on a phone', { timeout: 60000 }, async (
   }
 });
 
-test('guardrail Save keeps the profile for this browser session', { timeout: 60000 }, async () => {
+test('Guardrails (on-chain) card replaces the browser-only risk preview', { timeout: 60000 }, async () => {
   const session = await openSession();
   try {
     await goto(session.page, '/dashboard');
-    await expectText(session.page, 'Adjust Guardrails');
-    await session.page.waitForFunction(() => {
-      const button = [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Adjust Guardrails');
-      if (!button) return false;
-      if (!document.querySelector('select')) button.click();
-      return Boolean(document.querySelector('select'));
-    }, { timeout: 10000 });
-    await session.page.select('select', 'Conservative');
     await session.page.evaluate(() => {
-      const label = [...document.querySelectorAll('label')].find((node) => node.textContent.includes('Max Exposure'));
-      const input = label.parentElement.querySelector('input');
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-      setter.call(input, '12');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+      window.sessionStorage.setItem('veriyield.guardrails.v1', '{"risk":"Aggressive","maxExposure":"90"}');
     });
-    await session.page.waitForFunction(() => {
-      const label = [...document.querySelectorAll('label')].find((node) => node.textContent.includes('Max Exposure'));
-      return label?.parentElement?.querySelector('input')?.value === '12';
+    await connect(session.page, { chainId: '0x14a34' });
+    await expectText(session.page, 'Guardrails (on-chain)');
+    await expectText(session.page, 'Strategy cap: 80% of vault assets · up to 40,000 USDC');
+    await expectText(session.page, 'Idle floor:');
+    await expectText(session.page, 'Epoch move cap');
+    await expectText(session.page, 'Deposit cap');
+    const text = await pageText(session.page);
+    for (const gone of ['Risk Profile', 'Adjust Guardrails', 'Max exposure', 'Preview limit (browser only']) {
+      if (text.includes(gone)) throw new Error('the browser-only risk preview is still shown: ' + gone);
+    }
+    const card = await session.page.evaluate(() => {
+      const heading = [...document.querySelectorAll('h2')].find((node) => node.textContent.includes('Guardrails (on-chain)'));
+      const root = heading?.parentElement;
+      return {
+        text: root?.innerText || '',
+        controls: root ? root.querySelectorAll('button:not([aria-label^="What does"]), select, input').length : -1,
+        tips: root ? root.querySelectorAll('button[aria-label^="What does"]').length : -1,
+      };
     });
-    await expectText(session.page, 'Robinhood Chain, Base Sepolia');
+    if (card.controls !== 0) throw new Error('the guardrails card is not read-only: ' + card.controls + ' controls');
+    if (card.tips !== 4) throw new Error('expected one tip per guardrail row, saw ' + card.tips);
+    if (/Aggressive|90%/.test(card.text)) throw new Error('a stale browser preview value leaked into the card: ' + card.text);
+    const stale = await session.page.evaluate(() => window.sessionStorage.getItem('veriyield.guardrails.v1'));
+    if (stale !== null) throw new Error('stale guardrail preview state was not cleared: ' + stale);
     const networks = await pageText(session.page);
     if (networks.includes('EVM Chains')) throw new Error('guardrails introduced EVM Chains wording');
-    await session.page.evaluate(() => {
-      const button = [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Save');
-      button.click();
-    });
-    await expectText(session.page, 'Guardrails saved for this browser session (simulated): Conservative, max exposure 12%.');
-    const stored = await session.page.evaluate(() => window.sessionStorage.getItem('veriyield.guardrails.v1'));
-    if (stored !== '{"risk":"Conservative","maxExposure":"12"}') {
-      throw new Error(`guardrails were not stored: ${stored}`);
-    }
-    await session.page.reload({ waitUntil: 'networkidle0' });
-    await expectText(session.page, 'Conservative');
-    const profile = await session.page.evaluate(() => {
-      const heading = [...document.querySelectorAll('h2')].find((node) => node.textContent.includes('Risk Profile'));
-      return heading?.parentElement?.innerText || '';
-    });
-    if (!profile.includes('Conservative')) throw new Error(`profile was not restored: ${profile}`);
-    if (/\bBalanced\b/.test(profile)) throw new Error(`profile still showed Balanced: ${profile}`);
     await assertNeverSigned(session);
   } finally {
     await session.close();
@@ -1332,6 +1322,93 @@ test('Solana shows Coming soon on disabled deposit and withdraw', { timeout: 600
     }
     const calls = await session.page.evaluate(() => (window.__veriyieldMock?.calls || []).map((call) => call.method));
     if (calls.includes('eth_requestAccounts')) throw new Error('Solana page requested an EVM account');
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+// PR #171: unhealthy USDC/USD states and a paused hook stay visible in the main view,
+// not only inside a collapsed Details section.
+async function cardLines(page, heading) {
+  return page.evaluate((title) => {
+    const h2 = [...document.querySelectorAll('h2')].find((node) => node.textContent.trim() === title);
+    const card = h2?.parentElement;
+    if (!card) return null;
+    const lines = [...card.querySelectorAll('p')];
+    return {
+      main: lines.filter((p) => !p.closest('details')).map((p) => p.textContent.trim()),
+      details: lines.filter((p) => p.closest('details')).map((p) => p.textContent.trim()),
+    };
+  }, heading);
+}
+
+async function openSepolia(setup) {
+  const session = await openSession();
+  setup(session.scenario);
+  await session.page.setViewport({ width: 390, height: 844 });
+  await goto(session.page, '/dashboard');
+  await connect(session.page, { chainId: '0x14a34' });
+  return session;
+}
+
+for (const [name, setup, expected] of [
+  ['loading', (scenario) => { scenario.holdReads = true; }, 'USDC/USD …'],
+  ['off-peg', (scenario) => { scenario.usdcAnswer = 105_000_000n; }, 'USDC/USD $1.05 (outside 2% band)'],
+  ['unavailable', (scenario) => { scenario.failCalls = true; }, 'USDC/USD unavailable'],
+  ['stale', (scenario) => { scenario.feedAgeSeconds = 90_001; }, 'USDC/USD stale'],
+]) {
+  test('SI Agent card keeps the ' + name + ' USDC/USD line in the main view (M7)', { timeout: 60000 }, async () => {
+    const session = await openSepolia(setup);
+    try {
+      await session.page.waitForFunction((text) => {
+        const h2 = [...document.querySelectorAll('h2')].find((node) => node.textContent.trim() === 'SI Agent');
+        return Boolean(h2 && h2.parentElement.textContent.includes(text));
+      }, { timeout: 20000 }, expected);
+      const card = await cardLines(session.page, 'SI Agent');
+      if (!card.main.some((line) => line.startsWith(expected))) {
+        throw new Error('SI Agent main view did not show "' + expected + '": ' + JSON.stringify(card));
+      }
+      const vault = await cardLines(session.page, 'Vault');
+      if (!vault.main.some((line) => line.startsWith('USDC/USD'))) {
+        throw new Error('Vault main view hid the ' + name + ' USDC/USD line: ' + JSON.stringify(vault));
+      }
+      await assertNeverSigned(session);
+    } finally {
+      await session.close();
+    }
+  });
+}
+
+test('SI Agent card keeps its healthy USDC/USD repeat inside collapsed Details', { timeout: 60000 }, async () => {
+  const session = await openSepolia(() => {});
+  try {
+    await expectText(session.page, 'USDC/USD $1.00');
+    await session.page.waitForFunction(() => {
+      const h2 = [...document.querySelectorAll('h2')].find((node) => node.textContent.trim() === 'SI Agent');
+      return Boolean(h2 && h2.parentElement.textContent.includes('Chainlink feed'));
+    }, { timeout: 20000 });
+    const card = await cardLines(session.page, 'SI Agent');
+    if (card.main.some((line) => line.includes('USDC/USD'))) {
+      throw new Error('SI Agent main view repeated the healthy USDC/USD price: ' + JSON.stringify(card));
+    }
+    if (!card.details.some((line) => line.includes('USDC/USD $1.00'))) {
+      throw new Error('SI Agent Details did not keep the USDC/USD line: ' + JSON.stringify(card));
+    }
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('Vault card shows the pause warning in the main view when deposits are not unpaused (M5)', { timeout: 60000 }, async () => {
+  const session = await openSepolia((scenario) => { scenario.launchUnpaused = false; });
+  try {
+    await expectText(session.page, 'deposits not unpaused');
+    const vault = await cardLines(session.page, 'Vault');
+    if (!vault.main.some((line) => line.startsWith('Hook cap ') && line.includes('deposits not unpaused'))) {
+      throw new Error('Vault main view did not show the pause warning: ' + JSON.stringify(vault));
+    }
     await assertNeverSigned(session);
   } finally {
     await session.close();

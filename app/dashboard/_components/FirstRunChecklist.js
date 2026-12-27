@@ -191,7 +191,7 @@ export function FirstRunChecklist({ connected, address, chainId, status, activit
                 {step.title}
               </p>
               {step.id === "usdc" ? (
-                <p className={`text-xs mt-1 break-words ${step.status === "upcoming" ? "text-gray-500" : "text-gray-400"}`}>
+                <div className={`text-xs mt-1 break-words ${step.status === "upcoming" ? "text-gray-500" : "text-gray-400"}`}>
                   Get free test USDC from the Aave faucet.
                   {step.waitingOn ? <span className="mt-1 block">{step.waitingOn}</span> : null}
                   {step.href ? (
@@ -205,7 +205,7 @@ export function FirstRunChecklist({ connected, address, chainId, status, activit
                   <DetailsSection title="Details: faucet steps">
                     <p className="text-xs text-gray-400 break-words">{step.detail}</p>
                   </DetailsSection>
-                </p>
+                </div>
               ) : (
               <p className={`text-xs mt-1 break-words ${step.status === "upcoming" ? "text-gray-500" : "text-gray-400"}`}>
                 {step.detail}

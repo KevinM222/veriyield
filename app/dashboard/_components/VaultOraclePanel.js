@@ -7,7 +7,13 @@ import { useVaultHookState } from "../_hooks/useVaultHookState";
 import { useVaultPosition } from "../_hooks/useVaultPosition";
 import { getPriceFeed } from "../_lib/chainlinkFeeds";
 import { BASE_SEPOLIA_CHAIN_ID } from "../_lib/vaultDeployments";
-import { formatFeedStaleness, formatHookCapLine, presentPositionLines, staleAfterSeconds } from "../_lib/vaultLiveFacts";
+import { formatFeedStaleness, formatHookCapLine, formatRemainingRoom, presentPositionLines, staleAfterSeconds } from "../_lib/vaultLiveFacts";
+
+/** Remaining deposit room, without repeating the deposit cap shown on the guardrails card. */
+function remainingRoomLine(hook) {
+  const room = formatRemainingRoom(hook.availableDepositLimit);
+  return room.charAt(0).toUpperCase() + room.slice(1);
+}
 
 function Line({ children, muted, live }) {
   return (
@@ -33,6 +39,21 @@ export function VaultOraclePanel({ chainId, chainlink, peg, address, connected }
   // on Base Sepolia. Down, loading, unavailable, or no feed shows in the main view.
   const sequencerStatus = health.sequencer?.status;
   const sequencerFine = sequencerStatus === "live" || sequencerStatus === "bypassed";
+  // The USDC/USD price is already on the Portfolio card. While the price and
+  // feed are healthy, this card keeps its price, freshness, and hook-cap lines
+  // in collapsed Details. A stale, unavailable, or off-peg price stays visible.
+  const priceLines = [
+    ...statusLines.filter((line) => line.id !== "sequencer").map((line) => ({
+      id: line.id,
+      text: line.text,
+      muted: line.muted,
+      live: false,
+      depeg: line.id === "peg" && health.peg.live && health.peg.inBand === false,
+      warning: line.id === "peg"
+        ? health.peg.status !== "live" || health.peg.inBand === false
+        : line.muted,
+    })),
+  ];
   const feedLine = formatFeedStaleness({
     quote: chainlink?.usdcUsd,
     nowSeconds: Math.floor(Date.now() / 1000),
@@ -40,48 +61,73 @@ export function VaultOraclePanel({ chainId, chainlink, peg, address, connected }
     depositHook: onSepolia,
   });
 
+  if (feedLine) {
+    priceLines.push({
+      id: "feed",
+      text: feedLine.text,
+      muted: feedLine.status !== "fresh",
+      live: true,
+      depeg: false,
+      warning: feedLine.status !== "fresh",
+    });
+  }
+  const detailPriceLines = priceLines.filter((line) => !line.warning);
+  const hookCapDetail = enabled && hook?.status === "live"
+    ? formatHookCapLine({
+      cap: hook.cap,
+      remaining: hook.availableDepositLimit,
+      launchUnpaused: hook.launchUnpaused,
+      pausedUntil: hook.pausedUntil,
+    })
+    : null;
+  const sequencerInDetails = sequencerFine && statusLines.some((line) => line.id === "sequencer");
+  const hookWarning = enabled && hook?.status === "live"
+    && (hook.launchUnpaused === false || (typeof hook.pausedUntil === "bigint" && hook.pausedUntil > 0n));
+
   return (
     <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
       <h2 className="text-lg font-semibold mb-2 text-cyan-400">Vault</h2>
       <div className="space-y-1">
-        <Line>
-          Status: {deployment.label}
-          {statusCopy.suffix}
-        </Line>
-        {statusCopy.pointer ? <Line>{statusCopy.pointer}</Line> : null}
+        {deployment.label === "Deployed" ? null : (
+          <Line>
+            Status: {deployment.label}
+            {statusCopy.suffix}
+          </Line>
+        )}
         {onSepolia && enabled ? positionLines.map((line) => (
           <Line key={line} live>{line}</Line>
         )) : null}
         {enabled && hook?.status === "live" ? (
-          <Line live>
-            {formatHookCapLine({
-              cap: hook.cap,
-              remaining: hook.availableDepositLimit,
-              launchUnpaused: hook.launchUnpaused,
-              pausedUntil: hook.pausedUntil,
-            })}
-          </Line>
+          <Line live>{hookWarning ? hookCapDetail : remainingRoomLine(hook)}</Line>
         ) : enabled && hook?.status === "loading" ? (
           <Line muted live>Loading hook state…</Line>
         ) : enabled && hook?.status === "unavailable" ? (
           <Line muted live>Hook state is unavailable.</Line>
         ) : null}
-        {statusLines.filter((line) => line.id !== "sequencer").map((line) => (
-          <Line key={line.id} muted={line.muted}>
+        {priceLines.filter((line) => line.warning).map((line) => (
+          <Line key={line.id} muted={line.muted} live={line.live}>
             {line.text}
-            {line.id === "peg" && health.peg.live && health.peg.inBand === false ? " · oracle would block a depeg" : null}
+            {line.depeg ? " · oracle would block a depeg" : null}
           </Line>
         ))}
-        {feedLine ? <Line muted={feedLine.status !== "fresh"} live>{feedLine.text}</Line> : null}
         {!sequencerFine ? statusLines.filter((line) => line.id === "sequencer").map((line) => (
           <Line key={line.id} muted={line.muted} live>{line.text}</Line>
         )) : null}
-        {sequencerFine && statusLines.some((line) => line.id === "sequencer") ? (
+        {detailPriceLines.length || hookCapDetail || sequencerInDetails ? (
           <DetailsSection>
-            {statusLines.filter((line) => line.id === "sequencer").map((line) => (
-              <Line key={line.id} muted={line.muted}>{line.text}</Line>
+            {detailPriceLines.map((line) => (
+              <Line key={line.id} muted={line.muted}>
+                {line.text}
+                {line.depeg ? " · oracle would block a depeg" : null}
+              </Line>
             ))}
-            <Line muted>Sequencer check: Base Sepolia has no Chainlink sequencer feed, so the testnet vault skips that check.</Line>
+            {hookCapDetail ? <Line live>{hookCapDetail}</Line> : null}
+            {sequencerInDetails ? statusLines.filter((line) => line.id === "sequencer").map((line) => (
+              <Line key={line.id} muted={line.muted}>{line.text}</Line>
+            )) : null}
+            {sequencerInDetails ? (
+              <Line muted>Sequencer check: Base Sepolia has no Chainlink sequencer feed, so the testnet vault skips that check.</Line>
+            ) : null}
           </DetailsSection>
         ) : null}
         {!enabled ? (

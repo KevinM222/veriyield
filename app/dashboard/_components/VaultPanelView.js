@@ -322,8 +322,7 @@ function ActivePanel({
         <div className="space-y-1 mb-4" role="status" aria-live="polite" aria-busy={stats.pending ? "true" : "false"}>
           <h3 className="sr-only">Your balance</h3>
           <p className="text-2xl font-bold text-white break-words">
-            Your vault shares: {sharesWithUnit(stats.shares, stats.shareValue)}
-            <InfoTip term="vault shares" text="Vault shares are your slice of the vault. The USDC value is shown in brackets." />
+            Your vault shares: {sharesWithUnit(stats.shares, stats.shareValue)}<InfoTip term="vault shares" text="Vault shares are your slice of the vault. The USDC value is shown in brackets." />
           </p>
           <p className="text-sm text-gray-300">Wallet USDC (Base Sepolia): {stats.usdc}</p>
         </div>
