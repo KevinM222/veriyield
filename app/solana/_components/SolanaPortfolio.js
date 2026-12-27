@@ -29,7 +29,9 @@ import { applyDasMetadata, parseDasAssetList } from '../_lib/dasMeta';
 import { clearClientReadsForAddress, clientReadKey, coalesceClientRead } from '../_lib/clientReads';
 import { useSolanaPoll } from '../_lib/useSolanaPoll';
 import { clearScheduledCopy, scheduleCopyReset } from '../_lib/copyReset';
+import { glossaryText } from '../_lib/glossary';
 import { CopyAddressButton } from './CopyAddressButton';
+import { SolanaInfoTip } from './SolanaInfoTip';
 import { useSolanaRpc, useSolanaSessionReady, useSolanaSessionUnavailable } from './SolanaProvider';
 
 function displayAmount(raw, decimals) {
@@ -345,7 +347,7 @@ export function SolanaPortfolio() {
                       </button>
                     ))}
                   </div>
-                  <div className="flex flex-wrap gap-2" role="group" aria-label="Filter tokens">
+                  <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter tokens">
                     {[['all', 'All'], ['verified', 'Verified'], ['unverified', 'Unverified']].map(([value, label]) => (
                       <button
                         key={value}
@@ -365,6 +367,10 @@ export function SolanaPortfolio() {
                     >
                       Hide small balances
                     </button>
+                    <span className="inline-flex items-center text-xs text-gray-400">
+                      Verified
+                      <SolanaInfoTip term="Verified" text={glossaryText('verified')} />
+                    </span>
                   </div>
                 </div>
               ) : null}
@@ -405,7 +411,10 @@ export function SolanaPortfolio() {
                     </button>
                     {open ? (
                       <div id={detailId} className="mt-2 min-w-0">
-                        <p className="break-all text-xs text-gray-200">{token.mint}</p>
+                        <p className="inline-flex flex-wrap items-center break-all text-xs text-gray-200">
+                          Mint {token.mint}
+                          <SolanaInfoTip term="Mint" text={glossaryText('mint')} />
+                        </p>
                         <button
                           type="button"
                           aria-label={copiedMint === token.mint ? 'Copied mint' : `Copy mint ${token.mintShort}`}
@@ -415,8 +424,16 @@ export function SolanaPortfolio() {
                           {copiedMint === token.mint ? 'Copied' : 'Copy'}
                         </button>
                         <p className="mt-1 text-sm text-gray-200">{token.decimals == null ? 'Decimals unavailable' : `Decimals ${token.decimals}`}</p>
-                        {token.program ? <p className="text-sm text-gray-200">Token program {token.program}</p> : null}
-                        <p className="text-sm text-gray-200">{token.verified ? 'Verified' : 'Unverified'}</p>
+                        {token.program ? (
+                          <p className="inline-flex flex-wrap items-center text-sm text-gray-200">
+                            Token program {token.program}
+                            <SolanaInfoTip term="Token program" text={glossaryText('tokenProgram')} />
+                          </p>
+                        ) : null}
+                        <p className="inline-flex flex-wrap items-center text-sm text-gray-200">
+                          {token.verified ? 'Verified' : 'Unverified'}
+                          <SolanaInfoTip term="Verified" text={glossaryText('verified')} />
+                        </p>
                         {token.share ? <p className="text-sm text-gray-200">Share of verified USD {token.share}</p> : null}
                       </div>
                     ) : null}

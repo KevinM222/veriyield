@@ -27,8 +27,18 @@ import {
   toggleWatch,
 } from '../_lib/watchlist';
 import { loadKamino } from '../_lib/kaminoClient';
+import { glossaryText } from '../_lib/glossary';
 import { SolanaDepositPlan } from './SolanaDepositPlan';
+import { SolanaInfoTip } from './SolanaInfoTip';
 import { SolanaKaminoPreview } from './SolanaKaminoPreview';
+
+function tipForLabel(label) {
+  if (label === 'APY' || label === 'Supply APY') return { term: label, text: glossaryText(label === 'APY' ? 'apy' : 'supplyApy') };
+  if (label === 'TVL') return { term: 'TVL', text: glossaryText('tvl') };
+  if (label === 'Max LTV') return { term: 'LTV', text: glossaryText('ltv') };
+  if (label === 'Reserve') return { term: 'Reserve', text: glossaryText('reserve') };
+  return null;
+}
 
 function Skeleton() {
   return (
@@ -237,6 +247,10 @@ export function SolanaKamino() {
             </label>
           </div>
           <h3 className="mt-4 text-sm font-semibold uppercase tracking-wide text-gray-400">Lend and earn</h3>
+          <p className="mt-1 flex flex-wrap items-start gap-x-3 text-xs text-gray-400">
+            <span className="inline-flex items-center">APY<SolanaInfoTip term="APY" text={glossaryText('apy')} /></span>
+            <span className="inline-flex items-center">TVL<SolanaInfoTip term="TVL" text={glossaryText('tvl')} /></span>
+          </p>
           {products.length ? (
             <div className="mt-2">
               {products.map((product) => {
@@ -301,7 +315,10 @@ export function SolanaKamino() {
                       <dl className="grid grid-cols-1 gap-2 min-[431px]:grid-cols-2">
                         {detailLines(product.details).map((line) => (
                           <div key={line.key} className="min-w-0">
-                            <dt className="text-xs text-gray-300">{line.label}</dt>
+                            <dt className="inline-flex flex-wrap items-center text-xs text-gray-300">
+                              {line.label}
+                              {tipForLabel(line.label) ? <SolanaInfoTip term={tipForLabel(line.label).term} text={tipForLabel(line.label).text} /> : null}
+                            </dt>
                             <dd className="text-sm text-gray-200">{line.value || '—'}</dd>
                           </div>
                         ))}
@@ -336,7 +353,10 @@ export function SolanaKamino() {
                     <dl className="mt-2 min-w-0">
                       {compareColumns(product).map((column) => (
                         <div key={column.key} className="min-w-0 py-1">
-                          <dt className="text-xs text-gray-300">{column.label}</dt>
+                          <dt className="inline-flex flex-wrap items-center text-xs text-gray-300">
+                            {column.label}
+                            {tipForLabel(column.label) ? <SolanaInfoTip term={tipForLabel(column.label).term} text={tipForLabel(column.label).text} /> : null}
+                          </dt>
                           <dd className="break-words text-sm text-gray-200">{column.value}</dd>
                         </div>
                       ))}

@@ -5,6 +5,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useSelectedWalletAccount } from '@solana/react';
 import { formatUpdatedAt, shortenAddress } from '../_lib/format';
 import { loadKaminoPositions } from '../_lib/kaminoClient';
+import { glossaryText } from '../_lib/glossary';
+import { SolanaInfoTip } from './SolanaInfoTip';
 import { useSolanaSessionReady, useSolanaSessionUnavailable } from './SolanaProvider';
 
 function Skeleton() {
@@ -89,6 +91,10 @@ export function SolanaKaminoPositions() {
       <p className="text-sm text-gray-300">
         Read-only view of this wallet’s Kamino Lend obligation on the main market. Deposits, borrows, LTV, and health are informational. This page does not deposit, borrow, repay, or sign.
       </p>
+      <p className="mt-1 flex flex-wrap items-start gap-x-3 text-xs text-gray-400">
+        <span className="inline-flex items-center">Obligation<SolanaInfoTip term="Obligation" text={glossaryText('obligation')} /></span>
+        <span className="inline-flex items-center">LTV<SolanaInfoTip term="LTV" text={glossaryText('ltv')} /></span>
+      </p>
       <p role="status" aria-live="polite" className="mt-2 text-xs text-gray-400">
         {updatedLabel ? `Last updated ${updatedLabel}. ` : ''}
         {loading ? 'Loading Kamino Lend positions.' : ''}
@@ -111,7 +117,10 @@ export function SolanaKaminoPositions() {
       ) : null}
       {!loading && !failed && data?.positionState === 'empty' ? (
         <div className="mt-3 rounded-xl border border-gray-700 bg-gray-900/70 p-4">
-          <p className="text-sm font-medium text-white">No Kamino Lend obligation</p>
+          <p className="inline-flex flex-wrap items-center text-sm font-medium text-white">
+            No Kamino Lend obligation
+            <SolanaInfoTip term="Obligation" text={glossaryText('obligation')} />
+          </p>
           <p className="mt-2 text-sm text-gray-300">
             This wallet has no standard, lending, multiply, or leverage Kamino Lend obligation on the main market in this read. Borrowing and depositing stay off.
           </p>
@@ -120,10 +129,17 @@ export function SolanaKaminoPositions() {
       {!loading && !failed && (data?.positionState === 'ready' || data?.positionState === 'degraded') ? (
         <div className="mt-3">
           {data.positionState === 'degraded' || data.partial ? (
-            <p className="mb-3 text-sm text-gray-400" role="status">Some Kamino Lend figures are unavailable because a reserve could not be read.</p>
+            <p className="mb-3 text-sm text-gray-400" role="status">
+              Some Kamino Lend figures are unavailable because a{' '}
+              <span className="inline-flex items-center">reserve<SolanaInfoTip term="Reserve" text={glossaryText('reserve')} /></span>
+              {' '}could not be read.
+            </p>
           ) : null}
           <p className="mb-3 text-sm text-gray-400">
-            This read checks standard, lending, multiply, and leverage obligations on the main market.
+            This read checks standard, lending, multiply, and leverage{' '}
+            <span className="inline-flex items-center">obligations<SolanaInfoTip term="Obligation" text={glossaryText('obligation')} /></span>
+            {' '}on the main market.{' '}
+            <span className="inline-flex items-center">Reserve<SolanaInfoTip term="Reserve" text={glossaryText('reserve')} /></span>
           </p>
           {(data.obligations || []).map((obligation) => (
             <article key={obligation.id} className="mt-3 rounded-xl border border-gray-700 p-4">
@@ -139,7 +155,10 @@ export function SolanaKaminoPositions() {
                   <dd className="text-sm text-gray-200">{obligation.netValueUsd || 'unavailable'}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-gray-300">LTV</dt>
+                  <dt className="inline-flex flex-wrap items-center text-xs text-gray-300">
+                    LTV
+                    <SolanaInfoTip term="LTV" text={glossaryText('ltv')} />
+                  </dt>
                   <dd className="text-sm text-gray-200">{obligation.ltv || 'unavailable'}</dd>
                 </div>
                 <div>
@@ -147,7 +166,10 @@ export function SolanaKaminoPositions() {
                   <dd className="text-sm text-gray-200">{obligation.borrowLimitUsd || 'unavailable'}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-gray-300">Liquidation LTV</dt>
+                  <dt className="inline-flex flex-wrap items-center text-xs text-gray-300">
+                    Liquidation LTV
+                    <SolanaInfoTip term="Liquidation LTV" text={glossaryText('liquidationLtv')} />
+                  </dt>
                   <dd className="text-sm text-gray-200">{obligation.liquidationLtv || 'unavailable'}</dd>
                 </div>
               </dl>

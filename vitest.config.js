@@ -7,7 +7,7 @@ export default defineConfig({
       name: 'dashboard-jsx-in-js',
       enforce: 'pre',
       async transform(code, id) {
-        if (!id.includes('/app/dashboard/_components/') || !id.endsWith('.js')) return null;
+        if ((!id.includes('/app/dashboard/_components/') && !id.includes('/app/solana/_components/')) || !id.endsWith('.js')) return null;
         return transformWithEsbuild(code, id, { loader: 'jsx', jsx: 'automatic' });
       },
     },
@@ -18,6 +18,7 @@ export default defineConfig({
       'app/api/**/_lib/**/*.test.js',
       'app/dashboard/_lib/**/*.test.js',
       'app/dashboard/_components/**/*.test.jsx',
+      'app/solana/_components/**/*.test.jsx',
     ],
   },
 });

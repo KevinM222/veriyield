@@ -11,6 +11,8 @@ import { readSolanaBalances } from '../_lib/balances';
 import { SOLANA_TOKENS } from '../_lib/tokens';
 import { formatDisplayAmount } from '../_lib/format';
 import { clearScheduledCopy, scheduleCopyReset } from '../_lib/copyReset';
+import { glossaryText } from '../_lib/glossary';
+import { SolanaInfoTip } from './SolanaInfoTip';
 import { useSolanaRpc, useSolanaSessionReady } from './SolanaProvider';
 
 const DEPOSIT_STEPS = ['Choose product', 'Enter amount', 'Review', 'Confirm in wallet'];
@@ -217,7 +219,9 @@ export function SolanaDepositPlan({ product, positions, kaminoUpdatedAt = 0 }) {
           <p className="mt-3 text-sm text-white">{product.name}</p>
           <p className="text-xs text-gray-400">
             {mode === 'withdraw' ? 'Position' : 'Wallet balance'} {mode === 'withdraw' ? (plan?.current ? `${plan.current} ${product.symbol}` : 'No Kamino position.') : balanceLabel}
-            {' · '}Supply APY {product.supplyApy || 'unavailable'}
+            {' · '}
+            <span className="inline-flex items-center">Supply APY<SolanaInfoTip term="Supply APY" text={glossaryText('supplyApy')} /></span>
+            {' '}{product.supplyApy || 'unavailable'}
           </p>
           <label className="mt-4 block text-sm text-gray-300" htmlFor="kamino-amount">
             Amount ({product.symbol})
