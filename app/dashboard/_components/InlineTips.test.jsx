@@ -4,15 +4,33 @@ import { createElement } from "react";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const hookMock = vi.hoisted(() => ({ hook: null }));
+
 vi.mock("wagmi", () => ({
-  useReadContracts: () => ({ data: undefined, isError: false, isPlaceholderData: false, refetch: () => Promise.resolve() }),
+  useReadContracts: ({ contracts }) => {
+    const list = contracts || [];
+    if (hookMock.hook && list.some((c) => c.functionName === "launchUnpaused")) {
+      const h = hookMock.hook;
+      return {
+        data: [h.cap, h.pausedUntil, h.launchUnpaused, "0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2", h.remaining]
+          .map((result) => ({ status: "success", result })),
+        isError: false,
+        isPlaceholderData: false,
+        refetch: () => Promise.resolve(),
+      };
+    }
+    return { data: undefined, isError: false, isPlaceholderData: false, refetch: () => Promise.resolve() };
+  },
 }));
 
 import { InfoTip } from "./PlainHelp";
 import { VaultOraclePanel } from "./VaultOraclePanel";
 import { formatGuardrailRows, selectGuardrailRows } from "../_lib/vaultLimits";
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  hookMock.hook = null;
+});
 
 describe("InfoTip inline icon", () => {
   it("renders a small info icon instead of a ? pill", () => {
@@ -137,5 +155,77 @@ describe("Guardrails (on-chain) rows", () => {
     const page = readFileSync("app/dashboard/page.js", "utf8");
     expect(page).toContain("Guardrails (on-chain)");
     expect(page).not.toMatch(/Risk Profile|Adjust Guardrails|guardrailSession|maxExposure/);
+  });
+});
+
+describe("Vault card warnings stay in the main view (M2, M3, M4, M5)", () => {
+  const now = () => Math.floor(Date.now() / 1000);
+  function renderVault({ chainlink, peg }) {
+    return render(createElement(VaultOraclePanel, { chainId: 84532, chainlink, peg, address: "", connected: false }));
+  }
+  function mainParagraphs(container) {
+    return [...container.querySelectorAll("p")].filter((p) => !p.closest("details")).map((p) => p.textContent);
+  }
+  function expectInMainView(container, text) {
+    const hits = screen.getAllByText(text);
+    expect(hits.some((node) => node.closest("details") === null)).toBe(true);
+    expect(mainParagraphs(container).some((t) => t.includes(text))).toBe(true);
+  }
+
+  it("M2: keeps a loading USDC/USD price visible outside Details", () => {
+    const { container } = renderVault({
+      chainlink: { status: "loading", usdcUsd: { status: "loading" } },
+      peg: { text: "USDC/USD …", live: false, status: "loading" },
+    });
+    expectInMainView(container, "USDC/USD …");
+    expectInMainView(container, "USDC/USD feed …");
+  });
+
+  it("M3: keeps an off-peg USDC/USD price and its depeg warning visible outside Details", () => {
+    const { container } = renderVault({
+      chainlink: { status: "live", usdcUsd: { status: "live", price: 1.05, updatedAt: now() - 600 } },
+      peg: { text: "USDC/USD $1.05 (outside 2% band)", live: true, status: "live", inBand: false },
+    });
+    expectInMainView(container, "USDC/USD $1.05 (outside 2% band) · oracle would block a depeg");
+  });
+
+  it("M4: keeps an unavailable USDC/USD price visible outside Details", () => {
+    const { container } = renderVault({
+      chainlink: { status: "live", usdcUsd: { status: "unavailable" } },
+      peg: { text: "USDC/USD unavailable", live: false, status: "unavailable" },
+    });
+    expectInMainView(container, "USDC/USD unavailable");
+    expectInMainView(container, "USDC/USD feed is unavailable.");
+  });
+
+  it("M5: shows the full hook line with the pause warning in the main view when deposits are not unpaused", () => {
+    hookMock.hook = { cap: 1_000_000_000_000n, pausedUntil: 0n, launchUnpaused: false, remaining: 996_990_000_000n };
+    const { container } = renderVault({
+      chainlink: { status: "live", usdcUsd: { status: "live", price: 0.9999, updatedAt: now() - 600 } },
+      peg: { text: "USDC/USD $0.9999", live: true, status: "live", inBand: true },
+    });
+    const main = mainParagraphs(container);
+    expect(main.some((t) => t.startsWith("Hook cap ") && t.includes("deposits not unpaused"))).toBe(true);
+  });
+
+  it("M5: shows the full hook line with the pause warning in the main view when a pause window is set", () => {
+    hookMock.hook = { cap: 1_000_000_000_000n, pausedUntil: BigInt(now() + 3600), launchUnpaused: true, remaining: 996_990_000_000n };
+    const { container } = renderVault({
+      chainlink: { status: "live", usdcUsd: { status: "live", price: 0.9999, updatedAt: now() - 600 } },
+      peg: { text: "USDC/USD $0.9999", live: true, status: "live", inBand: true },
+    });
+    const main = mainParagraphs(container);
+    expect(main.some((t) => t.startsWith("Hook cap ") && t.includes("pause window set"))).toBe(true);
+  });
+
+  it("shows only remaining room in the main view when the hook is not paused", () => {
+    hookMock.hook = { cap: 1_000_000_000_000n, pausedUntil: 0n, launchUnpaused: true, remaining: 996_990_000_000n };
+    const { container } = renderVault({
+      chainlink: { status: "live", usdcUsd: { status: "live", price: 0.9999, updatedAt: now() - 600 } },
+      peg: { text: "USDC/USD $0.9999", live: true, status: "live", inBand: true },
+    });
+    const main = mainParagraphs(container);
+    expect(main).toContain("Remaining room 996,990 USDC");
+    expect(main.some((t) => t.startsWith("Hook cap "))).toBe(false);
   });
 });

@@ -1327,3 +1327,90 @@ test('Solana shows Coming soon on disabled deposit and withdraw', { timeout: 600
     await session.close();
   }
 });
+
+// PR #171: unhealthy USDC/USD states and a paused hook stay visible in the main view,
+// not only inside a collapsed Details section.
+async function cardLines(page, heading) {
+  return page.evaluate((title) => {
+    const h2 = [...document.querySelectorAll('h2')].find((node) => node.textContent.trim() === title);
+    const card = h2?.parentElement;
+    if (!card) return null;
+    const lines = [...card.querySelectorAll('p')];
+    return {
+      main: lines.filter((p) => !p.closest('details')).map((p) => p.textContent.trim()),
+      details: lines.filter((p) => p.closest('details')).map((p) => p.textContent.trim()),
+    };
+  }, heading);
+}
+
+async function openSepolia(setup) {
+  const session = await openSession();
+  setup(session.scenario);
+  await session.page.setViewport({ width: 390, height: 844 });
+  await goto(session.page, '/dashboard');
+  await connect(session.page, { chainId: '0x14a34' });
+  return session;
+}
+
+for (const [name, setup, expected] of [
+  ['loading', (scenario) => { scenario.holdReads = true; }, 'USDC/USD …'],
+  ['off-peg', (scenario) => { scenario.usdcAnswer = 105_000_000n; }, 'USDC/USD $1.05 (outside 2% band)'],
+  ['unavailable', (scenario) => { scenario.failCalls = true; }, 'USDC/USD unavailable'],
+  ['stale', (scenario) => { scenario.feedAgeSeconds = 90_001; }, 'USDC/USD stale'],
+]) {
+  test('SI Agent card keeps the ' + name + ' USDC/USD line in the main view (M7)', { timeout: 60000 }, async () => {
+    const session = await openSepolia(setup);
+    try {
+      await session.page.waitForFunction((text) => {
+        const h2 = [...document.querySelectorAll('h2')].find((node) => node.textContent.trim() === 'SI Agent');
+        return Boolean(h2 && h2.parentElement.textContent.includes(text));
+      }, { timeout: 20000 }, expected);
+      const card = await cardLines(session.page, 'SI Agent');
+      if (!card.main.some((line) => line.startsWith(expected))) {
+        throw new Error('SI Agent main view did not show "' + expected + '": ' + JSON.stringify(card));
+      }
+      const vault = await cardLines(session.page, 'Vault');
+      if (!vault.main.some((line) => line.startsWith('USDC/USD'))) {
+        throw new Error('Vault main view hid the ' + name + ' USDC/USD line: ' + JSON.stringify(vault));
+      }
+      await assertNeverSigned(session);
+    } finally {
+      await session.close();
+    }
+  });
+}
+
+test('SI Agent card keeps its healthy USDC/USD repeat inside collapsed Details', { timeout: 60000 }, async () => {
+  const session = await openSepolia(() => {});
+  try {
+    await expectText(session.page, 'USDC/USD $1.00');
+    await session.page.waitForFunction(() => {
+      const h2 = [...document.querySelectorAll('h2')].find((node) => node.textContent.trim() === 'SI Agent');
+      return Boolean(h2 && h2.parentElement.textContent.includes('Chainlink feed'));
+    }, { timeout: 20000 });
+    const card = await cardLines(session.page, 'SI Agent');
+    if (card.main.some((line) => line.includes('USDC/USD'))) {
+      throw new Error('SI Agent main view repeated the healthy USDC/USD price: ' + JSON.stringify(card));
+    }
+    if (!card.details.some((line) => line.includes('USDC/USD $1.00'))) {
+      throw new Error('SI Agent Details did not keep the USDC/USD line: ' + JSON.stringify(card));
+    }
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
+test('Vault card shows the pause warning in the main view when deposits are not unpaused (M5)', { timeout: 60000 }, async () => {
+  const session = await openSepolia((scenario) => { scenario.launchUnpaused = false; });
+  try {
+    await expectText(session.page, 'deposits not unpaused');
+    const vault = await cardLines(session.page, 'Vault');
+    if (!vault.main.some((line) => line.startsWith('Hook cap ') && line.includes('deposits not unpaused'))) {
+      throw new Error('Vault main view did not show the pause warning: ' + JSON.stringify(vault));
+    }
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});

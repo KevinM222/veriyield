@@ -258,7 +258,7 @@ function answerDecoded(decoded, target, scenario) {
   if (name === 'vault') return encode(readAbi, name, scenario.vaultAddress);
   if (name === 'cap') return encode(readAbi, name, scenario.cap);
   if (name === 'pausedUntil') return encode(readAbi, name, scenario.pausedUntil);
-  if (name === 'launchUnpaused') return encode(readAbi, name, true);
+  if (name === 'launchUnpaused') return encode(readAbi, name, scenario.launchUnpaused ?? true);
   if (name === 'VAULT') return encode(readAbi, name, scenario.vaultAddress);
   if (name === 'asset') return encode(readAbi, name, scenario.usdcAddress);
   if (name === 'available_deposit_limit') return encode(readAbi, name, scenario.maxDeposit);
@@ -267,7 +267,7 @@ function answerDecoded(decoded, target, scenario) {
     if (SEQUENCERS.has(to)) {
       return encode(readAbi, name, [1n, 0n, now - 7_200n, now - 7_200n, 1n]);
     }
-    const answer = to === scenario.usdcFeed ? 100_000_000n : 300_000_000_000n;
+    const answer = to === scenario.usdcFeed ? (scenario.usdcAnswer ?? 100_000_000n) : 300_000_000_000n;
     const age = BigInt(scenario.feedAgeSeconds || 0);
     const updated = age > 0n && now > age ? now - age : now;
     return encode(readAbi, name, [1n, answer, updated, updated, 1n]);
