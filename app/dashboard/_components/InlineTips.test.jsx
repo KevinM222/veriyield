@@ -28,10 +28,11 @@ describe("InfoTip inline icon", () => {
     expect(tip.className).toMatch(/!min-h-0/);
   });
 
-  it("keeps a 44px tap area through a transparent pseudo-element", () => {
+  it("keeps a 44px-wide tap area through a transparent pseudo-element, clamped to its own line vertically", () => {
     render(createElement(InfoTip, { term: "keeper", text: "Keeper: moves funds." }));
     const tip = screen.getByRole("button", { name: "What does keeper mean?" });
-    expect(tip.className).toMatch(/before:h-11/);
+    expect(tip.className).toMatch(/before:h-full/);
+    expect(tip.className).not.toMatch(/before:h-11/);
     expect(tip.className).toMatch(/before:w-11/);
   });
 

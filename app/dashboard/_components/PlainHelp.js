@@ -13,6 +13,8 @@ const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible
  * pseudo-element widens the tap area to 44px without changing the layout.
  * The global .dashboard-shell button { min-height: 44px } rule is overridden
  * with !min-h-0 so the icon does not make its line taller.
+ * The hit area is 44px wide, and vertically it is clamped to the button's own
+ * line box (before:h-full), so it never reaches into the row above or below.
  *
  * The leading word joiner (U+2060) glues the icon to the character before it,
  * so the icon never wraps onto a line by itself. Callers should render
@@ -30,7 +32,7 @@ export function InfoTip({ term, text }) {
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((value) => !value)}
-        className={"relative ml-0.5 inline-block !min-h-0 border-0 bg-transparent p-0 align-baseline text-[15px] font-normal leading-none text-cyan before:absolute before:left-1/2 before:top-1/2 before:h-11 before:w-11 before:-translate-x-1/2 before:-translate-y-1/2 before:content-[''] " + focusRing}
+        className={"relative ml-0.5 inline-block !min-h-0 border-0 bg-transparent p-0 align-baseline text-[15px] font-normal leading-none text-cyan before:absolute before:left-1/2 before:top-1/2 before:h-full before:w-11 before:-translate-x-1/2 before:-translate-y-1/2 before:content-[''] " + focusRing}
       >
         <span aria-hidden="true">ⓘ</span>
       </button>
