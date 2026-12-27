@@ -31,6 +31,10 @@ function state(overrides) {
   });
 }
 
+function withdrawHtmlFor(viewState, extra = {}) {
+  return htmlFor(viewState, { initialActionTab: "withdraw", ...extra });
+}
+
 function htmlFor(viewState, extra = {}) {
   return renderToStaticMarkup(createElement(VaultPanelView, {
     state: viewState,
@@ -70,7 +74,8 @@ function controls(html, label) {
   let match = re.exec(html);
   while (match) {
     const text = match[2].replace(/<[^>]+>/g, "").trim();
-    if (text === label) found.push(match[1]);
+    // The Deposit | Withdraw tab switch is navigation, not an action control.
+    if (text === label && !/aria-pressed=/.test(match[1])) found.push(match[1]);
     match = re.exec(html);
   }
   return found;
@@ -138,7 +143,13 @@ describe("VaultPanelView", () => {
     expect(controls(wrong, "Switch to Base Sepolia")).toEqual([]);
     expect(wrong).not.toContain("Switch to Base Sepolia");
     allDisabled(wrong, "Deposit");
-    allDisabled(wrong, "Withdraw");
+    allDisabled(withdrawHtmlFor(state({
+      chainId: 1,
+      readStatus: "off",
+      depositText: "",
+      withdrawText: "",
+      redeemText: "",
+    }), { depositText: "", withdrawText: "", redeemText: "" }), "Withdraw");
     allDisabled(sharesHtmlFor(state({
       chainId: 1,
       readStatus: "off",
@@ -244,7 +255,7 @@ describe("VaultPanelView", () => {
     const paused = htmlFor(state({ maxDeposit: 0n }));
     expect(paused).toContain("Deposits are unavailable.");
     allDisabled(paused, "Deposit");
-    someEnabled(paused, "Withdraw");
+    someEnabled(withdrawHtmlFor(state({ maxDeposit: 0n })), "Withdraw");
     someEnabled(sharesHtmlFor(state({ maxDeposit: 0n })), "Redeem");
     someEnabled(sharesHtmlFor(state({ maxDeposit: 0n })), "Redeem all");
   });
@@ -278,8 +289,10 @@ describe("VaultPanelView", () => {
   it("labels deposit, withdraw, redeem, and approve once each", () => {
     const approved = htmlFor(state());
     expect(controls(approved, "Deposit")).toHaveLength(1);
-    expect(controls(approved, "Withdraw")).toHaveLength(1);
+    expect(controls(approved, "Withdraw")).toHaveLength(0);
     expect(controls(approved, "Redeem")).toHaveLength(0);
+    expect(controls(withdrawHtmlFor(state()), "Withdraw")).toHaveLength(1);
+    expect(controls(withdrawHtmlFor(state()), "Deposit")).toHaveLength(0);
     const approvedShares = sharesHtmlFor(state());
     expect(controls(approvedShares, "Redeem")).toHaveLength(1);
     expect(controls(approvedShares, "Redeem all")).toHaveLength(1);
@@ -289,7 +302,7 @@ describe("VaultPanelView", () => {
     expect(controls(needsApprove, "Approve, then deposit")).toHaveLength(1);
     expect(controls(needsApprove, "Approve USDC")).toHaveLength(0);
     expect(controls(needsApprove, "Deposit")).toHaveLength(0);
-    expect(controls(needsApprove, "Withdraw")).toHaveLength(1);
+    expect(controls(withdrawHtmlFor(state({ allowance: 0n })), "Withdraw")).toHaveLength(1);
     expect(controls(sharesHtmlFor(state({ allowance: 0n })), "Redeem")).toHaveLength(1);
     expect(needsApprove).not.toContain("Approve and deposit");
   });
@@ -320,7 +333,17 @@ describe("VaultPanelView", () => {
     expect(html).toContain("Your vault shares: 99.99889 vyUSDC-test (≈ 99.999999 USDC)");
     expect(html).toContain("Wallet USDC (Base Sepolia): 4900 USDC");
     expect(html).toContain("Available: 4900 USDC (wallet USDC)");
-    expect(html).toContain("Withdrawable: 99.999999 USDC (from your vault shares)");
+    expect(withdrawHtmlFor(state(), {
+      stats: {
+        usdc: "4900 USDC",
+        shares: "99.99889",
+        shareValue: "99.999999 USDC",
+        maxDeposit: "5 USDC",
+        maxWithdraw: "99.999999 USDC",
+        maxRedeem: "99.99889 shares",
+        pending: false,
+      },
+    }).replaceAll("<!-- -->", "")).toContain("Withdrawable: 99.999999 USDC (from your vault shares)");
     expect(html).not.toContain("Your vault shares: 99.99889<");
   });
 

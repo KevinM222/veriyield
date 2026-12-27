@@ -87,12 +87,24 @@ function mount(address = A) {
 }
 
 function button(name) {
-  return screen.getAllByRole("button").find((b) => b.textContent.trim() === name || b.textContent.trim().startsWith(name));
+  return screen.getAllByRole("button").filter((b) => !b.hasAttribute("aria-pressed")).find((b) => b.textContent.trim() === name || b.textContent.trim().startsWith(name));
 }
 
 // While pending, a submit button shows its pending label instead of its name.
+// Deposit and Withdraw forms sit behind the Deposit | Withdraw tabs; open the
+// tab that holds the field before looking for it.
+function fieldInput(placeholder) {
+  if (!screen.queryByPlaceholderText(placeholder)) {
+    const tab = placeholder === "USDC amount" ? "deposit" : "withdraw";
+    const button = [...document.querySelectorAll('[aria-label="Vault action"] button')]
+      .find((node) => node.textContent.trim() === (tab === "deposit" ? "Deposit" : "Withdraw"));
+    if (button) fireEvent.click(button);
+  }
+  return screen.getByPlaceholderText(placeholder);
+}
+
 function submitButton(placeholder) {
-  return screen.getByPlaceholderText(placeholder).closest("div").querySelector("button[aria-busy]");
+  return fieldInput(placeholder).closest("div").querySelector("button[aria-busy]");
 }
 
 function retryButton() {
@@ -100,7 +112,7 @@ function retryButton() {
 }
 
 async function typeInto(placeholder, value) {
-  const input = screen.getByPlaceholderText(placeholder);
+  const input = fieldInput(placeholder);
   await act(async () => {
     fireEvent.change(input, { target: { value } });
   });
@@ -171,10 +183,8 @@ describe("VaultActions wallet timeout and Retry", () => {
     // component's own stalled guard is what decides whether a send happens.
     await typeInto("USDC amount", "1");
     await typeInto("USDC assets", "1");
-    await act(async () => {
-      submitButton("USDC amount").removeAttribute("disabled");
-      submitButton("USDC assets").removeAttribute("disabled");
-    });
+    // The buttons stay disabled while stalled; the React onClick below reaches
+    // the component's own stalled guard without changing the DOM by hand.
     // React ignores clicks on a button it rendered disabled, so call the
     // button's own click handler to reach the component guard.
     for (const placeholder of ["USDC amount", "USDC assets"]) {

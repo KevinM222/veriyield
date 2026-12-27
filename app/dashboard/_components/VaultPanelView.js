@@ -47,6 +47,7 @@ function ActionField({
   titleHelp,
   lossPercent,
   collapseLoss = false,
+  compact = false,
 }) {
   const hintId = hint ? `vault-${title}-hint` : undefined;
   const lossFields = (
@@ -74,7 +75,7 @@ function ActionField({
         {titleHelp || null}
       </div>
       <label className="block text-xs text-gray-400">
-        {placeholder || title}
+        {compact ? <span className="sr-only">{placeholder || title}</span> : (placeholder || title)}
         <input
           type="text"
           inputMode="decimal"
@@ -96,7 +97,7 @@ function ActionField({
           {lossFields}
         </details>
       ) : lossFields}
-      {extraNote ? <p className="text-xs text-gray-500 mt-1">{extraNote}</p> : null}
+      {extraNote && !compact ? <p className="text-xs text-gray-500 mt-1">{extraNote}</p> : null}
       {hint ? <p id={hintId} role="status" aria-live="polite" className="text-xs text-gray-300 mt-2 break-words">{hint}</p> : null}
       <div className="mt-3 flex gap-2">
         {onMax ? (
@@ -193,6 +194,7 @@ export function VaultPanelView({
   onRedeemAll,
   onRetry,
   initialWithdrawMode = "usdc",
+  initialActionTab,
 }) {
   if (state.id === "inactive") {
     return (
@@ -230,7 +232,20 @@ export function VaultPanelView({
       onRedeemAll={onRedeemAll}
       onRetry={onRetry}
       initialWithdrawMode={initialWithdrawMode}
+      initialActionTab={initialActionTab}
     />
+  );
+}
+
+function TabSwitch({ tab, onTab }) {
+  const base = "min-h-11 flex-1 rounded-lg px-3 text-sm font-semibold";
+  const on = "bg-cyan text-navy";
+  const off = "border border-gray-600 bg-gray-800 text-white";
+  return (
+    <div className="mb-3 flex gap-2" role="group" aria-label="Vault action">
+      <button type="button" aria-pressed={tab === "deposit"} onClick={() => onTab("deposit")} className={base + " " + (tab === "deposit" ? on : off) + " " + focusRing}>Deposit</button>
+      <button type="button" aria-pressed={tab === "withdraw"} onClick={() => onTab("withdraw")} className={base + " " + (tab === "withdraw" ? on : off) + " " + focusRing}>Withdraw</button>
+    </div>
   );
 }
 
@@ -273,15 +288,21 @@ function ActivePanel({
   onRedeemAll,
   onRetry,
   initialWithdrawMode,
+  initialActionTab,
 }) {
   const [mode, setMode] = useState(initialWithdrawMode === "shares" ? "shares" : "usdc");
+  const [tab, setTab] = useState(
+    initialActionTab === "withdraw" || initialActionTab === "deposit"
+      ? initialActionTab
+      : initialWithdrawMode === "shares" ? "withdraw" : "deposit",
+  );
   const sharesMode = mode === "shares";
   const showFaucet = state.id === "zero-usdc";
   const feedbackText = feedback?.text && feedback.text !== state.copy ? feedback.text : "";
 
   return (
-    <section className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
-      <h2 className="text-lg font-semibold mb-3 text-cyan-400">Testnet vault</h2>
+    <section className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-3 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
+      <h2 className="text-lg font-semibold mb-2 text-cyan-400">Testnet vault</h2>
       <StatusBlock state={state} />
       {feedbackText ? (
         <p role={feedback.tone === "error" ? "alert" : "status"} aria-live={feedback.tone === "error" ? "assertive" : "polite"} className={"text-sm mb-3 break-words " + (feedback.tone === "error" ? "text-amber-200" : "text-gray-300")}>{feedbackText}</p>
@@ -298,7 +319,7 @@ function ActivePanel({
       ) : null}
       {state.showStats && stats ? (
         <div className="space-y-1 mb-4" role="status" aria-live="polite" aria-busy={stats.pending ? "true" : "false"}>
-          <h3 className="text-sm font-semibold text-white">Your balance</h3>
+          <h3 className="sr-only">Your balance</h3>
           <p className="text-2xl font-bold text-white break-words">
             Your vault shares: {sharesWithUnit(stats.shares, stats.shareValue)}
             <InfoTip term="vault shares" text="Vault shares are your slice of the vault. The USDC value is shown in brackets." />
@@ -306,8 +327,10 @@ function ActivePanel({
           <p className="text-sm text-gray-300">Wallet USDC (Base Sepolia): {stats.usdc}</p>
         </div>
       ) : null}
-      <div className="grid gap-4 md:grid-cols-2">
+      <TabSwitch tab={tab} onTab={setTab} />
+      {tab === "deposit" ? (
         <ActionField
+          compact
           title="Deposit"
           titleHelp={<InfoTip term="Deposit" text="Deposit moves USDC from your wallet into the vault and gives you vault shares." />}
           available={stats ? "Available: " + walletUsdcText(stats.usdc) + " (wallet USDC)" : null}
@@ -320,12 +343,14 @@ function ActivePanel({
           label={state.buttons.deposit.label}
           onSubmit={onDeposit}
         />
+      ) : (
         <div className="min-w-0">
           <ModeToggle mode={mode} onMode={setMode} />
           {sharesMode ? (
             <ActionField
+              compact
               title="Withdraw"
-              titleHelp={<InfoTip term="Shares" text={WITHDRAW_SHARES_HELP} />}
+              titleHelp={<InfoTip term="Shares" text={WITHDRAW_SHARES_HELP + " " + REDEEM_ALL_HINT + " " + MAX_LOSS_HELP} />}
               available={stats ? "Your vault shares: " + sharesWithUnit(stats.shares, stats.shareValue) : null}
               text={redeemText}
               onText={onRedeemText}
@@ -348,8 +373,9 @@ function ActivePanel({
             />
           ) : (
             <ActionField
+              compact
               title="Withdraw"
-              titleHelp={<InfoTip term="USDC" text={WITHDRAW_USDC_HELP} />}
+              titleHelp={<InfoTip term="USDC" text={WITHDRAW_USDC_HELP + " " + WITHDRAW_ROUNDING_HINT + " " + MAX_LOSS_HELP} />}
               available={stats ? "Withdrawable: " + stats.maxWithdraw + " (from your vault shares)" : null}
               text={withdrawText}
               onText={onWithdrawText}
@@ -368,12 +394,8 @@ function ActivePanel({
               onSubmit={onWithdraw}
             />
           )}
-          <p className="text-xs text-gray-400 mt-2">
-            {sharesMode ? WITHDRAW_SHARES_HELP : WITHDRAW_USDC_HELP}
-            <InfoTip term="max loss in bps" text={MAX_LOSS_HELP} />
-          </p>
         </div>
-      </div>
+      )}
       <DetailsSection>
         <p className="text-xs text-gray-400">Base Sepolia USDC vault.</p>
         {state.showStats && stats ? (

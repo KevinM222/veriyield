@@ -296,6 +296,15 @@ async function chainOptions(page) {
     })));
 }
 
+// Deposit and Withdraw forms sit behind the Deposit | Withdraw tabs.
+async function setActionTab(page, tab) {
+  await page.evaluate((wanted) => {
+    const button = [...document.querySelectorAll('[aria-label="Vault action"] button')]
+      .find((node) => node.textContent.trim() === (wanted === 'withdraw' ? 'Withdraw' : 'Deposit'));
+    if (button && button.getAttribute('aria-pressed') !== 'true') button.click();
+  }, tab);
+}
+
 async function setWithdrawMode(page, mode) {
   await page.evaluate((wanted) => {
     const button = [...document.querySelectorAll('[aria-label="Amount in"] button')]
@@ -307,6 +316,7 @@ async function setWithdrawMode(page, mode) {
 // Redeem lives in the one Withdraw panel, behind "Amount in: Shares".
 async function vaultButtons(page, title) {
   const redeem = title === 'Redeem';
+  await setActionTab(page, title === 'Deposit' ? 'deposit' : 'withdraw');
   if (redeem) await setWithdrawMode(page, 'shares');
   const buttons = await page.evaluate((heading) => {
     const node = [...document.querySelectorAll('h3')].find((item) => item.textContent.trim() === heading);
@@ -322,18 +332,27 @@ async function vaultButtons(page, title) {
   }, redeem ? 'Withdraw' : title);
   if (redeem) {
     await setWithdrawMode(page, 'usdc');
-    return buttons ? buttons.filter((button) => button.text !== 'Withdraw') : null;
   }
+  if (title !== 'Deposit') await setActionTab(page, 'deposit');
+  if (redeem) return buttons ? buttons.filter((button) => button.text !== 'Withdraw') : null;
   return buttons;
 }
 
+async function openFieldTab(page, placeholder) {
+  if (placeholder === 'USDC assets' || placeholder === 'Shares') await setActionTab(page, 'withdraw');
+  if (placeholder === 'Shares') await setWithdrawMode(page, 'shares');
+  else if (placeholder === 'USDC amount') await setActionTab(page, 'deposit');
+}
+
 async function typeAmount(page, placeholder, value) {
+  await openFieldTab(page, placeholder);
   const input = await page.waitForSelector(`input[placeholder="${placeholder}"]`, { timeout: 15000 });
   await input.click({ clickCount: 3 });
   await input.type(value);
 }
 
 async function replaceAmount(page, placeholder, value) {
+  await openFieldTab(page, placeholder);
   await page.waitForSelector(`input[placeholder="${placeholder}"]`, { timeout: 15000 });
   await page.$eval(`input[placeholder="${placeholder}"]`, (node, next) => {
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
@@ -529,11 +548,21 @@ test('the one network dropdown lists every chain and switching updates the page'
     // On Base Sepolia the Testnet vault panel is the only Deposit and Withdraw.
     await assertAbsent(session.page, 'Use the Testnet vault above.');
     const sepoliaActions = await session.page.$$eval('button', (nodes) => nodes
+      .filter((node) => !node.hasAttribute('aria-pressed'))
       .map((node) => node.textContent.trim())
       .filter((text) => text === 'Deposit' || text === 'Withdraw'));
-    if (sepoliaActions.filter((text) => text === 'Deposit').length !== 1 || sepoliaActions.filter((text) => text === 'Withdraw').length !== 1) {
-      throw new Error('Base Sepolia should show one Deposit and one Withdraw: ' + JSON.stringify(sepoliaActions));
+    if (sepoliaActions.filter((text) => text === 'Deposit').length !== 1 || sepoliaActions.filter((text) => text === 'Withdraw').length !== 0) {
+      throw new Error('Base Sepolia Deposit tab should show one Deposit action: ' + JSON.stringify(sepoliaActions));
     }
+    await setActionTab(session.page, 'withdraw');
+    const sepoliaWithdraw = await session.page.$$eval('button', (nodes) => nodes
+      .filter((node) => !node.hasAttribute('aria-pressed'))
+      .map((node) => node.textContent.trim())
+      .filter((text) => text === 'Deposit' || text === 'Withdraw'));
+    if (sepoliaWithdraw.filter((text) => text === 'Withdraw').length !== 1 || sepoliaWithdraw.filter((text) => text === 'Deposit').length !== 0) {
+      throw new Error('Base Sepolia Withdraw tab should show one Withdraw action: ' + JSON.stringify(sepoliaWithdraw));
+    }
+    await setActionTab(session.page, 'deposit');
     const onSepolia = await session.page.evaluate(() => window.__veriyieldMock.chainId);
     if (onSepolia !== '0x14a34') throw new Error(`Base Sepolia switch left chain ${onSepolia}`);
     const text = await pageText(session.page);
