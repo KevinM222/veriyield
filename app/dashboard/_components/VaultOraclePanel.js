@@ -1,5 +1,6 @@
 "use client";
 
+import { DetailsSection } from "./PlainHelp";
 import { oracleHealth, oracleStatusLines } from "../_lib/oracleHealth";
 import { TESTNET_VAULT_LIVE, vaultStatusCopy } from "../_lib/positionReadout";
 import { useVaultHookState } from "../_hooks/useVaultHookState";
@@ -37,7 +38,7 @@ export function VaultOraclePanel({ chainId, chainlink, peg, address, connected }
 
   return (
     <div className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
-      <h2 className="text-sm mb-2 text-cyan-400">Vault</h2>
+      <h2 className="text-lg font-semibold mb-2 text-cyan-400">Vault</h2>
       <div className="space-y-1">
         <Line>
           Status: {deployment.label}
@@ -61,13 +62,21 @@ export function VaultOraclePanel({ chainId, chainlink, peg, address, connected }
         ) : enabled && hook?.status === "unavailable" ? (
           <Line muted live>Hook state is unavailable.</Line>
         ) : null}
-        {statusLines.map((line) => (
+        {statusLines.filter((line) => line.id !== "sequencer").map((line) => (
           <Line key={line.id} muted={line.muted}>
             {line.text}
             {line.id === "peg" && health.peg.live && health.peg.inBand === false ? " · oracle would block a depeg" : null}
           </Line>
         ))}
         {feedLine ? <Line muted={feedLine.status !== "fresh"} live>{feedLine.text}</Line> : null}
+        {statusLines.some((line) => line.id === "sequencer") ? (
+          <DetailsSection>
+            {statusLines.filter((line) => line.id === "sequencer").map((line) => (
+              <Line key={line.id} muted={line.muted}>{line.text}</Line>
+            ))}
+            <Line muted>Sequencer check: Base Sepolia has no Chainlink sequencer feed, so the testnet vault skips that check.</Line>
+          </DetailsSection>
+        ) : null}
         {!enabled ? (
           <Line muted>{TESTNET_VAULT_LIVE}</Line>
         ) : null}

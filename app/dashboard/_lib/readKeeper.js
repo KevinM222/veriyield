@@ -12,6 +12,25 @@ import { baseSepolia } from "viem/chains";
 export const KEEPER_LOG_LOOKBACK = 8_000_000n;
 export const KEEPER_LOG_CHUNK = 49_000n;
 
+/**
+ * Known v1 keeper contracts, keyed by the vault they serve. The v1 keeper's
+ * AllocatorSet grant is older than the ~18-day log window, so the scan alone
+ * reports "none". These candidates are checked with current-state reads
+ * (vault() and allocators(keeper)) before any log scan. The log scan stays as
+ * the fallback for any other keeper.
+ */
+export const KNOWN_KEEPERS = Object.freeze({
+  "0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2": Object.freeze([
+    "0x50fbcf3d2BF63C923b8f710A82AA919714B06513",
+  ]),
+});
+
+export function knownKeepersFor(gate, known = KNOWN_KEEPERS) {
+  const vault = typeof gate?.vault === "string" ? gate.vault.toLowerCase() : "";
+  const list = known?.[vault];
+  return Array.isArray(list) ? list : [];
+}
+
 const ALLOCATOR_SET = parseAbiItem("event AllocatorSet(address indexed who, bool ok)");
 
 const keeperAbi = [
@@ -64,8 +83,14 @@ function sameAddress(left, right) {
  * Newest grant wins. An empty code, a vault() that is not this deployment,
  * or a role that is no longer set is not an automated keeper.
  */
-export async function discoverKeeper(client, gate) {
+export async function discoverKeeper(client, gate, known = KNOWN_KEEPERS) {
   if (!client || !gate?.allocatorGuard || !gate?.vault) return { status: "none" };
+  // Current state first: a known keeper is registered when its vault() is this
+  // vault and the guard still allows it, however old its grant is.
+  for (const candidate of knownKeepersFor(gate, known)) {
+    const found = await keeperIfRegistered(client, gate, candidate);
+    if (found) return found;
+  }
   const head = await client.getBlockNumber();
   const start = head > KEEPER_LOG_LOOKBACK ? head - KEEPER_LOG_LOOKBACK : 0n;
   const seen = new Set();

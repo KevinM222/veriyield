@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { discoverKeeper } from "./readKeeper";
+import { discoverKeeper, knownKeepersFor } from "./readKeeper";
 
 const GUARD = "0xc0ce57d45b5028fa982ddd9683069f5830b711e5";
 const VAULT = "0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2";
@@ -124,5 +124,38 @@ describe("discoverKeeper", () => {
 
   it("does not treat a failed log read as an empty registry", async () => {
     await expect(discoverKeeper(clientFor({ failLogs: true }), gate)).rejects.toThrow(/range/);
+  });
+
+  it("reports the known v1 keeper as registered when the log window misses its grant", async () => {
+    const V1_KEEPER = "0x50fbcf3d2BF63C923b8f710A82AA919714B06513";
+    expect(knownKeepersFor(gate)).toEqual([V1_KEEPER]);
+    let logReads = 0;
+    const client = clientFor({
+      logs: [], // the ~18-day window no longer reaches the grant
+      code: { [V1_KEEPER.toLowerCase()]: "0x6000" },
+      vaultOf: { [V1_KEEPER.toLowerCase()]: VAULT },
+      allowed: { [V1_KEEPER.toLowerCase()]: true },
+      lastMove: { [STRATEGY.toLowerCase()]: 0n },
+      head: 77_038_095n,
+    });
+    const inner = client.getLogs;
+    client.getLogs = async (...args) => {
+      logReads += 1;
+      return inner(...args);
+    };
+    const found = await discoverKeeper(client, gate);
+    expect(found).toEqual({ status: "registered", address: V1_KEEPER, lastMove: 0n });
+    expect(logReads).toBe(0);
+  });
+
+  it("does not report the known keeper when its current role read is false", async () => {
+    const V1_KEEPER = "0x50fbcf3d2BF63C923b8f710A82AA919714B06513";
+    const found = await discoverKeeper(clientFor({
+      logs: [],
+      code: { [V1_KEEPER.toLowerCase()]: "0x6000" },
+      vaultOf: { [V1_KEEPER.toLowerCase()]: VAULT },
+      allowed: { [V1_KEEPER.toLowerCase()]: false },
+    }), gate);
+    expect(found).toEqual({ status: "none" });
   });
 });

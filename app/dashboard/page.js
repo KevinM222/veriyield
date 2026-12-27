@@ -31,6 +31,7 @@ import { useVaultHistory } from './_hooks/useVaultHistory';
 import { useVaultLimits } from './_hooks/useVaultLimits';
 import { useAgentStatus } from './_hooks/useAgentStatus';
 import { portfolioSnapshotReady, readQueryAccount } from './_lib/portfolioBalances';
+import { DetailsSection, InfoTip } from './_components/PlainHelp';
 
 const mockPerformance = [
   { day: 'Day 1', value: 10000 },
@@ -607,10 +608,18 @@ export default function Dashboard() {
             <>
               {agentStatus.headline ? <p className="text-sm text-gray-300 mt-3">{agentStatus.headline}</p> : null}
               {agentStatus.lines.map((line) => (
-                <p key={line} className="text-sm text-gray-300 mt-2">{line}</p>
+                <p key={line} className="text-sm text-gray-300 mt-2">
+                  {line}
+                  {line.startsWith("Idle ") ? <InfoTip term="idle and in the strategy" text="Idle: USDC sitting in the vault, ready to withdraw. In the strategy: USDC lent out to earn yield." /> : null}
+                  {line.startsWith("Allocator") ? <InfoTip term="allocator" text="Allocator: an address allowed to move vault funds between idle and the strategy." /> : null}
+                  {line.startsWith("Keeper") || line.startsWith("No keeper") || line.startsWith("Reading keeper") ? <InfoTip term="keeper" text="Keeper: an automated contract allowed to move funds for the strategy. Registered means it is allowed right now." /> : null}
+                </p>
               ))}
             </>
           )}
+          <DetailsSection>
+            <p className="text-xs text-gray-400">Off-chain runner: checks run on the VeriYield server. CRE DON: a Chainlink network of nodes that can run the same checks. The runner is not a CRE DON run.</p>
+          </DetailsSection>
           <ChainlinkEthUsdLine key={isConnected ? String(activeChainId) : 'disconnected'} chainId={activeChainId} connected={isConnected} usdcPeg={peg} />
           <p className="text-xs text-emerald-400 mt-3">CRE Verified: Preview, not live</p>
         </div>
@@ -618,11 +627,19 @@ export default function Dashboard() {
         <div className="min-w-0 bg-slate-700 p-6 rounded-2xl border-2 border-slate-200 shadow-xl hover:border-white transition-all duration-300">
           <h2 className="text-lg mb-3 flex items-center gap-2 text-cyan-400"><Shield size={20} /> Risk Profile</h2>
           <p className="text-2xl font-semibold">{risk}</p>
-          <p className="text-sm text-gray-300 mt-1">{guardrailCardExposure(maxExposure)}</p>
+          <p className="text-sm text-gray-300 mt-1">
+            {guardrailCardExposure(maxExposure)}
+            <InfoTip term="max exposure" text="Preview limit (browser only, not enforced on-chain). It is saved in this browser session only and does not limit any vault transaction." />
+          </p>
           {vaultLimits.lines?.length ? (
             <div className="mt-3 space-y-1">
               {vaultLimits.lines.map((line) => (
-                <p key={line} className="text-xs text-gray-300 break-words">{line}</p>
+                <p key={line} className="text-xs text-gray-300 break-words">
+                  {line}
+                  {line.startsWith("Idle floor") ? <InfoTip term="idle floor" text="Idle floor: the share of vault USDC kept unlent in the vault so withdrawals can be paid quickly." /> : null}
+                  {line.startsWith("Epoch move cap") ? <InfoTip term="epoch move cap" text="Epoch move cap: the most the vault may move in one period, and the cooldown is the wait between moves." /> : null}
+                  {line.startsWith("Deposit cap") ? <InfoTip term="deposit cap" text="Deposit cap: the most USDC the vault will hold in total." /> : null}
+                </p>
               ))}
             </div>
           ) : null}
@@ -702,6 +719,8 @@ export default function Dashboard() {
       </div>
       <VaultAccounting chainId={activeChainId} />
 
+      {/* On Base Sepolia the Testnet vault panel is the only Deposit and Withdraw. */}
+      {actionMode === 'vault-panel' ? null : (
       <div className="mb-8">
         <div className="flex flex-col sm:flex-row gap-4">
           <button
@@ -823,6 +842,7 @@ export default function Dashboard() {
           </div>
         )}
       </div>
+      )}
 
       <div className="bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
         <h2 className="text-lg mb-2 text-cyan-400">{vaultHistory.view.mode === 'sample' ? 'Sample chart (Preview)' : vaultHistory.view.title}</h2>

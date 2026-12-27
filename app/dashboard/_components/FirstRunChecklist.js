@@ -15,6 +15,7 @@ import {
   writeFirstRunProgress,
 } from "../_lib/firstRun";
 import { subscribeVaultReads } from "../_lib/vaultReads";
+import { DetailsSection } from "./PlainHelp";
 import {
   BASE_SEPOLIA_CHAIN_ID,
   erc20Abi,
@@ -189,6 +190,23 @@ export function FirstRunChecklist({ connected, address, chainId, status, activit
                 <span className="text-cyan-300 mr-2">{index + 1}. {step.statusLabel}</span>
                 {step.title}
               </p>
+              {step.id === "usdc" ? (
+                <p className={`text-xs mt-1 break-words ${step.status === "upcoming" ? "text-gray-500" : "text-gray-400"}`}>
+                  Get free test USDC from the Aave faucet.
+                  {step.waitingOn ? <span className="mt-1 block">{step.waitingOn}</span> : null}
+                  {step.href ? (
+                    <>
+                      {" "}
+                      <a href={step.href} target="_blank" rel="noreferrer" className={`inline-flex min-h-11 items-center text-cyan underline break-all ${focusRing}`}>
+                        {step.hrefLabel}
+                      </a>
+                    </>
+                  ) : null}
+                  <DetailsSection title="Details: faucet steps">
+                    <p className="text-xs text-gray-400 break-words">{step.detail}</p>
+                  </DetailsSection>
+                </p>
+              ) : (
               <p className={`text-xs mt-1 break-words ${step.status === "upcoming" ? "text-gray-500" : "text-gray-400"}`}>
                 {step.detail}
                 {step.waitingOn ? <span className="mt-1 block">{step.waitingOn}</span> : null}
@@ -201,6 +219,7 @@ export function FirstRunChecklist({ connected, address, chainId, status, activit
                   </>
                 ) : null}
               </p>
+              )}
             </li>
           );
         })}
