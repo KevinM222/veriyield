@@ -287,7 +287,59 @@ contract AllocatorTwoKeyTest is Test {
         guard.cancelAllocatorAdd(who);
     }
 
-    function test_bootstrapAllocatorOnceThenSeal() public {
+    function test_staleProposeDoesNotSurviveBootstrapAndGuardianRemove() public {
+        TwoKeyVault v = new TwoKeyVault();
+        AllocatorGuard g = new AllocatorGuard(address(v), address(module), timelock, allocator, strategy);
+        address who = makeAddr("stale-propose");
+        vm.prank(timelock);
+        g.proposeAllocator(who);
+        g.bootstrapAllocator(who);
+        g.sealBootstrap();
+        vm.prank(guardian);
+        g.setAllocator(who, false);
+        vm.prank(guardian);
+        g.confirmAllocator(who);
+        assertFalse(g.allocators(who));
+        vm.prank(timelock);
+        g.proposeAllocator(who);
+        assertTrue(g.allocators(who));
+    }
+
+    function test_staleConfirmDoesNotSurviveTimelockRemove() public {
+        address who = makeAddr("stale-confirm");
+        vm.prank(guardian);
+        guard.confirmAllocator(who);
+        vm.prank(timelock);
+        guard.proposeAllocator(who);
+        assertTrue(guard.allocators(who));
+        vm.prank(timelock);
+        guard.setAllocator(who, false);
+        vm.prank(timelock);
+        guard.proposeAllocator(who);
+        assertFalse(guard.allocators(who));
+        vm.prank(guardian);
+        guard.confirmAllocator(who);
+        assertTrue(guard.allocators(who));
+    }
+
+    function test_generationBumpsOnCancelAndComplete() public {
+        address who = makeAddr("generation");
+        uint256 start = guard.allocatorAddGeneration(who);
+        vm.prank(timelock);
+        guard.proposeAllocator(who);
+        vm.prank(guardian);
+        guard.cancelAllocatorAdd(who);
+        assertEq(guard.allocatorAddGeneration(who), start + 1);
+
+        vm.prank(timelock);
+        guard.proposeAllocator(who);
+        vm.prank(guardian);
+        guard.confirmAllocator(who);
+        assertEq(guard.allocatorAddGeneration(who), start + 2);
+        assertTrue(guard.allocators(who));
+    }
+
+    function test_bootstrapAllocatorBeforeSeal() public {
         TwoKeyVault v = new TwoKeyVault();
         AllocatorGuard g = new AllocatorGuard(address(v), address(module), timelock, allocator, strategy);
         address extra = makeAddr("boot");

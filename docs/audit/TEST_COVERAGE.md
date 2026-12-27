@@ -1,6 +1,6 @@
 # Test coverage summary
 
-Measured on this branch from `main` at `c48ce18`. Commands, from `contracts/`:
+Measured on this branch from `main` at `35bf6ca`. Commands, from `contracts/`:
 
 ```bash
 BASE_SEPOLIA_RPC_URL=https://sepolia.base.org BASE_RPC_URL=https://mainnet.base.org forge test
@@ -24,7 +24,7 @@ Each core in-scope contract is at least 95% lines and 90% branches. Yearn VaultV
 | `src/VeriYieldBoundedTradingStrategy.sol` | 80.07% (217/271) | 39.58% (38/96) | 99.63% (270/271) | 91.67% (88/96) |
 | `src/GuardianModule.sol` | 90.60% (106/117) | 40.00% (14/35) | 100.00% (117/117) | 97.14% (34/35) |
 | `src/VeriYieldTimelock.sol` | 100.00% (9/9) | 100.00% (3/3) | 100.00% (9/9) | 100.00% (3/3) |
-| `src/AllocatorGuard.sol` | 97.98% (97/99) | 54.29% (19/35) | 100.00% (153/153) | 96.15% (50/52) |
+| `src/AllocatorGuard.sol` | 97.98% (97/99) | 54.29% (19/35) | 100.00% (157/157) | 96.15% (50/52) |
 | `src/VeriYieldRoleManager.sol` | 86.21% (75/87) | 43.33% (13/30) | 100.00% (87/87) | 100.00% (30/30) |
 | `src/testnet/TestnetKeeper.sol` | 97.50% (117/120) | 60.00% (24/40) | 100.00% (120/120) | 95.00% (38/40) |
 | `src/VeriYieldCreKeeperAdapter.sol` | 100.00% (201/201) | 66.15% (43/65) | 100.00% (214/214) | 97.10% (67/69) |
@@ -36,7 +36,7 @@ Before numbers are the earlier summary on `98c0eba`, measured without `LiveSepol
 
 | File | Lines | Statements | Branches | Funcs |
 | --- | --- | --- | --- | --- |
-| `src/AllocatorGuard.sol` | 100.00% (153/153) | 99.18% (242/244) | 96.15% (50/52) | 100.00% (21/21) |
+| `src/AllocatorGuard.sol` | 100.00% (157/157) | 99.19% (245/247) | 96.15% (50/52) | 100.00% (22/22) |
 | `src/CreSimThrowaway.sol` | 45.45% (5/11) | 33.33% (4/12) | 0.00% (0/2) | 40.00% (2/5) |
 | `src/GuardianModule.sol` | 100.00% (117/117) | 99.35% (152/153) | 97.14% (34/35) | 100.00% (21/21) |
 | `src/OracleDepositHook.sol` | 82.93% (68/82) | 77.21% (105/136) | 71.05% (27/38) | 75.00% (9/12) |
@@ -67,9 +67,9 @@ Before numbers are the earlier summary on `98c0eba`, measured without `LiveSepol
 | `src/testnet/TestnetMigrator.sol` | 91.67% (44/48) | 92.41% (73/79) | 76.92% (10/13) | 100.00% (7/7) |
 | `src/testnet/TestnetSequencerBypass.sol` | 60.00% (6/10) | 66.67% (4/6) | 100.00% (1/1) | 60.00% (3/5) |
 | `src/testnet/TestnetVault.sol` | 100.00% (266/266) | 98.60% (352/357) | 93.42% (71/76) | 100.00% (54/54) |
-| **Total** | **83.56% (7525/9006)** | **79.76% (9727/12196)** | **50.49% (1188/2353)** | **88.15% (1257/1426)** |
+| **Total** | **83.51% (7528/9014)** | **79.73% (9735/12210)** | **50.49% (1189/2355)** | **88.17% (1259/1428)** |
 
-`AllocatorGuard` is 100.00% lines (153/153) and 96.15% branches (50/52). The two uncovered branches are the existing `setTargetDebt` idle-floor checks, not the allocator add/remove path. `VaultLens` remains a core target. These numbers were measured with forge 1.11.0 (`a85487150c`) and Solc 0.8.28, using `--ir-minimum`. Other forge versions can report slightly different branch counts.
+`AllocatorGuard` is 100.00% lines (157/157) and 96.15% branches (50/52). The two uncovered branches are the existing `setTargetDebt` idle-floor checks, not the allocator add/remove path. `VaultLens` remains a core target. These numbers were measured with forge 1.11.0 (`a85487150c`) and Solc 0.8.28, using `--ir-minimum`. Other forge versions can report slightly different branch counts.
 
 ## Files below 95% lines or 90% branches
 
@@ -86,4 +86,4 @@ These are outside the core list above. Reasons:
 
 ## Suite
 
-`forge test` from `contracts/` with `BASE_SEPOLIA_RPC_URL=https://sepolia.base.org` and `BASE_RPC_URL=https://mainnet.base.org`: 531 passed, 0 failed, 0 skipped, 91 suites. `forge build` succeeded.
+`forge build` succeeded. `forge test` from `contracts/` with `BASE_SEPOLIA_RPC_URL=https://sepolia.base.org` and `BASE_RPC_URL=https://mainnet.base.org`: 534 passed, 1 failed, 0 skipped, 91 suites, 535 tests. The failure is `CreKeeperAdapterForkTest.test_livePokeThroughTheForwarderFitsTheWorkflowGasLimit`. That test forks the current Base Sepolia tip and requires the live keeper to report or allocate. At the tip used here, preview returned `canReport` false and `canAllocate` false (`TOO_SOON` and `COOLDOWN`). The same test fails on `main` at `35bf6ca`. Every other test passed, including the new stale-approval regressions.

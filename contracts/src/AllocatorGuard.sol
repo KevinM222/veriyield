@@ -160,6 +160,7 @@ contract AllocatorGuard is ReentrancyGuard {
     function bootstrapAllocator(address who) external {
         if (msg.sender != bootstrapper) revert NotTimelock();
         _checkNewAllocator(who);
+        _clearPendingAdd(who);
         _writeAllocator(who);
     }
 
@@ -204,8 +205,9 @@ contract AllocatorGuard is ReentrancyGuard {
 
     /// @notice Remove an allocator with one key. The timelock or the guardian
     /// (or the guardian module) may call this. Adding is not done here:
-    /// `ok == true` reverts {TwoKeyRequired}. Use {proposeAllocator} and
-    /// {confirmAllocator}.
+    /// an unauthorized caller reverts {NotTimelock} first, and `ok == true`
+    /// from an authorized caller reverts {TwoKeyRequired}. Use
+    /// {proposeAllocator} and {confirmAllocator}.
     function setAllocator(address who, bool ok) external {
         if (msg.sender != TIMELOCK && !_isGuardian(msg.sender)) revert NotTimelock();
         if (who == address(0)) revert BadParams();
@@ -327,7 +329,15 @@ contract AllocatorGuard is ReentrancyGuard {
         if (!allocators[who]) revert BadParams();
         allocators[who] = false;
         allocatorAddApproved[who] = false;
+        _clearPendingAdd(who);
         emit AllocatorSet(who, false);
+    }
+
+    /// @dev Drop any one-sided approval and bump the generation so a later
+    /// confirm or propose cannot finish a stale round.
+    function _clearPendingAdd(address who) internal {
+        delete pendingAllocatorAdds[who];
+        allocatorAddGeneration[who] += 1;
     }
 
     function _pendingLive(address who) internal view returns (bool) {

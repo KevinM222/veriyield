@@ -135,6 +135,12 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
 
     /// @notice Reject a zero owner, the guardian, an account with no code, and
     /// a Safe whose `getThreshold()` is below 2.
+    /// @notice The guardian must not be either freshly deployed timelock.
+    function requireGuardianNotTimelocks(address guardian_, address timelock48, address timelock72) public pure {
+        if (guardian_ == address(0) || timelock48 == address(0) || timelock72 == address(0)) revert ZeroAddress();
+        if (guardian_ == timelock48 || guardian_ == timelock72) revert DuplicateActor();
+    }
+
     function requireSafeOwner(address owner, address guardian_) public view {
         if (owner == address(0)) revert ZeroAddress();
         if (owner == guardian_) revert OwnerIsGuardian(owner);
@@ -202,6 +208,7 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
         d.priceFeed = TestnetConstants.USDC_USD_FEED;
 
         (d.timelock48, d.timelock72) = _timelocksSplit(actor);
+        requireGuardianNotTimelocks(actors.guardian, d.timelock48, d.timelock72);
         d.vault = address(new TestnetVault(TestnetConstants.USDC, actor, FACTORY_MARKER));
         d.guardianModule = _guardian(actors.ownerSafe, actors.guardian, d.vault, d.timelock48, d.timelock72, actor);
         _grantCanceller(d.timelock48, d.guardianModule, actor);

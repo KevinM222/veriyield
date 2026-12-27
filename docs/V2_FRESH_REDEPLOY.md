@@ -41,7 +41,7 @@ Every role and address is required. A missing or zero value reverts. Chain 8453 
 
 Do not set `VERIYIELD_TESTNET_PRIVATE_KEY`, `PRIVATE_KEY`, or `ETH_PRIVATE_KEY` for this dry-run. The wrapper unsets them and refuses a broadcast flag.
 
-Owner, guardian, and allocator must be three different addresses. The signer must not be the Safe, the guardian, the allocator, the proposer, or the executor.
+Owner, guardian, and allocator must be three different addresses. The signer must not be the Safe, the guardian, the allocator, the proposer, or the executor. After the timelocks are deployed, the guardian must not be timelock 48 or timelock 72.
 
 ## CRE workflow tuple (K-1)
 
