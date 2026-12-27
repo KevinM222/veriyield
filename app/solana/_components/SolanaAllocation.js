@@ -10,6 +10,8 @@ import { collectHeldTokens, describeHeldToken } from '../_lib/tokenMeta';
 import { SOLANA_TOKENS } from '../_lib/tokens';
 import { SOL_MINT, asTokenRaw } from '../_lib/valuation';
 import { buildYieldSummary } from '../_lib/yieldSummary';
+import { glossaryText } from '../_lib/glossary';
+import { SolanaInfoTip } from './SolanaInfoTip';
 import { useSolanaRpc, useSolanaSessionReady } from './SolanaProvider';
 
 export function SolanaAllocation() {
@@ -100,6 +102,10 @@ export function SolanaAllocation() {
     <section className="min-w-0 overflow-hidden bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan/20 shadow-xl" aria-labelledby="allocation-heading">
       <h2 id="allocation-heading" className="text-lg text-cyan">Allocation</h2>
       <p className="mt-2 text-sm text-gray-300">Verified wallet tokens and Kamino positions, by delayed USD value. Unverified tokens are left out.</p>
+      <p className="mt-1 inline-flex items-center text-xs text-gray-400">
+        Verified
+        <SolanaInfoTip term="Verified" text={glossaryText('verified')} />
+      </p>
       {message ? <p className="mt-3 text-sm text-gray-200" role="status">{message}</p> : null}
       {!message && allocation.split ? (
         <div className="mt-4 grid grid-cols-1 gap-3 min-[431px]:grid-cols-2">
@@ -132,7 +138,10 @@ export function SolanaAllocation() {
         </ul>
       ) : null}
       {!message && allocation.totalLabel ? (
-        <p className="mt-3 text-sm text-gray-200">Verified total {allocation.totalLabel}</p>
+        <p className="mt-3 text-sm text-gray-200">
+          <span className="inline-flex items-center">Verified<SolanaInfoTip term="Verified" text={glossaryText('verified')} /></span>
+          {' '}total {allocation.totalLabel}
+        </p>
       ) : null}
       {address && !loading && !failed && allocation.unverified > 0 ? (
         <p className="mt-2 text-sm text-gray-300">
@@ -173,7 +182,10 @@ function YieldCard({ address, kamino, summary }) {
       {message ? <p className="mt-3 text-sm text-gray-200" role="status">{message}</p> : null}
       {!message ? (
         <div className="mt-4 min-w-0">
-          <p className="text-sm text-gray-200">Combined variable APY {summary.weightedApy || '—'}</p>
+          <p className="text-sm text-gray-200">
+            <span className="inline-flex items-center">Combined variable APY<SolanaInfoTip term="Combined variable APY" text={glossaryText('combinedApy')} /></span>
+            {' '}{summary.weightedApy || '—'}
+          </p>
           <p className="mt-1 text-sm text-gray-200">Estimated yearly {summary.yearlyLabel || '—'} · monthly {summary.monthlyLabel || '—'}</p>
           <ul className="mt-3 min-w-0">
             {summary.rows.map((row) => (
