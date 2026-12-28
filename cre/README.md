@@ -95,7 +95,7 @@ Six more checks (`flow` block in `config.sepolia.json`, `flow.ts`) confirm a dep
 | `vault-idle-cash-surplus` | warning | the vault holds no more than 1 USDC beyond booked idle (a direct transfer / donation) |
 | `vault-conversion-consistency` | critical | `pricePerShare()`, `convertToAssets(1 share)` and `convertToShares(1 unit)` match `totalAssets()`/`totalSupply()` within 1 unit; `decimals()` is 6; dead-address shares do not exceed supply; the detail also reports shares held by everyone except the seed |
 | `seed-shares-locked` | warning | at least `seedSharesMin` (10 USDC worth) of shares still sit at `0x…dEaD` |
-| `withdraw-liquidity` | warning | one `maxSingleWithdrawalUnits` (5,000 USDC, capped at `totalAssets`) exit is payable from idle cash plus `min(strategy.totalAssets, usdc.balanceOf(aUSDC))`, the USDC Aave can return right now |
+| `withdraw-liquidity` | warning | one `maxSingleWithdrawalUnits` (5,000 USDC, capped at `totalAssets`) exit is payable from idle cash plus `min(strategy.totalAssets, usdc.balanceOf(aUSDC))`, the USDC Aave can return right now. Aave rounding dust up to `max(1 unit, 0.01% of the required amount)` still passes; a larger shortfall warns |
 | `read-lag` | warning | the block the run read is at most `maxReadLagSeconds` (300) old, and the detail names the block and tag |
 
 Not repeated here because other checks already cover them: backing vs booked assets (`vault-backing`), the share-price band (`vault-totals-share-price`), cap use (`deposit-capacity`), idle floor (`allocator-idle-floor`). `totalAssets == totalIdle + totalDebt` is true by construction in `TestnetVault`, so it is not checked.

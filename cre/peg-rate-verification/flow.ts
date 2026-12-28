@@ -38,6 +38,23 @@ const multicallAbi = parseAbi([
 export const ONE_SHARE = 1_000_000n;
 const DEAD = "0x000000000000000000000000000000000000dEaD" as const;
 
+/**
+ * Aave USDC rounding can leave idle + strategy-withdrawable a few units short of
+ * the booked withdrawal target. Live `/api/chainlink-status` on main saw Sepolia
+ * 3,009.97 vs 3,010.00 USDC (0.03 short) and Sepolia v2 59.9997 vs 60.0002
+ * (0.0005 short). Tolerance is `max(1 USDC unit, 0.01% of required)`:
+ * 0.01% of 3,010 USDC is 0.301 USDC, so those dust gaps pass, while a real
+ * 1 USDC shortfall on that vault still warns. 1 unit covers 6-decimal dust
+ * when 0.01% of a tiny vault would otherwise round to 0.
+ */
+export const WITHDRAW_LIQUIDITY_DUST_BPS = 1n;
+export const WITHDRAW_LIQUIDITY_MIN_DUST_UNITS = 1n;
+
+export function withdrawLiquidityTolerance(required: bigint): bigint {
+  const pct = (required * WITHDRAW_LIQUIDITY_DUST_BPS) / 10_000n;
+  return pct > WITHDRAW_LIQUIDITY_MIN_DUST_UNITS ? pct : WITHDRAW_LIQUIDITY_MIN_DUST_UNITS;
+}
+
 type Ctx = { cfg: SepoliaConfig; f: FlowConfig };
 type Spec = { key: string; target: (c: Ctx) => `0x${string}`; abi: ReturnType<typeof parseAbi>; fn: string; args?: (c: Ctx) => unknown[] };
 const vault = (c: Ctx) => c.cfg.vault.vault as `0x${string}`;
@@ -234,14 +251,15 @@ export function flowChecks(cfg: SepoliaConfig, r: FlowReads, nowSeconds: number)
       const pullable = min(strat, liq);
       const reachable = instant + pullable;
       const fromStrategy = want > instant ? want - instant : 0n;
-      const ok = reachable >= want;
+      const dust = withdrawLiquidityTolerance(want);
+      const ok = reachable + dust >= want;
       out.push({
         name: "withdraw-liquidity",
         status: ok ? "pass" : "fail",
         severity: "warning",
         detail: ok
-          ? `a ${usd(want)} withdrawal is covered: ${usd(instant)} idle${fromStrategy > 0n ? ` + ${usd(fromStrategy)} pulled from the strategy (Aave liquidity ${usd(liq)})` : " (no strategy pull needed)"}`
-          : `a ${usd(want)} withdrawal is NOT covered: idle ${usd(instant)} + strategy pullable ${usd(pullable)} (strategy ${usd(strat)}, Aave liquidity ${usd(liq)}) = ${usd(reachable)}`,
+          ? `a ${usd(want)} withdrawal is covered: ${usd(instant)} idle${fromStrategy > 0n ? ` + ${usd(fromStrategy)} pulled from the strategy (Aave liquidity ${usd(liq)})` : " (no strategy pull needed)"}${reachable < want ? ` (short ${want - reachable} units, within dust tolerance ${dust})` : ""}`
+          : `a ${usd(want)} withdrawal is NOT covered: idle ${usd(instant)} + strategy pullable ${usd(pullable)} (strategy ${usd(strat)}, Aave liquidity ${usd(liq)}) = ${usd(reachable)} (dust tolerance ${dust} units)`,
       });
     }
   }

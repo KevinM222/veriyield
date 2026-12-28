@@ -14,6 +14,7 @@ Nothing in this package is deployed, broadcast, or registered. `executeEnabled` 
 - Replay protection is the adapter's own nonce stream.
 - `maxDeltaBps` defaults to `BaseConstants.EPOCH_MOVE_BPS` (2500).
 - USDC/USD must be fresh (`BaseConstants.STALENESS`) and inside `DEPEG_MIN`/`DEPEG_MAX`.
+- Before `setTargetDebt`, the adapter reads the constructor `sequencerFeed` (`latestRoundData`: answer 0 = up, 1 = down). It reverts `SequencerDown` when the sequencer is down, `SequencerGracePeriod` when it came back up less than `SEQUENCER_GRACE_PERIOD` ago (constructor `0` selects the 3600s default), and `SequencerBadRound` / `SequencerUnreadable` for a stale or invalid round. `address(0)` is rejected. Base Sepolia has no official sequencer feed, so the dry-run deploy uses the v2 manifest `sequencerBypass` (`TestnetSequencerBypass`). Base mainnet's documented feed is `BaseConstants.SEQUENCER_FEED` (`0xBCF85224fc0756B9Fa45aA7892530B47e10b6433`, [L2 sequencer feeds](https://docs.chain.link/data-feeds/l2-sequencer-feeds)); this adapter still refuses chain 8453.
 - The adapter is not an allocator at deploy. A later grant waits for Kevin and, on a fresh guard, needs timelock 72 plus the guardian.
 
 Dry-run deploy: `contracts/script/DeployCreRebalancerAdapter.s.sol`. `--broadcast` reverts. The v2 fresh redeploy deploys the adapter after the keeper adapter and does not grant it allocator.
@@ -25,6 +26,7 @@ Env for a real tuple, after `cre workflow deploy`:
 | `CRE_REBALANCER_WORKFLOW_ID` | workflow id |
 | `CRE_REBALANCER_WORKFLOW_NAME` | plaintext name |
 | `CRE_REBALANCER_WORKFLOW_OWNER` | workflow owner |
+| _(none)_ | `sequencerFeed` is read from `deployments/base-sepolia.v2.json` field `sequencerBypass`. Grace `0` in the constructor selects 3600s. No new secret or env key. |
 
 CI dry-run uses fake values. Unset env keeps the placeholder tuple, which the constructor rejects.
 

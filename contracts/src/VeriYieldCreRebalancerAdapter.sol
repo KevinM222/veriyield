@@ -51,7 +51,9 @@ interface IStrategyShutdown {
 /// contract cannot loosen a cap, the idle floor, the 24h budget, the cooldown,
 /// or the loss cap. Extra checks here only reject more reports: feed freshness
 /// and peg, an inactive or shut strategy, a strategy other than {STRATEGY},
-/// and a per-report delta above {maxDeltaBps}.
+/// and a per-report delta above {maxDeltaBps}. Before any allocation, the
+/// adapter also reads the Base L2 sequencer uptime feed and reverts when the
+/// sequencer is down, still inside the grace period, or the round is invalid.
 contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
     uint8 public constant ACTION_SET_TARGET_DEBT = 5;
 
@@ -68,6 +70,10 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
     /// guard's 24h budget. The timelock may tighten it. Raising it is a loosening.
     uint256 public constant DEFAULT_MAX_DELTA_BPS = BaseConstants.EPOCH_MOVE_BPS;
     uint256 public constant MAX_DELTA_BPS = BaseConstants.EPOCH_MOVE_BPS;
+    /// @dev Default sequencer grace after the feed reports the sequencer back
+    /// up. Matches {BaseConstants.SEQUENCER_GRACE} and the Chainlink L2
+    /// sequencer example (3600s). Constructor value 0 selects this default.
+    uint256 public constant DEFAULT_SEQUENCER_GRACE = BaseConstants.SEQUENCER_GRACE;
 
     uint256 internal constant LOCAL = 31337;
 
@@ -83,6 +89,17 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
     address public immutable GUARDIAN_MODULE;
     address public immutable TIMELOCK;
     address public immutable PRICE_FEED;
+    /// @dev Chainlink L2 Sequencer Uptime Feed. Constructor parameter. Base
+    /// mainnet's documented proxy is {BaseConstants.SEQUENCER_FEED}
+    /// (`0xBCF85224fc0756B9Fa45aA7892530B47e10b6433`,
+    /// https://docs.chain.link/data-feeds/l2-sequencer-feeds). This adapter
+    /// currently deploys only on Base Sepolia or local, where that proxy has
+    /// no code, so the testnet deploy passes the existing
+    /// {TestnetSequencerBypass}. `address(0)` is rejected: the repo's
+    /// testnet pattern is the bypass, not a skipped check.
+    address public immutable SEQUENCER_FEED;
+    /// @dev Seconds the sequencer must have been up after `startedAt`.
+    uint256 public immutable SEQUENCER_GRACE_PERIOD;
     uint64 public immutable CHAIN_SELECTOR;
 
     mapping(address => bool) public isForwarder;
@@ -145,6 +162,10 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
     error FeedBadRound();
     error FeedStale();
     error FeedDepeg();
+    error SequencerDown();
+    error SequencerGracePeriod();
+    error SequencerBadRound();
+    error SequencerUnreadable();
     error StrategyMismatch();
     error StrategyInactive();
     error StrategyNotApproved();
@@ -161,6 +182,8 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
         address guardianModule;
         address timelock;
         address priceFeed;
+        address sequencerFeed;
+        uint256 sequencerGracePeriod;
         uint64 chainSelector;
         bytes32 workflowId;
         string workflowName;
@@ -175,9 +198,10 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
         if (
             init.vault == address(0) || init.strategy == address(0) || init.guard == address(0)
                 || init.guardianModule == address(0) || init.timelock == address(0) || init.priceFeed == address(0)
-                || init.chainSelector == 0 || init.vault.code.length == 0 || init.strategy.code.length == 0
-                || init.guard.code.length == 0 || init.guardianModule.code.length == 0 || init.timelock.code.length == 0
-                || init.priceFeed.code.length == 0
+                || init.sequencerFeed == address(0) || init.chainSelector == 0 || init.vault.code.length == 0
+                || init.strategy.code.length == 0 || init.guard.code.length == 0 || init.guardianModule.code.length == 0
+                || init.timelock.code.length == 0 || init.priceFeed.code.length == 0
+                || init.sequencerFeed.code.length == 0
         ) revert BadParams();
         _rejectUnusableWorkflow(init.workflowId, init.workflowName, init.workflowOwner);
         VAULT = init.vault;
@@ -186,6 +210,9 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
         GUARDIAN_MODULE = init.guardianModule;
         TIMELOCK = init.timelock;
         PRICE_FEED = init.priceFeed;
+        SEQUENCER_FEED = init.sequencerFeed;
+        SEQUENCER_GRACE_PERIOD =
+            init.sequencerGracePeriod == 0 ? DEFAULT_SEQUENCER_GRACE : init.sequencerGracePeriod;
         CHAIN_SELECTOR = init.chainSelector;
         minGas = DEFAULT_MIN_GAS;
         maxNonceGap = DEFAULT_MAX_NONCE_GAP;
@@ -284,6 +311,7 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
         }
         if (action != ACTION_SET_TARGET_DEBT) revert UnknownAction();
         if (payload.length != 96) revert BadPayload();
+        _requireSequencerUp();
         _dispatchDebt(workflowId, nonce, payload);
     }
 
@@ -304,6 +332,7 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
         view
         returns (bytes4 reason)
     {
+        _requireSequencerUp();
         return _preflight(strategy, targetDebt, maxLossBps);
     }
 
@@ -501,6 +530,28 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
         if (last != 0 && block.timestamp < last + guard.cooldown()) return GuardWouldRevert.selector;
         if (!guard.allocators(address(this))) return GuardWouldRevert.selector;
         return bytes4(0);
+    }
+
+    /// @dev Chainlink L2 sequencer uptime: answer 0 = up, 1 = down. Reverts
+    /// rather than discarding so a down or recovering sequencer cannot be
+    /// mistaken for a skipped report. Grace uses `startedAt`, matching
+    /// {OracleDepositHook} and the Chainlink consumer example. A short
+    /// max-age is not applied: this feed often updates only when status
+    /// changes.
+    function _requireSequencerUp() internal view {
+        try IAggregatorV3(SEQUENCER_FEED).latestRoundData() returns (
+            uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound
+        ) {
+            if (
+                startedAt == 0 || startedAt > block.timestamp || updatedAt == 0 || updatedAt > block.timestamp
+                    || answeredInRound < roundId
+            ) revert SequencerBadRound();
+            if (answer == 1) revert SequencerDown();
+            if (answer != 0) revert SequencerBadRound();
+            if (block.timestamp - startedAt <= SEQUENCER_GRACE_PERIOD) revert SequencerGracePeriod();
+        } catch {
+            revert SequencerUnreadable();
+        }
     }
 
     function _feedReason() internal view returns (bytes4) {
