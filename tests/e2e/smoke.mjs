@@ -513,7 +513,7 @@ test('the one network dropdown lists every chain and switching updates the page'
     if (polygonText.includes('MATIC') || polygonText.includes('WMATIC')) throw new Error('Polygon used a MATIC name');
     await assertNoStandaloneActions(session.page, 'Polygon');
     // Off Base Sepolia the Guardrails card still reads the Base Sepolia testnet vault.
-    await expectText(session.page, 'Strategy cap: 80% of vault assets · up to 40,000 USDC');
+    await expectText(session.page, 'Strategy cap: 80% of vault assets (now about 0 USDC) · hard max 40,000 USDC');
     const polygonGuardrails = await guardrailsCardText(session.page);
     if (!polygonGuardrails.includes('Base Sepolia testnet')) throw new Error('Polygon guardrails were not labeled Base Sepolia testnet: ' + polygonGuardrails);
     if (polygonGuardrails.includes('Preview: on-chain guardrails')) throw new Error('Polygon guardrails card was blank: ' + polygonGuardrails);
@@ -1041,7 +1041,7 @@ test('switching chains updates tokens, the vault panel, and the checklist', { ti
       // The Testnet vault panel is the only Deposit and Withdraw on every chain.
       await assertNoStandaloneActions(session.page, `chain ${marker.id}`);
       const guardrailsText = await guardrailsCardText(session.page);
-      if (!guardrailsText.includes('Strategy cap: 80% of vault assets · up to 40,000 USDC')) {
+      if (!guardrailsText.includes('Strategy cap: 80% of vault assets (now about 0 USDC) · hard max 40,000 USDC')) {
         throw new Error(`chain ${marker.id} guardrails card was ${JSON.stringify(guardrailsText)}`);
       }
     }
@@ -1141,7 +1141,7 @@ test('Guardrails (on-chain) card replaces the browser-only risk preview', { time
     });
     await connect(session.page, { chainId: '0x14a34' });
     await expectText(session.page, 'Guardrails (on-chain)');
-    await expectText(session.page, 'Strategy cap: 80% of vault assets · up to 40,000 USDC');
+    await expectText(session.page, 'Strategy cap: 80% of vault assets (now about 0 USDC) · hard max 40,000 USDC');
     await expectText(session.page, 'Idle floor:');
     await expectText(session.page, 'Epoch move cap');
     await expectText(session.page, 'Deposit cap');
@@ -1159,7 +1159,8 @@ test('Guardrails (on-chain) card replaces the browser-only risk preview', { time
       };
     });
     if (card.controls !== 0) throw new Error('the guardrails card is not read-only: ' + card.controls + ' controls');
-    if (card.tips !== 4) throw new Error('expected one tip per guardrail row, saw ' + card.tips);
+    if (card.tips !== 5) throw new Error('expected one tip per guardrail row, saw ' + card.tips);
+    if (!card.text.includes('Whole vault (all depositors): Invested: 0% (0 USDC in strategy · 0 USDC idle)')) throw new Error('whole-vault invested line missing: ' + card.text);
     if (/Aggressive|90%/.test(card.text)) throw new Error('a stale browser preview value leaked into the card: ' + card.text);
     const stale = await session.page.evaluate(() => window.sessionStorage.getItem('veriyield.guardrails.v1'));
     if (stale !== null) throw new Error('stale guardrail preview state was not cleared: ' + stale);
@@ -1413,7 +1414,7 @@ test('Guardrails card reads the Base Sepolia testnet while disconnected, and say
   try {
     await session.page.setViewport({ width: 390, height: 844 });
     await goto(session.page, '/dashboard');
-    await expectText(session.page, 'Strategy cap: 80% of vault assets · up to 40,000 USDC');
+    await expectText(session.page, 'Strategy cap: 80% of vault assets (now about 0 USDC) · hard max 40,000 USDC');
     const card = await guardrailsCardText(session.page);
     if (!card.includes('Base Sepolia testnet')) throw new Error('disconnected guardrails were not labeled Base Sepolia testnet: ' + card);
     if (card.includes('Preview: on-chain guardrails')) throw new Error('disconnected guardrails card was blank: ' + card);
