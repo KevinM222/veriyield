@@ -9,6 +9,7 @@ import {BaseConstants} from "../src/libraries/BaseConstants.sol";
 import {IFiatToken} from "../src/interfaces/IFiatToken.sol";
 import {VeriYieldLaunch} from "../src/launch/VeriYieldLaunch.sol";
 import {MainnetGuard} from "../src/launch/MainnetGuard.sol";
+import {ThresholdSafe} from "../test/mocks/ThresholdSafe.sol";
 
 /// @notice Fork-only deployment. `forge script --broadcast` reverts.
 /// The constructor runs the post-deploy assertions and reverts if any fail.
@@ -29,7 +30,11 @@ contract DeployFork is Script {
         vm.activeFork();
         if (block.chainid != BaseConstants.CHAIN_ID) revert BroadcastDisabled();
 
-        address ownerSafe = vm.envOr("OWNER_SAFE", makeAddr("owner"));
+        address ownerSafe = vm.envOr("OWNER_SAFE", address(0));
+        if (ownerSafe == address(0)) {
+            ownerSafe = address(new ThresholdSafe(2));
+            console2.log("OWNER_SAFE unset; deployed ThresholdSafe", ownerSafe);
+        }
         address guardian_ = vm.envOr("GUARDIAN", makeAddr("guardian"));
         address allocator_ = vm.envOr("ALLOCATOR", makeAddr("allocator"));
 
@@ -39,7 +44,18 @@ contract DeployFork is Script {
         LaunchFactory factory = new LaunchFactory();
         address predicted = vm.computeCreateAddress(address(factory), vm.getNonce(address(factory)));
         _mint(predicted, BaseConstants.SEED);
-        launch = factory.deploy(ownerSafe, guardian_, allocator_);
+        VeriYieldLaunch.Config memory config = VeriYieldLaunch.Config({
+            ownerSafe: ownerSafe,
+            guardian: guardian_,
+            allocator: allocator_,
+            performanceFeeBps: uint16(vm.envOr("PERFORMANCE_FEE_BPS", uint256(BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS))),
+            minIdle: vm.envOr("MIN_IDLE", BaseConstants.MIN_IDLE),
+            minIdleBps: vm.envOr("MIN_IDLE_BPS", BaseConstants.MIN_IDLE_BPS)
+        });
+        launch = factory.deploy(config);
+        console2.log("performanceFeeBps", launch.performanceFeeBps());
+        console2.log("minIdle", launch.minIdle());
+        console2.log("minIdleBps", launch.minIdleBps());
 
         console2.log("vault", launch.vault());
         console2.log("strategy", launch.strategy());
@@ -67,7 +83,7 @@ contract DeployFork is Script {
 
 /// @dev Thin creator so the deploy script can predict the launch address.
 contract LaunchFactory {
-    function deploy(address ownerSafe, address guardian, address allocator) external returns (VeriYieldLaunch) {
-        return new VeriYieldLaunch(ownerSafe, guardian, allocator);
+    function deploy(VeriYieldLaunch.Config memory config) external returns (VeriYieldLaunch) {
+        return new VeriYieldLaunch(config);
     }
 }

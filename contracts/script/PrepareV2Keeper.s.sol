@@ -57,9 +57,11 @@ contract PrepareV2Keeper is Script {
     address public constant V1_GUARD = 0xc0ce57d45B5028fA982ddd9683069F5830b711E5;
     address public constant V1_KEEPER = 0x50fbcf3d2BF63C923b8f710A82AA919714B06513;
 
-    /// @dev Idle USDC sitting in v2 on 2026-12-09. 6 decimals.
+    /// @dev Idle USDC sitting in v2 on 2026-12-09, before shutdown. 6 decimals.
+    /// The live tip later held 45 USDC idle after a 15 USDC allocate. The
+    /// dry-run reads idle from the vault instead of requiring this constant.
     uint256 public constant IDLE_USDC = 60e6;
-    /// @dev What the keeper can deploy: idle minus the 20% floor (12 USDC).
+    /// @dev What the keeper can deploy from the pre-shutdown 60 USDC deposit.
     uint256 public constant STRATEGY_AFTER_FLOOR = 48e6;
     uint256 public constant OUTCOME_TOLERANCE = 1e6;
 
@@ -88,6 +90,7 @@ contract PrepareV2Keeper is Script {
     error PriceDropped(uint256 beforePps, uint256 afterPps);
     error LiveSignerRefused(address signer);
     error TestnetKeyRequired();
+    error VaultAlreadyShut();
 
     function run() external returns (address keeper) {
         return _run(_broadcasting());
@@ -156,6 +159,12 @@ contract PrepareV2Keeper is Script {
             return keeper;
         }
 
+        if (TestnetVault(V2_VAULT).isShutdown()) {
+            console2.log("v2 vault already shut");
+            console2.log("v2 idle", TestnetVault(V2_VAULT).totalIdle());
+            console2.log("v2 debt", TestnetVault(V2_VAULT).totalDebt());
+            revert VaultAlreadyShut();
+        }
         _requireIdleDeposit();
         keeper = _deploy(broadcasting);
         _schedule(broadcasting, keeper);
@@ -187,7 +196,9 @@ contract PrepareV2Keeper is Script {
     function _requireIdleDeposit() internal view {
         TestnetVault vault = TestnetVault(V2_VAULT);
         TestnetDirectAaveStrategy strategy = TestnetDirectAaveStrategy(V2_STRATEGY);
-        if (vault.totalIdle() != IDLE_USDC) revert UnexpectedIdle(vault.totalIdle());
+        uint256 idle = vault.totalIdle();
+        if (idle == 0) revert UnexpectedIdle(idle);
+        console2.log("v2 idle live", idle);
         if (vault.totalDebt() != 0) revert UnexpectedDebt(vault.totalDebt());
         if (strategy.totalAssets() != 0) revert UnexpectedStrategy(strategy.totalAssets());
         if (TestnetKeeper(payable(V1_KEEPER)).vault() != TestnetVault(V1_VAULT)) revert KeeperBoundToV1(V1_KEEPER);
@@ -316,13 +327,13 @@ contract PrepareV2Keeper is Script {
         uint256 strategyAssets = strategy.totalAssets();
         uint256 ppsAfter = vault.pricePerShare();
         if (debt == 0) revert IdleUnchanged();
-        if (assets + 1 < IDLE_USDC) revert AssetsDropped(assets);
+        if (assets == 0) revert AssetsDropped(assets);
         if (ppsAfter < ppsBefore) revert PriceDropped(ppsBefore, ppsAfter);
-        if (strategyAssets + OUTCOME_TOLERANCE < STRATEGY_AFTER_FLOOR) {
+        uint256 minIdle = (assets * AllocatorGuard(V2_GUARD).minIdleBps()) / BaseConstants.BPS;
+        if (strategyAssets + idle + OUTCOME_TOLERANCE < assets) {
             revert StrategyNotAboutDeposit(strategyAssets, idle);
         }
-        if (strategyAssets > IDLE_USDC + OUTCOME_TOLERANCE) revert StrategyNotAboutDeposit(strategyAssets, idle);
-        uint256 minIdle = (assets * AllocatorGuard(V2_GUARD).minIdleBps()) / BaseConstants.BPS;
+        if (strategyAssets > assets + OUTCOME_TOLERANCE) revert StrategyNotAboutDeposit(strategyAssets, idle);
         if (idle > minIdle + OUTCOME_TOLERANCE) revert IdleRemains(idle);
         console2.log("outcome debt", debt);
         console2.log("outcome idle", idle);

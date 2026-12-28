@@ -35,6 +35,9 @@ contract PostDeployAssertions {
         address reporter;
         address timelock48;
         address timelock72;
+        uint16 expectedPerformanceFee;
+        uint256 expectedMinIdle;
+        uint256 expectedMinIdleBps;
     }
 
     function assertAll(System memory s) external view {
@@ -64,9 +67,9 @@ contract PostDeployAssertions {
         _eq(vault.transfer_hook(), address(0), "transfer hook");
         _eq(vault.deposit_hook(), s.hook, "deposit hook");
         _eq(vault.deposit_limit(), type(uint256).max, "deposit limit");
-        if (vault.use_default_queue()) revert AssertionFailed("default queue flag");
+        if (!vault.use_default_queue()) revert AssertionFailed("default queue flag");
         if (vault.auto_allocate()) revert AssertionFailed("auto allocate");
-        _eq(vault.minimum_total_idle(), BaseConstants.MIN_IDLE, "min idle");
+        _eq(vault.minimum_total_idle(), s.expectedMinIdle, "min idle");
         _eq(vault.profitMaxUnlockTime(), BaseConstants.PROFIT_UNLOCK, "profit unlock");
         if (vault.isShutdown() || vault.isPaused()) revert AssertionFailed("vault halted");
         address[] memory queue = vault.get_default_queue();
@@ -86,8 +89,15 @@ contract PostDeployAssertions {
         _eq(strategy.pendingManagement(), address(0), "pending management");
         _eq(strategy.keeper(), s.reporter, "keeper");
         _eq(strategy.emergencyAdmin(), s.guardianModule, "emergency admin");
-        _eq(uint256(strategy.performanceFee()), 0, "performance fee");
-        _eq(strategy.performanceFeeRecipient(), s.vault, "fee recipient");
+        if (s.expectedPerformanceFee > BaseConstants.MAX_PERFORMANCE_FEE_BPS) {
+            revert AssertionFailed("performance fee range");
+        }
+        _eq(uint256(strategy.performanceFee()), s.expectedPerformanceFee, "performance fee");
+        _eq(strategy.performanceFeeRecipient(), s.ownerSafe, "fee recipient");
+        if (s.ownerSafe.code.length == 0) revert AssertionFailed("fee recipient code");
+        (bool ok, bytes memory data) = s.ownerSafe.staticcall(abi.encodeWithSignature("getThreshold()"));
+        uint256 threshold = ok && data.length >= 32 ? abi.decode(data, (uint256)) : 0;
+        if (threshold < 2) revert AssertionFailed("fee recipient threshold");
         _eq(strategy.profitMaxUnlockTime(), 0, "strategy unlock");
         if (strategy.isShutdown()) revert AssertionFailed("strategy shutdown");
     }
@@ -138,7 +148,15 @@ contract PostDeployAssertions {
 
         StrategyManagerLock lock = StrategyManagerLock(s.lock);
         _eq(lock.OWNER(), s.timelock72, "sml owner");
+        _eq(lock.GUARDIAN_MODULE(), s.guardianModule, "sml guardian module");
         _eq(lock.strategy(), s.strategy, "sml strategy");
+        if (lock.MAX_PERFORMANCE_FEE_BPS() != BaseConstants.MAX_PERFORMANCE_FEE_BPS) {
+            revert AssertionFailed("fee cap");
+        }
+        (uint64 feeExpiry,,,,) = lock.pendingFee();
+        (uint64 recipientExpiry,,,,) = lock.pendingRecipient();
+        if (feeExpiry != 0 || recipientExpiry != 0) revert AssertionFailed("pending fee");
+        if (!lock.isSafeRecipient(s.ownerSafe)) revert AssertionFailed("safe recipient");
         if (!lock.accepted() || !lock.closed()) revert AssertionFailed("sml seal");
 
         AllocatorGuard guard = AllocatorGuard(s.guard);
@@ -150,7 +168,8 @@ contract PostDeployAssertions {
         _eq(maxLossBps, BaseConstants.MAX_LOSS_BPS, "max loss");
         _eq(guard.epochMoveBps(), BaseConstants.EPOCH_MOVE_BPS, "epoch");
         _eq(guard.cooldown(), BaseConstants.COOLDOWN, "cooldown");
-        _eq(guard.minIdleBps(), BaseConstants.MIN_IDLE_BPS, "min idle bps");
+        if (s.expectedMinIdleBps > BaseConstants.BPS) revert AssertionFailed("min idle bps range");
+        _eq(guard.minIdleBps(), s.expectedMinIdleBps, "min idle bps");
         if (!guard.allocators(s.allocator)) revert AssertionFailed("allocator");
 
         _eq(Reporter(s.reporter).VAULT(), s.vault, "reporter vault");

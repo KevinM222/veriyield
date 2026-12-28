@@ -108,8 +108,9 @@ Aave USDC lender using Yearn TokenizedStrategy v3.1.1.
 **External calls:** Aave pool, USDC, aUSDC.
 
 ### StrategyManagerLock
-Permanent strategy management. No fee, pause, or keeper setter.
-**Roles:** owner TL72; deployer accepts management then closes.
+Permanent strategy management. No pause, keeper, or handoff setter.
+**Roles:** owner TL72; deployer accepts management then closes; guardian module for fee confirms and zeroing.
+**Fees:** hard cap 2,500 bps. Launch fee is a deploy-time parameter, default 800 bps, range 0 to 2,500. TL72 lowers. A raise or a recipient change needs TL72 and the guardian. The guardian may zero the fee. The recipient must have code and `getThreshold() >= 2`.
 
 ### VeriYieldBoundedTradingStrategy
 USDC/WETH strategy with trade caps, cooldown, and drawdown breaker.

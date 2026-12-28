@@ -94,6 +94,6 @@ a fork hiccup does not fail the normal Foundry CI.
 
 ## Launch numbers
 
-Base USDC, cap 50,000, hook starts paused, 20% idle floor (10,000 USDC absolute),
-Aave cap 40,000 and 80%, vault profit unlock 5 days, strategy unlock 0, fees 0,
-seed 10 USDC to the burn address, TL48 / TL72, `twoKeyShutdown` false.
+Base USDC, cap 50,000, hook starts paused, idle floor default 0% and 0 USDC absolute,
+Aave cap 50,000 and 100%, vault profit unlock 5 days, strategy unlock 0, performance fee default 8% at launch (range 0–25%, deploy-time),
+seed 10 USDC to the burn address, TL48 / TL72, `twoKeyShutdown` false. Withdrawals use the default queue and pull the Aave strategy.

@@ -176,12 +176,14 @@ contract TestnetKeeper {
         if (assets == 0) return (current, SKIP_IDLE_FLOOR);
         uint256 idle = vault.totalIdle();
         uint256 minIdle = (assets * guard.minIdleBps()) / BaseConstants.BPS;
-        // Already on the floor, including when the epoch is also spent.
-        if (idle == minIdle) return (current, SKIP_IDLE_FLOOR);
-
         uint256 roomEpoch = _epochRoom(assets);
         if (roomEpoch == 0) return (current, SKIP_EPOCH);
+        // A 0 floor means idle 0 is already on the floor. Still pull if debt is
+        // above the strategy cap. Idle cannot fall below 0, so a pull for a
+        // shortfall only happens when the floor itself is above 0.
         if (idle < minIdle) (target, skip) = _pull(current, minIdle - idle, roomEpoch, assets);
+        else if (_overCap(current, assets)) (target, skip) = _pull(current, 0, roomEpoch, assets);
+        else if (idle == minIdle) return (current, SKIP_IDLE_FLOOR);
         else (target, skip) = _push(current, idle - minIdle, roomEpoch, assets);
         return _cooldown(current, target, skip);
     }
@@ -192,6 +194,13 @@ contract TestnetKeeper {
         uint256 budget = (assets * guard.epochMoveBps()) / BaseConstants.BPS;
         if (moved >= budget) return 0;
         return budget - moved;
+    }
+
+    function _overCap(uint256 current, uint256 assets) internal view returns (bool) {
+        (, uint256 capAbs, uint256 capBps,) = _config(address(strategy));
+        uint256 capByBps = (assets * capBps) / BaseConstants.BPS;
+        uint256 cap = capAbs < capByBps ? capAbs : capByBps;
+        return current > cap;
     }
 
     /// @dev `assets - minIdle` can be 1 wei above the bps cap. The guard rejects

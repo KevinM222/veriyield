@@ -251,8 +251,8 @@ contract KeeperCoverageTest is Test {
         guard.confirmAllocator(address(keeper));
         vm.mockCall(address(strategy), abi.encodeWithSignature("estimatedAssets()"), abi.encode(uint256(50e6)));
 
-        // Cap is 80 on 100 assets. Debt 110 is 30 above the cap, shortfall is 20,
-        // so the pull wants 30. Epoch room is 25, and 110 - 25 is still above 80.
+        // Cap is 100% of 100 assets. Debt 110 is 10 above the cap. Idle is 0 and
+        // the floor is 0, so the keeper still pulls the 10 back to the cap.
         vm.mockCall(address(vault), abi.encodeWithSignature("totalAssets()"), abi.encode(uint256(100e6)));
         vm.mockCall(address(vault), abi.encodeWithSignature("totalIdle()"), abi.encode(uint256(0)));
         vm.mockCall(
@@ -261,10 +261,13 @@ contract KeeperCoverageTest is Test {
             abi.encode(uint256(1), block.timestamp, uint256(110e6), type(uint256).max)
         );
         TestnetKeeper.Preview memory overCap = keeper.preview();
-        assertFalse(overCap.canAllocate);
+        assertTrue(overCap.canAllocate);
         assertEq(overCap.currentDebt, 110e6);
-        assertEq(overCap.targetDebt, 0);
-        assertEq(overCap.allocateSkip, keeper.SKIP_EPOCH());
+        assertEq(overCap.targetDebt, 100e6);
+        assertEq(overCap.allocateSkip, bytes32(0));
+
+        // Raise the floor so a pull still has a shortfall to cover.
+        guard.bootstrapMinIdleBps(2_000);
 
         // A pull that fits: idle 10, floor 20, debt 30, shortfall 10, target 20.
         vm.mockCall(address(vault), abi.encodeWithSignature("totalIdle()"), abi.encode(uint256(10e6)));
@@ -280,8 +283,8 @@ contract KeeperCoverageTest is Test {
         assertLt(pull.targetDebt, pull.currentDebt);
         assertEq(pull.allocateSkip, bytes32(0));
 
-        // Debt 110, idle 1, shortfall 19. The cap walk wants 30, epoch room is 25,
-        // and 110 - 25 is still above the cap of 80.
+        // Debt 110, idle 1, floor 20. The pull is limited by the 25 epoch room,
+        // and 110 - 25 = 85 is inside the 100 cap, so the preview allocates.
         vm.mockCall(
             address(vault),
             abi.encodeWithSignature("strategies(address)", address(strategy)),
@@ -289,9 +292,9 @@ contract KeeperCoverageTest is Test {
         );
         vm.mockCall(address(vault), abi.encodeWithSignature("totalIdle()"), abi.encode(uint256(1e6)));
         TestnetKeeper.Preview memory stillOver = keeper.preview();
-        assertFalse(stillOver.canAllocate);
+        assertTrue(stillOver.canAllocate);
         assertEq(stillOver.currentDebt, 110e6);
-        assertEq(stillOver.allocateSkip, keeper.SKIP_EPOCH());
+        assertEq(stillOver.targetDebt, 91e6);
 
         // Absolute cap 10 is below the bps cap. 95 - 25 is above 10, so the preview skips.
         vm.mockCall(

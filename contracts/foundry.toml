@@ -21,6 +21,9 @@ remappings = [
     "forge-std/=lib/forge-std/src/",
     "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
     "@tokenized-strategy/=lib/tokenized-strategy/src/",
+    # TokenizedStrategy v3.1.1 is written against OpenZeppelin 4.9 (`Math.Rounding.Down`).
+    # The rest of this repo uses OpenZeppelin 5. Compile the Yearn sources against their own copy.
+    "lib/tokenized-strategy/:@openzeppelin/contracts/=lib/tokenized-strategy/lib/openzeppelin-contracts/contracts/",
 ]
 
 [fuzz]

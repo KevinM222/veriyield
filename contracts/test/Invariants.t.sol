@@ -259,9 +259,10 @@ contract InvariantTest is SystemTest {
         );
     }
 
-    function invariant_I2_feesStayZero() public view {
-        assertEq(IStrategyControl(launch.strategy()).performanceFee(), 0);
-        assertEq(IStrategyControl(launch.strategy()).performanceFeeRecipient(), launch.vault());
+    function invariant_I2_feesStayAtLaunch() public view {
+        assertEq(IStrategyControl(launch.strategy()).performanceFee(), BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS);
+        assertLe(IStrategyControl(launch.strategy()).performanceFee(), BaseConstants.MAX_PERFORMANCE_FEE_BPS);
+        assertEq(IStrategyControl(launch.strategy()).performanceFeeRecipient(), launch.ownerSafe());
         assertEq(vault().accountant(), address(0));
     }
 
@@ -321,7 +322,7 @@ contract InvariantTest is SystemTest {
     }
 
     function invariant_I10_queueCannotBeForced() public view {
-        assertFalse(vault().use_default_queue());
+        assertTrue(vault().use_default_queue());
         assertEq(vault().roles(launch.timelock72()) & VaultRoles.QUEUE_MANAGER, 0);
         assertEq(vault().roles(launch.timelock48()) & VaultRoles.QUEUE_MANAGER, 0);
         assertEq(vault().roles(launch.guardianModule()) & VaultRoles.QUEUE_MANAGER, 0);

@@ -146,6 +146,15 @@ contract AllocatorGuard is ReentrancyGuard {
         emit ParamsUpdated(strategy, true, capAbs, capBps, epochMoveBps, minIdleBps, maxLossBps_);
     }
 
+    /// @notice Set the idle floor during deploy, before {sealBootstrap}.
+    /// The default remains {BaseConstants.MIN_IDLE_BPS} (0). Later changes
+    /// go through {setParams}. A value above 10,000 bps reverts {BadParams}.
+    function bootstrapMinIdleBps(uint256 minIdleBps_) external {
+        if (msg.sender != bootstrapper) revert NotTimelock();
+        if (minIdleBps_ > BaseConstants.BPS) revert BadParams();
+        minIdleBps = minIdleBps_;
+    }
+
     /// @notice Close the deploy-time approval. The deployer calls this in the
     /// same transaction as construction.
     function sealBootstrap() external {

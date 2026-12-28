@@ -505,8 +505,8 @@ contract VaultLensUnitTest is Test {
         assertTrue(s.balancesMatch);
         assertTrue(s.idleFloorKnown);
         assertTrue(s.aboveIdleFloor);
-        assertEq(s.guardIdleFloor, 20e6);
-        assertEq(s.bindingIdleFloor, 20e6);
+        assertEq(s.guardIdleFloor, 0);
+        assertEq(s.bindingIdleFloor, 0);
         assertEq(s.strategies.length, 1);
         assertTrue(s.strategies[0].ok);
         assertEq(s.strategies[0].strategy, address(strategy));
@@ -724,10 +724,10 @@ contract VaultLensUnitTest is Test {
         assertEq(s.idle, 100e6);
         assertEq(s.deployed, 1_000e6);
         assertTrue(s.balancesMatch);
-        assertEq(s.guardIdleFloor, 220e6);
-        assertEq(s.bindingIdleFloor, 220e6);
+        assertEq(s.guardIdleFloor, 0);
+        assertEq(s.bindingIdleFloor, 0);
         assertTrue(s.idleFloorKnown);
-        assertFalse(s.aboveIdleFloor);
+        assertTrue(s.aboveIdleFloor);
         // 100 USDC idle plus 1,000 USDC of booked yield. 1,100 / 100 = 11 tokens per share.
         assertEq(s.pricePerShare, 11e6);
     }

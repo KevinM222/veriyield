@@ -166,7 +166,8 @@ contract VerifyLiveSepolia is Script {
         if (!guard.allocators(m.allocator)) revert CheckFailed("allocator");
         if (guard.epochMoveBps() != BaseConstants.EPOCH_MOVE_BPS) revert CheckFailed("epoch bps");
         if (guard.cooldown() != BaseConstants.COOLDOWN) revert CheckFailed("cooldown");
-        if (guard.minIdleBps() != BaseConstants.MIN_IDLE_BPS) revert CheckFailed("idle floor");
+        // Live v1 was deployed with the old 20% floor. Mainnet defaults are now 0.
+        if (guard.minIdleBps() != 2_000) revert CheckFailed("idle floor");
         if (Reporter(m.reporter).VAULT() != m.vault) revert CheckFailed("reporter vault");
 
         _timelock(m.timelock48, deployer, m.guardianModule, gm.OWNER_SAFE());

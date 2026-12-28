@@ -70,7 +70,7 @@ contract V2WithdrawForkTest is Test {
         assertFalse(vault.isShutdown());
         assertEq(strategy.vault(), VAULT);
         assertEq(strategy.estimatedAssets(), 0);
-        assertEq(guard.minIdleBps(), BaseConstants.MIN_IDLE_BPS);
+        assertEq(guard.minIdleBps(), 2_000);
         assertEq(guard.epochMoveBps(), BaseConstants.EPOCH_MOVE_BPS);
         assertEq(vault.roles(GUARD) & 64, 64);
         assertEq(Reporter(REPORTER).VAULT(), VAULT);

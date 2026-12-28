@@ -23,7 +23,9 @@ The live testnet vault is on chain id **84532** only. Mainnet (8453) stays block
 | aBasSepUSDC | [`0x10F1A9D11CDf50041f3f8cB7191CBE2f31750ACC`](https://sepolia.basescan.org/address/0x10F1A9D11CDf50041f3f8cB7191CBE2f31750ACC) |
 | USDC/USD proxy | [`0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165`](https://sepolia.basescan.org/address/0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165) |
 
-Yearn VaultV3 and TokenizedStrategy are not deployed on Base Sepolia. This profile uses `TestnetVault` and `TestnetDirectAaveStrategy`, which supply the faucet USDC to the real Aave v3 pool. The mainnet lender is unchanged.
+Yearn VaultV3 and TokenizedStrategy are not deployed on Base Sepolia. This profile uses `TestnetVault` and `TestnetDirectAaveStrategy`, which supply the faucet USDC to the real Aave v3 pool. The mainnet lender is unchanged. Live v1 and v2 have no performance fee.
+
+The fee-capable proof is `script/FeeMintSepolia.s.sol`, dry-run by `script/dry-run-fee-mint.sh`. It deploys TokenizedStrategy on a Base Sepolia fork, sets the fee to 8%, reports a profit, and checks that fee shares minted to a threshold-2 Safe stand-in. It refuses chain 8453 and does not broadcast unless `VERIYIELD_ENABLE_FEE_MINT=true`. See [docs/FEE_RUNBOOK.md](../docs/FEE_RUNBOOK.md).
 
 The step-by-step wallet test is [docs/sepolia-first-run.md](../docs/sepolia-first-run.md).
 

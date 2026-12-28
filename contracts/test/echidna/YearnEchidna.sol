@@ -116,7 +116,8 @@ contract YearnEchidna {
     function _check() internal view {
         assert(vault.totalAssets() == vault.totalIdle() + vault.totalDebt());
         assert(vault.totalAssets() <= OracleDepositHook(h.hook()).cap());
-        assert(IStrategyControl(strategy).performanceFee() == 0);
+        assert(IStrategyControl(strategy).performanceFee() == BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS);
+        assert(IStrategyControl(strategy).performanceFee() <= BaseConstants.MAX_PERFORMANCE_FEE_BPS);
         assert(vault.accountant() == address(0));
         uint256 sum = vault.balanceOf(ALICE) + vault.balanceOf(BaseConstants.BURN) + vault.balanceOf(address(vault))
             + vault.balanceOf(strategy) + vault.balanceOf(h.sink());

@@ -69,6 +69,7 @@ contract IntegrationTest is SystemTest {
         assertEq(debt, 10_000e6);
         assertEq(vault().totalIdle(), idleBefore - 10_000e6);
         assertGe(vault().totalIdle(), BaseConstants.MIN_IDLE);
+        assertTrue(vault().use_default_queue());
         assertGt(IERC20(BaseConstants.AUSDC).balanceOf(strategyAddr), 0);
 
         uint256 ppsBefore = vault().pricePerShare();
@@ -229,10 +230,11 @@ contract IntegrationTest is SystemTest {
         assertGt(vault().pricePerShare(), pps);
     }
 
-    function test_factoryFeeOnZeroPerformanceFeeChargesNothing() public {
+    function test_factoryFeeSplitsTheLaunchPerformanceFee() public {
         IYearnVaultFactory factory = IYearnVaultFactory(BaseConstants.VAULT_FACTORY);
+        address yearnRecipient = makeAddr("yearnFeeRecipient");
         vm.startPrank(BaseConstants.FACTORY_GOVERNANCE);
-        factory.set_protocol_fee_recipient(makeAddr("yearnFeeRecipient"));
+        factory.set_protocol_fee_recipient(yearnRecipient);
         factory.set_protocol_fee_bps(5_000);
         vm.stopPrank();
 
@@ -241,23 +243,32 @@ contract IntegrationTest is SystemTest {
         allocate(10_000e6);
         vm.warp(block.timestamp + 20 days);
 
+        uint256 ownerBefore = IERC20(strategyAddr).balanceOf(owner);
+        uint256 yearnBefore = IERC20(strategyAddr).balanceOf(yearnRecipient);
+
         vm.recordLogs();
         vm.prank(alice);
         Reporter(reporterAddr).reportStrategy(strategyAddr);
         Vm.Log[] memory logs = vm.getRecordedLogs();
         bytes32 reported = keccak256("Reported(uint256,uint256,uint256,uint256)");
         bool saw;
+        uint256 protocolFees;
+        uint256 performanceFees;
         for (uint256 i = 0; i < logs.length; ++i) {
             if (logs[i].topics[0] != reported) continue;
-            (,, uint256 protocolFees, uint256 performanceFees) =
-                abi.decode(logs[i].data, (uint256, uint256, uint256, uint256));
-            assertEq(protocolFees, 0);
-            assertEq(performanceFees, 0);
+            (,, protocolFees, performanceFees) = abi.decode(logs[i].data, (uint256, uint256, uint256, uint256));
             saw = true;
         }
         assertTrue(saw, "strategy Reported event missing");
-        assertEq(IStrategyControl(strategyAddr).performanceFee(), 0);
+        assertEq(IStrategyControl(strategyAddr).performanceFee(), BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS);
         assertEq(vault().accountant(), address(0));
+        if (performanceFees > 0) {
+            assertGt(protocolFees, 0);
+            // Reported.performanceFees is the recipient share, after the protocol cut.
+            assertApproxEqAbs(protocolFees, performanceFees, 2);
+            assertGt(IERC20(strategyAddr).balanceOf(owner), ownerBefore);
+            assertGt(IERC20(strategyAddr).balanceOf(yearnRecipient), yearnBefore);
+        }
     }
 
     function test_revokeStrategyRemovesItFromTheQueue() public {
@@ -280,7 +291,7 @@ contract IntegrationTest is SystemTest {
         address[] memory afterQueue = vault().get_default_queue();
         assertEq(afterQueue.length, 0);
         assertEq(vault().strategies(strategyAddr).activation, 0);
-        assertFalse(vault().use_default_queue());
+        assertTrue(vault().use_default_queue());
 
         uint256 maxOut = vault().maxWithdraw(alice);
         vm.prank(alice);

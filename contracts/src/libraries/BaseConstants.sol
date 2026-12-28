@@ -25,16 +25,20 @@ library BaseConstants {
 
     uint256 internal constant USDC_UNIT = 1e6;
     uint256 internal constant DEPOSIT_CAP = 50_000 * USDC_UNIT;
-    uint256 internal constant MIN_IDLE = 10_000 * USDC_UNIT;
-    uint256 internal constant AAVE_CAP_ABS = 40_000 * USDC_UNIT;
+    /// @dev Absolute idle minimum. Mainnet default is 0: withdrawals pull Aave.
+    uint256 internal constant MIN_IDLE = 0;
+    /// @dev Absolute strategy ceiling, sized to the vault deposit cap so a full
+    /// vault can be fully invested. The 100% bps cap is then the binding limit.
+    uint256 internal constant AAVE_CAP_ABS = DEPOSIT_CAP;
     uint256 internal constant SEED = 10 * USDC_UNIT;
     uint256 internal constant PROFIT_UNLOCK = 5 days;
 
     address internal constant BURN = 0x000000000000000000000000000000000000dEaD;
 
     uint256 internal constant BPS = 10_000;
-    uint256 internal constant AAVE_CAP_BPS = 8_000;
-    uint256 internal constant MIN_IDLE_BPS = 2_000;
+    uint256 internal constant AAVE_CAP_BPS = 10_000;
+    /// @dev Idle floor in bps. Mainnet default is 0.
+    uint256 internal constant MIN_IDLE_BPS = 0;
     uint256 internal constant EPOCH_MOVE_BPS = 2_500;
     uint256 internal constant MAX_LOSS_BPS = 10;
     uint256 internal constant COOLDOWN = 1 hours;
@@ -62,6 +66,13 @@ library BaseConstants {
     uint256 internal constant SHUTDOWN_TTL = 7 days;
     /// @dev Pending allocator adds expire after this window, same TTL as shutdown.
     uint256 internal constant ALLOCATOR_ADD_TTL = 7 days;
+    /// @dev Pending performance-fee raises and recipient changes expire after this window.
+    uint256 internal constant FEE_CHANGE_TTL = 7 days;
+    /// @dev Default launch performance fee when the deploy config does not override it.
+    /// 800 bps is 8%. The allowed launch range is 0 to {MAX_PERFORMANCE_FEE_BPS}.
+    uint16 internal constant LAUNCH_PERFORMANCE_FEE_BPS = 800;
+    /// @dev Hard cap enforced by StrategyManagerLock. Yearn TokenizedStrategy allows 5,000.
+    uint16 internal constant MAX_PERFORMANCE_FEE_BPS = 2_500;
 
     string internal constant VAULT_NAME = "VeriYield USDC";
     string internal constant VAULT_SYMBOL = "vyUSDC";

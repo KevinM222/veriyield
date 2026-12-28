@@ -180,8 +180,24 @@ echo "placeholders: default NEW_PROPOSERS are makeAddr labels, not live wallets"
 echo "NEW_GUARDIAN=${NEW_GUARDIAN}"
 echo "NEW_ALLOCATOR=${NEW_ALLOCATOR}"
 echo "===== RotateV2Signers ====="
-forge script script/RotateV2Signers.s.sol --tc RotateV2Signers -vv
-echo "===== RotateV2Signers ok ====="
+rotate_log="$(mktemp)"
+set +e
+forge script script/RotateV2Signers.s.sol --tc RotateV2Signers -vv >"$rotate_log" 2>&1
+rotate_status=$?
+set -e
+cat "$rotate_log"
+if [[ "$rotate_status" -ne 0 ]]; then
+  if grep -q "VaultAlreadyShut" "$rotate_log"; then
+    echo "===== RotateV2Signers vault already shut ====="
+    echo "the live v2 vault is shut; rotation rehearsal stops at that gate"
+  else
+    rm -f "$rotate_log"
+    exit "$rotate_status"
+  fi
+else
+  echo "===== RotateV2Signers ok ====="
+fi
+rm -f "$rotate_log"
 
 after="$(cksum "$live")"
 if [[ "$before" != "$after" ]]; then

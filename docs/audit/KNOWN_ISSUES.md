@@ -69,6 +69,32 @@ Evidence: `contracts/test/VaultLensEdge.t.sol`. Differential fuzz checks that th
 
 After debt is pulled to 0, the strategy can still hold a few aUSDC units (9 on one fork run after epoch waits; the review saw 12). Those units are Aave yield and index rounding that accrued after the last booking. They stay in the strategy's aUSDC balance. `estimatedAssets()` reports them. The next `Reporter.reportStrategy` books the gain into vault debt and `totalAssets`, so remaining shareholders can claim it. They are not locked in the strategy and they are not missing from Aave. Until that report, `totalAssets` simply does not include the unbooked gain, which is the same as any other unreported Aave yield.
 
+## Fee-1. Yearn protocol fee is a cut of our performance fee
+
+**Status:** Documented. No local override.
+
+Yearn TokenizedStrategy pays a protocol fee that is a percentage of the performance fee, from 0% to 50%, set by Yearn factory governance. Depositors pay at most the strategy performance fee. The protocol share splits that fee; it does not add to it. On Base mainnet the factory currently reports 0 bps. Governance can raise it later. At a 50% protocol fee and an 8% performance fee, 4% of profit goes to Yearn and 4% to the owner Safe.
+
+## Fee-2. No high-water mark; recovery after a loss is charged
+
+**Status:** Documented. TokenizedStrategy charges a fee only when assets rose since the last accounting. A loss report charges nothing. After a loss, `lastTotalAssets` resets to the lower value, so a later recovery is charged even before the previous peak. Example: 100 → 90 (no fee) → 100 (fee on the 10 of recovery). There is no separate high-water mark. A vault accountant stays forbidden.
+
+## Fee-3. Safe check cannot prove the wallet stays a Safe
+
+**Status:** Documented.
+
+The lock requires code and `getThreshold() >= 2`. A look-alike contract can implement that view. Owners can later drop the threshold to 1. Those stay operational checks.
+
+## V1-1. Live v1 strategy reports the whole balance as profit
+
+**Status:** Documented. No redeploy.
+
+Live Base Sepolia strategy `0x901A7B8633E3D5B90781bB80E4ed6f5eceF7EBFD` is the commit `40fc749` build. Its `report()` returns `estimatedAssets()` as profit and 0 as loss. Main's source returns the change versus booked debt. Vault accounting is unaffected: `TestnetVault.process_report` books its own delta. The `Reporter.Reported` event is what misleads monitors. Evidence: `contracts/test/V1ReportDelta.t.sol`.
+
+## Invest-1. No idle buffer; withdrawals depend on Aave liquidity
+
+**Status:** Documented. Mainnet launch defaults invest 100% of idle into the Aave strategy. Vault `minimum_total_idle` is 0 and guard `minIdleBps` is 0. The default withdraw queue is the strategy. A withdrawal is paid from idle first, then from Aave. If Aave cannot return the USDC, a 0 max-loss withdraw reverts and the user keeps the shares. There is no silent partial loss.
+
 ## Other open items already recorded
 
 - Live v2 `OWNER_SAFE` is still the temporary Security EOA. A Safe owner needs a fresh module (this redeploy) because `OWNER_SAFE` is immutable and the role manager pins the live module.

@@ -1,0 +1,48 @@
+# Performance fee runbook
+
+Mainnet launch takes the Yearn strategy performance fee as a deploy-time parameter. Scripts default that value to **800 bps (8%)**. The allowed range is **0 to 2,500 bps**. The hard cap is **25% (2,500 bps)**. The recipient is the owner Safe passed at deploy. There is no management fee. The vault accountant stays the zero address. The idle floor is also a deploy-time parameter: default **0 USDC** absolute (`minimum_total_idle`) and **0 bps** (`minIdleBps`). Withdrawals use the default queue and pull the Aave strategy.
+
+The owner Safe is a deploy-time parameter. This repo does not hardcode a mainnet Safe. On the Base Sepolia fee-mint proof, the script deploys a threshold-2 Safe stand-in (`ThresholdSafe`) because the live v1/v2 `OWNER_SAFE` values are temporary EOAs.
+
+## Read the current fee
+
+```bash
+cast call <strategy> "performanceFee()(uint16)" --rpc-url <rpc>
+cast call <strategy> "performanceFeeRecipient()(address)" --rpc-url <rpc>
+cast call <lock> "MAX_PERFORMANCE_FEE_BPS()(uint16)" --rpc-url <rpc>
+cast call <strategy> "balanceOf(address)(uint256)" <recipient> --rpc-url <rpc>
+cast call <strategy> "convertToAssets(uint256)(uint256)" <shares> --rpc-url <rpc>
+```
+
+## Lower the fee
+
+Timelock 72 alone. Schedule `StrategyManagerLock.setPerformanceFee(lower)` and execute after 72 hours. The new fee must be at most the current fee and at most 2,500.
+
+## Raise the fee
+
+1. Timelock 72 schedules `proposePerformanceFee(higher)`.
+2. After 72 hours the owner Safe executes that call.
+3. The guardian, or the guardian module, calls `confirmPerformanceFee(higher)`.
+Either key may go first. The pending raise expires after 7 days. Either key may `cancelFeeProposal`.
+
+## Change the recipient
+
+Same two-key path with `proposeFeeRecipient` and `confirmFeeRecipient`. The new address must have code and `getThreshold() >= 2`.
+
+## Zero the fee immediately
+
+The guardian calls `zeroPerformanceFee()` on the lock. This cannot raise the fee or change the recipient.
+
+## Yearn protocol fee
+
+Yearn may take up to 50% of our performance fee. Watch `protocol_fee_config()` on the Yearn vault factory. A loss report charges no fee. A recovery after a loss is charged, because there is no high-water mark.
+
+## Testnet proof
+
+From `contracts/`:
+
+```bash
+bash script/dry-run-fee-mint.sh
+```
+
+That command forks Base Sepolia, deploys TokenizedStrategy (Yearn is not on 84532), sets 8%, reports a profit, and checks that fee shares minted to the Safe. It does not broadcast. Chain 8453 reverts.

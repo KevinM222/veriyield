@@ -59,3 +59,5 @@ Yearn VaultV3 and TokenizedStrategy v3.1.1 are in scope as deployed dependencies
 ## Commit note
 
 Start from `98c0eba`, then review the in-scope `contracts/src/` bytecode. Allocator adds on a newly deployed `AllocatorGuard` need timelock 72 and the guardian. Allocator removes need either key. Live v1 and v2 guards are unchanged until redeploy. `app/**` stays out of scope.
+
+The fee-capable lock is in this scope. `StrategyManagerLock` now sets the Yearn TokenizedStrategy performance fee, with a 2,500 bps cap and a Safe recipient. `VeriYieldLaunch` takes the launch fee and the idle floors as deploy-time config. Scripts default the fee to 800 bps and the idle floors to 10,000 USDC and 2,000 bps. `PostDeployAssertions` checks the same expected values. The vault accountant stays unused. Mainnet launch defaults set the idle floor to 0, the strategy cap to 100%, `capAbs` to the 50,000 USDC deposit cap, and `use_default_queue` so withdrawals pull the Aave strategy. Yearn's protocol fee, a cut of our performance fee of up to 50%, stays under Yearn factory governance.

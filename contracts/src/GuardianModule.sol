@@ -29,9 +29,11 @@ interface ITimelockAdmin {
 }
 
 /// @title GuardianModule
-/// @notice De-risk only. It cannot raise a cap, pause withdrawals, move fees,
-/// or send tokens to an arbitrary address. Vault shutdown is guardian-alone
-/// until the owner Safe flips the one-way two-key switch.
+/// @notice De-risk only. It cannot raise a cap, pause withdrawals, raise a
+/// performance fee, redirect the fee recipient, or send tokens to an arbitrary
+/// address. The guardian may zero the strategy fee on {StrategyManagerLock}.
+/// Vault shutdown is guardian-alone until the owner Safe flips the one-way
+/// two-key switch.
 contract GuardianModule is ReentrancyGuard {
     address public immutable OWNER_SAFE;
     address public immutable VAULT;

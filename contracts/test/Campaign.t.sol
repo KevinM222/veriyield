@@ -240,7 +240,7 @@ contract CampaignHandler is Test {
         rm.grantLaunchRoles(tl48);
         rm.close();
         managed = new MockManaged();
-        lock = new StrategyManagerLock(tl72, address(this));
+        lock = new StrategyManagerLock(tl72, address(this), address(gm));
         managed.setPending(address(lock));
         lock.commitStrategy(address(managed));
         lock.acceptManagement();

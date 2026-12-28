@@ -1,6 +1,6 @@
 # V2 keeper
 
-The v2 vault on Base Sepolia holds 60 USDC idle. The v2 strategy holds none of it. This page is the fork dry-run that prepares a v2 keeper. Nothing here was broadcast. Kevin has to say go before anyone sends the schedule or the execute.
+The v2 vault on Base Sepolia held 60 USDC idle before shutdown. After the later allocate and shutdown the live idle reading is 45 USDC. The dry-run reads idle from the vault and stops cleanly if the vault is already shut. This page is the fork dry-run that prepares a v2 keeper. Nothing here was broadcast. Kevin has to say go before anyone sends the schedule or the execute.
 
 ## Why the 60 USDC stays idle
 

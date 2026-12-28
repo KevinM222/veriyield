@@ -197,7 +197,7 @@ contract YearnInvariantTest is YearnFork {
         invariant_cooldownHolds();
         invariant_idleFloorHolds();
         invariant_assetsStayUnderTheCap();
-        invariant_feesStayZero();
+        invariant_feesStayAtLaunch();
     }
 
     function invariant_assetsMatchIdlePlusDebt() public view {
@@ -248,9 +248,11 @@ contract YearnInvariantTest is YearnFork {
         }
     }
 
-    function invariant_feesStayZero() public view {
+    function invariant_feesStayAtLaunch() public view {
         IStrategyControl strategy = IStrategyControl(harness.strategy());
-        assertEq(strategy.performanceFee(), 0);
+        assertEq(strategy.performanceFee(), BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS);
+        assertLe(strategy.performanceFee(), BaseConstants.MAX_PERFORMANCE_FEE_BPS);
+        assertEq(strategy.performanceFeeRecipient(), harness.ownerSafe());
         assertEq(IYearnVault(harness.vault()).accountant(), address(0));
     }
 
