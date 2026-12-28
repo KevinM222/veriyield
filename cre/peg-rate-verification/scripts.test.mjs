@@ -2,7 +2,7 @@
 // vitest runs it with the rest. Fixtures are real simulation results captured on 3 Dec 2026.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { alertingOffGate, configSanityGate, forbiddenCommandScan, liveMonitorWorkflowGate, manifestGate, secretScan, simulationGate, solanaConfigGate, solanaLiveGate, workflowYamlGate } from "../scripts/lib/gates.mjs";
+import { alertingOffGate, configSanityGate, forbiddenCommandScan, liveMonitorWorkflowGate, manifestGate, secretScan, simulationGate, solanaConfigGate, solanaLiveGate, workflowYamlGate, writerGate } from "../scripts/lib/gates.mjs";
 import { assessChain, buildTargets, formatReport, probeEndpoint, updatedAtOf } from "../scripts/lib/rpcProbe.mjs";
 import { compareRuns, explain, extractReport, summarize } from "../scripts/lib/summary.mjs";
 
@@ -168,6 +168,13 @@ describe("predeploy static gates", () => {
     expect(workflowYamlGate(`${t("a-settings", "fine")}${cand}`).ok).toBe(false); // a non-candidate lost its note
     expect(workflowYamlGate(t("only-settings", "Do not deploy")).ok).toBe(false);
     expect(workflowYamlGate(readFileSync(new URL("./workflow.yaml", import.meta.url), "utf8")).ok).toBe(true);
+  });
+  it("writer gate accepts the committed simulation config and rejects a live adapter", () => {
+    const yaml = readFileSync(new URL("../veriyield-writer/workflow.yaml", import.meta.url), "utf8");
+    const writer = load("../veriyield-writer/config.sepolia.json");
+    const v2 = load("./config.sepolia-v2.json");
+    expect(writerGate(yaml, writer, v2).ok).toBe(true);
+    expect(writerGate(yaml, { ...writer, rebalancerAdapter: "0x1111111111111111111111111111111111111111" }, v2).ok).toBe(false);
   });
   it("alerting must be off with no URL in every config", () => {
     expect(alertingOffGate({ a: monitorCfg, b: sepoliaCfg }).ok).toBe(true);

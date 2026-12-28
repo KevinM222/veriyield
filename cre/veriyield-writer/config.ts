@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 import { rebalancerConfigSchema } from "../peg-rate-verification/rebalancer";
+import { sentinelConfigSchema } from "../peg-rate-verification/sentinel";
 
 const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/);
 const cron = z.string().regex(/^\S+ \S+ \S+ \S+ \S+ \S+$/, "CRE cron needs six fields, seconds first");
@@ -34,6 +35,17 @@ export const writerConfigSchema = z.object({
   stalenessMarginSeconds: z.number().int().nonnegative(),
   pegMin: z.number().positive(),
   pegMax: z.number().positive(),
+  hook: address,
+  guardianModule: address,
+  sequencerFeed: address,
+  feedLateGraceSeconds: z.number().int().nonnegative(),
+  feedCriticalHeadroomSeconds: z.number().int().positive(),
+  hookDepegMin: z.number().int().positive(),
+  hookDepegMax: z.number().int().positive(),
+  sequencerGraceSeconds: z.number().int().positive(),
+  /** Writer policy: a shut vault is CRITICAL. The monitor's expectShutdown flag is not copied. */
+  expectShutdown: z.literal(false),
+  sentinel: sentinelConfigSchema,
   rebalancer: rebalancerConfigSchema,
 });
 export type WriterConfig = z.infer<typeof writerConfigSchema>;

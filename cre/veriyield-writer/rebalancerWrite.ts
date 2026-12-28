@@ -14,11 +14,14 @@ import {
 import { evaluateRebalancer } from "../peg-rate-verification/rebalancer";
 import {
   decodeRebalancer,
+  rebalancerCallCount,
   rebalancerCalls,
   type RebalancerTarget,
 } from "../peg-rate-verification/rebalancerRead";
+import { tierRank, type Tier } from "../peg-rate-verification/sentinel";
 import type { Call, CallResult } from "../peg-rate-verification/multicall";
 import type { WriterConfig } from "./config";
+import { sentinelExtraCalls } from "./sentinelWrite";
 
 export const previewAbi = parseAbi([
   "function previewSetTargetDebt(address strategy, uint256 targetDebt, uint256 maxLossBps) view returns (bytes4 reason)",
@@ -32,6 +35,8 @@ export const SKIP_REBALANCER_PAUSED =
   "SKIP: VeriYieldCreRebalancerAdapter.paused() is true. writeReport is not called.";
 export const SKIP_REBALANCER_PREVIEW =
   "SKIP: the adapter's previewSetTargetDebt would reject this report.";
+export const SKIP_REBALANCER_SENTINEL =
+  "SKIP: sentinel tier is at or above proposalBlockedFromTier.";
 
 export type RebalancerWritePlan = {
   handler: "rebalancer";
@@ -71,7 +76,7 @@ export function rebalancerWriteTarget(cfg: WriterConfig): RebalancerTarget {
 }
 
 export function rebalancerWriteCalls(cfg: WriterConfig): Call[] {
-  return rebalancerCalls(rebalancerWriteTarget(cfg));
+  return [...rebalancerCalls(rebalancerWriteTarget(cfg)), ...sentinelExtraCalls(cfg)];
 }
 
 export function decodeRebalancerWrite(
@@ -79,9 +84,12 @@ export function decodeRebalancerWrite(
   results: CallResult[] | null,
   error: string | undefined,
   nowSeconds: number,
+  sentinelTier: Tier | null,
 ) {
-  // NORMAL lets 3A apply vault and guard policy. The adapter's own preview is the write gate.
-  return decodeRebalancer(rebalancerWriteTarget(cfg), results, error, nowSeconds, "NORMAL");
+  const target = rebalancerWriteTarget(cfg);
+  const baseCount = rebalancerCallCount(target);
+  const slice = results ? results.slice(0, baseCount) : null;
+  return decodeRebalancer(target, slice, error, nowSeconds, sentinelTier);
 }
 
 const base = (status: RebalancerWritePlan["status"], detail: string, extra: Partial<RebalancerWritePlan> = {}): RebalancerWritePlan => ({
@@ -106,6 +114,9 @@ export function planRebalancerGate(cfg: WriterConfig, snapshot: ReturnType<typeo
   if (snapshot.receiver.isAllocator !== true) return base("SKIP", SKIP_REBALANCER_NOT_ALLOCATOR);
   if (snapshot.receiver.chainSelector !== BASE_SEPOLIA_CHAIN_SELECTOR) {
     return base("SKIP", "SKIP: adapter CHAIN_SELECTOR is not Base Sepolia.");
+  }
+  if (snapshot.sentinelTier == null || tierRank(snapshot.sentinelTier) >= tierRank(cfg.rebalancer.proposalBlockedFromTier)) {
+    return base("SKIP", SKIP_REBALANCER_SENTINEL + " tier " + (snapshot.sentinelTier ?? "unavailable") + ".");
   }
 
   const proposal = evaluateRebalancer(snapshot, cfg.rebalancer);

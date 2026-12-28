@@ -53,7 +53,7 @@ export function decodeKeeperWriteRead(
   return decodeCreKeeperRead(keeperWriteTarget(cfg), results, error, nowSeconds);
 }
 
-export function planKeeperWrite(cfg: WriterConfig, read: CreKeeperRead): KeeperWritePlan {
+export function planKeeperWrite(cfg: WriterConfig, read: CreKeeperRead, nowSeconds: number): KeeperWritePlan {
   const gasLimit = "950000" as const;
   if (cfg.gasLimit !== "950000" || CRE_KEEPER_GAS_LIMIT !== 950_000) {
     throw new Error("gasLimit must stay 950000, the adapter fork assertion");
@@ -71,7 +71,7 @@ export function planKeeperWrite(cfg: WriterConfig, read: CreKeeperRead): KeeperW
     };
   }
   const decision = buildCreKeeperPoke({
-    readAt: read.readAt,
+    readAt: nowSeconds,
     keeper: cfg.keeper || V1_TESTNET_KEEPER,
     adapter: cfg.keeperAdapter,
     reportExpirySeconds: cfg.reportExpirySeconds,

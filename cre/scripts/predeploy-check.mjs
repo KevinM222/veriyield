@@ -22,7 +22,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { alertingOffGate, configSanityGate, liveMonitorWorkflowGate, solanaConfigGate, solanaLiveGate, forbiddenCommandScan, manifestGate, secretScan, simulationGate, workflowYamlGate } from "./lib/gates.mjs";
+import { alertingOffGate, configSanityGate, liveMonitorWorkflowGate, solanaConfigGate, solanaLiveGate, forbiddenCommandScan, manifestGate, secretScan, simulationGate, workflowYamlGate, writerGate } from "./lib/gates.mjs";
 import { v2ConfigGate } from "./lib/gatesV2.mjs";
 import { creBinary, simulate } from "./lib/runSim.mjs";
 
@@ -90,6 +90,12 @@ record("static", "config-sanity", r, ms);
 record("static", "solana-config", r, ms);
 [r, ms] = timed(() => liveMonitorWorkflowGate(readFileSync(join(repo, ".github/workflows/cre-live-monitor.yml"), "utf8")));
 record("static", "live-monitor-workflow", r, ms);
+[r, ms] = timed(() => writerGate(
+  readFileSync(join(creDir, "veriyield-writer/workflow.yaml"), "utf8"),
+  json(join(creDir, "veriyield-writer/config.sepolia.json")),
+  sepoliaV2Cfg,
+));
+record("static", "writer-simulation-only", r, ms);
 
 if (!offline) {
   // ---------------------------------------------------------------- build gates

@@ -19,3 +19,12 @@ export function assertWriteReportOk(writeResult: {
   }
   return writeResult.txHash;
 }
+
+/** Adapters can emit ReportRejected and return. A successful write must still advance lastNonce. */
+export function assertNonceAdvanced(lastNonceAfter: bigint, expectedNonce: bigint): void {
+  if (lastNonceAfter !== expectedNonce) {
+    throw new Error(
+      `adapter lastNonce ${lastNonceAfter} did not advance to ${expectedNonce}; the report was rejected without reverting`,
+    );
+  }
+}

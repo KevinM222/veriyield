@@ -131,6 +131,7 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
 
     bytes32 public constant PLACEHOLDER_KEEPER_WORKFLOW_ID = keccak256("veriyield.cre.keeper.placeholder");
     bytes32 public constant PLACEHOLDER_RECEIVER_WORKFLOW_ID = keccak256("veriyield.cre.workflow.placeholder");
+    bytes32 public constant PLACEHOLDER_REBALANCER_WORKFLOW_ID = keccak256("veriyield.cre.rebalancer.placeholder");
     address public constant PLACEHOLDER_WORKFLOW_OWNER = 0x278153327E62d01aa0702a1941b58942ABf08f2F;
     address public constant PLACEHOLDER_WORKFLOW_OWNER_B = 0xa31Cf7629D1c9409fCE0Ed25E9260D0FAeC60249;
 
@@ -430,6 +431,7 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
         if (workflowOwner == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();
         if (
             id == PLACEHOLDER_KEEPER_WORKFLOW_ID || id == PLACEHOLDER_RECEIVER_WORKFLOW_ID
+                || id == PLACEHOLDER_REBALANCER_WORKFLOW_ID
                 || workflowOwner == PLACEHOLDER_WORKFLOW_OWNER || workflowOwner == PLACEHOLDER_WORKFLOW_OWNER_B
         ) revert PlaceholderWorkflow();
     }

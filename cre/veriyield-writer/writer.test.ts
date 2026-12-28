@@ -15,7 +15,9 @@ import {
   planRebalancerWrite,
   rebalancerWriteCalls,
 } from "./rebalancerWrite";
-import { RECEIVER_EXECUTION_REVERTED, RECEIVER_EXECUTION_SUCCESS, TX_STATUS_SUCCESS, assertWriteReportOk } from "./writeReportCheck";
+import { RECEIVER_EXECUTION_REVERTED, RECEIVER_EXECUTION_SUCCESS, TX_STATUS_SUCCESS, assertNonceAdvanced, assertWriteReportOk } from "./writeReportCheck";
+import { sentinelExtraCalls, sentinelTierFromWrite } from "./sentinelWrite";
+import { evaluateSentinel } from "../peg-rate-verification/sentinel";
 
 const cfg = writerConfigSchema.parse(configJson);
 const NOW = 1_800_000_000;
@@ -115,7 +117,7 @@ describe("handler 0 keeper", () => {
   });
 
   it("SKIPs when the placeholder adapter cannot be read", () => {
-    const plan = planKeeperWrite(cfg, decodeKeeperWriteRead(cfg, null, "empty return data (no contract or no such function)", NOW));
+    const plan = planKeeperWrite(cfg, decodeKeeperWriteRead(cfg, null, "empty return data (no contract or no such function)", NOW), NOW);
     expect(plan.status).toBe("SKIP");
     expect(plan.detail).toContain(SKIP_KEEPER_ADAPTER);
     expect(plan.report).toBeNull();
@@ -123,16 +125,17 @@ describe("handler 0 keeper", () => {
   });
 
   it("encodes an action-4 poke when the adapter is readable and preview is due", () => {
-    const plan = planKeeperWrite(cfg, decodeKeeperWriteRead(cfg, keeperResults(true), undefined, NOW));
+    const plan = planKeeperWrite(cfg, decodeKeeperWriteRead(cfg, keeperResults(true), undefined, NOW), NOW + 40);
     expect(plan.status).toBe("WRITE");
     const decoded = decodeKeeperPokeReport(plan.report!);
     expect(decoded.action).toBe(ACTION_POKE);
     expect(decoded.nonce).toBe(1n);
+    expect(decoded.expiry).toBe(BigInt(NOW + 40 + cfg.reportExpirySeconds));
     expect(decoded.receiver.toLowerCase()).toBe(cfg.keeperAdapter.toLowerCase());
   });
 
   it("HOLDs when preview says the poke is not due", () => {
-    const plan = planKeeperWrite(cfg, decodeKeeperWriteRead(cfg, keeperResults(false), undefined, NOW));
+    const plan = planKeeperWrite(cfg, decodeKeeperWriteRead(cfg, keeperResults(false), undefined, NOW), NOW);
     expect(plan.status).toBe("HOLD");
   });
 });
@@ -153,6 +156,18 @@ describe("handler 1 rebalancer", () => {
     const plan = planRebalancerGate(cfg, snap({ receiver: { ...snap().receiver!, isAllocator: false } }));
     expect(plan.status).toBe("SKIP");
     expect(plan.detail).toBe(SKIP_REBALANCER_NOT_ALLOCATOR);
+  });
+
+  it("SKIPs at sentinel WARNING", () => {
+    const plan = planRebalancerGate(cfg, snap({ sentinelTier: "WARNING" }));
+    expect(plan.status).toBe("SKIP");
+    expect(plan.detail).toContain("WARNING");
+  });
+
+  it("SKIPs at sentinel CRITICAL", () => {
+    const plan = planRebalancerGate(cfg, snap({ sentinelTier: "CRITICAL" }));
+    expect(plan.status).toBe("SKIP");
+    expect(plan.detail).toContain("CRITICAL");
   });
 
   it("asks for preview when the adapter is live and authorized", () => {
@@ -202,5 +217,22 @@ describe("writeReport reply checks", () => {
   it("throws when the receiver execution reverted or is missing", () => {
     expect(() => assertWriteReportOk({ txStatus: TX_STATUS_SUCCESS, txHash: hash, receiverContractExecutionStatus: RECEIVER_EXECUTION_REVERTED })).toThrow(/receiver contract execution/);
     expect(() => assertWriteReportOk({ txStatus: TX_STATUS_SUCCESS, txHash: hash })).toThrow(/missing/);
+  });
+  it("fails when a successful write did not advance lastNonce", () => {
+    expect(() => assertNonceAdvanced(0n, 1n)).toThrow(/did not advance/);
+    expect(() => assertNonceAdvanced(1n, 1n)).not.toThrow();
+  });
+});
+
+describe("sentinel reuse", () => {
+  it("uses the monitor evaluateSentinel export", () => {
+    expect(typeof evaluateSentinel).toBe("function");
+    expect(sentinelExtraCalls(cfg).length).toBe(11);
+    expect(rebalancerWriteCalls(cfg).length).toBeGreaterThan(17 + 11 - 1);
+  });
+
+  it("treats a failed read as a blocking sentinel tier", () => {
+    const tier = sentinelTierFromWrite(cfg, null, "rpc down", NOW);
+    expect(["WARNING", "CRITICAL"]).toContain(tier);
   });
 });

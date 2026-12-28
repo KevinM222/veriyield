@@ -19,9 +19,11 @@ import {
   prepareReportRequest,
   type Runtime,
 } from "@chainlink/cre-sdk";
-import { type Address, zeroAddress } from "viem";
+import { type Address, decodeFunctionResult, encodeFunctionData, parseAbi, zeroAddress } from "viem";
 import { decodeAggregate3, encodeAggregate3, failure } from "../peg-rate-verification/multicall";
 import { writerConfigSchema, type WriterConfig } from "./config";
+import { decodeKeeperPokeReport } from "../peg-rate-verification/creKeeperReport";
+import { decodeRebalancerReport } from "../peg-rate-verification/creRebalancerReport";
 import { decodeKeeperWriteRead, keeperWriteCalls, planKeeperWrite } from "./keeperWrite";
 import {
   decodePreviewReason,
@@ -31,7 +33,8 @@ import {
   planRebalancerWrite,
   rebalancerWriteCalls,
 } from "./rebalancerWrite";
-import { assertWriteReportOk } from "./writeReportCheck";
+import { sentinelTierFromWrite } from "./sentinelWrite";
+import { assertNonceAdvanced, assertWriteReportOk } from "./writeReportCheck";
 
 function evmClientFor(chainName: string): EVMClient {
   const network = getNetwork({ chainFamily: "evm", chainSelectorName: chainName });
@@ -81,12 +84,21 @@ function onKeeper(runtime: Runtime<WriterConfig>, client: EVMClient): string {
   } catch (e) {
     error = failure(e).error;
   }
-  const plan = planKeeperWrite(cfg, decodeKeeperWriteRead(cfg, results, error, nowSeconds));
+  const plan = planKeeperWrite(cfg, decodeKeeperWriteRead(cfg, results, error, nowSeconds), nowSeconds);
   runtime.log(plan.status + ": " + plan.detail.slice(0, 900));
   if (plan.status !== "WRITE" || !plan.report) return JSON.stringify({ ...plan, write: null });
   const write = writeReport(runtime, client, cfg.keeperAdapter, plan.report, cfg.gasLimit);
+  const expected = decodeKeeperPokeReport(plan.report).nonce;
+  assertNonceAdvanced(readLastNonce(runtime, client, cfg.keeperAdapter), expected);
   runtime.log(`keeper writeReport: ${write.txHash}`);
   return JSON.stringify({ ...plan, write });
+}
+
+const nonceAbi = parseAbi(["function lastNonce() view returns (uint64)"]);
+
+function readLastNonce(runtime: Runtime<WriterConfig>, client: EVMClient, adapter: string): bigint {
+  const reply = readLatest(runtime, client, adapter, encodeFunctionData({ abi: nonceAbi, functionName: "lastNonce" })).result();
+  return decodeFunctionResult({ abi: nonceAbi, functionName: "lastNonce", data: bytesToHex(reply.data) }) as bigint;
 }
 
 function onRebalancer(runtime: Runtime<WriterConfig>, client: EVMClient): string {
@@ -102,7 +114,8 @@ function onRebalancer(runtime: Runtime<WriterConfig>, client: EVMClient): string
   } catch (e) {
     error = failure(e).error;
   }
-  const snapshot = decodeRebalancerWrite(cfg, results, error, nowSeconds);
+  const tier = sentinelTierFromWrite(cfg, results, error, nowSeconds);
+  const snapshot = decodeRebalancerWrite(cfg, results, error, nowSeconds, tier);
   const gated = planRebalancerGate(cfg, snapshot);
   if (gated.status !== "PREVIEW" || !gated.strategy || !gated.targetDebt || !gated.maxLossBps) {
     runtime.log(gated.status + ": " + gated.detail.slice(0, 900));
@@ -125,6 +138,8 @@ function onRebalancer(runtime: Runtime<WriterConfig>, client: EVMClient): string
   runtime.log(plan.status + ": " + plan.detail.slice(0, 900));
   if (plan.status !== "WRITE" || !plan.report) return JSON.stringify({ ...plan, write: null });
   const write = writeReport(runtime, client, cfg.rebalancerAdapter, plan.report, cfg.gasLimit);
+  const expected = decodeRebalancerReport(plan.report).nonce;
+  assertNonceAdvanced(readLastNonce(runtime, client, cfg.rebalancerAdapter), expected);
   runtime.log(`rebalancer writeReport: ${write.txHash}`);
   return JSON.stringify({ ...plan, write });
 }
