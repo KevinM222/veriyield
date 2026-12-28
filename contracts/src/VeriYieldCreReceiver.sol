@@ -126,6 +126,13 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
     error BadParams();
     error CallFailed();
     error InsufficientGas();
+    error PlaceholderWorkflow();
+    error EmptyForwarders();
+
+    bytes32 public constant PLACEHOLDER_KEEPER_WORKFLOW_ID = keccak256("veriyield.cre.keeper.placeholder");
+    bytes32 public constant PLACEHOLDER_RECEIVER_WORKFLOW_ID = keccak256("veriyield.cre.workflow.placeholder");
+    address public constant PLACEHOLDER_WORKFLOW_OWNER = 0x278153327E62d01aa0702a1941b58942ABf08f2F;
+    address public constant PLACEHOLDER_WORKFLOW_OWNER_B = 0xa31Cf7629D1c9409fCE0Ed25E9260D0FAeC60249;
 
     struct Init {
         address strategy;
@@ -146,6 +153,7 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
                 || init.strategy.code.length == 0 || init.guard.code.length == 0
                 || init.guardianModule.code.length == 0 || init.timelock.code.length == 0
         ) revert BadParams();
+        _rejectUnusableWorkflow(init.workflowId, init.workflowName, init.workflowOwner);
         STRATEGY = init.strategy;
         GUARD = init.guard;
         GUARDIAN_MODULE = init.guardianModule;
@@ -160,6 +168,7 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
         emit MinGasUpdated(DEFAULT_MIN_GAS);
         emit NonceGapUpdated(DEFAULT_MAX_NONCE_GAP);
         uint256 n = forwarders.length;
+        if (n == 0) revert EmptyForwarders();
         for (uint256 i = 0; i < n; ++i) {
             if (forwarders[i] == address(0)) revert BadParams();
             if (forwarders[i] == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();
@@ -297,7 +306,7 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
     /// An old tuple can stay allowed, with an expiry, while the new one is added.
     function setWorkflow(bytes32 id, string calldata name, address workflowOwner, bool ok, uint64 expiry) external {
         if (msg.sender != TIMELOCK) revert NotGovernor();
-        if (id == bytes32(0) || workflowOwner == address(0) || bytes(name).length == 0) revert BadParams();
+        _rejectUnusableWorkflow(id, name, workflowOwner);
         bytes10 encoded = encodeWorkflowName(name);
         bytes32 key = workflowKey(id, encoded, workflowOwner);
         if (ok && !allowedWorkflows[key]) {
@@ -413,6 +422,27 @@ contract VeriYieldCreReceiver is ReentrancyGuard, IReceiver {
 
     /// @dev The first 62 bytes are the workflow identity. Byte 62 is the `bytes2`
     /// report id both forwarders append. The id is not an allow-list field.
+    /// @dev Zero values, the simulation forwarder, and the dry-run placeholder
+    /// tuple already named in this repo are not a workflow. Same check as
+    /// {VeriYieldCreKeeperAdapter}.
+    function _rejectUnusableWorkflow(bytes32 id, string memory workflowName, address workflowOwner) internal pure {
+        if (id == bytes32(0) || workflowOwner == address(0) || !_hasWorkflowName(workflowName)) revert BadParams();
+        if (workflowOwner == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();
+        if (
+            id == PLACEHOLDER_KEEPER_WORKFLOW_ID || id == PLACEHOLDER_RECEIVER_WORKFLOW_ID
+                || workflowOwner == PLACEHOLDER_WORKFLOW_OWNER || workflowOwner == PLACEHOLDER_WORKFLOW_OWNER_B
+        ) revert PlaceholderWorkflow();
+    }
+
+    function _hasWorkflowName(string memory workflowName) internal pure returns (bool) {
+        bytes memory raw = bytes(workflowName);
+        if (raw.length == 0) return false;
+        for (uint256 i = 0; i < raw.length; ++i) {
+            if (raw[i] != 0x20) return true;
+        }
+        return false;
+    }
+
     function _decodeMetadata(bytes calldata metadata)
         internal
         pure

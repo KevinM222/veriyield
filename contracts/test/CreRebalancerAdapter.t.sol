@@ -330,6 +330,12 @@ contract CreRebalancerAdapterTest is Test {
         new VeriYieldCreRebalancerAdapter(_init(), fw);
     }
 
+    function test_constructorRejectsEmptyForwarders() public {
+        address[] memory none = new address[](0);
+        vm.expectRevert(VeriYieldCreRebalancerAdapter.EmptyForwarders.selector);
+        new VeriYieldCreRebalancerAdapter(_init(), none);
+    }
+
     function test_constructorRejectsZeroSequencerFeed() public {
         address[] memory fw = new address[](1);
         fw[0] = forwarder;

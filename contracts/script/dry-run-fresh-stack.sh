@@ -6,6 +6,11 @@ cd "$(dirname "$0")/.."
 
 RPC="${BASE_SEPOLIA_RPC_URL:-https://sepolia.base.org}"
 export BASE_SEPOLIA_RPC_URL="$RPC"
+# Test-only tuple so the receiver constructor's PlaceholderWorkflow check can
+# pass in this no-broadcast dry-run. Not a live CRE workflow.
+export CRE_RECEIVER_WORKFLOW_ID="${CRE_RECEIVER_WORKFLOW_ID:-0x3333333333333333333333333333333333333333333333333333333333333333}"
+export CRE_RECEIVER_WORKFLOW_NAME="${CRE_RECEIVER_WORKFLOW_NAME:-ci-dry-run-receiver}"
+export CRE_RECEIVER_WORKFLOW_OWNER="${CRE_RECEIVER_WORKFLOW_OWNER:-0x3333333333333333333333333333333333333333}"
 unset VERIYIELD_TESTNET_PRIVATE_KEY || true
 unset PRIVATE_KEY || true
 unset ETH_PRIVATE_KEY || true

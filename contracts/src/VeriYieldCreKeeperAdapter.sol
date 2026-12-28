@@ -113,6 +113,7 @@ contract VeriYieldCreKeeperAdapter is ReentrancyGuard, IReceiver {
     error WrongDeploymentChain(uint256 chainId);
     error NoCustody();
     error PlaceholderWorkflow();
+    error EmptyForwarders();
 
     struct Init {
         address keeper;
@@ -148,6 +149,7 @@ contract VeriYieldCreKeeperAdapter is ReentrancyGuard, IReceiver {
         emit MinGasUpdated(DEFAULT_MIN_GAS);
         emit NonceGapUpdated(DEFAULT_MAX_NONCE_GAP);
         uint256 n = forwarders.length;
+        if (n == 0) revert EmptyForwarders();
         for (uint256 i = 0; i < n; ++i) {
             if (forwarders[i] == address(0)) revert BadParams();
             if (forwarders[i] == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();

@@ -37,3 +37,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Handler tests (CRE SDK test runtime)
         run: bun test ./handler_spec.ts
+      - name: Keeper write workflow unit tests
+        working-directory: cre/keeper-write
+        run: npm ci --no-audit --no-fund && npx tsc --noEmit -p . && npx vitest run
