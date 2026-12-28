@@ -17,7 +17,7 @@ Handler 0, keeper, cron `0 0 */12 * * *`:
 Handler 1, rebalancer, cron `0 0 6,18 * * *` (offset from the keeper):
 
 1. One Multicall3 read at the latest block: the rebalancer views, plus the extra views `evaluateSentinel` needs (hook, sequencer, guardian, strategy report age). The tier comes from the monitor's `evaluateSentinel`, not a hardcoded NORMAL.
-2. **SKIP** unless the adapter returns nonce state (it has code) and `AllocatorGuard.allocators(adapter)` is true. Also SKIP if `paused()` is true, or if the sentinel tier is at or above `proposalBlockedFromTier` (`WARNING`).
+2. **SKIP** unless the adapter returns nonce state (it has code) and `AllocatorGuard.allocators(adapter)` is true. Also SKIP if `paused()` is true, or if the sentinel tier is at or above `proposalBlockedFromTier` (`WARNING`). The allocation target is the on-chain `capBps`, `capAbs` and `minIdleBps` read each run. `targetDebtBps` is 10000 and `idleBufferBps` defaults to 0 so a 100% cap with a 0% idle floor can be fully invested. The sentinel stays NORMAL when strategy debt is 100% of a 100% cap, and warns only above `capUtilization.warningBps` (default 10000).
 3. Build the allocation proposal with the existing Agent 3A engine, then call `previewSetTargetDebt`. SKIP if that view reverts (sequencer) or returns a non-zero reason (feed staleness, depeg, guardrails, delta).
 4. Encode the action-5 report with `cre/peg-rate-verification/creRebalancerReport.ts` and write it the same way as the keeper handler. After SUCCESS, read `lastNonce` and fail if it did not advance.
 

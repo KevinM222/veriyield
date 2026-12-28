@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { creKeeperReadAbi } from "../peg-rate-verification/creKeeperRead";
 import { ACTION_POKE, decodeKeeperPokeReport } from "../peg-rate-verification/creKeeperReport";
 import { ACTION_SET_TARGET_DEBT, decodeRebalancerReport } from "../peg-rate-verification/creRebalancerReport";
-import type { RebalancerSnapshot } from "../peg-rate-verification/rebalancer";
+import { evaluateRebalancer, type RebalancerSnapshot } from "../peg-rate-verification/rebalancer";
 import configJson from "./config.sepolia.json";
 import { PLACEHOLDER_KEEPER_ADAPTER, PLACEHOLDER_REBALANCER_ADAPTER, writerConfigSchema } from "./config";
 import { SKIP_KEEPER_ADAPTER, decodeKeeperWriteRead, keeperWriteCalls, planKeeperWrite } from "./keeperWrite";
@@ -168,6 +168,26 @@ describe("handler 1 rebalancer", () => {
     const plan = planRebalancerGate(cfg, snap({ sentinelTier: "CRITICAL" }));
     expect(plan.status).toBe("SKIP");
     expect(plan.detail).toContain("CRITICAL");
+  });
+
+  it("targets the on-chain cap when capBps is 10000, minIdleBps is 0 and idleBufferBps is 0", () => {
+    const open = {
+      ...cfg,
+      rebalancer: { ...cfg.rebalancer, targetDebtBps: 10_000, idleBufferBps: 0 },
+    };
+    const snapshot = snap({
+      guard: {
+        ...snap().guard!,
+        capAbs: 50_000n * U,
+        capBps: 10_000n,
+        minIdleBps: 0n,
+        epochMoveBps: 10_000n,
+      },
+    });
+    const proposal = evaluateRebalancer(snapshot, open.rebalancer);
+    const allocation = proposal.lanes.find((lane) => lane.lane === "allocation");
+    expect(allocation?.proposal?.args.targetDebt).toBe(String(50_000n * U));
+    expect(planRebalancerGate(open, snapshot).status).toBe("PREVIEW");
   });
 
   it("asks for preview when the adapter is live and authorized", () => {

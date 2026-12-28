@@ -1,5 +1,5 @@
 {
-  "_note": "Base Sepolia (84532) read-only vault check (target sepolia-settings). Vault, strategy, hook, asset (usdc), aUSDC and the USDC/USD feed are copied from contracts/deployments/base-sepolia.json (the Vault bot's committed live manifest, PR #40); vaultReport.test.ts fails if they drift. No sequencer feed exists on Sepolia, so there is no sequencer check. governance addresses (guardian, guardianModule, allocator, allocatorGuard, reporter, roleManager, timelocks) are also copied from the manifest; allocatorExpected pins the live allocator-guard limits read on 3 Dec 2026 so loosening is flagged. readBlock is latest because Base Sepolia finalized blocks trail the head by ~23 min (measured 3 Dec 2026), which hid a 6m41s 5,000 USDC deposit window. flow pins the 10 USDC dead-address seed shares and a 5,000 USDC single-withdrawal coverage target (the size of the 3 Dec live test).",
+  "_note": "Base Sepolia (84532) read-only vault check (target sepolia-settings). Vault, strategy, hook, asset (usdc), aUSDC and the USDC/USD feed are copied from contracts/deployments/base-sepolia.json (the Vault bot's committed live manifest, PR #40); vaultReport.test.ts fails if they drift. No sequencer feed exists on Sepolia, so there is no sequencer check. governance addresses (guardian, guardianModule, allocator, allocatorGuard, reporter, roleManager, timelocks) are also copied from the manifest; allocatorExpected pins the live allocator-guard limits read on 3 Dec 2026 so loosening is flagged. Update that pin to capBps 10000 and minIdleBps 0 in the same change that Vault's limit update lands; do not change it before the on-chain values move. readBlock is latest because Base Sepolia finalized blocks trail the head by ~23 min (measured 3 Dec 2026), which hid a 6m41s 5,000 USDC deposit window. flow pins the 10 USDC dead-address seed shares and a 5,000 USDC single-withdrawal coverage target (the size of the 3 Dec live test).",
   "cronSchedule": "0 */15 * * * *",
   "alerting": {
     "enabled": false,
@@ -39,6 +39,7 @@
         "cooldown": 3600,
         "minIdleBps": 2000
       },
+      "_allocatorExpectedNote": "Security pin, not a chain read. Keep 8000/2000 until Vault's limit update lands, then set capBps 10000 and minIdleBps 0 in the same change. A pin mismatch fails allocator-params; it does not raise the sentinel tier.",
       "capUtilizationWarnBps": 8000,
       "maxReportAgeSeconds": 172800
     },

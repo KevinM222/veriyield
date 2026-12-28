@@ -1,5 +1,5 @@
 {
-  "_note": "Base Sepolia combined CRE writer. keeperAdapter and rebalancerAdapter are placeholders with no code until those contracts are deployed. No adapter address is invented as a live deployment. Mainnet is not configured. The rebalancer handler is gated on-chain: it SKIPs unless the adapter is readable and AllocatorGuard.allocators(adapter) is true.",
+  "_note": "Base Sepolia combined CRE writer. keeperAdapter and rebalancerAdapter are placeholders with no code until those contracts are deployed. No adapter address is invented as a live deployment. Mainnet is not configured. The rebalancer handler is gated on-chain: it SKIPs unless the adapter is readable and AllocatorGuard.allocators(adapter) is true. The allocation target uses the on-chain capBps, capAbs and minIdleBps each run. idleBufferBps defaults to 0 and stays configurable. sentinel.capUtilization.warningBps 10000 means 100% of the on-chain cap stays NORMAL.",
   "chainSelectorName": "ethereum-testnet-sepolia-base-1",
   "readBlock": "latest",
   "multicall3": "0xcA11bde05977b3631167028862bE2a173976CA11",
@@ -31,7 +31,7 @@
   "sentinel": {
     "chainId": 84532,
     "depeg": { "watchBps": 50, "warningBps": 100, "criticalBps": 200 },
-    "capUtilization": { "watchBps": 8000, "warningBps": 9500 },
+    "capUtilization": { "warningBps": 10000 },
     "idleCriticalFractionBps": 5000,
     "reporter": { "watchAgeSeconds": 43200, "warningAgeSeconds": 172800 },
     "strategyLoss": { "warningBps": 10, "criticalBps": 100 },
@@ -45,8 +45,8 @@
     "tradingStrategy": null,
     "ethUsdFeed": "0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1",
     "weth": "0x4200000000000000000000000000000000000006",
-    "targetDebtBps": 5000,
-    "idleBufferBps": 500,
+    "targetDebtBps": 10000,
+    "idleBufferBps": 0,
     "minMoveBps": 100,
     "minMoveUnits": 1000000,
     "increaseMaxLossBps": 0,

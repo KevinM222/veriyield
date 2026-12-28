@@ -93,7 +93,8 @@ describe("sentinel config: schema and drift against the contracts", () => {
     const bad = (patch: object) => sentinelConfigSchema.safeParse({ ...sc, ...patch }).success;
     expect(bad({})).toBe(true);
     expect(bad({ depeg: { watchBps: 100, warningBps: 100, criticalBps: 200 } })).toBe(false);
-    expect(bad({ capUtilization: { watchBps: 9500, warningBps: 9000 } })).toBe(false);
+    expect(bad({ capUtilization: { warningBps: 9999 } })).toBe(false);
+    expect(bad({ capUtilization: { warningBps: 10000 } })).toBe(true);
     expect(bad({ reporter: { watchAgeSeconds: 10, warningAgeSeconds: 10 } })).toBe(false);
     expect(bad({ strategyLoss: { warningBps: 100, criticalBps: 10 } })).toBe(false);
     expect(bad({ depeg: { watchBps: -1, warningBps: 100, criticalBps: 200 } })).toBe(false);
@@ -278,17 +279,44 @@ describe("sequencer uptime (OracleDepositHook._sequencerOk)", () => {
 describe("vault and strategy health", () => {
   it.each([
     [7_999n, "NORMAL"],
-    [8_000n, "WATCH"],
-    [9_499n, "WATCH"],
-    [9_500n, "WARNING"],
-    [10_000n, "WARNING"],
-  ] as const)("cap utilization %s bps -> %s (no guardian action)", (bpsUsed, tier) => {
-    const r = run((s) => (s.hook.cap = (50_000n * U * 10_000n) / bpsUsed));
+    [8_000n, "NORMAL"],
+    [9_500n, "NORMAL"],
+    [10_000n, "NORMAL"],
+  ] as const)("allocator-cap utilization %s bps -> %s (no guardian action)", (bpsUsed, tier) => {
+    const r = run((s) => {
+      s.allocator.capBps = 10_000n;
+      s.allocator.capAbs = 50_000n * U;
+      s.allocator.minIdleBps = 0n;
+      s.vault.totalIdle = 0n;
+      s.strategy.currentDebt = (50_000n * U * bpsUsed) / 10_000n;
+      s.strategy.totalAssets = s.strategy.currentDebt;
+      s.strategy.maxDebt = 50_000n * U;
+    });
     expect(r.tier).toBe(tier);
     expect(r.proposals).toEqual([]);
   });
-  it("cap 0 with assets counts as 100% used", () => {
-    expect(codes(run((s) => (s.hook.cap = 0n)))).toEqual(["CAP_UTILIZATION:WARNING"]);
+  it("100% of a 100% on-chain cap stays NORMAL", () => {
+    const r = run((s) => {
+      s.allocator.capBps = 10_000n;
+      s.allocator.capAbs = 50_000n * U;
+      s.allocator.minIdleBps = 0n;
+      s.vault.totalIdle = 0n;
+      s.strategy.currentDebt = 50_000n * U;
+      s.strategy.totalAssets = 50_000n * U;
+      s.strategy.maxDebt = 50_000n * U;
+    });
+    expect(r.tier).toBe("NORMAL");
+    expect(r.metrics.capUtilizationBps).toBe(10_000);
+  });
+  it("debt over the on-chain allocator cap is WARNING", () => {
+    const r = run((s) => {
+      s.allocator.capBps = 10_000n;
+      s.allocator.capAbs = 50_000n * U;
+      s.strategy.currentDebt = 50_100n * U;
+      s.strategy.totalAssets = s.strategy.currentDebt;
+      s.strategy.maxDebt = 60_000n * U;
+    });
+    expect(codes(r)).toContain("CAP_UTILIZATION:WARNING");
   });
   it("idle exactly at the floor is NORMAL; one unit below is WARNING with a deallocate that restores the floor", () => {
     const floor = 10_000n * U;
@@ -318,7 +346,7 @@ describe("vault and strategy health", () => {
       s.strategy.totalAssets = 41_000n * U;
       s.vault.totalIdle = 10_000n * U;
     });
-    expect(codes(r)).toEqual(["DEBT_OVER_ALLOCATOR_CAP:WARNING"]);
+    expect(codes(r)).toEqual(["CAP_UTILIZATION:WARNING", "DEBT_OVER_ALLOCATOR_CAP:WARNING"]);
     expect(r.proposals.map((p) => [p.action, p.args.targetDebt])).toEqual([["deallocate", String(40_000n * U)]]);
   });
   it("debt above max_debt proposes deallocating to max_debt; the lowest target wins when several apply", () => {
