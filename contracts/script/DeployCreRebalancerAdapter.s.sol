@@ -55,6 +55,7 @@ contract DeployCreRebalancerAdapter is Script {
         address guard = json.readAddress(".allocatorGuard");
         address module = json.readAddress(".guardianModule");
         address timelock = json.readAddress(".timelock72");
+        address sequencerFeed = json.readAddress(".sequencerBypass");
         address[] memory forwarders = new address[](1);
         forwarders[0] = TestnetConstants.CRE_FORWARDER;
         (bytes32 workflowId, string memory workflowName, address workflowOwner) = _workflowTuple();
@@ -67,6 +68,8 @@ contract DeployCreRebalancerAdapter is Script {
                     guardianModule: module,
                     timelock: timelock,
                     priceFeed: TestnetConstants.USDC_USD_FEED,
+                    sequencerFeed: sequencerFeed,
+                    sequencerGracePeriod: 0,
                     chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                     workflowId: workflowId,
                     workflowName: workflowName,
@@ -75,7 +78,7 @@ contract DeployCreRebalancerAdapter is Script {
                 forwarders
             )
         );
-        _assertWired(VeriYieldCreRebalancerAdapter(payable(adapter)), vault, strategy, guard, module);
+        _assertWired(VeriYieldCreRebalancerAdapter(payable(adapter)), vault, strategy, guard, module, sequencerFeed);
         return adapter;
     }
 
@@ -84,7 +87,8 @@ contract DeployCreRebalancerAdapter is Script {
         address vault,
         address strategy,
         address guard,
-        address module
+        address module,
+        address sequencerFeed
     ) internal view {
         if (wired.VAULT() != vault) revert NotWired();
         if (wired.STRATEGY() != strategy) revert NotWired();
@@ -93,6 +97,8 @@ contract DeployCreRebalancerAdapter is Script {
         if (wired.isForwarder(TestnetConstants.CRE_SIM_FORWARDER)) revert NotWired();
         if (wired.CHAIN_SELECTOR() != TestnetConstants.CRE_CHAIN_SELECTOR) revert NotWired();
         if (wired.PRICE_FEED() != TestnetConstants.USDC_USD_FEED) revert NotWired();
+        if (wired.SEQUENCER_FEED() != sequencerFeed) revert NotWired();
+        if (wired.SEQUENCER_GRACE_PERIOD() != BaseConstants.SEQUENCER_GRACE) revert NotWired();
         if (GuardianModule(module).guardian() == address(0)) revert NotWired();
         if (AllocatorGuard(guard).allocators(address(wired))) revert NotWired();
     }

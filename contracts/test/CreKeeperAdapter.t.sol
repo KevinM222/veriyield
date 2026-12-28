@@ -430,6 +430,10 @@ contract CreKeeperAdapterTest is Test {
         zeroForwarder[0] = address(0);
         vm.expectRevert(VeriYieldCreKeeperAdapter.BadParams.selector);
         new VeriYieldCreKeeperAdapter(_init(address(keeper), address(module)), zeroForwarder);
+
+        address[] memory emptyForwarders = new address[](0);
+        vm.expectRevert(VeriYieldCreKeeperAdapter.EmptyForwarders.selector);
+        new VeriYieldCreKeeperAdapter(_init(address(keeper), address(module)), emptyForwarders);
     }
 
     function test_constructorHappyPathWithRealisticTuple() public {

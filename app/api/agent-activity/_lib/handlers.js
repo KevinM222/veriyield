@@ -1,4 +1,4 @@
-// GET /api/agent-activity: the CURRENT decisions of Agent 1 (sentinel), Agent 2 (keeper) and Agent 3A (rebalancer),
+// GET /api/agent-activity: the CURRENT decisions of Agent 1 (sentinel), Agent 2 (keeper), Agent 3A (rebalancer) and Agent 3B (rebalancer execute),
 // computed from one read-only pass over the Base Sepolia v2 vault at request time and shaped as veriyield.agent-activity/v1.
 // It is NOT a persisted audit history. It signs nothing, sends nothing, uses no key or secret, and makes eth_call reads
 // only (Multicall3 over the same public RPCs as /api/chainlink-status). It is an off-chain runner, not a CRE DON run.
@@ -12,9 +12,9 @@ import { jsonResponse } from './http';
 export const RUNNER = Object.freeze({
   type: 'off-chain-runner',
   creDonRun: false,
-  source: 'cre/peg-rate-verification agent modules (sentinel, keeper, rebalancer) over public Base Sepolia RPCs',
+  source: 'cre/peg-rate-verification agent modules (sentinel, keeper, rebalancer, rebalancer execute) over public Base Sepolia RPCs',
   notice:
-    'This is an off-chain runner on the VeriYield server that evaluates the Agent 1, 2 and 3A decision code on live reads. It is not a Chainlink CRE DON run, nothing is deployed to CRE, and nothing is signed or sent.',
+    'This is an off-chain runner on the VeriYield server that evaluates the Agent 1, 2, 3A and 3B decision code on live reads. The Agent 3B rebalancer executes in simulation only, and its adapter is not deployed yet. It is not a Chainlink CRE DON run, nothing is deployed to CRE, and nothing is signed or sent.',
 });
 
 export const TTL_MS = 60_000;

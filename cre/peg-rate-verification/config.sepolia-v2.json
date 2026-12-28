@@ -1,5 +1,5 @@
 {
-  "_note": "Base Sepolia (84532) read-only monitor for the v2 vault (target sepolia-v2-settings). expectShutdown is true because the current vault 0xf12bbAFe6C26C402aF2C056080bf2bD682E040D0 was deliberately shut down on 16 Dec 2026 (first shut block 72,539,597) ahead of the fresh redeploy. Until contracts/deployments/base-sepolia.v2.redeploy.json is a live broadcast, checks still run against contracts/deployments/base-sepolia.v2.json and a missing candidate is an informational note. Addresses are copied from contracts/deployments/base-sepolia.v2.json (the Vault bot's v2 broadcast, re-verified on-chain 9 Dec 2026); config.test.ts and the predeploy static gate fail if they drift. The v2 contracts have the same ABI as v1 (TestnetVault, OracleDepositHook, GuardianModule, AllocatorGuard, Reporter, VeriYieldRoleManager, VeriYieldTimelock), so the vault, strategy, governance and flow checks are the v1 ones pointed at v2, plus the v2-only checks: the feed as the deposit hook sees it (same cutoff as BaseConstants.STALENESS = heartbeat + margin), timelock minDelay and role holders, vault role masks, and a debt-aware reporter check. The checks are ONE Multicall3 read (1 of CRE's 15); the Agent 2 keeper block adds a second, isolated read (2 of 15). readBlock is latest because Base Sepolia finalized blocks trail the head by ~23 min. The timelocks currently have a 60 s delay on-chain (testnet profile); the 48h/72h names are reported as a warning that is informational on testnet. holders.tempSigners are temporary testnet keys (see REVOKE_TEMP_SIGNERS_RUNBOOK) and are reported, not alarmed.",
+  "_note": "Base Sepolia (84532) read-only monitor for the v2 vault (target sepolia-v2-settings). expectShutdown is true because the current vault 0xf12bbAFe6C26C402aF2C056080bf2bD682E040D0 was deliberately shut down on 16 Dec 2026 (first shut block 72,539,597) ahead of the fresh redeploy. Until contracts/deployments/base-sepolia.v2.redeploy.json is a live broadcast, checks still run against contracts/deployments/base-sepolia.v2.json and a missing candidate is an informational note. allocatorExpected is a security pin and must be updated to capBps 10000 and minIdleBps 0 in the same change that Vault's limit update lands. Addresses are copied from contracts/deployments/base-sepolia.v2.json (the Vault bot's v2 broadcast, re-verified on-chain 9 Dec 2026); config.test.ts and the predeploy static gate fail if they drift. The v2 contracts have the same ABI as v1 (TestnetVault, OracleDepositHook, GuardianModule, AllocatorGuard, Reporter, VeriYieldRoleManager, VeriYieldTimelock), so the vault, strategy, governance and flow checks are the v1 ones pointed at v2, plus the v2-only checks: the feed as the deposit hook sees it (same cutoff as BaseConstants.STALENESS = heartbeat + margin), timelock minDelay and role holders, vault role masks, and a debt-aware reporter check. The checks are ONE Multicall3 read (1 of CRE's 15); the Agent 2 keeper block adds a second, isolated read (2 of 15). readBlock is latest because Base Sepolia finalized blocks trail the head by ~23 min. The timelocks currently have a 60 s delay on-chain (testnet profile); the 48h/72h names are reported as a warning that is informational on testnet. holders.tempSigners are temporary testnet keys (see REVOKE_TEMP_SIGNERS_RUNBOOK) and are reported, not alarmed.",
   "cronSchedule": "0 */15 * * * *",
   "alerting": {
     "enabled": false,
@@ -42,6 +42,7 @@
         "cooldown": 3600,
         "minIdleBps": 2000
       },
+      "_allocatorExpectedNote": "Security pin, not a chain read. Keep 8000/2000 until Vault's limit update lands, then set capBps 10000 and minIdleBps 0 in the same change. A pin mismatch fails allocator-params; it does not raise the sentinel tier.",
       "capUtilizationWarnBps": 8000,
       "maxReportAgeSeconds": 172800
     },
@@ -49,7 +50,7 @@
       "_note": "Agent 1 (Risk & Depeg Sentinel, sentinel.ts): tiers NORMAL < WATCH < WARNING < CRITICAL and UNSIGNED GuardianModule proposals (requiresHumanSignature, never broadcast). Depeg bands are bps from $1 (critical 200 = the hook's DEPEG_MIN/MAX band). deallocateMaxLossBps = BaseConstants.MAX_LOSS_BPS, pauseMaxSeconds = BaseConstants.PAUSE_MAX, reporter.watchAgeSeconds = REPORT_INTERVAL, reporter.warningAgeSeconds = governance.maxReportAgeSeconds; sentinel.test.ts drift-tests all four.",
       "chainId": 84532,
       "depeg": { "watchBps": 50, "warningBps": 100, "criticalBps": 200 },
-      "capUtilization": { "watchBps": 8000, "warningBps": 9500 },
+      "capUtilization": { "warningBps": 10000 },
       "idleCriticalFractionBps": 5000,
       "reporter": { "watchAgeSeconds": 43200, "warningAgeSeconds": 172800 },
       "strategyLoss": { "warningBps": 10, "criticalBps": 100 },

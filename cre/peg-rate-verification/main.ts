@@ -125,46 +125,56 @@ const runMonitor = (runtime: Runtime<Config>, cfg: MonitorConfig) => {
   return JSON.stringify({ ...report, alertDelivery: deliverAlert(runtime, "monitor", report, nowSeconds) });
 };
 
-const runSepolia = (runtime: Runtime<Config>, cfg: SepoliaConfig) => {
-  // One Multicall3 aggregate3 read for the feed, vault, strategy and token balances.
-  const calls = sepoliaCalls(cfg);
-  let decoded;
+const startRead = (
+  runtime: Runtime<Config>,
+  chainName: string,
+  to: string,
+  data: `0x${string}`,
+  block: "finalized" | "latest",
+) => {
   try {
-    const client = evmClientFor(cfg.chainName);
-    const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(calls), cfg.readBlock ?? "finalized").result();
-    decoded = decodeSepolia(decodeAggregate3(bytesToHex(reply.data), calls.length));
+    return { promise: readView(runtime, evmClientFor(chainName), to, data, block), error: undefined as string | undefined };
   } catch (e) {
-    decoded = decodeSepolia(null, errText(e));
+    return { promise: undefined, error: errText(e) };
   }
+};
+
+const finishRead = (pending: { promise?: ReturnType<typeof readView>; error?: string }, expected: number) => {
+  if (!pending.promise) return { results: null, error: pending.error };
+  try {
+    return { results: decodeAggregate3(bytesToHex(pending.promise.result().data), expected), error: undefined as string | undefined };
+  } catch (e) {
+    return { results: null, error: errText(e) };
+  }
+};
+
+const runSepolia = (runtime: Runtime<Config>, cfg: SepoliaConfig) => {
+  const block = cfg.readBlock ?? "finalized";
+  // Start every independent Multicall3 read first, then resolve each one in its own try/catch.
+  const calls = sepoliaCalls(cfg);
+  const vaultPending = startRead(runtime, cfg.chainName, cfg.multicall3, encodeAggregate3(calls), block);
+  const govCalls = governanceCalls(cfg);
+  const govPending = govCalls.length > 0 ? startRead(runtime, cfg.chainName, cfg.multicall3, encodeAggregate3(govCalls), block) : null;
+  const flowCallList = flowCalls(cfg);
+  const flowPending = flowCallList.length > 0 ? startRead(runtime, cfg.chainName, cfg.multicall3, encodeAggregate3(flowCallList), block) : null;
+
+  const vaultRead = finishRead(vaultPending, calls.length);
+  const decoded = vaultRead.results ? decodeSepolia(vaultRead.results) : decodeSepolia(null, vaultRead.error);
   const nowSeconds = Math.floor(runtime.now().getTime() / 1000);
 
   // Second isolated multicall: guardian / allocator guard / reporter / hook coverage. If it fails,
   // its checks fail with the reason; the first multicall's results are unaffected.
   let extraChecks: CheckEntry[] = [];
-  const govCalls = governanceCalls(cfg);
-  if (govCalls.length > 0) {
-    let gov;
-    try {
-      const client = evmClientFor(cfg.chainName);
-      const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(govCalls), cfg.readBlock ?? "finalized").result();
-      gov = decodeGovernance(decodeAggregate3(bytesToHex(reply.data), govCalls.length));
-    } catch (e) {
-      gov = decodeGovernance(null, errText(e));
-    }
+  if (govPending) {
+    const govRead = finishRead(govPending, govCalls.length);
+    const gov = govRead.results ? decodeGovernance(govRead.results) : decodeGovernance(null, govRead.error);
     extraChecks = governanceChecks(cfg, gov, nowSeconds);
   }
 
   // Third isolated multicall: flow reconciliation (idle vs cash, share maths, seed, withdraw liquidity, read lag).
-  const flowCallList = flowCalls(cfg);
-  if (flowCallList.length > 0) {
-    let flow;
-    try {
-      const client = evmClientFor(cfg.chainName);
-      const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(flowCallList), cfg.readBlock ?? "finalized").result();
-      flow = decodeFlow(decodeAggregate3(bytesToHex(reply.data), flowCallList.length));
-    } catch (e) {
-      flow = decodeFlow(null, errText(e));
-    }
+  if (flowPending) {
+    const flowRead = finishRead(flowPending, flowCallList.length);
+    const flow = flowRead.results ? decodeFlow(flowRead.results) : decodeFlow(null, flowRead.error);
     extraChecks = [...extraChecks, ...flowChecks(cfg, flow, nowSeconds)];
   }
 
@@ -177,15 +187,18 @@ const runSepoliaV2 = (runtime: Runtime<Config>, cfg: SepoliaV2Config) => {
   // ONE Multicall3 aggregate3 read (1 of CRE's 15): feed, vault, strategy, hook, governance, flow, role manager,
   // timelocks and role holders for the v2 vault. Each sub-call decodes on its own (v2.ts).
   const calls = v2Calls(cfg);
-  let results: ReturnType<typeof decodeAggregate3> | null = null;
-  let error: string | undefined;
-  try {
-    const client = evmClientFor(cfg.chainName);
-    const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(calls), cfg.readBlock ?? "finalized").result();
-    results = decodeAggregate3(bytesToHex(reply.data), calls.length);
-  } catch (e) {
-    error = errText(e);
-  }
+  const block = cfg.readBlock ?? "finalized";
+  const v2Pending = startRead(runtime, cfg.chainName, cfg.multicall3, encodeAggregate3(calls), block);
+  const keeperTarget = cfg.keeper ? keeperTargetV2(cfg) : null;
+  const kCalls = keeperTarget && cfg.keeper ? keeperCalls(keeperTarget, cfg.keeper) : [];
+  const keeperPending = kCalls.length > 0 ? startRead(runtime, cfg.chainName, cfg.multicall3, encodeAggregate3(kCalls), block) : null;
+  const rebalancerTarget = cfg.rebalancer && cfg.rebalancerExecute ? rebalancerTargetV2(cfg, cfg.rebalancer) : null;
+  const rCalls = rebalancerTarget ? rebalancerCalls(rebalancerTarget) : [];
+  const rebalancerPending = rCalls.length > 0 ? startRead(runtime, cfg.chainName, cfg.multicall3, encodeAggregate3(rCalls), block) : null;
+
+  const v2Read = finishRead(v2Pending, calls.length);
+  const results = v2Read.results;
+  const error = v2Read.error;
   const nowSeconds = Math.floor(runtime.now().getTime() / 1000);
   const report = buildV2Report(cfg, results, error, nowSeconds);
   logReport(runtime, "VeriYield Base Sepolia v2 vault verification", report);
@@ -198,35 +211,15 @@ const runSepoliaV2 = (runtime: Runtime<Config>, cfg: SepoliaV2Config) => {
     // Agent 2 (Keeper / Reporter): a SECOND isolated Multicall3 read (2 of CRE's 15) that reads the Reporter, vault
     // and strategy and simulates the three Reporter calls with eth_call. It proposes UNSIGNED Reporter calls only.
     // A failed read becomes "read failed, nothing due"; it never changes the checks, verdict or sentinel above.
-    const target = keeperTargetV2(cfg);
-    const kCalls = keeperCalls(target, cfg.keeper);
-    let kResults: ReturnType<typeof decodeAggregate3> | null = null;
-    let kError: string | undefined;
-    try {
-      const client = evmClientFor(cfg.chainName);
-      const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(kCalls), cfg.readBlock ?? "finalized").result();
-      kResults = decodeAggregate3(bytesToHex(reply.data), kCalls.length);
-    } catch (e) {
-      kError = errText(e);
-    }
-    report.keeper = buildKeeperReport(target, cfg.keeper, kResults, kError, nowSeconds, report.sentinel?.tier ?? null);
+    const kRead = keeperPending ? finishRead(keeperPending, kCalls.length) : { results: null, error: "keeper read was not started" };
+    report.keeper = buildKeeperReport(keeperTarget!, cfg.keeper, kRead.results, kRead.error, nowSeconds, report.sentinel?.tier ?? null);
     runtime.log(report.keeper.summary.slice(0, 900));
     for (const d of report.keeper.due) runtime.log(("  due " + d.action + " to " + d.to + " data " + d.calldata + " (unsigned, broadcast false): " + d.code).slice(0, 900));
   }
   if (cfg.rebalancer && cfg.rebalancerExecute) {
     // Agent 3A proposal plus Agent 3B execute encoding. One extra Multicall3 read. writeReport is never called.
-    const target = rebalancerTargetV2(cfg, cfg.rebalancer);
-    const rCalls = rebalancerCalls(target);
-    let rResults: ReturnType<typeof decodeAggregate3> | null = null;
-    let rError: string | undefined;
-    try {
-      const client = evmClientFor(cfg.chainName);
-      const reply = readView(runtime, client, cfg.multicall3, encodeAggregate3(rCalls), cfg.readBlock ?? "finalized").result();
-      rResults = decodeAggregate3(bytesToHex(reply.data), rCalls.length);
-    } catch (e) {
-      rError = errText(e);
-    }
-    const snapshot = decodeRebalancer(target, rResults, rError, nowSeconds, report.sentinel?.tier ?? null);
+    const rRead = rebalancerPending ? finishRead(rebalancerPending, rCalls.length) : { results: null, error: "rebalancer read was not started" };
+    const snapshot = decodeRebalancer(rebalancerTarget!, rRead.results, rRead.error, nowSeconds, report.sentinel?.tier ?? null);
     const proposal = evaluateRebalancer(snapshot, cfg.rebalancer);
     const execute = evaluateRebalancerExecute(snapshot, proposal, cfg.rebalancerExecute, null);
     (report as { rebalancer?: unknown; rebalancerExecute?: unknown }).rebalancer = proposal;

@@ -242,3 +242,27 @@ export function liveMonitorWorkflowGate(yamlText) {
   if (!/github\.event\.repository\.fork == false/.test(text)) problems.push("no fork guard");
   return problems.length ? { ok: false, detail: problems.slice(0, 4).join("; ") } : { ok: true, detail: "cron + dispatch, contents: read (+ issues: write at job level), timeout, concurrency, pinned actions, no secrets beyond GITHUB_TOKEN, fork-guarded" };
 }
+
+/**
+ * Writer static gate. The committed writer still points at the shut v2 vault and
+ * placeholder adapters. This gate checks that shape. It does not approve a deploy.
+ */
+export function writerGate(yamlText, writerCfg, v2Cfg) {
+  const problems = [];
+  if (!/Do not deploy/i.test(yamlText)) problems.push('writer workflow.yaml is missing its "Do not deploy" note');
+  if (!/deployment-registry:\s*"private"/.test(yamlText)) problems.push('writer must use deployment-registry "private"');
+  if (!/workflow-name:\s*"[^"]*-sim"/.test(yamlText)) problems.push("writer workflow-name must stay a simulation name");
+  for (const key of ["keeperSchedule", "rebalancerSchedule"]) {
+    if (!/^\S+( \S+){5}$/.test(writerCfg[key] ?? "")) problems.push(`${key} is not six fields`);
+  }
+  if (lower(writerCfg.keeperAdapter) !== "0x0000000000000000000000000000000000000001") problems.push("keeperAdapter is not the placeholder");
+  if (lower(writerCfg.rebalancerAdapter) !== "0x0000000000000000000000000000000000000002") problems.push("rebalancerAdapter is not the placeholder");
+  const v2 = v2Cfg.sepoliaV2 ?? {};
+  if (lower(writerCfg.vault) !== lower(v2.vault?.vault)) problems.push("writer vault differs from config.sepolia-v2.json");
+  if (lower(writerCfg.strategy) !== lower(v2.vault?.strategy)) problems.push("writer strategy differs from config.sepolia-v2.json");
+  if (lower(writerCfg.guard) !== lower(v2.governance?.allocatorGuard)) problems.push("writer guard differs from config.sepolia-v2.json");
+  if (writerCfg.rebalancer?.proposalBlockedFromTier !== "WARNING") problems.push("proposalBlockedFromTier must stay WARNING");
+  return problems.length
+    ? { ok: false, detail: problems.slice(0, 4).join("; ") }
+    : { ok: true, detail: "writer is simulation-only, placeholders set, addresses match the current v2 config; repoint before deploy" };
+}

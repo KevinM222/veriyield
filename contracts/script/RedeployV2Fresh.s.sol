@@ -322,6 +322,8 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
                     guardianModule: system.guardianModule,
                     timelock: system.timelock72,
                     priceFeed: TestnetConstants.USDC_USD_FEED,
+                    sequencerFeed: system.sequencerBypass,
+                    sequencerGracePeriod: 0,
                     chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                     workflowId: actors.rebalancerWorkflowId,
                     workflowName: actors.rebalancerWorkflowName,
@@ -397,6 +399,9 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
             revert NotWired();
         }
         if (VeriYieldCreRebalancerAdapter(payable(rebalancerAdapter)).isForwarder(TestnetConstants.CRE_SIM_FORWARDER)) {
+            revert NotWired();
+        }
+        if (VeriYieldCreRebalancerAdapter(payable(rebalancerAdapter)).SEQUENCER_FEED() != system.sequencerBypass) {
             revert NotWired();
         }
         if (AllocatorGuard(system.allocatorGuard).bootstrapper() != address(0)) revert NotWired();
