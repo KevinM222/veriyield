@@ -1,8 +1,6 @@
 /**
- * Pure read / check / encode plan for the CRE keeper write workflow.
- * Encoding reuses creKeeperReport.ts. This file does not call CRE or write on-chain.
+ * Pure read / check / encode plan for handler 0. Encoding reuses creKeeperReport.ts.
  */
-import { z } from "zod";
 import {
   CRE_KEEPER_GAS_LIMIT,
   V1_TESTNET_KEEPER,
@@ -16,29 +14,13 @@ import {
   type CreKeeperTarget,
 } from "../peg-rate-verification/creKeeperRead";
 import type { Call, CallResult } from "../peg-rate-verification/multicall";
+import type { WriterConfig } from "./config";
 
-const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/);
-
-export const keeperWriteConfigSchema = z.object({
-  _note: z.string().optional(),
-  schedule: z.string().regex(/^\S+ \S+ \S+ \S+ \S+ \S+$/, "CRE cron needs six fields, seconds first"),
-  chainSelectorName: z.literal("ethereum-testnet-sepolia-base-1"),
-  readBlock: z.literal("latest"),
-  multicall3: address,
-  keeper: address,
-  /** VeriYieldCreKeeperAdapter. Null until the adapter is deployed. */
-  adapter: address.nullable(),
-  gasLimit: z.literal("950000"),
-  reportExpirySeconds: z.number().int().positive().max(86_400).optional(),
-});
-export type KeeperWriteConfig = z.infer<typeof keeperWriteConfigSchema>;
-
-export const SKIP_ADAPTER_UNSET =
-  "SKIP: VeriYieldCreKeeperAdapter is not deployed and config.adapter is null. No report is encoded and writeReport is not called.";
-export const SKIP_ADAPTER_MISSING =
-  "SKIP: the configured adapter did not return nonce state (no contract, or a read failed). No report is encoded and writeReport is not called.";
+export const SKIP_KEEPER_ADAPTER =
+  "SKIP: VeriYieldCreKeeperAdapter did not return nonce state (placeholder address, no contract, or a read failed). No report is encoded and writeReport is not called.";
 
 export type KeeperWritePlan = {
+  handler: "keeper";
   status: "SKIP" | "HOLD" | "WRITE";
   detail: string;
   decision: CreKeeperDecision | null;
@@ -48,22 +30,22 @@ export type KeeperWritePlan = {
   broadcast: false;
 };
 
-export function keeperWriteTarget(cfg: KeeperWriteConfig): CreKeeperTarget {
+export function keeperWriteTarget(cfg: WriterConfig): CreKeeperTarget {
   return {
     chainName: cfg.chainSelectorName,
     multicall3: cfg.multicall3,
     readBlock: "latest",
     keeper: cfg.keeper,
-    adapter: cfg.adapter,
+    adapter: cfg.keeperAdapter,
   };
 }
 
-export function keeperWriteCalls(cfg: KeeperWriteConfig): Call[] {
+export function keeperWriteCalls(cfg: WriterConfig): Call[] {
   return creKeeperCalls(keeperWriteTarget(cfg));
 }
 
 export function decodeKeeperWriteRead(
-  cfg: KeeperWriteConfig,
+  cfg: WriterConfig,
   results: CallResult[] | null,
   error: string | undefined,
   nowSeconds: number,
@@ -71,19 +53,16 @@ export function decodeKeeperWriteRead(
   return decodeCreKeeperRead(keeperWriteTarget(cfg), results, error, nowSeconds);
 }
 
-/** Decide SKIP / HOLD / WRITE from a decoded read. Does not sign or send. */
-export function planKeeperWrite(cfg: KeeperWriteConfig, read: CreKeeperRead): KeeperWritePlan {
+export function planKeeperWrite(cfg: WriterConfig, read: CreKeeperRead): KeeperWritePlan {
   const gasLimit = "950000" as const;
   if (cfg.gasLimit !== "950000" || CRE_KEEPER_GAS_LIMIT !== 950_000) {
     throw new Error("gasLimit must stay 950000, the adapter fork assertion");
   }
-  if (!cfg.adapter) {
-    return { status: "SKIP", detail: SKIP_ADAPTER_UNSET, decision: null, report: null, gasLimit, sent: false, broadcast: false };
-  }
   if (read.readError || !read.adapterState) {
     return {
+      handler: "keeper",
       status: "SKIP",
-      detail: SKIP_ADAPTER_MISSING + (read.readError ? " " + read.readError : ""),
+      detail: SKIP_KEEPER_ADAPTER + (read.readError ? " " + read.readError : ""),
       decision: null,
       report: null,
       gasLimit,
@@ -94,7 +73,7 @@ export function planKeeperWrite(cfg: KeeperWriteConfig, read: CreKeeperRead): Ke
   const decision = buildCreKeeperPoke({
     readAt: read.readAt,
     keeper: cfg.keeper || V1_TESTNET_KEEPER,
-    adapter: cfg.adapter,
+    adapter: cfg.keeperAdapter,
     reportExpirySeconds: cfg.reportExpirySeconds,
     preview: read.preview,
     adapterState: read.adapterState,
@@ -102,6 +81,7 @@ export function planKeeperWrite(cfg: KeeperWriteConfig, read: CreKeeperRead): Ke
   });
   if (!decision.transmit || !decision.report) {
     return {
+      handler: "keeper",
       status: "HOLD",
       detail: decision.summary,
       decision,
@@ -112,6 +92,7 @@ export function planKeeperWrite(cfg: KeeperWriteConfig, read: CreKeeperRead): Ke
     };
   }
   return {
+    handler: "keeper",
     status: "WRITE",
     detail: decision.summary,
     decision,

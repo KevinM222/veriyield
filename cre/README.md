@@ -4,7 +4,7 @@ A [Chainlink Runtime Environment](https://docs.chain.link/cre) workflow that, on
 
 **Do not deploy this workflow to a DON. Do not broadcast transactions. This directory is for `cre workflow simulate` and unit tests only.** See [docs/cre-deploy-access.md](../docs/cre-deploy-access.md); nothing deploys until Kevin says so.
 
-The read-only monitor lives in `peg-rate-verification/`. The separate keeper write workflow lives in `keeper-write/` (Base Sepolia, cron every 12h, adapter address unset until deploy). Simulation of that write workflow returns SKIP while the adapter is missing.
+The read-only monitor lives in `peg-rate-verification/`. The combined writer lives in `veriyield-writer/`: one workflow, two cron handlers (keeper poke and rebalance), Base Sepolia only. Simulation of both trigger indices returns SKIP while the adapter addresses are placeholders.
 
 One workflow (`peg-rate-verification/`), three targets:
 

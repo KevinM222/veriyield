@@ -14,11 +14,8 @@ export function assertWriteReportOk(writeResult: {
   if (!writeResult.txHash || writeResult.txHash.length === 0) {
     throw new Error("writeReport returned SUCCESS without a txHash");
   }
-  if (
-    writeResult.receiverContractExecutionStatus != null
-    && writeResult.receiverContractExecutionStatus !== RECEIVER_EXECUTION_SUCCESS
-  ) {
-    throw new Error(`receiver contract execution status ${writeResult.receiverContractExecutionStatus}`);
+  if (writeResult.receiverContractExecutionStatus !== RECEIVER_EXECUTION_SUCCESS) {
+    throw new Error(`receiver contract execution status ${writeResult.receiverContractExecutionStatus ?? "missing"}`);
   }
   return writeResult.txHash;
 }
