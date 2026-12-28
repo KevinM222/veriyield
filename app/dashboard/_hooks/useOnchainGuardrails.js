@@ -32,6 +32,8 @@ export function useOnchainGuardrails() {
       } catch {
         next = GUARDRAILS_UNAVAILABLE;
       }
+      // A thrown or malformed read renders as Unavailable, never as a blank card.
+      if (!next || !Array.isArray(next.rows)) next = GUARDRAILS_UNAVAILABLE;
       if (!cancelled && ticket === latest) setView(next);
     };
     void load();

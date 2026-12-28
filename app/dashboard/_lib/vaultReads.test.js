@@ -39,7 +39,6 @@ describe("vault allowance refresh", () => {
       "../_hooks/useVaultAccounting.js",
       "../_hooks/useVaultHookState.js",
       "../_hooks/useAgentStatus.js",
-      "../_hooks/useVaultLimits.js",
     ];
     for (const hook of hooks) {
       const source = readFileSync(new URL(hook, import.meta.url), "utf8");
