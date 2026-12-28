@@ -411,7 +411,7 @@ export function SolanaPortfolio() {
                     </button>
                     {open ? (
                       <div id={detailId} className="mt-2 min-w-0">
-                        <p className="inline-flex flex-wrap items-center break-all text-xs text-gray-200">
+                        <p className="flex flex-wrap items-center break-all text-xs text-gray-200">
                           Mint {token.mint}
                           <SolanaInfoTip term="Mint" text={glossaryText('mint')} />
                         </p>
@@ -425,12 +425,12 @@ export function SolanaPortfolio() {
                         </button>
                         <p className="mt-1 text-sm text-gray-200">{token.decimals == null ? 'Decimals unavailable' : `Decimals ${token.decimals}`}</p>
                         {token.program ? (
-                          <p className="inline-flex flex-wrap items-center text-sm text-gray-200">
+                          <p className="flex flex-wrap items-center text-sm text-gray-200">
                             Token program {token.program}
                             <SolanaInfoTip term="Token program" text={glossaryText('tokenProgram')} />
                           </p>
                         ) : null}
-                        <p className="inline-flex flex-wrap items-center text-sm text-gray-200">
+                        <p className="flex flex-wrap items-center text-sm text-gray-200">
                           {token.verified ? 'Verified' : 'Unverified'}
                           <SolanaInfoTip term="Verified" text={glossaryText('verified')} />
                         </p>

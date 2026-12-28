@@ -190,25 +190,25 @@ export function SolanaKaminoPreview({ product }) {
             <summary className="min-h-11 cursor-pointer text-sm font-semibold text-gray-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan">Details</summary>
             <dl className="mt-2 grid grid-cols-1 gap-2 min-[431px]:grid-cols-2">
               <div>
-                <dt className="inline-flex flex-wrap items-center text-xs text-gray-300">
+                <dt className="flex flex-wrap items-center text-xs text-gray-300">
                   Compute units used
                   <SolanaInfoTip term="Compute units" text={glossaryText('computeUnits')} />
                 </dt>
                 <dd className="text-sm text-gray-200">{preview.unitsConsumed ?? 'unavailable'}</dd>
               </div>
               <div>
-                <dt className="inline-flex flex-wrap items-center text-xs text-gray-300">
+                <dt className="flex flex-wrap items-center text-xs text-gray-300">
                   Suggested compute-unit limit
                   <SolanaInfoTip term="Compute-unit limit" text={glossaryText('computeUnitLimit')} />
                 </dt>
                 <dd className="text-sm text-gray-200">{preview.suggestedComputeUnitLimit ?? 'unavailable'}</dd>
               </div>
               <div>
-                <dt className="inline-flex flex-wrap items-center text-xs text-gray-300">
+                <dt className="flex flex-wrap items-center text-xs text-gray-300">
                   Priority fee estimate
                   <SolanaInfoTip term="Priority fee" text={glossaryText('priorityFee')} />
                 </dt>
-                <dd className="inline-flex flex-wrap items-center text-sm text-gray-200">
+                <dd className="flex flex-wrap items-center text-sm text-gray-200">
                   {preview.priorityFee
                     ? `${preview.priorityFee.estimatedLamports} lamports`
                     : 'unavailable'}
@@ -216,31 +216,31 @@ export function SolanaKaminoPreview({ product }) {
                 </dd>
               </div>
               <div>
-                <dt className="inline-flex flex-wrap items-center text-xs text-gray-300">
+                <dt className="flex flex-wrap items-center text-xs text-gray-300">
                   Simulated fee
                   <SolanaInfoTip term="Simulated fee" text={glossaryText('simulatedFee')} />
                 </dt>
-                <dd className="inline-flex flex-wrap items-center text-sm text-gray-200">
+                <dd className="flex flex-wrap items-center text-sm text-gray-200">
                   {review?.feeLamports != null ? `${review.feeLamports} lamports` : 'unavailable'}
                   {review?.feeLamports != null ? <SolanaInfoTip term="Lamports" text={glossaryText('lamports')} /> : null}
                 </dd>
               </div>
               <div>
-                <dt className="inline-flex flex-wrap items-center text-xs text-gray-300">
+                <dt className="flex flex-wrap items-center text-xs text-gray-300">
                   Message version
                   <SolanaInfoTip term="Message version" text={glossaryText('messageVersion')} />
                 </dt>
                 <dd className="text-sm text-gray-200">{review?.version ?? 0}</dd>
               </div>
               <div>
-                <dt className="inline-flex flex-wrap items-center text-xs text-gray-300">
+                <dt className="flex flex-wrap items-center text-xs text-gray-300">
                   Last valid block height
                   <SolanaInfoTip term="Last valid block height" text={glossaryText('lastValidBlockHeight')} />
                 </dt>
                 <dd className="text-sm text-gray-200">{review?.lastValidBlockHeight || 'unavailable'}</dd>
               </div>
               <div>
-                <dt className="inline-flex flex-wrap items-center text-xs text-gray-300">
+                <dt className="flex flex-wrap items-center text-xs text-gray-300">
                   Scope oracle
                   <SolanaInfoTip term="Scope oracle" text={glossaryText('scopeOracle')} />
                 </dt>
