@@ -201,16 +201,51 @@ contract FeeTest is SystemTest {
         vm.prank(tl72);
         lock.proposePerformanceFee(900);
         vm.warp(block.timestamp + BaseConstants.FEE_CHANGE_TTL + 1);
+        // The expired round is replaced. One key does not finish the old raise.
         vm.prank(guardian);
-        vm.expectRevert(StrategyManagerLock.NoProposal.selector);
         lock.confirmPerformanceFee(900);
-        vm.prank(guardian);
-        lock.cancelFeeProposal();
+        assertEq(IStrategyControl(strategyAddr).performanceFee(), 800);
+        (uint64 expiry, uint16 pending,, bool guardianApproved,) = lock.pendingFee();
+        assertEq(pending, 900);
+        assertTrue(guardianApproved);
+        assertGt(expiry, block.timestamp);
         vm.prank(tl72);
         lock.proposePerformanceFee(900);
-        vm.prank(guardian);
-        lock.confirmPerformanceFee(900);
         assertEq(IStrategyControl(strategyAddr).performanceFee(), 900);
+    }
+
+    function test_loweringFeeClearsAPendingRaise() public {
+        StrategyManagerLock lock = StrategyManagerLock(lockAddr);
+        vm.prank(tl72);
+        lock.proposePerformanceFee(1_000);
+        (uint64 expiryBefore,,,,) = lock.pendingFee();
+        assertGt(expiryBefore, 0);
+
+        vm.prank(tl72);
+        lock.setPerformanceFee(400);
+        assertEq(IStrategyControl(strategyAddr).performanceFee(), 400);
+        (uint64 expiryAfter, uint16 pending,,,) = lock.pendingFee();
+        assertEq(expiryAfter, 0);
+        assertEq(pending, 0);
+
+        // A surviving pending raise would let this confirm finish 1,000.
+        vm.prank(guardian);
+        lock.confirmPerformanceFee(1_000);
+        assertEq(IStrategyControl(strategyAddr).performanceFee(), 400);
+        (, uint16 pendingAfter,, bool guardianApproved,) = lock.pendingFee();
+        assertEq(pendingAfter, 1_000);
+        assertTrue(guardianApproved);
+    }
+
+    function test_recipientMismatchIsNotASafeError() public {
+        StrategyManagerLock lock = StrategyManagerLock(lockAddr);
+        ThresholdSafe first = new ThresholdSafe(2);
+        ThresholdSafe second = new ThresholdSafe(2);
+        vm.prank(tl72);
+        lock.proposeFeeRecipient(address(first));
+        vm.prank(guardian);
+        vm.expectRevert(StrategyManagerLock.ProposalMismatch.selector);
+        lock.confirmFeeRecipient(address(second));
     }
 
     function test_nothingElseMovesWhenTheFeeChanges() public {

@@ -2,6 +2,8 @@
 pragma solidity 0.8.28;
 
 import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
+import {VeriYieldTimelock} from "../VeriYieldTimelock.sol";
+import {SafeThreshold} from "../libraries/SafeThreshold.sol";
 
 import {IYearnVault} from "../interfaces/IYearnVault.sol";
 import {IStrategyControl} from "../interfaces/IStrategyControl.sol";
@@ -45,8 +47,8 @@ contract PostDeployAssertions {
         _assertStrategy(s);
         _assertRoles(s);
         _assertModules(s);
-        _assertTimelock(s.timelock48, 48 hours, s);
-        _assertTimelock(s.timelock72, 72 hours, s);
+        _assertTimelock(s.timelock48, BaseConstants.TIMELOCK_48_MIN_DELAY, s);
+        _assertTimelock(s.timelock72, BaseConstants.TIMELOCK_72_MIN_DELAY, s);
     }
 
     function _assertVault(System memory s) internal view {
@@ -95,9 +97,7 @@ contract PostDeployAssertions {
         _eq(uint256(strategy.performanceFee()), s.expectedPerformanceFee, "performance fee");
         _eq(strategy.performanceFeeRecipient(), s.ownerSafe, "fee recipient");
         if (s.ownerSafe.code.length == 0) revert AssertionFailed("fee recipient code");
-        (bool ok, bytes memory data) = s.ownerSafe.staticcall(abi.encodeWithSignature("getThreshold()"));
-        uint256 threshold = ok && data.length >= 32 ? abi.decode(data, (uint256)) : 0;
-        if (threshold < 2) revert AssertionFailed("fee recipient threshold");
+        if (!SafeThreshold.atLeastTwo(s.ownerSafe)) revert AssertionFailed("fee recipient threshold");
         _eq(strategy.profitMaxUnlockTime(), 0, "strategy unlock");
         if (strategy.isShutdown()) revert AssertionFailed("strategy shutdown");
     }
@@ -177,7 +177,8 @@ contract PostDeployAssertions {
 
     function _assertTimelock(address timelock, uint256 delay, System memory s) internal view {
         TimelockController tl = TimelockController(payable(timelock));
-        if (tl.getMinDelay() != delay) revert AssertionFailed("delay");
+        if (tl.getMinDelay() < delay) revert AssertionFailed("delay");
+        if (VeriYieldTimelock(payable(timelock)).floor() < delay) revert AssertionFailed("delay floor");
         bytes32 admin = tl.DEFAULT_ADMIN_ROLE();
         if (!tl.hasRole(admin, timelock)) revert AssertionFailed("self admin");
         if (tl.hasRole(admin, address(0)) || tl.hasRole(admin, s.launch) || tl.hasRole(admin, s.ownerSafe)) {

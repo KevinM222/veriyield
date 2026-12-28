@@ -2,6 +2,7 @@
 pragma solidity 0.8.28;
 
 import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
+import {Vm} from "forge-std/Vm.sol";
 
 import {SystemTest} from "./System.sol";
 import {PostDeployAssertions} from "../src/launch/PostDeployAssertions.sol";
@@ -255,6 +256,22 @@ contract LaunchTest is SystemTest {
         assertEq(custom.minIdleBps(), 1_500);
         assertEq(IYearnVault(custom.vault()).minimum_total_idle(), 5_000e6);
         assertEq(AllocatorGuard(custom.allocatorGuard()).minIdleBps(), 1_500);
+    }
+
+    function test_bootstrapMinIdleBpsEmitsMinIdleBpsSet() public {
+        VeriYieldLaunch.Config memory config = launch.defaultConfig(owner, guardian, allocator);
+        config.minIdleBps = 1_500;
+        vm.recordLogs();
+        VeriYieldLaunch deployed = _deployConfig(config);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 topic = keccak256("MinIdleBpsSet(uint256)");
+        bool saw;
+        for (uint256 i = 0; i < logs.length; ++i) {
+            if (logs[i].emitter != deployed.allocatorGuard() || logs[i].topics[0] != topic) continue;
+            assertEq(abi.decode(logs[i].data, (uint256)), 1_500);
+            saw = true;
+        }
+        assertTrue(saw, "MinIdleBpsSet missing");
     }
 
     function _deployWithFee(uint16 fee) internal {

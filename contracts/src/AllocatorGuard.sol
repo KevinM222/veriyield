@@ -80,6 +80,7 @@ contract AllocatorGuard is ReentrancyGuard {
     event AllocatorAddProposed(address indexed who, address indexed by, uint256 expiresAt);
     event AllocatorAddConfirmed(address indexed who, address indexed by);
     event AllocatorAddCancelled(address indexed who, address indexed by);
+    event MinIdleBpsSet(uint256 minIdleBps);
 
     error NotAllocator();
     error NotTimelock();
@@ -153,6 +154,7 @@ contract AllocatorGuard is ReentrancyGuard {
         if (msg.sender != bootstrapper) revert NotTimelock();
         if (minIdleBps_ > BaseConstants.BPS) revert BadParams();
         minIdleBps = minIdleBps_;
+        emit MinIdleBpsSet(minIdleBps_);
     }
 
     /// @notice Close the deploy-time approval. The deployer calls this in the

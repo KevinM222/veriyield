@@ -28,6 +28,8 @@ contract VeriYieldAaveV3Lender is BaseStrategy {
 
     error OnlyVault();
     error WrongAToken(address found);
+    /// @notice Aave returned less USDC than `_freeFunds` asked for.
+    error Shortfall(uint256 requested, uint256 received);
 
     constructor(address vault_) BaseStrategy(BaseConstants.USDC, BaseConstants.STRATEGY_NAME) {
         if (vault_ == address(0)) revert OnlyVault();
@@ -90,13 +92,20 @@ contract VeriYieldAaveV3Lender is BaseStrategy {
     }
 
     function _freeFunds(uint256 amount) internal override {
-        uint256 supplied = aToken.balanceOf(address(this));
-        if (amount > supplied) amount = supplied;
         if (amount == 0) return;
-        // Aave reverts when cash is short. That is preferable to booking a
-        // fake loss. Callers are limited by availableWithdrawLimit first.
+        uint256 supplied = aToken.balanceOf(address(this));
+        // TokenizedStrategy emergencyWithdraw uses uint256.max to mean "all".
+        if (amount == type(uint256).max) amount = supplied;
+        if (amount == 0) return;
+        if (amount > supplied) revert Shortfall(amount, supplied);
+        // Trust the USDC balance, not the pool's return value. A pool that
+        // returns 0, or returns the request without transferring, must not
+        // look like a successful free. Yearn's 3-arg redeem defaults maxLoss
+        // to 10,000 and would otherwise burn shares and pay 0.
+        uint256 before = asset.balanceOf(address(this));
         uint256 freed = lendingPool.withdraw(address(asset), amount, address(this));
-        if (freed == 0) return;
+        uint256 received = asset.balanceOf(address(this)) - before;
+        if (received < amount || freed < amount) revert Shortfall(amount, received);
     }
 
     function _harvestAndReport() internal override returns (uint256) {

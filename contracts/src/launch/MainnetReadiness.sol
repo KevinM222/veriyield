@@ -18,8 +18,10 @@ library MainnetReadiness {
     }
 
     uint256 internal constant LAUNCH_CAP = BaseConstants.DEPOSIT_CAP;
-    uint256 internal constant DELAY_48 = 48 hours;
-    uint256 internal constant DELAY_72 = 72 hours;
+    uint256 internal constant DELAY_48 = BaseConstants.TIMELOCK_48_MIN_DELAY;
+    uint256 internal constant DELAY_72 = BaseConstants.TIMELOCK_72_MIN_DELAY;
+
+    error ShortDelay(uint256 timelockHours, uint256 actual, uint256 minimum);
 
     error UnknownChain(uint256 chainId);
 
@@ -39,6 +41,23 @@ library MainnetReadiness {
         requireKnownChain(chainId);
         if (actual >= minimum) return Status.Pass;
         return chainId == BaseConstants.CHAIN_ID ? Status.Fail : Status.Info;
+    }
+
+    /// @notice Mainnet profile gate. Reverts when either delay is under its floor.
+    /// The testnet profile does not call this. Chain 8453 also uses this gate, so a
+    /// 60 second delay cannot pass as a mainnet launch.
+    function requireMainnetDelays(uint256 delay48, uint256 delay72) internal pure {
+        if (delay48 < DELAY_48) revert ShortDelay(48, delay48, DELAY_48);
+        if (delay72 < DELAY_72) revert ShortDelay(72, delay72, DELAY_72);
+    }
+
+    /// @dev Profile-aware check. The mainnet profile and chain 8453 refuse a short
+    /// delay. The testnet profile on any other chain may keep its short delay.
+    function requireProfileDelays(bool mainnetProfile, uint256 chainId, uint256 delay48, uint256 delay72)
+        internal
+        pure
+    {
+        if (mainnetProfile || chainId == BaseConstants.CHAIN_ID) requireMainnetDelays(delay48, delay72);
     }
 
     /// @dev A Safe or any other contract has code. An EOA does not.

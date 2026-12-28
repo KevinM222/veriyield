@@ -9,6 +9,8 @@ import {BaseConstants} from "../src/libraries/BaseConstants.sol";
 import {IFiatToken} from "../src/interfaces/IFiatToken.sol";
 import {VeriYieldLaunch} from "../src/launch/VeriYieldLaunch.sol";
 import {MainnetGuard} from "../src/launch/MainnetGuard.sol";
+import {MainnetReadiness} from "../src/launch/MainnetReadiness.sol";
+import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
 import {ThresholdSafe} from "../test/mocks/ThresholdSafe.sol";
 
 /// @notice Fork-only deployment. `forge script --broadcast` reverts.
@@ -44,15 +46,27 @@ contract DeployFork is Script {
         LaunchFactory factory = new LaunchFactory();
         address predicted = vm.computeCreateAddress(address(factory), vm.getNonce(address(factory)));
         _mint(predicted, BaseConstants.SEED);
+        uint256 delay48 = vm.envOr("TIMELOCK_48_DELAY", BaseConstants.TIMELOCK_48_MIN_DELAY);
+        uint256 delay72 = vm.envOr("TIMELOCK_72_DELAY", BaseConstants.TIMELOCK_72_MIN_DELAY);
+        // Predeploy gate. Chain 8453 and the mainnet profile refuse a short delay.
+        MainnetReadiness.requireProfileDelays(true, block.chainid, delay48, delay72);
         VeriYieldLaunch.Config memory config = VeriYieldLaunch.Config({
             ownerSafe: ownerSafe,
             guardian: guardian_,
             allocator: allocator_,
             performanceFeeBps: uint16(vm.envOr("PERFORMANCE_FEE_BPS", uint256(BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS))),
             minIdle: vm.envOr("MIN_IDLE", BaseConstants.MIN_IDLE),
-            minIdleBps: vm.envOr("MIN_IDLE_BPS", BaseConstants.MIN_IDLE_BPS)
+            minIdleBps: vm.envOr("MIN_IDLE_BPS", BaseConstants.MIN_IDLE_BPS),
+            timelock48Delay: delay48,
+            timelock72Delay: delay72
         });
         launch = factory.deploy(config);
+        if (TimelockController(payable(launch.timelock48())).getMinDelay() < BaseConstants.TIMELOCK_48_MIN_DELAY) {
+            revert MainnetReadiness.ShortDelay(48, delay48, BaseConstants.TIMELOCK_48_MIN_DELAY);
+        }
+        if (TimelockController(payable(launch.timelock72())).getMinDelay() < BaseConstants.TIMELOCK_72_MIN_DELAY) {
+            revert MainnetReadiness.ShortDelay(72, delay72, BaseConstants.TIMELOCK_72_MIN_DELAY);
+        }
         console2.log("performanceFeeBps", launch.performanceFeeBps());
         console2.log("minIdle", launch.minIdle());
         console2.log("minIdleBps", launch.minIdleBps());

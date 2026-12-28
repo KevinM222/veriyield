@@ -73,6 +73,10 @@ library BaseConstants {
     uint16 internal constant LAUNCH_PERFORMANCE_FEE_BPS = 800;
     /// @dev Hard cap enforced by StrategyManagerLock. Yearn TokenizedStrategy allows 5,000.
     uint16 internal constant MAX_PERFORMANCE_FEE_BPS = 2_500;
+    /// @dev Mainnet timelock 48 minimum delay. 48 hours.
+    uint256 internal constant TIMELOCK_48_MIN_DELAY = 172_800;
+    /// @dev Mainnet timelock 72 minimum delay. 72 hours.
+    uint256 internal constant TIMELOCK_72_MIN_DELAY = 259_200;
 
     string internal constant VAULT_NAME = "VeriYield USDC";
     string internal constant VAULT_SYMBOL = "vyUSDC";

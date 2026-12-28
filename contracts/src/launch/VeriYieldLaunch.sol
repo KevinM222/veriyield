@@ -18,6 +18,8 @@ import {VeriYieldRoleManager} from "../VeriYieldRoleManager.sol";
 import {StrategyManagerLock} from "../StrategyManagerLock.sol";
 import {VeriYieldAaveV3Lender} from "../VeriYieldAaveV3Lender.sol";
 import {PostDeployAssertions} from "./PostDeployAssertions.sol";
+import {MainnetReadiness} from "./MainnetReadiness.sol";
+import {SafeThreshold} from "../libraries/SafeThreshold.sol";
 
 /// @title VeriYieldLaunch
 /// @notice One-transaction deployment of the launch configuration. The contract
@@ -43,6 +45,8 @@ contract VeriYieldLaunch {
     uint16 public immutable performanceFeeBps;
     uint256 public immutable minIdle;
     uint256 public immutable minIdleBps;
+    uint256 public immutable timelock48Delay;
+    uint256 public immutable timelock72Delay;
 
     error BadActors();
     error SeedMissing();
@@ -58,6 +62,8 @@ contract VeriYieldLaunch {
         uint16 performanceFeeBps;
         uint256 minIdle;
         uint256 minIdleBps;
+        uint256 timelock48Delay;
+        uint256 timelock72Delay;
     }
 
     function defaultConfig(address ownerSafe_, address guardian_, address allocator_)
@@ -71,7 +77,9 @@ contract VeriYieldLaunch {
             allocator: allocator_,
             performanceFeeBps: BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS,
             minIdle: BaseConstants.MIN_IDLE,
-            minIdleBps: BaseConstants.MIN_IDLE_BPS
+            minIdleBps: BaseConstants.MIN_IDLE_BPS,
+            timelock48Delay: BaseConstants.TIMELOCK_48_MIN_DELAY,
+            timelock72Delay: BaseConstants.TIMELOCK_72_MIN_DELAY
         });
     }
 
@@ -86,6 +94,8 @@ contract VeriYieldLaunch {
             revert FeeOutOfRange(config.performanceFeeBps);
         }
         if (config.minIdleBps > BaseConstants.BPS || config.minIdle > BaseConstants.DEPOSIT_CAP) revert IdleOutOfRange();
+        // Mainnet profile. A 60 second delay cannot pass, including on chain 8453.
+        MainnetReadiness.requireProfileDelays(true, block.chainid, config.timelock48Delay, config.timelock72Delay);
         if (IERC20(BaseConstants.USDC).balanceOf(address(this)) < BaseConstants.SEED) revert SeedMissing();
 
         ownerSafe = ownerSafe_;
@@ -94,8 +104,10 @@ contract VeriYieldLaunch {
         performanceFeeBps = config.performanceFeeBps;
         minIdle = config.minIdle;
         minIdleBps = config.minIdleBps;
+        timelock48Delay = config.timelock48Delay;
+        timelock72Delay = config.timelock72Delay;
 
-        (address tl48, address tl72) = _timelocks(ownerSafe_);
+        (address tl48, address tl72) = _timelocks(ownerSafe_, config.timelock48Delay, config.timelock72Delay);
         timelock48 = tl48;
         timelock72 = tl72;
         Deployed memory d = _deploySystem(config);
@@ -199,13 +211,21 @@ contract VeriYieldLaunch {
         );
     }
 
-    function _timelocks(address ownerSafe_) internal returns (address tl48, address tl72) {
+    function _timelocks(address ownerSafe_, uint256 delay48, uint256 delay72)
+        internal
+        returns (address tl48, address tl72)
+    {
         address[] memory proposers = new address[](1);
         proposers[0] = ownerSafe_;
         address[] memory executors = new address[](1);
         executors[0] = ownerSafe_;
-        TimelockController a = new VeriYieldTimelock(48 hours, proposers, executors, address(this), 48 hours);
-        TimelockController b = new VeriYieldTimelock(72 hours, proposers, executors, address(this), 72 hours);
+        // Floor stays at the mainnet minimum so updateDelay cannot drop under 48h / 72h.
+        TimelockController a = new VeriYieldTimelock(
+            delay48, proposers, executors, address(this), BaseConstants.TIMELOCK_48_MIN_DELAY
+        );
+        TimelockController b = new VeriYieldTimelock(
+            delay72, proposers, executors, address(this), BaseConstants.TIMELOCK_72_MIN_DELAY
+        );
         tl48 = address(a);
         tl72 = address(b);
     }
@@ -235,10 +255,7 @@ contract VeriYieldLaunch {
     /// @dev Recipient and owner Safe must have code and answer getThreshold() >= 2.
     /// The address is a deploy-time parameter. This contract does not hardcode a Safe.
     function _requireSafe(address account) internal view {
-        if (account.code.length == 0) revert BadActors();
-        (bool ok, bytes memory data) = account.staticcall(abi.encodeWithSignature("getThreshold()"));
-        uint256 threshold = ok && data.length >= 32 ? abi.decode(data, (uint256)) : 0;
-        if (threshold < 2) revert BadActors();
+        if (!SafeThreshold.atLeastTwo(account)) revert BadActors();
     }
 
     function _configureVault(address vault_, address strategy_, address hook_, uint256 minIdle_) internal {

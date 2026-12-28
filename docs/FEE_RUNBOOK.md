@@ -1,6 +1,6 @@
 # Performance fee runbook
 
-Mainnet launch takes the Yearn strategy performance fee as a deploy-time parameter. Scripts default that value to **800 bps (8%)**. The allowed range is **0 to 2,500 bps**. The hard cap is **25% (2,500 bps)**. The recipient is the owner Safe passed at deploy. There is no management fee. The vault accountant stays the zero address. The idle floor is also a deploy-time parameter: default **0 USDC** absolute (`minimum_total_idle`) and **0 bps** (`minIdleBps`). Withdrawals use the default queue and pull the Aave strategy.
+Mainnet launch takes the Yearn strategy performance fee as a deploy-time parameter. Scripts default that value to **800 bps (8%)**. The allowed range is **0 to 2,500 bps**. The hard cap is **25% (2,500 bps)**. The recipient is the owner Safe passed at deploy. There is no management fee. The vault accountant stays the zero address. The idle floor is also a deploy-time parameter: default **0 USDC** absolute (`minimum_total_idle`) and **0 bps** (`minIdleBps`). Withdrawals use the default queue and pull the Aave strategy. Call the 4-arg `withdraw` or `redeem` with an explicit `maxLoss`. The 3-arg `redeem` defaults `maxLoss` to 10,000. The strategy reverts if Aave does not return the requested USDC.
 
 The owner Safe is a deploy-time parameter. This repo does not hardcode a mainnet Safe. On the Base Sepolia fee-mint proof, the script deploys a threshold-2 Safe stand-in (`ThresholdSafe`) because the live v1/v2 `OWNER_SAFE` values are temporary EOAs.
 
@@ -28,6 +28,8 @@ Either key may go first. The pending raise expires after 7 days. Either key may 
 ## Change the recipient
 
 Same two-key path with `proposeFeeRecipient` and `confirmFeeRecipient`. The new address must have code and `getThreshold() >= 2`.
+
+Before signing the launch or a recipient change, check the recipient by hand. The on-chain check cannot prove the address stays a Safe. A look-alike can answer `getThreshold()`, and the owners can later lower the threshold to 1. Confirm the address is the intended Safe, the threshold is at least 2, and the owners are the expected signers. Do that again immediately before signing. An expired fee or recipient proposal does not have to be cancelled first. The next proposal replaces it, and the change still needs both keys.
 
 ## Zero the fee immediately
 

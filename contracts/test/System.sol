@@ -63,7 +63,9 @@ abstract contract SystemTest is BaseMainnetFork {
                 allocator: allocator,
                 performanceFeeBps: BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS,
                 minIdle: BaseConstants.MIN_IDLE,
-                minIdleBps: BaseConstants.MIN_IDLE_BPS
+                minIdleBps: BaseConstants.MIN_IDLE_BPS,
+                timelock48Delay: BaseConstants.TIMELOCK_48_MIN_DELAY,
+                timelock72Delay: BaseConstants.TIMELOCK_72_MIN_DELAY
             })
         );
         vaultAddr = launch.vault();

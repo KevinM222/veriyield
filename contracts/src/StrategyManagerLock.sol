@@ -5,6 +5,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 
 import {IStrategyControl} from "./interfaces/IStrategyControl.sol";
 import {BaseConstants} from "./libraries/BaseConstants.sol";
+import {SafeThreshold} from "./libraries/SafeThreshold.sol";
 
 /// @title StrategyManagerLock
 /// @notice Permanent `management` for one TokenizedStrategy. There is no
@@ -66,6 +67,7 @@ contract StrategyManagerLock is ReentrancyGuard {
     error AlreadyAccepted();
     error FeeAboveCap();
     error NotSafe();
+    error ProposalMismatch();
     error TwoKeyRequired();
     error NoProposal();
     error NoChange();
@@ -187,9 +189,7 @@ contract StrategyManagerLock is ReentrancyGuard {
         if (account == strategy || account == address(this) || account == OWNER || account == GUARDIAN_MODULE) {
             return false;
         }
-        (bool ok, bytes memory data) = account.staticcall(abi.encodeWithSignature("getThreshold()"));
-        if (!ok || data.length < 32) return false;
-        return abi.decode(data, (uint256)) >= 2;
+        return SafeThreshold.atLeastTwo(account);
     }
 
     function _approveFee(uint16 newFee, bool fromTimelock) internal {
@@ -197,7 +197,10 @@ contract StrategyManagerLock is ReentrancyGuard {
         uint16 current = IStrategyControl(strategy).performanceFee();
         if (newFee <= current) revert BadFee();
         _requireSafeRecipient(IStrategyControl(strategy).performanceFeeRecipient());
-        if (pendingFee.expiry != 0 && !_feeLive()) revert NoProposal();
+        // An expired proposal is dead. A new call replaces it instead of
+        // requiring a cancel first. The fee still moves only after both keys
+        // approve the new round.
+        if (pendingFee.expiry != 0 && !_feeLive()) _clearFeeProposal();
         if (pendingFee.expiry == 0) {
             pendingFee.expiry = uint64(block.timestamp + BaseConstants.FEE_CHANGE_TTL);
             pendingFee.fee = newFee;
@@ -224,13 +227,13 @@ contract StrategyManagerLock is ReentrancyGuard {
         _requireSafeRecipient(recipient);
         address current = IStrategyControl(strategy).performanceFeeRecipient();
         if (recipient == current) revert NoChange();
-        if (pendingRecipient.expiry != 0 && !_recipientLive()) revert NoProposal();
+        if (pendingRecipient.expiry != 0 && !_recipientLive()) _clearRecipientProposal();
         if (pendingRecipient.expiry == 0) {
             pendingRecipient.expiry = uint64(block.timestamp + BaseConstants.FEE_CHANGE_TTL);
             pendingRecipient.recipient = recipient;
             pendingRecipient.generation = recipientGeneration;
         } else if (pendingRecipient.recipient != recipient) {
-            revert NotSafe();
+            revert ProposalMismatch();
         }
         if (fromTimelock) {
             if (pendingRecipient.timelockApproved) revert BadFee();

@@ -38,6 +38,8 @@ contract MainnetReadinessTest is Test {
         assertEq(MainnetReadiness.DELAY_72, 72 hours);
         assertEq(MainnetReadiness.DELAY_48, 172_800);
         assertEq(MainnetReadiness.DELAY_72, 259_200);
+        assertEq(MainnetReadiness.DELAY_48, BaseConstants.TIMELOCK_48_MIN_DELAY);
+        assertEq(MainnetReadiness.DELAY_72, BaseConstants.TIMELOCK_72_MIN_DELAY);
     }
 
     function test_capAboveLaunchCap() public pure {

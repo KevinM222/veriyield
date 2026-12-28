@@ -6,6 +6,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {IYearnVault} from "./interfaces/IYearnVault.sol";
 import {IStrategyControl} from "./interfaces/IStrategyControl.sol";
 import {BaseConstants} from "./libraries/BaseConstants.sol";
+import {SafeThreshold as SafeThresholdLib} from "./libraries/SafeThreshold.sol";
 
 interface IHookDeRisk {
     function pauseFor(uint256 until) external;
@@ -257,9 +258,7 @@ contract GuardianModule is ReentrancyGuard {
     function enableTwoKeyShutdown() external onlyOwner {
         if (twoKeyShutdown) revert TwoKeyOn();
         if (enforceSafeThreshold) {
-            (bool ok, bytes memory data) = OWNER_SAFE.staticcall(abi.encodeWithSignature("getThreshold()"));
-            uint256 threshold = ok && data.length >= 32 ? abi.decode(data, (uint256)) : 0;
-            if (threshold < 2) revert SafeThreshold();
+            if (!SafeThresholdLib.atLeastTwo(OWNER_SAFE)) revert SafeThreshold();
         }
         twoKeyShutdown = true;
         twoKeyEnabledAt = block.timestamp;

@@ -25,12 +25,16 @@ interface IYearnVault {
     function pricePerShare() external view returns (uint256);
 
     function deposit(uint256 assets, address receiver) external returns (uint256);
+    function withdraw(uint256 assets, address receiver, address owner) external returns (uint256);
     function withdraw(uint256 assets, address receiver, address owner, uint256 maxLoss) external returns (uint256);
     function withdraw(uint256 assets, address receiver, address owner, uint256 maxLoss, address[] calldata strategies)
         external
         returns (uint256);
     function redeem(uint256 shares, address receiver, address owner) external returns (uint256);
     function redeem(uint256 shares, address receiver, address owner, uint256 maxLoss) external returns (uint256);
+    function redeem(uint256 shares, address receiver, address owner, uint256 maxLoss, address[] calldata strategies)
+        external
+        returns (uint256);
 
     function FACTORY() external view returns (address);
     function apiVersion() external view returns (string memory);
