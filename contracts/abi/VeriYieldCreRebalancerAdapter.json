@@ -38,6 +38,16 @@
             "internalType": "address"
           },
           {
+            "name": "sequencerFeed",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "sequencerGracePeriod",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
             "name": "chainSelector",
             "type": "uint64",
             "internalType": "uint64"
@@ -139,6 +149,19 @@
   {
     "type": "function",
     "name": "DEFAULT_MIN_GAS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "DEFAULT_SEQUENCER_GRACE",
     "inputs": [],
     "outputs": [
       {
@@ -288,6 +311,32 @@
         "name": "",
         "type": "address",
         "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "SEQUENCER_FEED",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "SEQUENCER_GRACE_PERIOD",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "stateMutability": "view"
@@ -1161,6 +1210,11 @@
   },
   {
     "type": "error",
+    "name": "EmptyForwarders",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "Expired",
     "inputs": []
   },
@@ -1247,6 +1301,26 @@
   {
     "type": "error",
     "name": "ResetNotForward",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "SequencerBadRound",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "SequencerDown",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "SequencerGracePeriod",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "SequencerUnreadable",
     "inputs": []
   },
   {

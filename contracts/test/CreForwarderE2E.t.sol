@@ -56,8 +56,8 @@ contract Recorder {
 abstract contract CreForwarderFixture is BaseMainnetFork {
     address internal constant PROD = 0xF8344CFd5c43616a4366C34E3EEE75af79a74482;
     address internal constant SIM = 0x82300bd7c3958625581cc2F77bC6464dcEcDF3e5;
-    bytes32 internal constant WF_ID = 0x500458b7d0296adb61feb026e083bcaf242063d3621c1b9d7966cc978f7f3c01;
-    address internal constant WF_OWNER = 0x278153327E62d01aa0702a1941b58942ABf08f2F;
+    bytes32 internal constant WF_ID = keccak256("veriyield.cre.forwarder-e2e");
+    address internal WF_OWNER;
     uint32 internal constant DON = 987654;
     uint32 internal constant CFGV = 1;
 
@@ -75,6 +75,7 @@ abstract contract CreForwarderFixture is BaseMainnetFork {
             return;
         }
         vm.warp(block.timestamp);
+        WF_OWNER = makeAddr("forwarder-e2e-owner");
         book = new MockCreBook();
         guard = new MockCreGuard();
         module = new CreGuardianStub(makeAddr("guardian"));

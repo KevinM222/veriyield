@@ -2,7 +2,7 @@
 
 `VeriYieldCreReceiver` is the Chainlink CRE consumer for the bounded trading strategy. A workflow does not call the strategy. The Keystone forwarder calls `onReport`. The receiver holds no USDC, WETH, or ETH, and it has no sweep. Every trade still goes through the strategy's own size, oracle, cooldown, exposure, and drawdown checks. Every allocation still goes through `AllocatorGuard.setTargetDebt`.
 
-Nothing here is a broadcast. The fresh-stack dry-run allow-lists one placeholder workflow tuple. Replace that tuple with the one `cre workflow deploy` prints before any production report.
+Nothing here is a broadcast. The constructor and `setWorkflow` reject the repo placeholder workflow ids and owners, and the constructor reverts `EmptyForwarders` when the forwarders array is empty. The fresh-stack dry-run therefore needs a test-only `CRE_RECEIVER_WORKFLOW_*` tuple; a real deploy still waits for the tuple `cre workflow deploy` prints.
 
 ## Who may call
 

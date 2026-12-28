@@ -57,8 +57,12 @@ export const sentinelConfigSchema = z
     chainId: z.number().int().positive(),
     /** USDC/USD distance from $1.00, in bps, at which each tier starts (inclusive). */
     depeg: z.object({ watchBps: bps, warningBps: bps, criticalBps: bps }),
-    /** Deposit-cap utilization (totalAssets / hook.cap) at which WATCH / WARNING start. */
-    capUtilization: z.object({ watchBps: bps, warningBps: bps }),
+    /**
+     * Strategy debt as bps of the on-chain allocator cap (min of capAbs and capBps of assets).
+     * WARNING only when utilization is strictly above warningBps. Default 10000 means
+     * 100% of the cap stays NORMAL and only an over-cap position warns.
+     */
+    capUtilization: z.object({ warningBps: z.number().int().min(1).max(20_000) }),
     /** Idle below this fraction of the AllocatorGuard idle floor is CRITICAL (below the floor itself is WARNING). */
     idleCriticalFractionBps: bps,
     /** Strategy debt (with assets) older than these since its last report: WATCH / WARNING. */
@@ -71,7 +75,7 @@ export const sentinelConfigSchema = z
     pauseMaxSeconds: z.number().int().positive(),
   })
   .refine((s) => s.depeg.watchBps < s.depeg.warningBps && s.depeg.warningBps < s.depeg.criticalBps, { message: "depeg bands must be watch < warning < critical" })
-  .refine((s) => s.capUtilization.watchBps < s.capUtilization.warningBps, { message: "capUtilization.watchBps must be below warningBps" })
+  .refine((s) => s.capUtilization.warningBps >= 10_000, { message: "capUtilization.warningBps must be at least 10000 so a full on-chain cap stays NORMAL" })
   .refine((s) => s.reporter.watchAgeSeconds < s.reporter.warningAgeSeconds, { message: "reporter.watchAgeSeconds must be below warningAgeSeconds" })
   .refine((s) => s.strategyLoss.warningBps < s.strategyLoss.criticalBps, { message: "strategyLoss.warningBps must be below criticalBps" });
 export type SentinelConfig = z.infer<typeof sentinelConfigSchema>;
@@ -384,14 +388,21 @@ export function evaluateSentinel(s: SentinelSnapshot, p: SentinelPolicy): Sentin
     want("deallocate", [strategyAddr, 0n, BigInt(p.deallocateMaxLossBps)], "STRATEGY_SHUTDOWN_WITH_DEBT", "WARNING");
   }
 
-  // 4. Deposit cap utilization
-  const cap = s.hook.cap;
-  if (cap != null && assets != null) {
-    const util = cap === 0n ? (assets > 0n ? BPS : 0n) : (assets * BPS) / cap;
+  // 4. Strategy utilization of the on-chain allocator cap. 100% of a 100% cap is NORMAL.
+  // Deposit-cap headroom stays on the monitor's deposit-capacity check.
+  if (debt != null && assets != null && assets > 0n && s.allocator.capAbs != null && s.allocator.capBps != null) {
+    const byBps = (assets * s.allocator.capBps) / BPS;
+    const limit = s.allocator.capAbs < byBps ? s.allocator.capAbs : byBps;
+    const util = limit === 0n ? (debt > 0n ? BPS * 2n : 0n) : (debt * BPS) / limit;
     metrics.capUtilizationBps = Number(util);
-    const t: Tier = util >= BigInt(p.capUtilization.warningBps) ? "WARNING" : util >= BigInt(p.capUtilization.watchBps) ? "WATCH" : "NORMAL";
-    if (t !== "NORMAL") {
-      alert({ code: "CAP_UTILIZATION", tier: t, message: "deposit cap " + pctBps(util) + " used (" + usdc(assets) + " of " + usdc(cap) + ")", value: String(util), threshold: String(t === "WARNING" ? p.capUtilization.warningBps : p.capUtilization.watchBps) });
+    if (util > BigInt(p.capUtilization.warningBps)) {
+      alert({
+        code: "CAP_UTILIZATION",
+        tier: "WARNING",
+        message: "strategy debt " + usdc(debt) + " is " + pctBps(util) + " of the on-chain allocator cap " + usdc(limit),
+        value: String(util),
+        threshold: String(p.capUtilization.warningBps),
+      });
     }
   }
 
@@ -494,6 +505,7 @@ export function evaluateSentinel(s: SentinelSnapshot, p: SentinelPolicy): Sentin
     }
   }
   if (capWanted.length) {
+    const cap = s.hook.cap;
     if (cap == null || assets == null) skipped.push({ action: "lowerCap", reason: "hook.cap or vault.totalAssets unreadable" });
     else if (assets >= cap) skipped.push({ action: "lowerCap", reason: "totalAssets already fills the cap: no deposit room to remove" });
     else proposals.push(make("lowerCap", [assets], capWanted, "Lower the deposit cap from " + usdc(cap) + " to current totalAssets " + usdc(assets) + " so no new deposits fit (raising it back needs TL48 and the two-key switch)."));

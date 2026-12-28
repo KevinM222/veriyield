@@ -61,6 +61,35 @@ contract MockRebalanceStrategy {
     }
 }
 
+contract MockSequencerFeed {
+    int256 public answer;
+    uint256 public startedAt;
+    uint256 public updatedAt;
+    uint80 public roundId = 1;
+    uint80 public answeredInRound = 1;
+    bool public fail;
+
+    function set(int256 answer_, uint256 startedAt_, uint256 updatedAt_) external {
+        answer = answer_;
+        startedAt = startedAt_;
+        updatedAt = updatedAt_;
+    }
+
+    function setRound(uint80 roundId_, uint80 answered_) external {
+        roundId = roundId_;
+        answeredInRound = answered_;
+    }
+
+    function setFail(bool value) external {
+        fail = value;
+    }
+
+    function latestRoundData() external view returns (uint80, int256, uint256, uint256, uint80) {
+        if (fail) revert("sequencer");
+        return (roundId, answer, startedAt, updatedAt, answeredInRound);
+    }
+}
+
 contract MockUsdcFeed {
     int256 public answer = 100_000_000;
     uint256 public updatedAt;
@@ -112,6 +141,7 @@ contract CreRebalancerAdapterTest is Test {
     MockRebalanceVault internal vault;
     MockRebalanceStrategy internal strategy;
     MockUsdcFeed internal feed;
+    MockSequencerFeed internal sequencer;
     MockTwoKey internal twoKey;
     CreGuardianStub internal module;
     AllocatorGuard internal guard;
@@ -126,6 +156,8 @@ contract CreRebalancerAdapterTest is Test {
         strategy = new MockRebalanceStrategy();
         feed = new MockUsdcFeed();
         feed.set(100_000_000, block.timestamp);
+        sequencer = new MockSequencerFeed();
+        sequencer.set(0, block.timestamp - 2 hours, block.timestamp);
         twoKey = new MockTwoKey();
         module = new CreGuardianStub(guardian);
         guard = new AllocatorGuard(address(vault), address(twoKey), timelock, makeAddr("seed-allocator"), address(strategy));
@@ -148,6 +180,8 @@ contract CreRebalancerAdapterTest is Test {
         assertEq(adapter.GUARD(), address(guard));
         assertEq(adapter.STRATEGY(), address(strategy));
         assertEq(adapter.maxDeltaBps(), BaseConstants.EPOCH_MOVE_BPS);
+        assertEq(adapter.SEQUENCER_FEED(), address(sequencer));
+        assertEq(adapter.SEQUENCER_GRACE_PERIOD(), BaseConstants.SEQUENCER_GRACE);
         assertEq(address(adapter).balance, 0);
         assertLt(address(adapter).code.length, 24_576);
     }
@@ -296,6 +330,85 @@ contract CreRebalancerAdapterTest is Test {
         new VeriYieldCreRebalancerAdapter(_init(), fw);
     }
 
+    function test_constructorRejectsEmptyForwarders() public {
+        address[] memory none = new address[](0);
+        vm.expectRevert(VeriYieldCreRebalancerAdapter.EmptyForwarders.selector);
+        new VeriYieldCreRebalancerAdapter(_init(), none);
+    }
+
+    function test_constructorRejectsZeroSequencerFeed() public {
+        address[] memory fw = new address[](1);
+        fw[0] = forwarder;
+        VeriYieldCreRebalancerAdapter.Init memory init = _init();
+        init.sequencerFeed = address(0);
+        vm.expectRevert(VeriYieldCreRebalancerAdapter.BadParams.selector);
+        new VeriYieldCreRebalancerAdapter(init, fw);
+    }
+
+    function test_sequencerDownReverts() public {
+        sequencer.set(1, block.timestamp - 2 hours, block.timestamp);
+        vm.prank(forwarder);
+        vm.expectRevert(VeriYieldCreRebalancerAdapter.SequencerDown.selector);
+        adapter.onReport(_meta(), _report(5, 1, _payload(address(strategy), 10_000_000, 0)));
+        assertEq(adapter.lastNonce(), 0);
+        assertEq(vault.debt(), 0);
+        vm.expectRevert(VeriYieldCreRebalancerAdapter.SequencerDown.selector);
+        adapter.previewSetTargetDebt(address(strategy), 10_000_000, 0);
+    }
+
+    function test_sequencerInsideGracePeriodReverts() public {
+        sequencer.set(0, block.timestamp - BaseConstants.SEQUENCER_GRACE, block.timestamp);
+        vm.prank(forwarder);
+        vm.expectRevert(VeriYieldCreRebalancerAdapter.SequencerGracePeriod.selector);
+        adapter.onReport(_meta(), _report(5, 1, _payload(address(strategy), 10_000_000, 0)));
+        assertEq(adapter.lastNonce(), 0);
+        assertEq(vault.debt(), 0);
+    }
+
+    function test_sequencerAfterGracePeriodPasses() public {
+        sequencer.set(0, block.timestamp - BaseConstants.SEQUENCER_GRACE - 1, block.timestamp);
+        vm.prank(forwarder);
+        adapter.onReport(_meta(), _report(5, 1, _payload(address(strategy), 10_000_000, 0)));
+        assertEq(adapter.lastNonce(), 1);
+        assertEq(vault.debt(), 10_000_000);
+    }
+
+    function test_sequencerStaleOrInvalidRoundReverts() public {
+        sequencer.set(0, 0, block.timestamp);
+        vm.prank(forwarder);
+        vm.expectRevert(VeriYieldCreRebalancerAdapter.SequencerBadRound.selector);
+        adapter.onReport(_meta(), _report(5, 1, _payload(address(strategy), 10_000_000, 0)));
+
+        sequencer.set(0, block.timestamp - 2 hours, 0);
+        vm.prank(forwarder);
+        vm.expectRevert(VeriYieldCreRebalancerAdapter.SequencerBadRound.selector);
+        adapter.onReport(_meta(), _report(5, 1, _payload(address(strategy), 10_000_000, 0)));
+
+        sequencer.set(0, block.timestamp - 2 hours, block.timestamp + 1);
+        vm.prank(forwarder);
+        vm.expectRevert(VeriYieldCreRebalancerAdapter.SequencerBadRound.selector);
+        adapter.onReport(_meta(), _report(5, 1, _payload(address(strategy), 10_000_000, 0)));
+
+        sequencer.set(2, block.timestamp - 2 hours, block.timestamp);
+        vm.prank(forwarder);
+        vm.expectRevert(VeriYieldCreRebalancerAdapter.SequencerBadRound.selector);
+        adapter.onReport(_meta(), _report(5, 1, _payload(address(strategy), 10_000_000, 0)));
+
+        sequencer.set(0, block.timestamp - 2 hours, block.timestamp);
+        sequencer.setRound(2, 1);
+        vm.prank(forwarder);
+        vm.expectRevert(VeriYieldCreRebalancerAdapter.SequencerBadRound.selector);
+        adapter.onReport(_meta(), _report(5, 1, _payload(address(strategy), 10_000_000, 0)));
+
+        sequencer.setRound(1, 1);
+        sequencer.setFail(true);
+        vm.prank(forwarder);
+        vm.expectRevert(VeriYieldCreRebalancerAdapter.SequencerUnreadable.selector);
+        adapter.onReport(_meta(), _report(5, 1, _payload(address(strategy), 10_000_000, 0)));
+        assertEq(adapter.lastNonce(), 0);
+        assertEq(vault.debt(), 0);
+    }
+
     function test_simForwarderProbeIsCheapAndFalse() public view {
         CreSimGuard.rejectSimReceiver(address(adapter));
         assertFalse(adapter.isForwarder(TestnetConstants.CRE_SIM_FORWARDER));
@@ -339,6 +452,8 @@ contract CreRebalancerAdapterTest is Test {
             guardianModule: address(module),
             timelock: timelock,
             priceFeed: address(feed),
+            sequencerFeed: address(sequencer),
+            sequencerGracePeriod: 0,
             chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
             workflowId: WORKFLOW_ID,
             workflowName: "veriyield-rebalancer",
@@ -424,6 +539,8 @@ contract CreRebalancerGuardInvariantTest is Test {
         MockRebalanceStrategy strategy = new MockRebalanceStrategy();
         MockUsdcFeed feed = new MockUsdcFeed();
         feed.set(100_000_000, block.timestamp);
+        MockSequencerFeed sequencer = new MockSequencerFeed();
+        sequencer.set(0, block.timestamp - 2 hours, block.timestamp);
         MockTwoKey twoKey = new MockTwoKey();
         CreGuardianStub module = new CreGuardianStub(makeAddr("guardian"));
         guard = new AllocatorGuard(address(vault), address(twoKey), timelock, makeAddr("seed-allocator"), address(strategy));
@@ -440,6 +557,8 @@ contract CreRebalancerGuardInvariantTest is Test {
                 guardianModule: address(module),
                 timelock: timelock,
                 priceFeed: address(feed),
+                sequencerFeed: address(sequencer),
+                sequencerGracePeriod: 0,
                 chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                 workflowId: workflowId,
                 workflowName: "veriyield-rebalancer",

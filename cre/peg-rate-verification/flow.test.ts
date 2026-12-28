@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { encodeFunctionResult, parseAbi } from "viem";
 import { aggregate3Reply, FIXTURE_NOW as NOW, FLOW_LIVE, FLOW_POST_DEPOSIT, flowResults, sepoliaCfg as cfg } from "./fixtures.sepolia";
-import { decodeFlow, FLOW_KEYS, flowCalls, flowChecks, ONE_SHARE } from "./flow";
+import { decodeFlow, FLOW_KEYS, flowCalls, flowChecks, ONE_SHARE, withdrawLiquidityTolerance, WITHDRAW_LIQUIDITY_DUST_BPS, WITHDRAW_LIQUIDITY_MIN_DUST_UNITS } from "./flow";
 import { decodeAggregate3, encodeAggregate3, type CallResult } from "./multicall";
 import { configSchema } from "./config";
 import sepoliaJson from "./config.sepolia.json";
@@ -132,6 +132,69 @@ describe("failure injection", () => {
     const empty = { ...FLOW_LIVE, totalAssets: 0n, totalSupply: 0n, idle: 0n, cash: 0n, stratAssets: 0n, deadShares: 0n };
     const r = run({}, empty, NOW, withFlow({ seedSharesMin: 0 }));
     expect(failing(r)).toEqual([]);
+  });
+  it("withdraw-liquidity: exact coverage passes, Aave rounding dust passes, a real shortfall warns", () => {
+    expect(WITHDRAW_LIQUIDITY_DUST_BPS).toBe(1n);
+    expect(WITHDRAW_LIQUIDITY_MIN_DUST_UNITS).toBe(1n);
+    // 10 USDC booked, idle 6.000001, strategy/Aave the rest: exact reachable == want.
+    const exact = {
+      ...FLOW_LIVE,
+      totalAssets: 10_000_000n,
+      idle: 6_000_000n,
+      cash: 6_000_000n,
+      stratAssets: 4_000_000n,
+      aaveLiquidity: 4_000_000n,
+    };
+    const exactRun = run({}, exact, NOW, withFlow({ maxSingleWithdrawalUnits: 10_000_000 }));
+    expect(exactRun["withdraw-liquidity"]!.status).toBe("pass");
+    expect(exactRun["withdraw-liquidity"]!.detail).toContain("covered");
+    expect(exactRun["withdraw-liquidity"]!.detail).not.toContain("dust tolerance");
+
+    // Live-shaped dust: 3,010.00 required, 3,009.97 reachable (0.03 USDC short).
+    const dustWant = 3_010_000_000n;
+    const dustReachable = 3_009_970_000n;
+    expect(dustWant - dustReachable).toBeLessThanOrEqual(withdrawLiquidityTolerance(dustWant));
+    const dust = {
+      ...FLOW_LIVE,
+      totalAssets: dustWant,
+      idle: dustReachable,
+      cash: dustReachable,
+      stratAssets: 0n,
+      aaveLiquidity: 0n,
+    };
+    const dustRun = run({}, dust, NOW, withFlow({ maxSingleWithdrawalUnits: Number(dustWant) }));
+    expect(dustRun["withdraw-liquidity"]!.status).toBe("pass");
+    expect(dustRun["withdraw-liquidity"]!.detail).toContain("within dust tolerance");
+
+    // v2-shaped dust: 60.0002 required, 59.9997 reachable.
+    const v2Want = 60_000_200n;
+    const v2Reachable = 59_999_700n;
+    expect(v2Want - v2Reachable).toBeLessThanOrEqual(withdrawLiquidityTolerance(v2Want));
+    const v2 = {
+      ...FLOW_LIVE,
+      totalAssets: v2Want,
+      idle: v2Reachable,
+      cash: v2Reachable,
+      stratAssets: 0n,
+      aaveLiquidity: 0n,
+    };
+    expect(run({}, v2, NOW, withFlow({ maxSingleWithdrawalUnits: Number(v2Want) }))["withdraw-liquidity"]!.status).toBe("pass");
+
+    // Real shortfall: 1 USDC missing on the 3,010 USDC vault (tolerance is 0.301 USDC).
+    const shortReachable = dustWant - 1_000_000n;
+    expect(dustWant - shortReachable).toBeGreaterThan(withdrawLiquidityTolerance(dustWant));
+    const short = {
+      ...FLOW_LIVE,
+      totalAssets: dustWant,
+      idle: shortReachable,
+      cash: shortReachable,
+      stratAssets: 0n,
+      aaveLiquidity: 0n,
+    };
+    const shortRun = run({}, short, NOW, withFlow({ maxSingleWithdrawalUnits: Number(dustWant) }));
+    expect(shortRun["withdraw-liquidity"]!.status).toBe("fail");
+    expect(shortRun["withdraw-liquidity"]!.severity).toBe("warning");
+    expect(shortRun["withdraw-liquidity"]!.detail).toContain("NOT covered");
   });
   it("a withdrawal larger than idle + Aave liquidity warns, naming the numbers", () => {
     const r = run({ aaveLiquidity: bal(1_000_000n) });

@@ -712,6 +712,62 @@ contract CreReceiverTest is Test {
         gated.confirmForwarder(next);
     }
 
+    function test_constructorRejectsPlaceholdersAndEmptyForwarders() public {
+        address[] memory fw = new address[](1);
+        fw[0] = forwarder;
+        VeriYieldCreReceiver.Init memory init = VeriYieldCreReceiver.Init({
+            strategy: address(book),
+            guard: address(guard),
+            guardianModule: address(module),
+            timelock: timelock,
+            chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
+            workflowId: receiver.PLACEHOLDER_RECEIVER_WORKFLOW_ID(),
+            workflowName: "my_workflow",
+            workflowOwner: owner
+        });
+        vm.expectRevert(VeriYieldCreReceiver.PlaceholderWorkflow.selector);
+        new VeriYieldCreReceiver(init, fw);
+
+        init.workflowId = receiver.PLACEHOLDER_KEEPER_WORKFLOW_ID();
+        vm.expectRevert(VeriYieldCreReceiver.PlaceholderWorkflow.selector);
+        new VeriYieldCreReceiver(init, fw);
+
+        init.workflowId = receiver.PLACEHOLDER_REBALANCER_WORKFLOW_ID();
+        vm.expectRevert(VeriYieldCreReceiver.PlaceholderWorkflow.selector);
+        new VeriYieldCreReceiver(init, fw);
+
+        init.workflowId = WORKFLOW_ID;
+        init.workflowOwner = receiver.PLACEHOLDER_WORKFLOW_OWNER();
+        vm.expectRevert(VeriYieldCreReceiver.PlaceholderWorkflow.selector);
+        new VeriYieldCreReceiver(init, fw);
+
+        init.workflowOwner = receiver.PLACEHOLDER_WORKFLOW_OWNER_B();
+        vm.expectRevert(VeriYieldCreReceiver.PlaceholderWorkflow.selector);
+        new VeriYieldCreReceiver(init, fw);
+
+        init.workflowOwner = owner;
+        address[] memory none = new address[](0);
+        vm.expectRevert(VeriYieldCreReceiver.EmptyForwarders.selector);
+        new VeriYieldCreReceiver(init, none);
+    }
+
+    function test_setWorkflowRejectsPlaceholders() public {
+        bytes32 placeholderId = receiver.PLACEHOLDER_RECEIVER_WORKFLOW_ID();
+        address placeholderOwner = receiver.PLACEHOLDER_WORKFLOW_OWNER();
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.PlaceholderWorkflow.selector);
+        receiver.setWorkflow(placeholderId, "my_workflow", owner, true, 0);
+
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.PlaceholderWorkflow.selector);
+        receiver.setWorkflow(WORKFLOW_ID, "my_workflow", placeholderOwner, true, 0);
+
+        bytes32 rebalancerPlaceholder = receiver.PLACEHOLDER_REBALANCER_WORKFLOW_ID();
+        vm.prank(timelock);
+        vm.expectRevert(VeriYieldCreReceiver.PlaceholderWorkflow.selector);
+        receiver.setWorkflow(rebalancerPlaceholder, "my_workflow", owner, true, 0);
+    }
+
     function _report(uint8 action, uint64 nonce, bytes memory payload) internal view returns (bytes memory) {
         return abi.encode(
             action,

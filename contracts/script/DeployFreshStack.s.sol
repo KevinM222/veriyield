@@ -267,9 +267,9 @@ contract DeployFreshStack is Script, TestnetDeployer {
                     guardianModule: system.guardianModule,
                     timelock: system.timelock72,
                     chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
-                    workflowId: PLACEHOLDER_WORKFLOW_ID,
-                    workflowName: PLACEHOLDER_WORKFLOW_NAME,
-                    workflowOwner: PLACEHOLDER_A
+                    workflowId: vm.envOr("CRE_RECEIVER_WORKFLOW_ID", PLACEHOLDER_WORKFLOW_ID),
+                    workflowName: vm.envOr("CRE_RECEIVER_WORKFLOW_NAME", PLACEHOLDER_WORKFLOW_NAME),
+                    workflowOwner: vm.envOr("CRE_RECEIVER_WORKFLOW_OWNER", PLACEHOLDER_A)
                 }),
                 forwarders
             )

@@ -183,7 +183,19 @@ Source: https://docs.chain.link/data-streams/architecture
   HMAC headers, but that needs the key in CRE secrets and HMAC-SHA256 support inside the workflow runtime
   **(unverified; not tested)**. Recommendation: do not pursue unless a feature needs sub-minute prices.
 
-## 8. Recommendation
+## 8. CCIP 2.0 notes
+
+Design only. No CCIP client, key, or transaction is added here. Pages below were opened on docs.chain.link on 28 Dec 2026.
+
+- **CCIP REST API.** JSON API at `https://api.ccip.chain.link/v2` for message status, lane latency, and intent quotes. Most endpoints are public; intent endpoints may require an `x-api-key`. Source: https://docs.chain.link/ccip/tools/api
+- **TypeScript SDK.** `@chainlink/ccip-sdk` (Node.js v20+) connects with an RPC URL, tracks messages, quotes fees, and can send or manually execute when a wallet is supplied. Source: https://docs.chain.link/ccip/tools/sdk
+- **CLI.** `@chainlink/ccip-cli` tracks a message (`show` is the default), estimates fees with `--only-get-fee`, and can send or manually execute. Source: https://docs.chain.link/ccip/tools/cli
+- **Compliance.** CCIP 2.0 can attach Chainlink ACE policies to token pools through `AdvancedPoolHooks` (`preflightCheck` on the source, `postflightCheck` on the destination). Token developers who enable those hooks own the Policy Engine and policy quality. Sources: https://docs.chain.link/ccip/overview, https://docs.chain.link/ccip/concepts/cross-chain-token/advanced-pool-hooks, https://docs.chain.link/ace/guides/policy-manager/ccip-token-pools, https://docs.chain.link/ccip/concepts/service-responsibility
+- **Settlement speed.** Default CCIP 2.0 waits for full source-chain finality. Faster-Than-Finality (FTF) is opt-in: the sender requests a lower confirmation depth, and the lane, token pool, CCVs, and executor must all allow it. FTF carries reorg risk and can use a separate rate-limit bucket and fee. Sources: https://docs.chain.link/ccip/overview, https://docs.chain.link/ccip/tools/sdk/guides/ftf, https://docs.chain.link/ccip/concepts/cross-chain-token/overview, https://docs.chain.link/ccip/concepts/service-responsibility
+
+VeriYield still has no cross-chain transfer path. These notes do not authorize building one.
+
+## 9. Recommendation
 
 1. Keep monitoring only; CCIP and Data Streams are not blocked on anything in this repo and are not needed by a shipped
    feature.

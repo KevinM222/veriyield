@@ -189,6 +189,10 @@ contract FreshStackForkTest is Test {
         vm.expectRevert(DeployFreshStack.BroadcastRefused.selector);
         script.runAs(true);
 
+        // Test-only tuple. The receiver constructor rejects the script placeholders.
+        vm.setEnv("CRE_RECEIVER_WORKFLOW_ID", "0x3333333333333333333333333333333333333333333333333333333333333333");
+        vm.setEnv("CRE_RECEIVER_WORKFLOW_NAME", "ci-dry-run-receiver");
+        vm.setEnv("CRE_RECEIVER_WORKFLOW_OWNER", "0x3333333333333333333333333333333333333333");
         script.run();
         assertTrue(script.usedRealSafe());
         assertEq(script.safeThreshold(), 2);

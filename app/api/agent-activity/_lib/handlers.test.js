@@ -35,6 +35,9 @@ describe('GET /api/agent-activity handler (mocked chain, the same decision code 
     expect(j).toMatchObject({ ok: true, schema: 'veriyield.agent-activity/v1', stale: false, persisted: false, enforcement: { mode: 'none', runtimeSeenAt: null } });
     expect(j.notice).toContain('not a persisted audit history');
     expect(j.runner).toEqual(RUNNER);
+    expect(j.runner.notice).toContain('Agent 1, 2, 3A and 3B');
+    expect(j.runner.notice).toContain('Agent 3B rebalancer executes in simulation only');
+    expect(j.runner.notice).toContain('adapter is not deployed yet');
     expect(j.runner.creDonRun).toBe(false);
     expect(j.updatedAt).toBe(new Date(NOW).toISOString());
     expect(j.entries.length).toBeGreaterThan(0);
