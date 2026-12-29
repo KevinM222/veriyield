@@ -71,12 +71,18 @@ export async function readVaultView(wallet) {
   const vaultData = decodeAccount(accounts[0]);
   if (!vaultData) return { deployed: false, error: 'vault account missing' };
   const vault = decodeVault(vaultData);
-  const idle = tokenAmount(decodeAccount(accounts[1]) || new Uint8Array());
-  const ctokens = tokenAmount(decodeAccount(accounts[2]) || new Uint8Array());
-  const shares = mintSupply(decodeAccount(accounts[3]) || new Uint8Array());
+  const idleData = decodeAccount(accounts[1]);
+  const ctokenData = decodeAccount(accounts[2]);
+  const shareMintData = decodeAccount(accounts[3]);
   const reserveData = decodeAccount(accounts[4]);
+  if (!idleData || !ctokenData || !shareMintData || !reserveData) {
+    throw new Error('vault account missing');
+  }
+  const idle = tokenAmount(idleData);
+  const ctokens = tokenAmount(ctokenData);
+  const shares = mintSupply(shareMintData);
   const collateralSupply = mintSupply(decodeAccount(accounts[5]) || new Uint8Array());
-  const kamino = reserveData ? kaminoValue(reserveData, ctokens, collateralSupply) : 0n;
+  const kamino = kaminoValue(reserveData, ctokens, collateralSupply);
   if (wallet) userShares = tokenAmount(decodeAccount(accounts[6]) || new Uint8Array());
   return {
     deployed: true,

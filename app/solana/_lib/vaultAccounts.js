@@ -66,9 +66,7 @@ export function mintSupply(data) {
 
 export function summarizeVault({ vault, idle, kaminoAssets, shareSupply, userShares }) {
   const totalAssets = idle + kaminoAssets;
-  const sharePrice = shareSupply === 0n
-    ? 1
-    : Number(convertToAssets(1_000_000n, totalAssets, shareSupply)) / 1_000_000;
+  const sharePrice = Number(convertToAssets(1_000_000n, totalAssets, shareSupply)) / 1_000_000;
   return {
     totalAssets: totalAssets.toString(),
     idle: idle.toString(),
