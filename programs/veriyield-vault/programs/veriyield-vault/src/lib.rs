@@ -51,8 +51,9 @@ pub mod veriyield_vault {
         instructions::invest_idle(ctx, amount)
     }
 
-    pub fn divest(ctx: Context<AdminLiquidity>, ctoken_amount: u64) -> Result<()> {
-        instructions::divest(ctx, ctoken_amount)
+    /// `amount` is USDC to restore as idle liquidity, not a cToken quantity.
+    pub fn divest(ctx: Context<AdminLiquidity>, amount: u64) -> Result<()> {
+        instructions::divest(ctx, amount)
     }
 
     pub fn pause(ctx: Context<GuardianPause>) -> Result<()> {

@@ -71,7 +71,7 @@ describe('SolanaVault', () => {
     expect(await screen.findByText('0.000000 USDC')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Amount (USDC)'), { target: { value: '1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Preview (simulation only)' }));
-    expect(await screen.findByText(/Expected 0.001000 shares/)).toBeTruthy();
+    expect(await screen.findByText(/Expected 0.000001000 shares/)).toBeTruthy();
     expect(screen.getByText(/Signing stays off/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Sign$|^Send$/i })).toBeNull();
   });

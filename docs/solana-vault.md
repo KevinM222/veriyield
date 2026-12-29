@@ -8,13 +8,13 @@ The program lives in `programs/veriyield-vault`. It is not deployed. The checked
 
 | Instruction | Who | Notes |
 | --- | --- | --- |
-| `initialize_vault` | admin | Pins USDC mint, Kamino market and reserve, sets guardian and deposit cap |
+| `initialize_vault` | upgrade authority | Requires the program upgrade authority as signer. `admin` may be the Squads vault PDA. Pins USDC mint, Kamino market and reserve, sets guardian and deposit cap |
 | `init_vault_ctoken` | admin | Creates the vault cToken account for the pinned reserve |
 | `deposit` | user | USDC in, shares out, `min_shares_out` |
 | `withdraw` | user | Exact assets out, `max_shares_in` |
 | `redeem` | user | Burns shares for USDC, `min_assets_out` |
 | `keeper_rebalance` | keeper or admin | `direction` Invest or Divest, `amount` in USDC |
-| `invest_idle` / `divest` | admin | Same capped path. Divest fails if the vault does not hold enough cTokens for `amount` |
+| `invest_idle` / `divest` | admin | Same capped path. `divest` `amount` is USDC, not cTokens |
 | `propose_config` | admin | Queues a keeper, guardian, deposit-cap increase, rebalance-limit, or unpause change |
 | `execute_config` | admin | Applies a proposal after its delay |
 | `cancel_config` | admin | Cancels a pending proposal |
@@ -22,7 +22,7 @@ The program lives in `programs/veriyield-vault`. It is not deployed. The checked
 | `remove_keeper` | guardian or admin | Immediate emergency removal |
 | `pause` | guardian or admin | Immediate. Blocks deposits and invest |
 
-Callers must refresh Scope prices in the same transaction before deposit, withdraw, redeem, or rebalance.
+The program rejects Scope prices older than 180 seconds. Callers still refresh Scope in the same transaction so the on-chain age check can pass.
 
 ## Timelock
 
@@ -35,6 +35,7 @@ Sensitive changes are propose-then-execute. The admin can cancel.
 | Change rebalance limits | 72h |
 | Increase deposit cap | 48h |
 | Unpause | 48h |
+| Change admin | 72h |
 
 Pause, keeper removal, and lowering the deposit cap stay immediate.
 
@@ -42,14 +43,14 @@ Pause, keeper removal, and lowering the deposit cap stay immediate.
 
 Keeper and admin calls share one window:
 
-- At most 25% of current total assets per 24h window
+- At most 25% of `min(window TVL snapshot, live total assets)` per window. The snapshot is taken when the window opens, before a later deposit or donation can raise it
 - 1 hour cooldown between successful rebalances
 - Per-call maximum set by the admin
 - Invest must leave `min_idle_buffer` USDC idle
 - Invest is blocked while paused; divest is allowed while paused
 - Divest rejects with `InsufficientVaultAssets` when the cTokens needed for `amount` exceed the vault cToken balance. The window counts the requested amount only after that check passes.
 
-The window starts on the first successful rebalance and resets once 24 hours have elapsed from that start. A fixed window can allow up to twice the cap across a window boundary, about 50% of assets within an hour or two.
+A new window cannot start until 24 hours after the previous window's last successful rebalance. Share mint decimals are 9, so 1 USDC is about 1 share at inception. The deposit cap is a TVL cap: yield and donations consume it. Direct cToken custody does not earn Kamino farm rewards. An exact `withdraw` near a full exit can fail on share rounding; `redeem` of the full share balance is the exit path. The vault view marks cTokens from the stored reserve and labels that mark unrefreshed.
 
 ## Internal rebalance function
 
@@ -82,11 +83,13 @@ Account list, in order, matching `KeeperRebalance`:
 
 ## Squads
 
-Install the isolated Squads dependencies with `npm install --prefix scripts/squads`. `npm run squads:setup` is a dry run. It reads `SOLANA_RPC_URL`, `SQUADS_MEMBER_1`, `SQUADS_MEMBER_2`, `SQUADS_MEMBER_3`, `SQUADS_CREATE_KEY`, and `SQUADS_CREATOR`. It builds a 2-of-3 autonomous multisig with a 72h time lock (`configAuthority` null). It sends only when both `--send` and `SQUADS_ALLOW_SEND=1` are set, and only then reads keypair paths from `SQUADS_CREATOR_KEYPAIR` and `SQUADS_CREATE_KEYPAIR`. Do not commit those files.
+Install the isolated Squads dependencies with `npm install --prefix scripts/squads`. `npm run squads:setup` is a dry run. It reads `SOLANA_RPC_URL`, `SQUADS_MEMBER_1`, `SQUADS_MEMBER_2`, `SQUADS_MEMBER_3`, `SQUADS_CREATE_KEY`, and `SQUADS_CREATOR`. It builds a 2-of-3 autonomous multisig with a 0 second Squad time lock (`configAuthority` null), because the program already timelocks config changes. `SOLANA_CLUSTER` must be `mainnet-beta` or `devnet`, and the RPC genesis hash must match. Members must be distinct. Keep the guardian as a separate fast key, not the Squad vault. It sends only when both `--send` and `SQUADS_ALLOW_SEND=1` are set, and only then reads keypair paths from `SQUADS_CREATOR_KEYPAIR` and `SQUADS_CREATE_KEYPAIR`. Do not commit those files.
 
 The vault PDA at index 0 is the account that should become the program upgrade authority and, later, the vault admin.
 
-`npm run vault:transfer-authority` prints the upgrade-authority transfer. It sends only with `--send` and `VAULT_ALLOW_SEND=1`.
+`npm run vault:transfer-authority` derives the Squads vault PDA from `SQUADS_MULTISIG` and refuses any other `SQUADS_VAULT`. It checks `SOLANA_CLUSTER` against the RPC genesis hash, passes the skip-signer flag only after that PDA check, and reads the upgrade authority back after send. It refuses `--final`. It sends only with `--send` and `VAULT_ALLOW_SEND=1`.
+
+Squads execute path for a matured admin proposal: the current admin, which should be the Squads vault PDA, signs `execute_config` through a Squads vault transaction. The program does not accept the Squads multisig account as admin or upgrade authority.
 
 ## Verifiable build
 
@@ -128,7 +131,7 @@ npm run test:vault-fuzz
 
 ## Known limitations
 
-- The program admin is still a single key until the Squads vault is wired in.
-- One pinned Kamino reserve.
+- One pinned Kamino reserve. This binary uses mainnet Kamino, USDC, and Scope addresses, so it cannot rehearse against devnet Kamino.
+- A large USDC donation into an empty vault can still make a later small first deposit mint zero shares. The first deposit must be at least 1 USDC, and a zero-share mint fails with `ZeroShares`.
 - No vault fees.
 - The local program id is not the deploy id.

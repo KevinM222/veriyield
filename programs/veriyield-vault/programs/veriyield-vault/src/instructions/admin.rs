@@ -38,6 +38,13 @@ pub fn set_deposit_cap(ctx: Context<AdminConfig>, deposit_cap: u64) -> Result<()
         VaultError::DepositCapNotLower
     );
     ctx.accounts.vault.deposit_cap = deposit_cap;
+    emit!(crate::events::ConfigEvent {
+        vault: ctx.accounts.vault.key(),
+        actor: ctx.accounts.admin.key(),
+        action: 255,
+        pubkey_value: Pubkey::default(),
+        u64_value: deposit_cap,
+    });
     Ok(())
 }
 

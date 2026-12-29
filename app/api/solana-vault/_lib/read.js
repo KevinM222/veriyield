@@ -90,5 +90,6 @@ export async function readVaultView(wallet) {
     vault: deployment.vault,
     ...summarizeVault({ vault, idle, kaminoAssets: kamino, shareSupply: shares, userShares }),
     shareSupply: shares.toString(),
+    refreshed: false,
   };
 }

@@ -39,6 +39,10 @@ pub struct Vault {
     pub config_delay_secs: i64,
     /// Delay applied to deposit-cap increases.
     pub deposit_delay_secs: i64,
+    /// TVL snapshotted when the current rebalance window opened.
+    pub window_tvl_snapshot: u64,
+    /// TVL observed at the end of the last vault instruction.
+    pub last_observed_tvl: u64,
 }
 
 #[account]

@@ -18,7 +18,7 @@ test('vault read fails when a core vault account is missing', async () => {
     json: async () => ({
       result: {
         value: [
-          { data: [Buffer.alloc(300).toString('base64'), 'base64'] },
+          { data: [Buffer.concat([Buffer.from([211, 8, 232, 43, 2, 152, 117, 119]), Buffer.alloc(292)]).toString('base64'), 'base64'] },
           null,
           null,
           null,

@@ -50,7 +50,8 @@ pub struct UserVault<'info> {
         mut,
         seeds = [VAULT_CTOKEN_SEED, vault.usdc_mint.as_ref()],
         bump,
-        token::authority = vault_authority
+        token::authority = vault_authority,
+        token::mint = USDC_COLLATERAL_MINT
     )]
     pub vault_ctoken: Account<'info, TokenAccount>,
 
@@ -141,8 +142,11 @@ pub fn deposit(ctx: Context<UserVault>, assets: u64, min_shares_out: u64) -> Res
         VaultError::DepositCapExceeded
     );
 
+    if shares_before == 0 {
+        require!(assets >= MIN_FIRST_DEPOSIT, VaultError::FirstDepositTooSmall);
+    }
     let shares = convert_to_shares(assets, assets_before, shares_before)?;
-    require!(shares > 0, VaultError::ZeroAmount);
+    require!(shares > 0, VaultError::ZeroShares);
     require!(shares >= min_shares_out, VaultError::SlippageExceeded);
 
     token::transfer(
@@ -175,6 +179,24 @@ pub fn deposit(ctx: Context<UserVault>, assets: u64, min_shares_out: u64) -> Res
         shares,
     )?;
 
+    let now = Clock::get()?.unix_timestamp;
+    let observed = crate::rebalance::observe_tvl(
+        now,
+        crate::rebalance::WindowState {
+            start_ts: ctx.accounts.vault.window_start_ts,
+            moved: ctx.accounts.vault.window_moved,
+            last_rebalance_ts: ctx.accounts.vault.last_rebalance_ts,
+            tvl_snapshot: ctx.accounts.vault.window_tvl_snapshot,
+            last_observed_tvl: ctx.accounts.vault.last_observed_tvl,
+        },
+        assets_before,
+        projected,
+    )?;
+    ctx.accounts.vault.window_start_ts = observed.start_ts;
+    ctx.accounts.vault.window_moved = observed.moved;
+    ctx.accounts.vault.window_tvl_snapshot = observed.tvl_snapshot;
+    ctx.accounts.vault.last_observed_tvl = observed.last_observed_tvl;
+
     emit!(DepositEvent {
         vault: ctx.accounts.vault.key(),
         user: ctx.accounts.user.key(),
@@ -182,6 +204,27 @@ pub fn deposit(ctx: Context<UserVault>, assets: u64, min_shares_out: u64) -> Res
         shares,
         total_assets: projected,
     });
+    Ok(())
+}
+
+fn observe_after_exit(vault: &mut Account<Vault>, tvl_before: u64, tvl_after: u64) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let observed = crate::rebalance::observe_tvl(
+        now,
+        crate::rebalance::WindowState {
+            start_ts: vault.window_start_ts,
+            moved: vault.window_moved,
+            last_rebalance_ts: vault.last_rebalance_ts,
+            tvl_snapshot: vault.window_tvl_snapshot,
+            last_observed_tvl: vault.last_observed_tvl,
+        },
+        tvl_before,
+        tvl_after,
+    )?;
+    vault.window_start_ts = observed.start_ts;
+    vault.window_moved = observed.moved;
+    vault.window_tvl_snapshot = observed.tvl_snapshot;
+    vault.last_observed_tvl = observed.last_observed_tvl;
     Ok(())
 }
 
@@ -200,7 +243,7 @@ fn ensure_idle(
     refresh_reserve_cpi(&kamino)?;
     let reserve = load_reserve_view(&ctx.accounts.reserve.to_account_info())?;
     require!(
-        reserve.available_liquidity >= shortfall,
+        crate::kamino::freely_available_liquidity(&reserve)? >= shortfall,
         VaultError::KaminoLiquidityShortfall
     );
     ctx.accounts.vault_ctoken.reload()?;
@@ -273,6 +316,8 @@ fn payout(
         ctx.accounts.vault_usdc.amount,
         ctoken_value(&reserve, ctx.accounts.vault_ctoken.amount)?,
     )?;
+
+    observe_after_exit(&mut ctx.accounts.vault, remaining.saturating_add(assets), remaining)?;
 
     emit!(WithdrawEvent {
         vault: ctx.accounts.vault.key(),

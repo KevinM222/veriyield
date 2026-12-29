@@ -5,6 +5,7 @@ import {
   ACTION_INCREASE_DEPOSIT_CAP,
   ACTION_SET_GUARDIAN,
   ACTION_SET_KEEPER,
+  ACTION_SET_ADMIN,
   ACTION_SET_REBALANCE_LIMITS,
   ACTION_UNPAUSE,
   CONFIG_DELAY_SECS,
@@ -19,6 +20,7 @@ import {
   setupVaultFork,
   tokenAmount,
   vaultCancelConfig,
+  initializeVault,
   vaultDeposit,
   vaultDivest,
   vaultExecuteConfig,
@@ -139,7 +141,7 @@ test('first-depositor inflation attack cannot zero the victim shares', { timeout
   await withVault(async (ctx) => {
     const attacker = await createVaultUser(ctx, 5_000_000n);
     const victim = await createVaultUser(ctx, 5_000_000n);
-    await vaultDeposit(ctx, attacker, 1n);
+    await vaultDeposit(ctx, attacker, 1_000_000n);
     await donateUsdc(ctx, attacker, 1_000_000n);
     await vaultDeposit(ctx, victim, 1_000_000n);
     const victimShares = tokenAmount(ctx.svm, victim.shareAta);
@@ -295,7 +297,7 @@ test('per-call max is enforced', { timeout: 180_000 }, async () => {
     const user = await createVaultUser(ctx, 20_000_000n);
     await vaultDeposit(ctx, user, 10_000_000n);
     await vaultSetKeeper(ctx, ctx.keeper.address);
-    await vaultSetRebalanceLimits(ctx, 1_000_000n, 0n);
+    await vaultSetRebalanceLimits(ctx, 1_000_000n, 1n);
     await assert.rejects(
       () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 1_000_001n),
       (error) => {
@@ -490,6 +492,84 @@ test('non-admin cannot propose, execute, or cancel a config change', { timeout: 
       assert.equal(customErrorCode(error), VAULT_ERRORS.UnauthorizedAdmin);
       return true;
     });
+  });
+});
+
+test('a stranger cannot initialize the vault', { timeout: 180_000 }, async () => {
+  const ctx = await setupVaultFork({ initialize: false });
+  try {
+    const stranger = await generateKeyPairSigner();
+    ctx.svm.airdrop(stranger.address, 1_000_000_000n);
+    await assert.rejects(() => initializeVault(ctx, stranger, stranger));
+    await initializeVault(ctx, ctx.admin, ctx.admin);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('share mint uses nine decimals', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const mint = ctx.svm.getAccount(address(ctx.pdas.shareMint));
+    assert.equal(Buffer.from(mint.data)[44], 9);
+  });
+});
+
+test('admin rotation is timelocked', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const next = await generateKeyPairSigner();
+    ctx.svm.airdrop(next.address, 1_000_000_000n);
+    await vaultProposeConfig(ctx, ACTION_SET_ADMIN, next.address);
+    await assert.rejects(() => vaultExecuteConfig(ctx, ACTION_SET_ADMIN));
+    warpClock(ctx.svm, CONFIG_DELAY_SECS);
+    await vaultExecuteConfig(ctx, ACTION_SET_ADMIN);
+    await assert.rejects(() => vaultProposeConfig(ctx, ACTION_SET_KEEPER, ctx.keeper.address));
+    await vaultProposeConfig(ctx, ACTION_SET_KEEPER, ctx.keeper.address, 0n, 0n, next);
+  });
+});
+
+test('deposit sandwich cannot raise the rebalance cap', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const honest = await createVaultUser(ctx, 5_000_000n);
+    const whale = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, honest, 1_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await vaultDeposit(ctx, whale, 9_000_000n);
+    await assert.rejects(
+      () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 2_500_000n),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.RebalanceCapExceeded);
+        return true;
+      },
+    );
+    await vaultKeeperRebalance(ctx, REBALANCE_INVEST, 250_000n);
+  });
+});
+
+test('a large donation cannot mint zero shares on a one USDC first deposit without a clear error', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const donor = await createVaultUser(ctx, 2_000_000_000n);
+    const user = await createVaultUser(ctx, 5_000_000n);
+    await donateUsdc(ctx, donor, 1_000_000_000n);
+    await assert.rejects(
+      () => vaultDeposit(ctx, user, 1_000_000n),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.ZeroShares);
+        return true;
+      },
+    );
+  });
+});
+
+test('a first deposit below one USDC is rejected', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 5_000_000n);
+    await assert.rejects(
+      () => vaultDeposit(ctx, user, 1n),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.FirstDepositTooSmall);
+        return true;
+      },
+    );
   });
 });
 

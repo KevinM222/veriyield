@@ -8,7 +8,15 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(join(dirname(fileURLToPath(import.meta.url)), 'squads', 'package.json'));
 const SEND = process.argv.includes('--send');
-const TIME_LOCK_SECS = 72 * 60 * 60;
+// Program config already waits 72h or 48h. A Squad time lock would stack on
+// top of that delay, and a 72h lock would also delay guardian pause if the
+// guardian were the Squad. Keep the Squad time lock at 0 and keep the
+// guardian as a separate fast key.
+const TIME_LOCK_SECS = 0;
+const GENESIS = {
+  'mainnet-beta': '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
+  devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
+};
 const THRESHOLD = 2;
 
 function required(name) {
@@ -24,13 +32,19 @@ function members() {
 }
 
 async function main() {
+  const cluster = required('SOLANA_CLUSTER');
+  if (!GENESIS[cluster]) throw new Error('SOLANA_CLUSTER must be mainnet-beta or devnet');
   const rpc = required('SOLANA_RPC_URL');
   const memberKeys = members();
+  if (new Set(memberKeys).size !== memberKeys.length) {
+    throw new Error('Squads members must be distinct');
+  }
   const createKey = required('SQUADS_CREATE_KEY');
   const creator = required('SQUADS_CREATOR');
 
   const plan = {
     mode: SEND ? 'send' : 'dry-run',
+    cluster,
     rpc,
     threshold: THRESHOLD,
     timeLockSecs: TIME_LOCK_SECS,
@@ -52,6 +66,10 @@ async function main() {
 
   const { Connection, Keypair, PublicKey } = require('@solana/web3.js');
   const connection = new Connection(rpc, 'confirmed');
+  const genesis = await connection.getGenesisHash();
+  if (genesis !== GENESIS[cluster]) {
+    throw new Error(`RPC genesis hash does not match ${cluster}`);
+  }
   const createKeyPk = new PublicKey(createKey);
   const [multisigPda] = multisig.getMultisigPda({ createKey: createKeyPk });
   const [vaultPda] = multisig.getVaultPda({ multisigPda, index: 0 });

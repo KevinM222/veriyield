@@ -61,7 +61,8 @@ pub struct AdminLiquidity<'info> {
         mut,
         seeds = [VAULT_CTOKEN_SEED, vault.usdc_mint.as_ref()],
         bump,
-        token::authority = vault_authority
+        token::authority = vault_authority,
+        token::mint = USDC_COLLATERAL_MINT
     )]
     pub vault_ctoken: Account<'info, TokenAccount>,
 
@@ -123,7 +124,8 @@ pub struct KeeperRebalance<'info> {
         mut,
         seeds = [VAULT_CTOKEN_SEED, vault.usdc_mint.as_ref()],
         bump,
-        token::authority = vault_authority
+        token::authority = vault_authority,
+        token::mint = USDC_COLLATERAL_MINT
     )]
     pub vault_ctoken: Account<'info, TokenAccount>,
 
@@ -269,6 +271,8 @@ pub fn rebalance(
             start_ts: accounts.vault.window_start_ts,
             moved: accounts.vault.window_moved,
             last_rebalance_ts: accounts.vault.last_rebalance_ts,
+            tvl_snapshot: accounts.vault.window_tvl_snapshot,
+            last_observed_tvl: accounts.vault.last_observed_tvl,
         },
         amount,
         assets,
@@ -304,6 +308,8 @@ pub fn rebalance(
     accounts.vault.window_start_ts = next.start_ts;
     accounts.vault.window_moved = next.moved;
     accounts.vault.last_rebalance_ts = next.last_rebalance_ts;
+    accounts.vault.window_tvl_snapshot = next.tvl_snapshot;
+    accounts.vault.last_observed_tvl = next.last_observed_tvl;
 
     emit!(RebalanceEvent {
         vault: accounts.vault.key(),

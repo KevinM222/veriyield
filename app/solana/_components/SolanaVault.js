@@ -20,7 +20,7 @@ function usdc(raw) {
 }
 
 function shares(raw) {
-  return units(raw, 6, 'shares');
+  return units(raw, 9, 'shares');
 }
 
 export function SolanaVault() {
@@ -136,6 +136,10 @@ export function SolanaVault() {
           <div>
             <dt className="text-xs text-gray-300">Status</dt>
             <dd className="text-sm text-gray-200">{view.paused ? 'Paused' : 'Open'}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-gray-300">Price source</dt>
+            <dd className="text-sm text-gray-200">Unrefreshed reserve mark</dd>
           </div>
         </dl>
       ) : null}

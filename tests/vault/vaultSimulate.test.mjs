@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createVaultUser, setupVaultFork, vaultDeposit } from '../helpers/vaultFork.mjs';
+import { createVaultUser, setupVaultFork, touchScopePrices, vaultDeposit } from '../helpers/vaultFork.mjs';
 import { fundEphemeralWallet } from '../helpers/kaminoFork.mjs';
 import { simulateVaultAction } from '../../app/api/solana-vault-simulate/_lib/simulate.js';
 
 test('vault deposit preview simulates on the local fork', { timeout: 180_000 }, async () => {
   const ctx = await setupVaultFork();
+  touchScopePrices(ctx.svm);
   ctx.svm.withSigverify(false);
   const previous = {
     program: process.env.SOLANA_VAULT_PROGRAM_ID,

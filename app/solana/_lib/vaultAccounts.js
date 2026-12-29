@@ -32,9 +32,14 @@ function u64(data, offset) {
   return new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(offset, true);
 }
 
+const VAULT_DISCRIMINATOR = Uint8Array.from([211, 8, 232, 43, 2, 152, 117, 119]);
+
 export function decodeVault(data) {
   if (!(data instanceof Uint8Array) || data.length < 8 + 32 * 6 + 8 + 1) {
     throw new Error('vault account is too small');
+  }
+  if (!VAULT_DISCRIMINATOR.every((byte, index) => data[index] === byte)) {
+    throw new Error('vault discriminator mismatch');
   }
   let offset = 8;
   const pubkey = () => {
@@ -66,7 +71,7 @@ export function mintSupply(data) {
 
 export function summarizeVault({ vault, idle, kaminoAssets, shareSupply, userShares }) {
   const totalAssets = idle + kaminoAssets;
-  const sharePrice = Number(convertToAssets(1_000_000n, totalAssets, shareSupply)) / 1_000_000;
+  const sharePrice = Number(convertToAssets(1_000_000_000n, totalAssets, shareSupply)) / 1_000_000;
   return {
     totalAssets: totalAssets.toString(),
     idle: idle.toString(),

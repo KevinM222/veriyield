@@ -45,6 +45,34 @@ pub struct RebalanceEvent {
 }
 
 #[event]
+pub struct InitializeEvent {
+    pub vault: Pubkey,
+    pub admin: Pubkey,
+    pub guardian: Pubkey,
+    pub deposit_cap: u64,
+}
+
+#[event]
+pub struct ProposalEvent {
+    pub vault: Pubkey,
+    pub action: u8,
+    pub eta: i64,
+    pub pubkey_value: Pubkey,
+    pub u64_a: u64,
+    pub u64_b: u64,
+    pub cancelled: bool,
+}
+
+#[event]
+pub struct ConfigEvent {
+    pub vault: Pubkey,
+    pub actor: Pubkey,
+    pub action: u8,
+    pub pubkey_value: Pubkey,
+    pub u64_value: u64,
+}
+
+#[event]
 pub struct KeeperEvent {
     pub vault: Pubkey,
     pub actor: Pubkey,

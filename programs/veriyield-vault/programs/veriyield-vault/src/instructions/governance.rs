@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 
 use crate::constants::*;
 use crate::errors::VaultError;
-use crate::events::{KeeperEvent, PauseEvent};
+use crate::events::{ConfigEvent, KeeperEvent, PauseEvent, ProposalEvent};
 use crate::state::{ConfigProposal, Vault};
 
 #[derive(Accounts)]
@@ -80,7 +80,7 @@ pub struct CancelConfig<'info> {
 fn delay_for(vault: &Vault, action: u8) -> Result<i64> {
     match action {
         ACTION_INCREASE_DEPOSIT_CAP | ACTION_UNPAUSE => Ok(vault.deposit_delay_secs),
-        ACTION_SET_KEEPER | ACTION_SET_GUARDIAN | ACTION_SET_REBALANCE_LIMITS => {
+        ACTION_SET_KEEPER | ACTION_SET_GUARDIAN | ACTION_SET_REBALANCE_LIMITS | ACTION_SET_ADMIN => {
             Ok(vault.config_delay_secs)
         }
         _ => err!(VaultError::InvalidProposal),
@@ -104,12 +104,15 @@ fn validate_proposal(
                 VaultError::InvalidGuardian
             );
         }
+        ACTION_SET_ADMIN => {
+            require!(pubkey_value != Pubkey::default(), VaultError::InvalidAdmin);
+        }
         ACTION_INCREASE_DEPOSIT_CAP => {
             require!(u64_a > vault.deposit_cap, VaultError::InvalidDepositCap);
         }
         ACTION_SET_REBALANCE_LIMITS => {
             require!(u64_a > 0, VaultError::InvalidRebalanceMax);
-            let _ = u64_b;
+            require!(u64_b > 0, VaultError::InvalidIdleBuffer);
         }
         ACTION_UNPAUSE => {
             require!(vault.paused, VaultError::InvalidProposal);
@@ -137,6 +140,15 @@ pub fn propose_config(
     proposal.u64_a = u64_a;
     proposal.u64_b = u64_b;
     proposal.bump = ctx.bumps.proposal;
+    emit!(ProposalEvent {
+        vault: proposal.vault,
+        action,
+        eta: proposal.eta,
+        pubkey_value,
+        u64_a,
+        u64_b,
+        cancelled: false,
+    });
     Ok(())
 }
 
@@ -168,13 +180,44 @@ pub fn execute_config(ctx: Context<ExecuteConfig>, action: u8) -> Result<()> {
         }
         ACTION_SET_GUARDIAN => {
             vault.guardian = pubkey_value;
+            emit!(ConfigEvent {
+                vault: vault.key(),
+                actor: ctx.accounts.admin.key(),
+                action,
+                pubkey_value,
+                u64_value: 0,
+            });
+        }
+        ACTION_SET_ADMIN => {
+            vault.admin = pubkey_value;
+            emit!(ConfigEvent {
+                vault: vault.key(),
+                actor: ctx.accounts.admin.key(),
+                action,
+                pubkey_value,
+                u64_value: 0,
+            });
         }
         ACTION_INCREASE_DEPOSIT_CAP => {
             vault.deposit_cap = u64_a;
+            emit!(ConfigEvent {
+                vault: vault.key(),
+                actor: ctx.accounts.admin.key(),
+                action,
+                pubkey_value: Pubkey::default(),
+                u64_value: u64_a,
+            });
         }
         ACTION_SET_REBALANCE_LIMITS => {
             vault.rebalance_max_per_call = u64_a;
             vault.min_idle_buffer = u64_b;
+            emit!(ConfigEvent {
+                vault: vault.key(),
+                actor: ctx.accounts.admin.key(),
+                action,
+                pubkey_value: Pubkey::default(),
+                u64_value: u64_a,
+            });
         }
         ACTION_UNPAUSE => {
             vault.paused = false;
@@ -194,5 +237,14 @@ pub fn cancel_config(ctx: Context<CancelConfig>, action: u8) -> Result<()> {
         ctx.accounts.proposal.action == action,
         VaultError::InvalidProposal
     );
+    emit!(ProposalEvent {
+        vault: ctx.accounts.vault.key(),
+        action,
+        eta: ctx.accounts.proposal.eta,
+        pubkey_value: ctx.accounts.proposal.pubkey_value,
+        u64_a: ctx.accounts.proposal.u64_a,
+        u64_b: ctx.accounts.proposal.u64_b,
+        cancelled: true,
+    });
     Ok(())
 }
