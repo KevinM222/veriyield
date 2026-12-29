@@ -1,0 +1,38 @@
+use anchor_lang::prelude::*;
+
+/// Local program id for tests and `declare_id!`. The real id is chosen at
+/// deploy time after Kevin's go-ahead. This keypair is generated locally and
+/// is never committed.
+pub const VAULT_SEED: &[u8] = b"vault";
+pub const AUTHORITY_SEED: &[u8] = b"authority";
+pub const SHARE_MINT_SEED: &[u8] = b"share-mint";
+pub const VAULT_USDC_SEED: &[u8] = b"vault-usdc";
+pub const VAULT_CTOKEN_SEED: &[u8] = b"vault-ctoken";
+
+pub const USDC_DECIMALS: u8 = 6;
+pub const SHARE_DECIMALS: u8 = 6;
+
+/// OpenZeppelin ERC-4626 virtual offset. Virtual shares = 10^offset.
+/// Combined with 1 virtual asset this blocks the first-depositor inflation
+/// attack without copying Kamino kVault's 1:1 first-deposit ratio.
+pub const VIRTUAL_OFFSET: u32 = 3;
+pub const VIRTUAL_SHARES: u64 = 1_000;
+pub const VIRTUAL_ASSETS: u64 = 1;
+
+/// Pinned Kamino Lend main-market USDC reserve. Later PRs may add more
+/// reserves behind the same account-validation helper.
+pub const KLEND_PROGRAM_ID: Pubkey = pubkey!("KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD");
+pub const KAMINO_MAIN_MARKET: Pubkey = pubkey!("7u3HeHxYDLhnCoErrtycNokbQYbWGzLs6JSDqGAv5PfF");
+pub const KAMINO_USDC_RESERVE: Pubkey = pubkey!("D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59");
+pub const USDC_MINT: Pubkey = pubkey!("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+pub const SCOPE_PROGRAM_ID: Pubkey = pubkey!("HFn8GnPADiny6XqUoWE8uRPPxb29ikn4yTuPa9MF2fWJ");
+pub const SCOPE_PRICES: Pubkey = pubkey!("3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH");
+/// Live main-market USDC reserve accounts. This reserve predates the current
+/// klend-interface PDA seeds, so the vault pins the addresses stored on the
+/// reserve and still checks the lending-market authority PDA.
+pub const KAMINO_MARKET_AUTHORITY: Pubkey = pubkey!("9DrvZvyWh1HuAoZxvYWMvkf2XCzryCpGgHqrMjyDWpmo");
+pub const USDC_LIQUIDITY_SUPPLY: Pubkey = pubkey!("Bgq7trRgVMeq33yt235zM2onQ4bRDBsY5EWiTetF4qw6");
+pub const USDC_COLLATERAL_MINT: Pubkey = pubkey!("B8V6WVjPxW1UGwVDfxH2d2r8SyT4cqn7dQRK6XneVa7D");
+
+/// Kamino scaled-fraction bit width (`_sf` fields).
+pub const FRACTION_BITS: u32 = 60;

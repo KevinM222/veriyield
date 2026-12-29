@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { address } from '@solana/kit';
+import {
+  VAULT_ERRORS,
+  createVaultUser,
+  customErrorCode,
+  donateUsdc,
+  drainReserveLiquidity,
+  setupVaultFork,
+  tokenAmount,
+  vaultDeposit,
+  vaultInvest,
+  vaultPause,
+  vaultRedeem,
+  vaultUnpause,
+  vaultWithdraw,
+  warpClock,
+  USDC_RESERVE,
+} from '../helpers/vaultFork.mjs';
+
+async function withVault(fn, options) {
+  const ctx = await setupVaultFork(options);
+  try {
+    await fn(ctx);
+  } finally {
+    await ctx.close();
+  }
+}
+
+test('deposit mints vault shares for USDC', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n, 1n);
+    assert.equal(tokenAmount(ctx.svm, user.ata), 10_000_000n);
+    const shares = tokenAmount(ctx.svm, user.shareAta);
+    assert.ok(shares > 0n, `expected shares, got ${shares}`);
+    assert.equal(tokenAmount(ctx.svm, address(ctx.pdas.vaultUsdc)), 10_000_000n);
+  });
+});
+
+test('admin invest moves idle USDC into Kamino', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n);
+    await vaultInvest(ctx, 10_000_000n);
+    assert.equal(tokenAmount(ctx.svm, address(ctx.pdas.vaultUsdc)), 0n);
+    assert.ok(tokenAmount(ctx.svm, address(ctx.pdas.vaultCtoken)) > 0n);
+  });
+});
+
+test('interest accrual raises the share price after the clock warps', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n);
+    await vaultInvest(ctx, 10_000_000n);
+    const shares = tokenAmount(ctx.svm, user.shareAta);
+    await vaultRedeem(ctx, user, shares / 2n, 1n);
+    const assetsBefore = tokenAmount(ctx.svm, user.ata);
+    warpClock(ctx.svm, 7 * 24 * 3600);
+    const remaining = tokenAmount(ctx.svm, user.shareAta);
+    await vaultRedeem(ctx, user, remaining, 1n);
+    const assetsAfter = tokenAmount(ctx.svm, user.ata) - assetsBefore;
+    const firstHalf = assetsBefore - 10_000_000n;
+    assert.ok(assetsAfter > firstHalf, `share price should rise: first ${firstHalf} later ${assetsAfter}`);
+  });
+});
+
+test('partial and full withdraw redeem from Kamino when idle USDC is short', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n);
+    await vaultInvest(ctx, 10_000_000n);
+    await vaultWithdraw(ctx, user, 4_000_000n, 4_000_000n);
+    assert.ok(tokenAmount(ctx.svm, user.ata) >= 14_000_000n);
+    const shares = tokenAmount(ctx.svm, user.shareAta);
+    await vaultRedeem(ctx, user, shares, 1n);
+    assert.ok(tokenAmount(ctx.svm, user.ata) >= 19_990_000n);
+    assert.equal(tokenAmount(ctx.svm, user.shareAta), 0n);
+  });
+});
+
+test('withdraw succeeds while the vault is paused', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n);
+    await vaultInvest(ctx, 10_000_000n);
+    await vaultPause(ctx);
+    await vaultWithdraw(ctx, user, 3_000_000n, 3_000_000n);
+    assert.ok(tokenAmount(ctx.svm, user.ata) >= 13_000_000n);
+  });
+});
+
+test('deposit fails while the vault is paused', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultPause(ctx);
+    await assert.rejects(() => vaultDeposit(ctx, user, 1_000_000n), (error) => {
+      assert.equal(customErrorCode(error), VAULT_ERRORS.VaultPaused);
+      return true;
+    });
+  });
+});
+
+test('deposit above the cap fails', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 5_000_000n);
+    await assert.rejects(() => vaultDeposit(ctx, user, 6_000_000n), (error) => {
+      assert.equal(customErrorCode(error), VAULT_ERRORS.DepositCapExceeded);
+      return true;
+    });
+  }, { depositCap: 10_000_000n });
+});
+
+test('first-depositor inflation attack cannot zero the victim shares', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const attacker = await createVaultUser(ctx, 5_000_000n);
+    const victim = await createVaultUser(ctx, 5_000_000n);
+    await vaultDeposit(ctx, attacker, 1n);
+    await donateUsdc(ctx, attacker, 1_000_000n);
+    await vaultDeposit(ctx, victim, 1_000_000n);
+    const victimShares = tokenAmount(ctx.svm, victim.shareAta);
+    assert.ok(victimShares > 0n, 'victim must receive shares');
+    await vaultRedeem(ctx, victim, victimShares, 1n);
+    const victimUsdc = tokenAmount(ctx.svm, victim.ata);
+    assert.ok(victimUsdc > 4_400_000n, `victim recovered ${victimUsdc}`);
+  });
+});
+
+test('wrong reserve or market account is rejected', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 5_000_000n);
+    await assert.rejects(
+      () => vaultInvest(ctx, 1_000_000n, ctx.admin, { reserve: ctx.pdas.vault }),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.InvalidReserve);
+        return true;
+      },
+    );
+    await assert.rejects(
+      () => vaultInvest(ctx, 1_000_000n, ctx.admin, { lending_market: USDC_RESERVE }),
+      (error) => {
+        const code = customErrorCode(error);
+        assert.equal(code === VAULT_ERRORS.InvalidMarket || code === VAULT_ERRORS.InvalidReserve, true);
+        return true;
+      },
+    );
+  });
+});
+
+test('non-admin invest is rejected', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 5_000_000n);
+    await assert.rejects(() => vaultInvest(ctx, 1_000_000n, user.wallet), (error) => {
+      assert.equal(customErrorCode(error), VAULT_ERRORS.UnauthorizedAdmin);
+      return true;
+    });
+  });
+});
+
+test('Kamino liquidity shortfall returns a clean vault error', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n);
+    await vaultInvest(ctx, 10_000_000n);
+    await drainReserveLiquidity(ctx.svm, 1n);
+    await assert.rejects(() => vaultWithdraw(ctx, user, 4_000_000n, 1n), (error) => {
+      assert.equal(customErrorCode(error), VAULT_ERRORS.KaminoLiquidityShortfall);
+      assert.match(String(error.logs || ''), /Kamino reserve does not have enough liquidity|custom program error: 0x1782/i);
+      return true;
+    });
+  });
+});
+
+test('unpause restores deposits', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultPause(ctx);
+    await vaultUnpause(ctx);
+    await vaultDeposit(ctx, user, 1_000_000n);
+    assert.ok(tokenAmount(ctx.svm, user.shareAta) > 0n);
+  });
+});
