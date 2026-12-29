@@ -12,6 +12,7 @@ import {IYearnVault} from "../src/interfaces/IYearnVault.sol";
 import {VeriYieldLaunch} from "../src/launch/VeriYieldLaunch.sol";
 import {OracleDepositHook} from "../src/OracleDepositHook.sol";
 import {AllocatorGuard} from "../src/AllocatorGuard.sol";
+import {ThresholdSafe} from "./mocks/ThresholdSafe.sol";
 
 /// @notice Shared Base-fork setup. USDC is minted through Circle's masterMinter
 /// on the fork. No key and no real funds are used.
@@ -47,7 +48,7 @@ abstract contract SystemTest is BaseMainnetFork {
             return;
         }
 
-        owner = makeAddr("owner");
+        owner = address(new ThresholdSafe(2));
         guardian = makeAddr("guardian");
         allocator = makeAddr("allocator");
         alice = makeAddr("alice");
@@ -55,7 +56,18 @@ abstract contract SystemTest is BaseMainnetFork {
         uint64 nonce = vm.getNonce(address(this));
         address predicted = vm.computeCreateAddress(address(this), nonce);
         mintUsdc(predicted, BaseConstants.SEED);
-        launch = new VeriYieldLaunch(owner, guardian, allocator);
+        launch = new VeriYieldLaunch(
+            VeriYieldLaunch.Config({
+                ownerSafe: owner,
+                guardian: guardian,
+                allocator: allocator,
+                performanceFeeBps: BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS,
+                minIdle: BaseConstants.MIN_IDLE,
+                minIdleBps: BaseConstants.MIN_IDLE_BPS,
+                timelock48Delay: BaseConstants.TIMELOCK_48_MIN_DELAY,
+                timelock72Delay: BaseConstants.TIMELOCK_72_MIN_DELAY
+            })
+        );
         vaultAddr = launch.vault();
         vy = IYearnVault(vaultAddr);
         tl48 = launch.timelock48();
@@ -71,6 +83,7 @@ abstract contract SystemTest is BaseMainnetFork {
         vm.label(vaultAddr, "vyUSDC");
         vm.label(launch.strategy(), "aave-lender");
         vm.label(launch.guardianModule(), "guardian-module");
+        vm.label(owner, "owner-safe");
         vm.label(alice, "alice");
     }
 
@@ -106,9 +119,9 @@ abstract contract SystemTest is BaseMainnetFork {
         return vy;
     }
 
-    /// @dev The launch path requires getThreshold() >= 2. Fork owners are EOAs,
-    /// so this answers that query without giving the address code.
-    function pretendSafeOwner() internal {
-        vm.mockCall(owner, abi.encodeWithSignature("getThreshold()"), abi.encode(uint256(2)));
+    /// @dev Launch now deploys a {ThresholdSafe} as `owner`, so this is a no-op
+    /// kept for tests that still call it.
+    function pretendSafeOwner() internal view {
+        require(owner.code.length > 0, "owner safe");
     }
 }

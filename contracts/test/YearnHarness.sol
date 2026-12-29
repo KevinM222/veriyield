@@ -96,7 +96,7 @@ contract YearnHarness {
         strategy = address(strategy_);
         _configureStrategy(address(strategy_), reporter_, gm);
 
-        StrategyManagerLock lock = new StrategyManagerLock(tl72, address(this));
+        StrategyManagerLock lock = new StrategyManagerLock(tl72, address(this), gm);
         strategyLock = address(lock);
         IStrategyControl(address(strategy_)).setPendingManagement(address(lock));
         lock.commitStrategy(address(strategy_));
@@ -132,8 +132,8 @@ contract YearnHarness {
 
     function _configureStrategy(address strategy_, address keeper_, address emergency_) internal {
         IStrategyControl control = IStrategyControl(strategy_);
-        control.setPerformanceFee(0);
-        control.setPerformanceFeeRecipient(vault);
+        control.setPerformanceFee(BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS);
+        control.setPerformanceFeeRecipient(ownerSafe);
         control.setProfitMaxUnlockTime(0);
         control.setKeeper(keeper_);
         control.setEmergencyAdmin(emergency_);

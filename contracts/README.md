@@ -94,6 +94,13 @@ a fork hiccup does not fail the normal Foundry CI.
 
 ## Launch numbers
 
-Base USDC, cap 50,000, hook starts paused, 20% idle floor (10,000 USDC absolute),
-Aave cap 40,000 and 80%, vault profit unlock 5 days, strategy unlock 0, fees 0,
-seed 10 USDC to the burn address, TL48 / TL72, `twoKeyShutdown` false.
+Base USDC, cap 50,000, hook starts paused, idle floor default 0% and 0 USDC absolute,
+Aave cap 50,000 and 100%, vault profit unlock 5 days, strategy unlock 0, performance fee default 8% at launch (range 0–25%, deploy-time),
+seed 10 USDC to the burn address, TL48 / TL72, `twoKeyShutdown` false. Withdrawals use the default queue and pull the Aave strategy.
+
+## Integrator notes
+
+Yearn VaultV3 `redeem(uint256 shares, address receiver, address owner)` defaults `maxLoss` to `10000` (100%). `withdraw(uint256 assets, address receiver, address owner)` defaults `maxLoss` to `0`. Call the 4-arg `withdraw` or `redeem` and pass an explicit `maxLoss`. Do not call the 3-arg `redeem`. The app uses the 4-arg form and rejects `10000`.
+
+The Aave strategy reverts `Shortfall` if the pool withdraw does not increase the strategy's USDC balance by the requested amount. That stops a pool which returns 0 from burning shares for 0 assets. Real Aave reverts on a cash shortfall.
+

@@ -6,6 +6,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {IYearnVault} from "./interfaces/IYearnVault.sol";
 import {IStrategyControl} from "./interfaces/IStrategyControl.sol";
 import {BaseConstants} from "./libraries/BaseConstants.sol";
+import {SafeThreshold as SafeThresholdLib} from "./libraries/SafeThreshold.sol";
 
 interface IHookDeRisk {
     function pauseFor(uint256 until) external;
@@ -29,9 +30,11 @@ interface ITimelockAdmin {
 }
 
 /// @title GuardianModule
-/// @notice De-risk only. It cannot raise a cap, pause withdrawals, move fees,
-/// or send tokens to an arbitrary address. Vault shutdown is guardian-alone
-/// until the owner Safe flips the one-way two-key switch.
+/// @notice De-risk only. It cannot raise a cap, pause withdrawals, raise a
+/// performance fee, redirect the fee recipient, or send tokens to an arbitrary
+/// address. The guardian may zero the strategy fee on {StrategyManagerLock}.
+/// Vault shutdown is guardian-alone until the owner Safe flips the one-way
+/// two-key switch.
 contract GuardianModule is ReentrancyGuard {
     address public immutable OWNER_SAFE;
     address public immutable VAULT;
@@ -255,9 +258,7 @@ contract GuardianModule is ReentrancyGuard {
     function enableTwoKeyShutdown() external onlyOwner {
         if (twoKeyShutdown) revert TwoKeyOn();
         if (enforceSafeThreshold) {
-            (bool ok, bytes memory data) = OWNER_SAFE.staticcall(abi.encodeWithSignature("getThreshold()"));
-            uint256 threshold = ok && data.length >= 32 ? abi.decode(data, (uint256)) : 0;
-            if (threshold < 2) revert SafeThreshold();
+            if (!SafeThresholdLib.atLeastTwo(OWNER_SAFE)) revert SafeThreshold();
         }
         twoKeyShutdown = true;
         twoKeyEnabledAt = block.timestamp;

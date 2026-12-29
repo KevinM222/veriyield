@@ -69,6 +69,54 @@ Evidence: `contracts/test/VaultLensEdge.t.sol`. Differential fuzz checks that th
 
 After debt is pulled to 0, the strategy can still hold a few aUSDC units (9 on one fork run after epoch waits; the review saw 12). Those units are Aave yield and index rounding that accrued after the last booking. They stay in the strategy's aUSDC balance. `estimatedAssets()` reports them. The next `Reporter.reportStrategy` books the gain into vault debt and `totalAssets`, so remaining shareholders can claim it. They are not locked in the strategy and they are not missing from Aave. Until that report, `totalAssets` simply does not include the unbooked gain, which is the same as any other unreported Aave yield.
 
+## Fee-1. Yearn protocol fee is a cut of our performance fee
+
+**Status:** Documented. No local override.
+
+Yearn TokenizedStrategy pays a protocol fee that is a percentage of the performance fee, from 0% to 50%, set by Yearn factory governance. Depositors pay at most the strategy performance fee. The protocol share splits that fee; it does not add to it. On Base mainnet the factory currently reports 0 bps. Governance can raise it later. At a 50% protocol fee and an 8% performance fee, 4% of profit goes to Yearn and 4% to the owner Safe.
+
+## Fee-2. No high-water mark; recovery after a loss is charged
+
+**Status:** Documented. TokenizedStrategy charges a fee only when assets rose since the last accounting. A loss report charges nothing. After a loss, `lastTotalAssets` resets to the lower value, so a later recovery is charged even before the previous peak. Example: 100 → 90 (no fee) → 100 (fee on the 10 of recovery). There is no separate high-water mark. A vault accountant stays forbidden.
+
+## Fee-3. Safe check cannot prove the wallet stays a Safe
+
+**Status:** Documented. Manual pre-sign check required.
+
+The lock requires code and `getThreshold() >= 2`. The read is capped at 50,000 gas and copies at most 32 bytes. That does not prove the wallet is a Safe. A look-alike contract can implement that view. Owners can later drop the threshold to 1, or replace the implementation. Before signing a launch or a recipient change, check the recipient on a block explorer: it is the intended Safe, `getThreshold()` is at least 2, and the owners are the expected signers. Repeat that check immediately before the transaction is signed. See `docs/FEE_RUNBOOK.md`.
+
+## V1-1. Live v1 strategy reports the whole balance as profit
+
+**Status:** Documented. No redeploy.
+
+Live Base Sepolia strategy `0x901A7B8633E3D5B90781bB80E4ed6f5eceF7EBFD` is the commit `40fc749` build. Its `report()` returns `estimatedAssets()` as profit and 0 as loss. Main's source returns the change versus booked debt. Vault accounting is unaffected: `TestnetVault.process_report` books its own delta. The `Reporter.Reported` event is what misleads monitors. Evidence: `contracts/test/V1ReportDelta.t.sol`.
+
+## Invest-1. No idle buffer; withdrawals depend on Aave liquidity
+
+**Status:** Documented. Mainnet launch defaults invest 100% of idle into the Aave strategy. Vault `minimum_total_idle` is 0 and guard `minIdleBps` is 0. The default withdraw queue is the strategy. A withdrawal is paid from idle first, then from Aave. If Aave cannot return the USDC, a 0 max-loss withdraw reverts and the user keeps the shares. There is no silent partial loss.
+
+## Delay-1. Testnet timelock minDelay is 60 seconds
+
+**Status:** Documented. Testnet profile only.
+
+Live Base Sepolia v1 TL72 `0xebfa105406cf8856A2a7147Cf4e1F13350261c8e` and the other live testnet timelocks return `getMinDelay() == 60`. A 72 hour operation on that profile was only delayed when the scheduler passed an explicit longer delay. The on-chain minimum did not enforce 72 hours. A fresh mainnet launch deploys TL48 at 172800 seconds and TL72 at 259200 seconds, and the launch, predeploy script, and post-deploy assertions refuse a shorter delay on the mainnet profile and on chain 8453. Evidence: `contracts/test/TimelockDelay.t.sol`.
+
+## Fee-4. An expired proposal can be replaced
+
+**Status:** Fixed in this pull request.
+
+An expired fee or recipient proposal used to revert `NoProposal` until someone cancelled it. A new proposal now replaces the expired one. The fee or recipient still changes only after both keys approve the new round.
+
+## Redeem-1. Three-argument redeem defaults max loss to 100%
+
+**Status:** Mitigated in the strategy. The Yearn vault bytecode is unchanged.
+
+Yearn VaultV3 `redeem(shares, receiver, owner)` defaults `max_loss` to `10_000` (100%). `withdraw(assets, receiver, owner)` defaults `max_loss` to 0. The vault also pulls a strategy with the strategy's 3-arg `redeem`, which uses that same 100% default, and then checks the USDC it actually received against the user's `max_loss`.
+
+If Aave `withdraw` returned 0 instead of reverting, the old strategy treated that as a successful free of nothing. A 3-arg vault redeem, or any redeem with `maxLoss` 10,000, then burned the user's shares and paid 0. Real Aave reverts when cash is short. The app uses the 4-arg form and rejects 10,000 bps.
+
+`VeriYieldAaveV3Lender._freeFunds` now measures the USDC balance before and after the Aave withdraw and reverts `Shortfall` unless the balance rose by the requested amount. A 0 return cannot burn shares through this strategy. Integrators must still pass an explicit `maxLoss` and must not call the 3-arg `redeem`. Evidence: `contracts/test/ZeroRedeem.t.sol`.
+
 ## Other open items already recorded
 
 - Live v2 `OWNER_SAFE` is still the temporary Security EOA. A Safe owner needs a fresh module (this redeploy) because `OWNER_SAFE` is immutable and the role manager pins the live module.

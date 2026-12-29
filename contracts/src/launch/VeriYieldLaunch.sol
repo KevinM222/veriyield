@@ -18,6 +18,8 @@ import {VeriYieldRoleManager} from "../VeriYieldRoleManager.sol";
 import {StrategyManagerLock} from "../StrategyManagerLock.sol";
 import {VeriYieldAaveV3Lender} from "../VeriYieldAaveV3Lender.sol";
 import {PostDeployAssertions} from "./PostDeployAssertions.sol";
+import {MainnetReadiness} from "./MainnetReadiness.sol";
+import {SafeThreshold} from "../libraries/SafeThreshold.sol";
 
 /// @title VeriYieldLaunch
 /// @notice One-transaction deployment of the launch configuration. The contract
@@ -40,24 +42,99 @@ contract VeriYieldLaunch {
     address public immutable strategyLock;
     address public immutable strategy;
     address public immutable vault;
+    uint16 public immutable performanceFeeBps;
+    uint256 public immutable minIdle;
+    uint256 public immutable minIdleBps;
+    uint256 public immutable timelock48Delay;
+    uint256 public immutable timelock72Delay;
 
     error BadActors();
     error SeedMissing();
+    error FeeOutOfRange(uint16 fee);
+    error IdleOutOfRange();
 
-    constructor(address ownerSafe_, address guardian_, address allocator_) {
+    /// @notice Deploy-time launch numbers. Scripts default the fee to 800 bps
+    /// and the idle floors to 0 USDC and 0 bps.
+    struct Config {
+        address ownerSafe;
+        address guardian;
+        address allocator;
+        uint16 performanceFeeBps;
+        uint256 minIdle;
+        uint256 minIdleBps;
+        uint256 timelock48Delay;
+        uint256 timelock72Delay;
+    }
+
+    function defaultConfig(address ownerSafe_, address guardian_, address allocator_)
+        public
+        pure
+        returns (Config memory)
+    {
+        return Config({
+            ownerSafe: ownerSafe_,
+            guardian: guardian_,
+            allocator: allocator_,
+            performanceFeeBps: BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS,
+            minIdle: BaseConstants.MIN_IDLE,
+            minIdleBps: BaseConstants.MIN_IDLE_BPS,
+            timelock48Delay: BaseConstants.TIMELOCK_48_MIN_DELAY,
+            timelock72Delay: BaseConstants.TIMELOCK_72_MIN_DELAY
+        });
+    }
+
+    constructor(Config memory config) {
+        address ownerSafe_ = config.ownerSafe;
+        address guardian_ = config.guardian;
+        address allocator_ = config.allocator;
         if (ownerSafe_ == address(0) || guardian_ == address(0) || allocator_ == address(0)) revert BadActors();
         if (ownerSafe_ == guardian_ || ownerSafe_ == allocator_ || guardian_ == allocator_) revert BadActors();
+        _requireSafe(ownerSafe_);
+        if (config.performanceFeeBps > BaseConstants.MAX_PERFORMANCE_FEE_BPS) {
+            revert FeeOutOfRange(config.performanceFeeBps);
+        }
+        if (config.minIdleBps > BaseConstants.BPS || config.minIdle > BaseConstants.DEPOSIT_CAP) revert IdleOutOfRange();
+        // Mainnet profile. A 60 second delay cannot pass, including on chain 8453.
+        MainnetReadiness.requireProfileDelays(true, block.chainid, config.timelock48Delay, config.timelock72Delay);
         if (IERC20(BaseConstants.USDC).balanceOf(address(this)) < BaseConstants.SEED) revert SeedMissing();
 
         ownerSafe = ownerSafe_;
         guardian = guardian_;
         allocator = allocator_;
+        performanceFeeBps = config.performanceFeeBps;
+        minIdle = config.minIdle;
+        minIdleBps = config.minIdleBps;
+        timelock48Delay = config.timelock48Delay;
+        timelock72Delay = config.timelock72Delay;
 
-        (address tl48, address tl72) = _timelocks(ownerSafe_);
+        (address tl48, address tl72) = _timelocks(ownerSafe_, config.timelock48Delay, config.timelock72Delay);
         timelock48 = tl48;
         timelock72 = tl72;
+        Deployed memory d = _deploySystem(config);
+        vault = d.vault;
+        guardianModule = d.guardianModule;
+        reporter = d.reporter;
+        hook = d.hook;
+        strategy = d.strategy;
+        strategyLock = d.strategyLock;
+        allocatorGuard = d.allocatorGuard;
+        roleManager = d.roleManager;
+        _assertLaunch();
+    }
 
-        address vault_ = IYearnVaultFactory(BaseConstants.VAULT_FACTORY)
+    struct Deployed {
+        address vault;
+        address guardianModule;
+        address reporter;
+        address hook;
+        address strategy;
+        address strategyLock;
+        address allocatorGuard;
+        address roleManager;
+    }
+
+    function _deploySystem(Config memory config) internal returns (Deployed memory d) {
+        d.vault = IYearnVaultFactory(BaseConstants.VAULT_FACTORY)
             .deploy_new_vault(
                 BaseConstants.USDC,
                 BaseConstants.VAULT_NAME,
@@ -65,77 +142,90 @@ contract VeriYieldLaunch {
                 address(this),
                 BaseConstants.PROFIT_UNLOCK
             );
-        vault = vault_;
 
-        // Mainnet profile: testnet mode off, Safe threshold enforced. Two-key
-        // shutdown then requires getThreshold() >= 2 on the owner Safe.
-        GuardianModule gm = new GuardianModule(ownerSafe_, guardian_, vault_, tl48, tl72, address(this), false, true);
-        guardianModule = address(gm);
-        _grantCanceller(tl48, address(gm));
-        _grantCanceller(tl72, address(gm));
+        GuardianModule gm = new GuardianModule(
+            ownerSafe, guardian, d.vault, timelock48, timelock72, address(this), false, true
+        );
+        d.guardianModule = address(gm);
+        _grantCanceller(timelock48, address(gm));
+        _grantCanceller(timelock72, address(gm));
 
-        Reporter reporter_ = new Reporter(vault_);
-        reporter = address(reporter_);
+        d.reporter = address(new Reporter(d.vault));
 
         OracleDepositHook hook_ =
-            new OracleDepositHook(vault_, address(gm), tl48, address(0), address(0), 0, false, false);
-        hook = address(hook_);
+            new OracleDepositHook(d.vault, address(gm), timelock48, address(0), address(0), 0, false, false);
+        d.hook = address(hook_);
         gm.setHook(address(hook_));
 
-        VeriYieldAaveV3Lender strategy_ = new VeriYieldAaveV3Lender(vault_);
-        strategy = address(strategy_);
-        _configureStrategy(address(strategy_), vault_, address(reporter_), address(gm));
+        VeriYieldAaveV3Lender strategy_ = new VeriYieldAaveV3Lender(d.vault);
+        d.strategy = address(strategy_);
+        _configureStrategy(d.strategy, ownerSafe, d.reporter, address(gm), performanceFeeBps);
 
-        StrategyManagerLock lock = new StrategyManagerLock(tl72, address(this));
-        strategyLock = address(lock);
-        IStrategyControl(address(strategy_)).setPendingManagement(address(lock));
-        lock.commitStrategy(address(strategy_));
+        StrategyManagerLock lock = new StrategyManagerLock(timelock72, address(this), address(gm));
+        d.strategyLock = address(lock);
+        IStrategyControl(d.strategy).setPendingManagement(address(lock));
+        lock.commitStrategy(d.strategy);
         lock.acceptManagement();
         lock.close();
 
-        AllocatorGuard guard = new AllocatorGuard(vault_, address(gm), tl72, allocator_, address(strategy_));
+        AllocatorGuard guard = new AllocatorGuard(d.vault, address(gm), timelock72, allocator, d.strategy);
+        guard.bootstrapMinIdleBps(config.minIdleBps);
         guard.sealBootstrap();
-        allocatorGuard = address(guard);
+        d.allocatorGuard = address(guard);
 
         VeriYieldRoleManager rm = new VeriYieldRoleManager(
-            tl72, tl48, address(this), address(gm), address(guard), address(reporter_), address(0), address(0)
+            timelock72, timelock48, address(this), address(gm), address(guard), d.reporter, address(0), address(0)
         );
-        roleManager = address(rm);
+        d.roleManager = address(rm);
 
-        _configureVault(vault_, address(strategy_), address(hook_));
-        rm.commitVault(vault_);
-        IYearnVault(vault_).transfer_role_manager(address(rm));
+        _configureVault(d.vault, d.strategy, d.hook, minIdle);
+        rm.commitVault(d.vault);
+        IYearnVault(d.vault).transfer_role_manager(address(rm));
         rm.acceptVaultRoleManager();
-        rm.grantLaunchRoles(tl48);
+        rm.grantLaunchRoles(timelock48);
         rm.close();
         gm.close();
-
-        PostDeployAssertions.System memory system = PostDeployAssertions.System({
-            launch: address(this),
-            ownerSafe: ownerSafe_,
-            guardian: guardian_,
-            allocator: allocator_,
-            vault: vault_,
-            strategy: address(strategy_),
-            lock: address(lock),
-            roleManager: address(rm),
-            hook: address(hook_),
-            guard: address(guard),
-            guardianModule: address(gm),
-            reporter: address(reporter_),
-            timelock48: tl48,
-            timelock72: tl72
-        });
-        new PostDeployAssertions().assertAll(system);
     }
 
-    function _timelocks(address ownerSafe_) internal returns (address tl48, address tl72) {
+    function _assertLaunch() internal {
+        new PostDeployAssertions().assertAll(
+            PostDeployAssertions.System({
+                launch: address(this),
+                ownerSafe: ownerSafe,
+                guardian: guardian,
+                allocator: allocator,
+                vault: vault,
+                strategy: strategy,
+                lock: strategyLock,
+                roleManager: roleManager,
+                hook: hook,
+                guard: allocatorGuard,
+                guardianModule: guardianModule,
+                reporter: reporter,
+                timelock48: timelock48,
+                timelock72: timelock72,
+                expectedPerformanceFee: performanceFeeBps,
+                expectedMinIdle: minIdle,
+                expectedMinIdleBps: minIdleBps
+            })
+        );
+    }
+
+    function _timelocks(address ownerSafe_, uint256 delay48, uint256 delay72)
+        internal
+        returns (address tl48, address tl72)
+    {
         address[] memory proposers = new address[](1);
         proposers[0] = ownerSafe_;
         address[] memory executors = new address[](1);
         executors[0] = ownerSafe_;
-        TimelockController a = new VeriYieldTimelock(48 hours, proposers, executors, address(this), 48 hours);
-        TimelockController b = new VeriYieldTimelock(72 hours, proposers, executors, address(this), 72 hours);
+        // Floor stays at the mainnet minimum so updateDelay cannot drop under 48h / 72h.
+        TimelockController a = new VeriYieldTimelock(
+            delay48, proposers, executors, address(this), BaseConstants.TIMELOCK_48_MIN_DELAY
+        );
+        TimelockController b = new VeriYieldTimelock(
+            delay72, proposers, executors, address(this), BaseConstants.TIMELOCK_72_MIN_DELAY
+        );
         tl48 = address(a);
         tl72 = address(b);
     }
@@ -146,19 +236,32 @@ contract VeriYieldLaunch {
         tl.renounceRole(tl.DEFAULT_ADMIN_ROLE(), address(this));
     }
 
-    function _configureStrategy(address strategy_, address vault_, address keeper_, address emergency_) internal {
+    function _configureStrategy(
+        address strategy_,
+        address recipient_,
+        address keeper_,
+        address emergency_,
+        uint16 feeBps_
+    ) internal {
         IStrategyControl control = IStrategyControl(strategy_);
-        control.setPerformanceFee(0);
-        control.setPerformanceFeeRecipient(vault_);
+        _requireSafe(recipient_);
+        control.setPerformanceFee(feeBps_);
+        control.setPerformanceFeeRecipient(recipient_);
         control.setProfitMaxUnlockTime(0);
         control.setKeeper(keeper_);
         control.setEmergencyAdmin(emergency_);
     }
 
-    function _configureVault(address vault_, address strategy_, address hook_) internal {
+    /// @dev Recipient and owner Safe must have code and answer getThreshold() >= 2.
+    /// The address is a deploy-time parameter. This contract does not hardcode a Safe.
+    function _requireSafe(address account) internal view {
+        if (!SafeThreshold.atLeastTwo(account)) revert BadActors();
+    }
+
+    function _configureVault(address vault_, address strategy_, address hook_, uint256 minIdle_) internal {
         IYearnVault yearn = IYearnVault(vault_);
         uint256 temp = VaultRoles.ADD_STRATEGY_MANAGER | VaultRoles.MAX_DEBT_MANAGER | VaultRoles.DEPOSIT_LIMIT_MANAGER
-            | VaultRoles.MINIMUM_IDLE_MANAGER;
+            | VaultRoles.MINIMUM_IDLE_MANAGER | VaultRoles.QUEUE_MANAGER;
         yearn.set_role(address(this), temp);
         yearn.set_deposit_limit(type(uint256).max, false);
         IERC20(BaseConstants.USDC).forceApprove(vault_, BaseConstants.SEED);
@@ -166,8 +269,12 @@ contract VeriYieldLaunch {
         if (seeded != BaseConstants.SEED) revert SeedMissing();
         yearn.set_deposit_hook(hook_, false);
         yearn.add_strategy(strategy_, true);
+        address[] memory queue = new address[](1);
+        queue[0] = strategy_;
+        yearn.set_default_queue(queue);
+        yearn.set_use_default_queue(true);
         yearn.update_max_debt_for_strategy(strategy_, BaseConstants.AAVE_CAP_ABS);
-        yearn.set_minimum_total_idle(BaseConstants.MIN_IDLE);
+        yearn.set_minimum_total_idle(minIdle_);
         yearn.set_role(address(this), 0);
     }
 }

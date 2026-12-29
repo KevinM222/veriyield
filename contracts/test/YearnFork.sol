@@ -7,6 +7,7 @@ import {BaseConstants} from "../src/libraries/BaseConstants.sol";
 import {BaseMainnetFork} from "./BaseMainnetFork.sol";
 import {OracleDepositHook} from "../src/OracleDepositHook.sol";
 import {MockAggregator, MockUSDC} from "./mocks/YearnMocks.sol";
+import {ThresholdSafe} from "./mocks/ThresholdSafe.sol";
 import {YearnHarness} from "./YearnHarness.sol";
 
 /// @notice Base fork plus the real Yearn factory, with mock feeds etched onto
@@ -33,10 +34,9 @@ abstract contract YearnFork is BaseMainnetFork {
 
         vm.etch(BaseConstants.USDC, address(new MockUSDC()).code);
         _etchFeeds();
-        address owner_ = makeAddr("yearn-owner");
+        address owner_ = address(new ThresholdSafe(2));
         address guardian_ = makeAddr("yearn-guardian");
         address allocator_ = makeAddr("yearn-allocator");
-        vm.mockCall(owner_, abi.encodeWithSignature("getThreshold()"), abi.encode(uint256(2)));
         harness = new YearnHarness(owner_, guardian_, allocator_);
         address tl48 = harness.timelock48();
         address hook_ = harness.hook();

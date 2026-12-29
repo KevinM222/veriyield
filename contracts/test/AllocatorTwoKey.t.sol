@@ -324,6 +324,10 @@ contract AllocatorTwoKeyTest is Test {
         vm.prank(timelock);
         g.setAllocator(who, false);
         assertEq(g.allocatorAddGeneration(who), beforeRemove + 1);
+        (uint64 removedExpiry, bool timelockApproved, bool guardianApprovedAfter,) = g.pendingAllocatorAdds(who);
+        assertEq(removedExpiry, 0);
+        assertFalse(timelockApproved);
+        assertFalse(guardianApprovedAfter);
         vm.prank(timelock);
         g.proposeAllocator(who);
         assertFalse(g.allocators(who));

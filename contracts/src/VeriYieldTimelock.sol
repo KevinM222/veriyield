@@ -5,8 +5,9 @@ import {TimelockController} from "@openzeppelin/contracts/governance/TimelockCon
 
 /// @title VeriYieldTimelock
 /// @notice OpenZeppelin TimelockController with a delay floor and no open executor.
-/// Production launch uses a 48h floor and a 72h floor. The testnet profile passes
-/// a short floor explicitly. `updateDelay` cannot go under the floor, and
+/// Production launch uses a 172800 second floor and a 259200 second floor. The
+/// testnet profile passes a 60 second floor explicitly. `updateDelay` cannot go
+/// under the floor, and
 /// EXECUTOR_ROLE cannot be granted to address(0) (OZ treats that as open execution).
 contract VeriYieldTimelock is TimelockController {
     uint256 public immutable floor;

@@ -30,8 +30,24 @@ if [[ -f "$next" ]]; then
 fi
 
 echo "===== PrepareV2Keeper ====="
-forge script script/PrepareV2Keeper.s.sol --tc PrepareV2Keeper -vv
-echo "===== PrepareV2Keeper ok ====="
+keeper_log="$(mktemp)"
+set +e
+forge script script/PrepareV2Keeper.s.sol --tc PrepareV2Keeper -vv >"$keeper_log" 2>&1
+keeper_status=$?
+set -e
+cat "$keeper_log"
+if [[ "$keeper_status" -ne 0 ]]; then
+  if grep -q "VaultAlreadyShut" "$keeper_log"; then
+    echo "===== PrepareV2Keeper vault already shut ====="
+    echo "live idle is read from the vault; a shut v2 vault is not a failed dry-run"
+  else
+    rm -f "$keeper_log"
+    exit "$keeper_status"
+  fi
+else
+  echo "===== PrepareV2Keeper ok ====="
+fi
+rm -f "$keeper_log"
 
 after="$(cksum "$live")"
 if [[ "$before" != "$after" ]]; then

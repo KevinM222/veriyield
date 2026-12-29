@@ -51,7 +51,10 @@ contract AssertPostDeploy is Script {
                     guardianModule: launch.guardianModule(),
                     reporter: launch.reporter(),
                     timelock48: launch.timelock48(),
-                    timelock72: launch.timelock72()
+                    timelock72: launch.timelock72(),
+                    expectedPerformanceFee: launch.performanceFeeBps(),
+                    expectedMinIdle: launch.minIdle(),
+                    expectedMinIdleBps: launch.minIdleBps()
                 })
             );
     }

@@ -2,6 +2,7 @@
 pragma solidity 0.8.28;
 
 import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
+import {Vm} from "forge-std/Vm.sol";
 
 import {SystemTest} from "./System.sol";
 import {PostDeployAssertions} from "../src/launch/PostDeployAssertions.sol";
@@ -11,6 +12,10 @@ import {VeriYieldRoleManager} from "../src/VeriYieldRoleManager.sol";
 import {StrategyManagerLock} from "../src/StrategyManagerLock.sol";
 import {GuardianModule} from "../src/GuardianModule.sol";
 import {IStrategyControl} from "../src/interfaces/IStrategyControl.sol";
+import {VeriYieldLaunch} from "../src/launch/VeriYieldLaunch.sol";
+import {ThresholdSafe} from "./mocks/ThresholdSafe.sol";
+import {IYearnVault} from "../src/interfaces/IYearnVault.sol";
+import {AllocatorGuard} from "../src/AllocatorGuard.sol";
 
 contract LaunchTest is SystemTest {
     function test_postDeployAssertions() public {
@@ -28,7 +33,10 @@ contract LaunchTest is SystemTest {
             guardianModule: gmAddr,
             reporter: reporterAddr,
             timelock48: tl48,
-            timelock72: tl72
+            timelock72: tl72,
+            expectedPerformanceFee: launch.performanceFeeBps(),
+            expectedMinIdle: launch.minIdle(),
+            expectedMinIdleBps: launch.minIdleBps()
         });
         new PostDeployAssertions().assertAll(system);
         GuardianModule gm = GuardianModule(gmAddr);
@@ -37,10 +45,22 @@ contract LaunchTest is SystemTest {
         assertTrue(gm.requiresLooseningConfirm());
     }
 
-    function test_eoaOwnerCannotEnableTwoKey() public {
+    function test_thresholdSafeOwnerCanEnableTwoKey() public {
         vm.prank(owner);
-        vm.expectRevert(GuardianModule.SafeThreshold.selector);
         GuardianModule(gmAddr).enableTwoKeyShutdown();
+        assertTrue(GuardianModule(gmAddr).twoKeyShutdown());
+    }
+
+    function test_launchRejectsEoaOwner() public {
+        address eoa = makeAddr("eoa-owner");
+        VeriYieldLaunch.Config memory eoaConfig = launch.defaultConfig(eoa, guardian, allocator);
+        vm.expectRevert(VeriYieldLaunch.BadActors.selector);
+        new VeriYieldLaunch(eoaConfig);
+
+        ThresholdSafe weak = new ThresholdSafe(1);
+        VeriYieldLaunch.Config memory weakConfig = launch.defaultConfig(address(weak), guardian, allocator);
+        vm.expectRevert(VeriYieldLaunch.BadActors.selector);
+        new VeriYieldLaunch(weakConfig);
     }
 
     /// @dev Spec v1.1 names TL72's roles. Their bits OR to 7303. DEBT_PURCHASER is not granted.
@@ -147,6 +167,17 @@ contract LaunchTest is SystemTest {
             assertFalse(ok, "lock exposed a forbidden selector");
         }
 
+        // Lowering is on the lock, but only TL72 may call it, and a raise is two-key.
+        vm.prank(alice);
+        vm.expectRevert(StrategyManagerLock.NotOwner.selector);
+        lock.setPerformanceFee(1);
+        vm.prank(tl72);
+        vm.expectRevert(StrategyManagerLock.TwoKeyRequired.selector);
+        lock.setPerformanceFee(BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS + 1);
+        vm.prank(tl72);
+        vm.expectRevert(StrategyManagerLock.FeeAboveCap.selector);
+        lock.setPerformanceFee(BaseConstants.MAX_PERFORMANCE_FEE_BPS + 1);
+
         vm.prank(tl72);
         lock.setProfitMaxUnlockTime(1 days);
         assertEq(IStrategyControl(strategyAddr).profitMaxUnlockTime(), 1 days);
@@ -163,10 +194,15 @@ contract LaunchTest is SystemTest {
         address[4] memory modules = [gmAddr, lockAddr, guardAddr, rmAddr];
         for (uint256 m = 0; m < modules.length; ++m) {
             for (uint256 i = 0; i < calls.length; ++i) {
+                // The lock now exposes setPerformanceFee for TL72 lowers. An
+                // unprivileged caller still cannot use it, and the other
+                // modules still have no fee selector.
                 (bool ok,) = modules[m].call(calls[i]);
                 assertFalse(ok);
             }
         }
+        assertEq(IStrategyControl(strategyAddr).performanceFee(), BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS);
+        assertEq(IStrategyControl(strategyAddr).performanceFeeRecipient(), owner);
         vm.prank(guardian);
         vm.expectRevert(bytes("not allowed"));
         vault().setPaused(true);
@@ -187,6 +223,72 @@ contract LaunchTest is SystemTest {
         assertFalse(tl.hasRole(admin, address(launch)));
         assertFalse(tl.hasRole(admin, owner));
         assertFalse(tl.hasRole(admin, address(0)));
+    }
+
+    function test_launchFeeAndIdleDefaultsAndRange() public {
+        assertEq(launch.performanceFeeBps(), BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS);
+        assertEq(launch.minIdle(), BaseConstants.MIN_IDLE);
+        assertEq(launch.minIdleBps(), BaseConstants.MIN_IDLE_BPS);
+        assertEq(IStrategyControl(strategyAddr).performanceFee(), BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS);
+        assertEq(vault().minimum_total_idle(), BaseConstants.MIN_IDLE);
+        assertEq(AllocatorGuard(guardAddr).minIdleBps(), BaseConstants.MIN_IDLE_BPS);
+
+        _deployWithFee(0);
+        _deployWithFee(800);
+        _deployWithFee(2_500);
+
+        VeriYieldLaunch.Config memory badFee = launch.defaultConfig(owner, guardian, allocator);
+        badFee.performanceFeeBps = 2_501;
+        vm.expectRevert(abi.encodeWithSelector(VeriYieldLaunch.FeeOutOfRange.selector, uint16(2_501)));
+        new VeriYieldLaunch(badFee);
+
+        VeriYieldLaunch.Config memory badIdle = launch.defaultConfig(owner, guardian, allocator);
+        badIdle.minIdleBps = 10_001;
+        vm.expectRevert(VeriYieldLaunch.IdleOutOfRange.selector);
+        new VeriYieldLaunch(badIdle);
+        assertTrue(vault().use_default_queue());
+
+        VeriYieldLaunch.Config memory customIdle = launch.defaultConfig(owner, guardian, allocator);
+        customIdle.minIdle = 5_000e6;
+        customIdle.minIdleBps = 1_500;
+        VeriYieldLaunch custom = _deployConfig(customIdle);
+        assertEq(custom.minIdle(), 5_000e6);
+        assertEq(custom.minIdleBps(), 1_500);
+        assertEq(IYearnVault(custom.vault()).minimum_total_idle(), 5_000e6);
+        assertEq(AllocatorGuard(custom.allocatorGuard()).minIdleBps(), 1_500);
+    }
+
+    function test_bootstrapMinIdleBpsEmitsMinIdleBpsSet() public {
+        VeriYieldLaunch.Config memory config = launch.defaultConfig(owner, guardian, allocator);
+        config.minIdleBps = 1_500;
+        vm.recordLogs();
+        VeriYieldLaunch deployed = _deployConfig(config);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 topic = keccak256("MinIdleBpsSet(uint256)");
+        bool saw;
+        for (uint256 i = 0; i < logs.length; ++i) {
+            if (logs[i].emitter != deployed.allocatorGuard() || logs[i].topics[0] != topic) continue;
+            assertEq(abi.decode(logs[i].data, (uint256)), 1_500);
+            saw = true;
+        }
+        assertTrue(saw, "MinIdleBpsSet missing");
+    }
+
+    function _deployWithFee(uint16 fee) internal {
+        VeriYieldLaunch.Config memory config = launch.defaultConfig(owner, guardian, allocator);
+        config.performanceFeeBps = fee;
+        VeriYieldLaunch deployed = _deployConfig(config);
+        assertEq(deployed.performanceFeeBps(), fee);
+        assertEq(IStrategyControl(deployed.strategy()).performanceFee(), fee);
+        assertEq(deployed.minIdle(), BaseConstants.MIN_IDLE);
+        assertEq(deployed.minIdleBps(), BaseConstants.MIN_IDLE_BPS);
+    }
+
+    function _deployConfig(VeriYieldLaunch.Config memory config) internal returns (VeriYieldLaunch deployed) {
+        uint64 nonce = vm.getNonce(address(this));
+        address predicted = vm.computeCreateAddress(address(this), nonce);
+        mintUsdc(predicted, BaseConstants.SEED);
+        deployed = new VeriYieldLaunch(config);
     }
 
     function test_guardianModuleHasNoRaise() public {

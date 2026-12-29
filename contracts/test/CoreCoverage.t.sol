@@ -1443,16 +1443,19 @@ contract RoleManagerCoverageTest is Test {
 contract StrategyLockCoverageTest is Test {
     StrategyManagerLock internal lock;
     address internal owner = makeAddr("tl72");
+    address internal module = makeAddr("gm");
 
     function setUp() public {
-        lock = new StrategyManagerLock(owner, address(this));
+        lock = new StrategyManagerLock(owner, address(this), module);
     }
 
     function test_lockLifecycleAndRejects() public {
         vm.expectRevert(StrategyManagerLock.NotOwner.selector);
-        new StrategyManagerLock(address(0), address(this));
+        new StrategyManagerLock(address(0), address(this), module);
         vm.expectRevert(StrategyManagerLock.NotOwner.selector);
-        new StrategyManagerLock(owner, address(0));
+        new StrategyManagerLock(owner, address(0), module);
+        vm.expectRevert(StrategyManagerLock.NotOwner.selector);
+        new StrategyManagerLock(owner, address(this), address(0));
 
         vm.prank(makeAddr("nope"));
         vm.expectRevert(StrategyManagerLock.NotDeployer.selector);
@@ -1500,7 +1503,7 @@ contract StrategyLockCoverageTest is Test {
     }
 
     function test_closeBeforeAccept() public {
-        StrategyManagerLock fresh = new StrategyManagerLock(owner, address(this));
+        StrategyManagerLock fresh = new StrategyManagerLock(owner, address(this), module);
         vm.expectRevert(StrategyManagerLock.AlreadyAccepted.selector);
         fresh.close();
         vm.expectRevert(StrategyManagerLock.AlreadyAccepted.selector);
