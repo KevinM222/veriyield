@@ -112,10 +112,11 @@ The hashes must match before the upgrade authority moves to Squads.
 ```bash
 npm run build:vault
 npm run test:vault
+npm run test:vault-app
 npm run test:vault-fuzz
 ```
 
-`npm run test:vault-fuzz` runs a bounded sequence fuzzer on the local Kamino fork. A longer run is `FUZZ_ITERS=200 npm run test:vault-fuzz`. Rust `proptest` cases cover the share, cToken, and window math. A Crucible harness lives in `fuzz/veriyield-vault`; its LiteSVM cannot load the pinned klend binary, so the sequence fuzzer uses the same LiteSVM as the vault fork tests.
+`npm test` runs the vault UI tests. `npm run test:vault-app` runs the vault JavaScript tests, including `tests/vault/vaultSimulate.test.mjs`. `npm run test:vault-fuzz` runs a bounded sequence fuzzer on the local Kamino fork. A longer run is `FUZZ_ITERS=200 npm run test:vault-fuzz`. Rust `proptest` cases cover the share, cToken, and window math. A Crucible harness lives in `fuzz/veriyield-vault`; its LiteSVM cannot load the pinned klend binary, so the sequence fuzzer uses the same LiteSVM as the vault fork tests.
 
 ## Later PRs
 
