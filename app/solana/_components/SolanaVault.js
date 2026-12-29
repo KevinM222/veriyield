@@ -170,6 +170,8 @@ export function SolanaVault() {
               <input
                 id="vault-preview-amount"
                 inputMode="decimal"
+                step={action === 'redeem' ? '0.000000001' : '0.000001'}
+                placeholder={action === 'redeem' ? 'Shares, up to 9 decimals' : 'USDC, up to 6 decimals'}
                 value={amount}
                 onChange={(event) => {
                   setAmount(event.target.value);

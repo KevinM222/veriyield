@@ -311,6 +311,15 @@ pub fn rebalance(
     accounts.vault.window_tvl_snapshot = next.tvl_snapshot;
     accounts.vault.last_observed_tvl = next.last_observed_tvl;
 
+    if direction == RebalanceDirection::Invest {
+        emit!(crate::events::InvestEvent {
+            vault: accounts.vault.key(),
+            admin: caller,
+            assets: amount,
+            invested: true,
+        });
+    }
+
     emit!(RebalanceEvent {
         vault: accounts.vault.key(),
         caller,

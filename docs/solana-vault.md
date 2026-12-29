@@ -91,6 +91,8 @@ Install the isolated Squads dependencies with `npm install --prefix scripts/squa
 
 `SOLANA_CLUSTER` must be `mainnet-beta` or `devnet`, and the RPC genesis hash must match. Members must be distinct. Setup sends only when both `--send` and `SQUADS_ALLOW_SEND=1` are set, and only then reads keypair paths from `SQUADS_CREATOR_KEYPAIR` and `SQUADS_CREATE_KEYPAIR`. Do not commit those files.
 
+`initialize_vault` must run while the deployer still holds the program upgrade authority, and before that authority moves to the Upgrade Squad. The `admin` account should be the Admin Squad vault PDA.
+
 `npm run vault:transfer-authority` derives the Upgrade Squad vault PDA from `SQUADS_MULTISIG` and refuses any other `SQUADS_VAULT`. It reads the multisig account and refuses a Squad whose time lock is under 72 hours. It checks `SOLANA_CLUSTER` against the RPC genesis hash, passes the skip-signer flag only after the PDA and time-lock checks, and reads the upgrade authority back after send. It refuses `--final`. It sends only with `--send` and `VAULT_ALLOW_SEND=1`.
 
 Squads execute path for a matured admin proposal: the current admin, which should be the Admin Squad vault PDA, signs `execute_config` through a Squads vault transaction. The program does not accept a Squads multisig account as admin or upgrade authority.

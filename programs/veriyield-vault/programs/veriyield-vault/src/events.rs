@@ -34,6 +34,12 @@ pub struct PauseEvent {
 }
 
 #[event]
+pub struct UnpauseEvent {
+    pub vault: Pubkey,
+    pub actor: Pubkey,
+}
+
+#[event]
 pub struct RebalanceEvent {
     pub vault: Pubkey,
     pub caller: Pubkey,

@@ -86,11 +86,9 @@ pub fn apply_window(
     if window_expired(now, state)? {
         next.start_ts = now;
         next.moved = 0;
-        next.tvl_snapshot = if state.last_observed_tvl > 0 {
-            state.last_observed_tvl
-        } else {
-            total_assets
-        };
+        // Do not size a window from live TVL that no vault instruction has
+        // observed. A donation into an empty vault must not raise the cap.
+        next.tvl_snapshot = state.last_observed_tvl;
     }
 
     let next_moved = next.moved.checked_add(amount).ok_or(VaultError::MathOverflow)?;
@@ -160,6 +158,12 @@ mod tests {
         assert_eq!(too_soon, VaultError::RebalanceCapExceeded);
         let reset = apply_window(1_000 + REBALANCE_WINDOW_SECS, first, 2_500_000, 10_000_000).unwrap();
         assert_eq!(reset.moved, 2_500_000);
+    }
+
+    #[test]
+    fn unobserved_live_tvl_cannot_open_a_rebalance_window() {
+        let err = apply_window(1_000, empty(), 1, 9_000_000).unwrap_err();
+        assert_eq!(err, VaultError::RebalanceCapExceeded);
     }
 
     #[test]

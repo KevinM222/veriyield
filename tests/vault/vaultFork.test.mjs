@@ -21,6 +21,7 @@ import {
   tokenAmount,
   vaultCancelConfig,
   initializeVault,
+  setScopePriceAge,
   vaultDeposit,
   vaultDivest,
   vaultExecuteConfig,
@@ -567,6 +568,36 @@ test('a first deposit below one USDC is rejected', { timeout: 180_000 }, async (
       () => vaultDeposit(ctx, user, 1n),
       (error) => {
         assert.equal(customErrorCode(error), VAULT_ERRORS.FirstDepositTooSmall);
+        return true;
+      },
+    );
+  });
+});
+
+test('a donation into an empty vault cannot raise the first rebalance cap', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const donor = await createVaultUser(ctx, 20_000_000n);
+    await donateUsdc(ctx, donor, 9_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await assert.rejects(
+      () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 1_000_000n),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.RebalanceCapExceeded);
+        return true;
+      },
+    );
+  });
+});
+
+test('a stale Scope timestamp fails closed', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 5_000_000n);
+    await vaultDeposit(ctx, user, 1_000_000n);
+    setScopePriceAge(ctx.svm, 181);
+    await assert.rejects(
+      () => vaultDeposit(ctx, user, 1_000_000n, 0n, { refreshScope: false }),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.StaleScopePrices);
         return true;
       },
     );

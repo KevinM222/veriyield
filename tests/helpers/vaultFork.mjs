@@ -420,9 +420,31 @@ async function withScope(ctx, wallet, ix) {
   return [refresh, ix];
 }
 
-export async function vaultDeposit(ctx, user, assets, minSharesOut = 0n) {
+export async function vaultDeposit(ctx, user, assets, minSharesOut = 0n, { refreshScope = true } = {}) {
   const ix = vaultIx('deposit', userAccounts(ctx, user), Buffer.concat([u64le(assets), u64le(minSharesOut)]));
+  if (!refreshScope) return sendIxs(ctx.svm, user.wallet, [ix]);
   return sendIxs(ctx.svm, user.wallet, await withScope(ctx, user.wallet, ix));
+}
+
+export function setScopePriceAge(svm, ageSecs) {
+  const scope = address(SCOPE_PRICES);
+  const encoded = svm.getAccount(scope);
+  const data = Buffer.from(encoded.data);
+  const clock = svm.getClock();
+  const timestamp = BigInt(clock.unixTimestamp) - BigInt(ageSecs);
+  for (let index = 0; index < 512; index += 1) {
+    const offset = 40 + index * 56;
+    if (offset + 56 > data.length) break;
+    data.writeBigInt64LE(timestamp, offset + 24);
+  }
+  svm.setAccount({
+    address: scope,
+    data,
+    executable: false,
+    lamports: encoded.lamports,
+    programAddress: encoded.programAddress,
+    space: data.length,
+  });
 }
 
 export async function vaultWithdraw(ctx, user, assets, maxSharesIn = 2n ** 64n - 1n) {

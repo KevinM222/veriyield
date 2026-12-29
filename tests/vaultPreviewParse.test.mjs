@@ -13,6 +13,22 @@ test('preview parser rejects amounts above u64 max', () => {
   assert.equal(ok.raw, 1_500_000n);
 });
 
+test('redeem preview amounts use nine share decimals', () => {
+  const one = parseVaultPreview({ wallet, action: 'redeem', amount: '1' });
+  assert.equal(one.ok, true);
+  assert.equal(one.raw, 1_000_000_000n);
+  const tiny = parseVaultPreview({ wallet, action: 'redeem', amount: '0.000000001' });
+  assert.equal(tiny.ok, true);
+  assert.equal(tiny.raw, 1n);
+  const tooPrecise = parseVaultPreview({ wallet, action: 'redeem', amount: '1.0000000001' });
+  assert.equal(tooPrecise.ok, false);
+  const deposit = parseVaultPreview({ wallet, action: 'deposit', amount: '1.0000001' });
+  assert.equal(deposit.ok, false);
+  const depositOk = parseVaultPreview({ wallet, action: 'deposit', amount: '1.000001' });
+  assert.equal(depositOk.ok, true);
+  assert.equal(depositOk.raw, 1_000_001n);
+});
+
 test('vault instruction builder rejects amounts above u64 max', () => {
   const accounts = vaultUserAccounts({
     user: wallet,

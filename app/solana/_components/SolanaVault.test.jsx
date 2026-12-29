@@ -76,6 +76,31 @@ describe('SolanaVault', () => {
     expect(screen.queryByRole('button', { name: /^Sign$|^Send$/i })).toBeNull();
   });
 
+  it('uses nine share decimals on the redeem amount field', async () => {
+    walletState.address = '11111111111111111111111111111111';
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      json: async () => ({
+        ok: true,
+        deployed: true,
+        totalAssets: '0',
+        idle: '0',
+        kamino: '0',
+        sharePrice: 1,
+        userShares: '0',
+        userValue: '0',
+        capUsed: '0',
+        depositCap: '1000000',
+        paused: false,
+      }),
+    })));
+    render(createElement(SolanaVault));
+    expect(await screen.findByLabelText('Amount (USDC)')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Action'), { target: { value: 'redeem' } });
+    const input = screen.getByLabelText('Amount (shares)');
+    expect(input.getAttribute('step')).toBe('0.000000001');
+    expect(input.getAttribute('placeholder')).toBe('Shares, up to 9 decimals');
+  });
+
   it('shows Unavailable when the vault read fails', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       json: async () => ({ ok: false, error: 'unavailable' }),

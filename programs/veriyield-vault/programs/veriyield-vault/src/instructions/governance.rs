@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 
 use crate::constants::*;
 use crate::errors::VaultError;
-use crate::events::{ConfigEvent, KeeperEvent, PauseEvent, ProposalEvent};
+use crate::events::{ConfigEvent, KeeperEvent, ProposalEvent};
 use crate::state::{ConfigProposal, Vault};
 
 #[derive(Accounts)]
@@ -221,10 +221,9 @@ pub fn execute_config(ctx: Context<ExecuteConfig>, action: u8) -> Result<()> {
         }
         ACTION_UNPAUSE => {
             vault.paused = false;
-            emit!(PauseEvent {
+            emit!(crate::events::UnpauseEvent {
                 vault: vault.key(),
-                guardian: ctx.accounts.admin.key(),
-                paused: false,
+                actor: ctx.accounts.admin.key(),
             });
         }
         _ => return err!(VaultError::InvalidProposal),
