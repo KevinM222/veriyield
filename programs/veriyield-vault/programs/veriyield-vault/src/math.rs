@@ -219,6 +219,46 @@ mod tests {
         }
 
         #[test]
+        fn convert_to_shares_and_assets_round_in_vault_favor(
+            assets in 1u64..1_000_000,
+            shares in 1u64..1_000_000,
+            total_assets in 0u64..1_000_000_000,
+            total_shares in 0u64..1_000_000_000,
+        ) {
+            let minted = convert_to_shares(assets, total_assets, total_shares).unwrap();
+            if minted > 0 {
+                let back = convert_to_assets(
+                    minted,
+                    total_assets + assets,
+                    total_shares + minted,
+                ).unwrap();
+                prop_assert!(back <= assets);
+            }
+            let burned = convert_to_shares_up(assets.min(total_assets.max(1)), total_assets.max(1), total_shares.max(1)).unwrap();
+            if burned > 0 && burned <= total_shares.max(1) {
+                let paid = convert_to_assets(burned, total_assets.max(1), total_shares.max(1)).unwrap();
+                prop_assert!(paid + 1 >= assets.min(total_assets.max(1)));
+            }
+            let redeemed = convert_to_assets(shares, total_assets.max(1), total_shares.max(shares)).unwrap();
+            prop_assert!(redeemed <= total_assets.max(1) || total_shares == 0);
+        }
+
+        #[test]
+        fn ctoken_conversions_round_trip_without_creating_value(
+            ctokens in 1u64..1_000_000,
+            liquidity in 1u64..1_000_000,
+            total_liquidity in 1u64..1_000_000_000,
+            collateral_supply in 1u64..1_000_000_000,
+        ) {
+            let valued = ctokens_to_liquidity(ctokens, total_liquidity, collateral_supply).unwrap();
+            let needed = liquidity_to_ctokens_up(liquidity, total_liquidity, collateral_supply).unwrap();
+            let covered = ctokens_to_liquidity(needed, total_liquidity, collateral_supply).unwrap();
+            prop_assert!(covered >= liquidity || needed == u64::MAX);
+            let needed_for_value = liquidity_to_ctokens_up(valued.max(1), total_liquidity, collateral_supply).unwrap();
+            prop_assert!(needed_for_value <= ctokens || valued == 0);
+        }
+
+        #[test]
         fn share_price_rises_when_assets_increase(
             extra in 1u64..1_000_000,
             total_assets in 1u64..1_000_000,

@@ -78,6 +78,7 @@ pub fn invest_leaves_buffer(idle: u64, amount: u64, min_idle_buffer: u64) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn cap_is_twenty_five_percent() {
@@ -145,6 +146,38 @@ mod tests {
         let err = apply_window(5_000 + REBALANCE_COOLDOWN_SECS - 1, first, 1, 10_000).unwrap_err();
         assert_eq!(err, VaultError::RebalanceCooldown);
         apply_window(5_000 + REBALANCE_COOLDOWN_SECS, first, 1, 10_000).unwrap();
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn window_never_exceeds_cap_and_cooldown_holds(
+            first in 1u64..1_000_000,
+            second in 1u64..1_000_000,
+            total in 1u64..10_000_000,
+            gap in 0i64..200_000,
+        ) {
+            let start = WindowState { start_ts: 0, moved: 0, last_rebalance_ts: 0 };
+            let Ok(after_first) = apply_window(10_000, start, first, total) else {
+                return Ok(());
+            };
+            prop_assert!(after_first.moved <= window_cap(total).unwrap());
+            let later = 10_000 + gap;
+            match apply_window(later, after_first, second, total) {
+                Ok(next) => {
+                    prop_assert!(gap >= REBALANCE_COOLDOWN_SECS);
+                    if later < after_first.start_ts + REBALANCE_WINDOW_SECS {
+                        prop_assert!(next.moved <= window_cap(total).unwrap());
+                    }
+                }
+                Err(VaultError::RebalanceCooldown) => {
+                    prop_assert!(gap < REBALANCE_COOLDOWN_SECS);
+                }
+                Err(VaultError::RebalanceCapExceeded) => {
+                    prop_assert!(gap >= REBALANCE_COOLDOWN_SECS);
+                }
+                Err(other) => prop_assert!(false, "unexpected {other:?}"),
+            }
+        }
     }
 
     #[test]
