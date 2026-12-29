@@ -1,18 +1,32 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { address } from '@solana/kit';
+import { address, generateKeyPairSigner } from '@solana/kit';
 import {
+  ACTION_INCREASE_DEPOSIT_CAP,
+  ACTION_SET_GUARDIAN,
+  ACTION_SET_KEEPER,
+  ACTION_SET_REBALANCE_LIMITS,
+  ACTION_UNPAUSE,
+  CONFIG_DELAY_SECS,
+  DEPOSIT_DELAY_SECS,
+  SYSTEM_PROGRAM_ID,
   VAULT_ERRORS,
   createVaultUser,
   customErrorCode,
   donateUsdc,
   drainReserveLiquidity,
+  readWindowMoved,
   setupVaultFork,
   tokenAmount,
+  vaultCancelConfig,
   vaultDeposit,
+  vaultDivest,
+  vaultExecuteConfig,
   vaultInvest,
   vaultKeeperRebalance,
+  vaultLowerDepositCap,
   vaultPause,
+  vaultProposeConfig,
   vaultRemoveKeeper,
   vaultSetKeeper,
   vaultSetRebalanceLimits,
@@ -351,9 +365,9 @@ test('admin rebalance counts against the same window cap', { timeout: 180_000 },
   await withVault(async (ctx) => {
     const user = await createVaultUser(ctx, 20_000_000n);
     await vaultDeposit(ctx, user, 10_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
     await vaultInvest(ctx, 2_400_000n);
     warpClock(ctx.svm, 3600);
-    await vaultSetKeeper(ctx, ctx.keeper.address);
     await assert.rejects(
       () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 200_000n),
       (error) => {
@@ -361,6 +375,121 @@ test('admin rebalance counts against the same window cap', { timeout: 180_000 },
         return true;
       },
     );
+  });
+});
+
+test('divest larger than the supplied position fails and leaves the window unchanged', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n);
+    await vaultInvest(ctx, 1_000_000n);
+    warpClock(ctx.svm, 3600);
+    const windowBefore = readWindowMoved(ctx.svm, ctx.pdas.vault);
+    const ctokensBefore = tokenAmount(ctx.svm, address(ctx.pdas.vaultCtoken));
+    await assert.rejects(() => vaultDivest(ctx, 1_400_000n), (error) => {
+      assert.equal(customErrorCode(error), VAULT_ERRORS.InsufficientVaultAssets);
+      return true;
+    });
+    assert.equal(readWindowMoved(ctx.svm, ctx.pdas.vault), windowBefore);
+    assert.equal(tokenAmount(ctx.svm, address(ctx.pdas.vaultCtoken)), ctokensBefore);
+  });
+});
+
+async function expectTimelock(ctx, action, pubkeyValue, u64a, u64b, delay) {
+  await vaultProposeConfig(ctx, action, pubkeyValue, u64a, u64b);
+  await assert.rejects(() => vaultExecuteConfig(ctx, action), (error) => {
+    assert.equal(customErrorCode(error), VAULT_ERRORS.TimelockNotElapsed);
+    return true;
+  });
+  warpClock(ctx.svm, delay);
+  await vaultExecuteConfig(ctx, action);
+}
+
+test('keeper change is timelocked and can be cancelled', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    await expectTimelock(ctx, ACTION_SET_KEEPER, ctx.keeper.address, 0n, 0n, CONFIG_DELAY_SECS);
+    await vaultProposeConfig(ctx, ACTION_SET_KEEPER, ctx.guardian.address);
+    await vaultCancelConfig(ctx, ACTION_SET_KEEPER);
+    await assert.rejects(() => vaultExecuteConfig(ctx, ACTION_SET_KEEPER));
+  });
+});
+
+test('guardian change is timelocked and can be cancelled', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const next = await generateKeyPairSigner();
+    await expectTimelock(ctx, ACTION_SET_GUARDIAN, next.address, 0n, 0n, CONFIG_DELAY_SECS);
+    await vaultProposeConfig(ctx, ACTION_SET_GUARDIAN, ctx.keeper.address);
+    await vaultCancelConfig(ctx, ACTION_SET_GUARDIAN);
+    await assert.rejects(() => vaultExecuteConfig(ctx, ACTION_SET_GUARDIAN));
+  });
+});
+
+test('deposit cap increase is timelocked and can be cancelled', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    await expectTimelock(ctx, ACTION_INCREASE_DEPOSIT_CAP, SYSTEM_PROGRAM_ID, 60_000_000_000n, 0n, DEPOSIT_DELAY_SECS);
+    await vaultProposeConfig(ctx, ACTION_INCREASE_DEPOSIT_CAP, SYSTEM_PROGRAM_ID, 70_000_000_000n);
+    await vaultCancelConfig(ctx, ACTION_INCREASE_DEPOSIT_CAP);
+    await assert.rejects(() => vaultExecuteConfig(ctx, ACTION_INCREASE_DEPOSIT_CAP));
+  });
+});
+
+test('rebalance limit change is timelocked and can be cancelled', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    await expectTimelock(ctx, ACTION_SET_REBALANCE_LIMITS, SYSTEM_PROGRAM_ID, 1_000_000n, 10n, CONFIG_DELAY_SECS);
+    await vaultProposeConfig(ctx, ACTION_SET_REBALANCE_LIMITS, SYSTEM_PROGRAM_ID, 2_000_000n, 20n);
+    await vaultCancelConfig(ctx, ACTION_SET_REBALANCE_LIMITS);
+    await assert.rejects(() => vaultExecuteConfig(ctx, ACTION_SET_REBALANCE_LIMITS));
+  });
+});
+
+test('unpause is timelocked and can be cancelled', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    await vaultPause(ctx);
+    await expectTimelock(ctx, ACTION_UNPAUSE, SYSTEM_PROGRAM_ID, 0n, 0n, DEPOSIT_DELAY_SECS);
+    await vaultPause(ctx);
+    await vaultProposeConfig(ctx, ACTION_UNPAUSE, SYSTEM_PROGRAM_ID);
+    await vaultCancelConfig(ctx, ACTION_UNPAUSE);
+    await assert.rejects(() => vaultExecuteConfig(ctx, ACTION_UNPAUSE));
+  });
+});
+
+test('guardian can pause, remove the keeper, and the admin can lower the cap immediately', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await vaultPause(ctx);
+    await assert.rejects(() => vaultDeposit(ctx, user, 1_000_000n), (error) => {
+      assert.equal(customErrorCode(error), VAULT_ERRORS.VaultPaused);
+      return true;
+    });
+    await vaultRemoveKeeper(ctx, ctx.guardian);
+    await vaultLowerDepositCap(ctx, 1_000_000n);
+    await assert.rejects(() => vaultLowerDepositCap(ctx, 2_000_000n), (error) => {
+      assert.equal(customErrorCode(error), VAULT_ERRORS.DepositCapNotLower);
+      return true;
+    });
+  });
+});
+
+test('non-admin cannot propose, execute, or cancel a config change', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 1_000_000n);
+    await assert.rejects(
+      () => vaultProposeConfig(ctx, ACTION_SET_KEEPER, ctx.keeper.address, 0n, 0n, user.wallet),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.UnauthorizedAdmin);
+        return true;
+      },
+    );
+    await vaultProposeConfig(ctx, ACTION_SET_KEEPER, ctx.keeper.address);
+    await assert.rejects(() => vaultExecuteConfig(ctx, ACTION_SET_KEEPER, user.wallet), (error) => {
+      assert.equal(customErrorCode(error), VAULT_ERRORS.UnauthorizedAdmin);
+      return true;
+    });
+    await assert.rejects(() => vaultCancelConfig(ctx, ACTION_SET_KEEPER, user.wallet), (error) => {
+      assert.equal(customErrorCode(error), VAULT_ERRORS.UnauthorizedAdmin);
+      return true;
+    });
   });
 });
 

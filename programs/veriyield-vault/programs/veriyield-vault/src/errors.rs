@@ -61,4 +61,12 @@ pub enum VaultError {
     InvalidRebalanceMax,
     #[msg("Keeper cannot be the default pubkey")]
     InvalidKeeper,
+    #[msg("Timelock delay has not elapsed")]
+    TimelockNotElapsed,
+    #[msg("Proposal does not match this vault action")]
+    InvalidProposal,
+    #[msg("Deposit cap increases must go through the timelock")]
+    DepositCapIncreaseRequiresTimelock,
+    #[msg("Deposit cap decrease must be lower than the current cap")]
+    DepositCapNotLower,
 }

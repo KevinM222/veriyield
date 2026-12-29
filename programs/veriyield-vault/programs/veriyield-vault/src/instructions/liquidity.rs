@@ -5,7 +5,7 @@ use crate::constants::*;
 use crate::errors::VaultError;
 use crate::events::RebalanceEvent;
 use crate::kamino::{
-    ctoken_value, ctokens_for_liquidity, deposit_idle_cpi, load_reserve_view, redeem_ctokens_cpi,
+    ctoken_value, ctokens_needed_for_liquidity, deposit_idle_cpi, load_reserve_view, redeem_ctokens_cpi,
     refresh_reserve_cpi, validate_kamino_accounts, KaminoAccounts,
 };
 use crate::math::total_assets;
@@ -290,9 +290,13 @@ pub fn rebalance(
             deposit_idle_cpi(&accounts.kamino, amount, &[seeds])?;
         }
         RebalanceDirection::Divest => {
-            let ctokens =
-                ctokens_for_liquidity(&reserve, amount, accounts.vault_ctoken.amount)?;
-            require!(ctokens > 0, VaultError::InsufficientVaultAssets);
+            // Fail closed: a divest larger than the supplied position must not
+            // redeem the remainder and still count the full request.
+            let ctokens = ctokens_needed_for_liquidity(&reserve, amount)?;
+            require!(
+                ctokens > 0 && ctokens <= accounts.vault_ctoken.amount,
+                VaultError::InsufficientVaultAssets
+            );
             redeem_ctokens_cpi(&accounts.kamino, ctokens, &[seeds])?;
         }
     }

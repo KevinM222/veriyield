@@ -22,7 +22,7 @@ pub struct Vault {
     pub vault_usdc_bump: u8,
     pub vault_ctoken_bump: u8,
     /// Permissioned keeper. Default pubkey means no keeper is set.
-    /// TODO(timelock PR): adding a keeper will be timelocked. Removal stays
+    /// Adding or changing the keeper is propose-then-execute. Removal stays
     /// immediate for the admin and the guardian.
     pub keeper: Pubkey,
     /// Per-call USDC maximum. Zero blocks rebalances until the admin sets it.
@@ -35,6 +35,22 @@ pub struct Vault {
     pub window_moved: u64,
     /// Unix timestamp of the last successful rebalance. Zero means none yet.
     pub last_rebalance_ts: i64,
+    /// Delay applied to keeper, guardian, rebalance-limit, and unpause proposals.
+    pub config_delay_secs: i64,
+    /// Delay applied to deposit-cap increases.
+    pub deposit_delay_secs: i64,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct ConfigProposal {
+    pub vault: Pubkey,
+    pub action: u8,
+    pub eta: i64,
+    pub pubkey_value: Pubkey,
+    pub u64_a: u64,
+    pub u64_b: u64,
+    pub bump: u8,
 }
 
 impl Vault {
