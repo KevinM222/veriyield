@@ -101,6 +101,8 @@ pub fn initialize_vault(
     vault.window_start_ts = 0;
     vault.window_moved = 0;
     vault.last_rebalance_ts = 0;
+    vault.config_delay_secs = CONFIG_DELAY_SECS;
+    vault.deposit_delay_secs = DEPOSIT_DELAY_SECS;
     Ok(())
 }
 

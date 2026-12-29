@@ -304,11 +304,7 @@ pub fn ctoken_value(reserve: &ReserveView, ctoken_balance: u64) -> Result<u64> {
     )?)
 }
 
-pub fn ctokens_for_liquidity(
-    reserve: &ReserveView,
-    liquidity: u64,
-    available_ctokens: u64,
-) -> Result<u64> {
+pub fn ctokens_needed_for_liquidity(reserve: &ReserveView, liquidity: u64) -> Result<u64> {
     let total = reserve_total_liquidity(
         reserve.available_liquidity,
         reserve.borrowed_sf,
@@ -316,6 +312,18 @@ pub fn ctokens_for_liquidity(
         reserve.referrer_fees_sf,
         reserve.pending_referrer_fees_sf,
     )?;
-    let needed = liquidity_to_ctokens_up(liquidity, total, reserve.collateral_supply)?;
+    Ok(liquidity_to_ctokens_up(
+        liquidity,
+        total,
+        reserve.collateral_supply,
+    )?)
+}
+
+pub fn ctokens_for_liquidity(
+    reserve: &ReserveView,
+    liquidity: u64,
+    available_ctokens: u64,
+) -> Result<u64> {
+    let needed = ctokens_needed_for_liquidity(reserve, liquidity)?;
     Ok(needed.min(available_ctokens))
 }

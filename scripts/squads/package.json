@@ -1,0 +1,9 @@
+{
+  "name": "veriyield-squads-setup",
+  "private": true,
+  "description": "Isolated Squads v4 dependencies so the app lockfile stays unchanged.",
+  "dependencies": {
+    "@solana/web3.js": "1.98.4",
+    "@sqds/multisig": "2.1.4"
+  }
+}

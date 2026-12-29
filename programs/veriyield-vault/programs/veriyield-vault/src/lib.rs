@@ -59,32 +59,30 @@ pub mod veriyield_vault {
         instructions::pause(ctx)
     }
 
-    pub fn unpause(ctx: Context<AdminConfig>) -> Result<()> {
-        instructions::unpause(ctx)
-    }
-
-    pub fn set_guardian(ctx: Context<AdminConfig>, new_guardian: Pubkey) -> Result<()> {
-        instructions::set_guardian(ctx, new_guardian)
-    }
-
     pub fn set_deposit_cap(ctx: Context<AdminConfig>, deposit_cap: u64) -> Result<()> {
         instructions::set_deposit_cap(ctx, deposit_cap)
-    }
-
-    pub fn set_keeper(ctx: Context<AdminConfig>, keeper: Pubkey) -> Result<()> {
-        instructions::set_keeper(ctx, keeper)
     }
 
     pub fn remove_keeper(ctx: Context<GuardianPause>) -> Result<()> {
         instructions::remove_keeper(ctx)
     }
 
-    pub fn set_rebalance_limits(
-        ctx: Context<AdminConfig>,
-        max_per_call: u64,
-        min_idle_buffer: u64,
+    pub fn propose_config(
+        ctx: Context<ProposeConfig>,
+        action: u8,
+        pubkey_value: Pubkey,
+        u64_a: u64,
+        u64_b: u64,
     ) -> Result<()> {
-        instructions::set_rebalance_limits(ctx, max_per_call, min_idle_buffer)
+        instructions::propose_config(ctx, action, pubkey_value, u64_a, u64_b)
+    }
+
+    pub fn execute_config(ctx: Context<ExecuteConfig>, action: u8) -> Result<()> {
+        instructions::execute_config(ctx, action)
+    }
+
+    pub fn cancel_config(ctx: Context<CancelConfig>, action: u8) -> Result<()> {
+        instructions::cancel_config(ctx, action)
     }
 
     pub fn keeper_rebalance(

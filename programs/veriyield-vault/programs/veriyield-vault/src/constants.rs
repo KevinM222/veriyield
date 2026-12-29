@@ -42,3 +42,15 @@ pub const REBALANCE_CAP_BPS: u64 = 2_500;
 pub const BPS_DENOMINATOR: u64 = 10_000;
 pub const REBALANCE_WINDOW_SECS: i64 = 24 * 60 * 60;
 pub const REBALANCE_COOLDOWN_SECS: i64 = 60 * 60;
+
+pub const PROPOSAL_SEED: &[u8] = b"proposal";
+/// Default delay for keeper, guardian, rebalance-limit, and unpause changes.
+pub const CONFIG_DELAY_SECS: i64 = 72 * 60 * 60;
+/// Delay for opening or increasing deposits, matching the EVM 48h rule.
+pub const DEPOSIT_DELAY_SECS: i64 = 48 * 60 * 60;
+
+pub const ACTION_SET_KEEPER: u8 = 0;
+pub const ACTION_SET_GUARDIAN: u8 = 1;
+pub const ACTION_INCREASE_DEPOSIT_CAP: u8 = 2;
+pub const ACTION_SET_REBALANCE_LIMITS: u8 = 3;
+pub const ACTION_UNPAUSE: u8 = 4;

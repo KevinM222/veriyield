@@ -84,6 +84,24 @@ export async function deriveVaultAddresses() {
   };
 }
 
+export const ACTION_SET_KEEPER = 0;
+export const ACTION_SET_GUARDIAN = 1;
+export const ACTION_INCREASE_DEPOSIT_CAP = 2;
+export const ACTION_SET_REBALANCE_LIMITS = 3;
+export const ACTION_UNPAUSE = 4;
+export const CONFIG_DELAY_SECS = 72 * 3600;
+export const DEPOSIT_DELAY_SECS = 48 * 3600;
+export const SYSTEM_PROGRAM_ID = SYSTEM_PROGRAM;
+
+export async function proposalAddress(vault, action) {
+  return pda([Buffer.from('proposal'), pubkeyBytes(vault), Buffer.from([action])]);
+}
+
+export function readWindowMoved(svm, vault) {
+  const data = Buffer.from(svm.getAccount(address(vault)).data);
+  return data.readBigUInt64LE(270);
+}
+
 function role(writable, signer) {
   if (writable && signer) return AccountRole.WRITABLE_SIGNER;
   if (signer) return AccountRole.READONLY_SIGNER;
@@ -205,12 +223,10 @@ export async function setupVaultFork({ depositCap = 50_000_000_000n } = {}) {
 
   const keeper = await generateKeyPairSigner();
   svm.airdrop(keeper.address, lamports(1_000_000_000n));
-  await sendIxs(svm, admin, [
-    vaultIx('set_rebalance_limits', {
-      admin: admin.address,
-      vault: pdas.vault,
-    }, Buffer.concat([u64le(50_000_000_000n), u64le(0n)])),
-  ]);
+  const setupCtx = { svm, admin, pdas };
+  await vaultProposeConfig(setupCtx, ACTION_SET_REBALANCE_LIMITS, SYSTEM_PROGRAM, 50_000_000_000n, 0n);
+  warpClock(svm, CONFIG_DELAY_SECS);
+  await vaultExecuteConfig(setupCtx, ACTION_SET_REBALANCE_LIMITS);
 
   return {
     svm,
@@ -360,10 +376,50 @@ export async function vaultDivest(ctx, amount) {
   return sendIxs(ctx.svm, ctx.admin, await withScope(ctx, ctx.admin, ix));
 }
 
-export async function vaultSetKeeper(ctx, keeperAddress) {
-  return sendIxs(ctx.svm, ctx.admin, [
-    vaultIx('set_keeper', { admin: ctx.admin.address, vault: ctx.pdas.vault }, pubkeyBytes(keeperAddress)),
+export async function vaultProposeConfig(ctx, action, pubkeyValue, u64a = 0n, u64b = 0n, signer = ctx.admin) {
+  const proposal = await proposalAddress(ctx.pdas.vault, action);
+  const data = Buffer.concat([
+    Buffer.from([action]),
+    pubkeyBytes(pubkeyValue),
+    u64le(u64a),
+    u64le(u64b),
   ]);
+  return sendIxs(ctx.svm, signer, [
+    vaultIx('propose_config', {
+      admin: signer.address,
+      vault: ctx.pdas.vault,
+      proposal,
+      system_program: SYSTEM_PROGRAM,
+    }, data),
+  ]);
+}
+
+export async function vaultExecuteConfig(ctx, action, signer = ctx.admin) {
+  const proposal = await proposalAddress(ctx.pdas.vault, action);
+  return sendIxs(ctx.svm, signer, [
+    vaultIx('execute_config', {
+      admin: signer.address,
+      vault: ctx.pdas.vault,
+      proposal,
+    }, Buffer.from([action])),
+  ]);
+}
+
+export async function vaultCancelConfig(ctx, action, signer = ctx.admin) {
+  const proposal = await proposalAddress(ctx.pdas.vault, action);
+  return sendIxs(ctx.svm, signer, [
+    vaultIx('cancel_config', {
+      admin: signer.address,
+      vault: ctx.pdas.vault,
+      proposal,
+    }, Buffer.from([action])),
+  ]);
+}
+
+export async function vaultSetKeeper(ctx, keeperAddress) {
+  await vaultProposeConfig(ctx, ACTION_SET_KEEPER, keeperAddress);
+  warpClock(ctx.svm, CONFIG_DELAY_SECS);
+  return vaultExecuteConfig(ctx, ACTION_SET_KEEPER);
 }
 
 export async function vaultRemoveKeeper(ctx, signer = ctx.guardian) {
@@ -373,12 +429,14 @@ export async function vaultRemoveKeeper(ctx, signer = ctx.guardian) {
 }
 
 export async function vaultSetRebalanceLimits(ctx, maxPerCall, minIdleBuffer) {
+  await vaultProposeConfig(ctx, ACTION_SET_REBALANCE_LIMITS, SYSTEM_PROGRAM, maxPerCall, minIdleBuffer);
+  warpClock(ctx.svm, CONFIG_DELAY_SECS);
+  return vaultExecuteConfig(ctx, ACTION_SET_REBALANCE_LIMITS);
+}
+
+export async function vaultLowerDepositCap(ctx, depositCap) {
   return sendIxs(ctx.svm, ctx.admin, [
-    vaultIx(
-      'set_rebalance_limits',
-      { admin: ctx.admin.address, vault: ctx.pdas.vault },
-      Buffer.concat([u64le(maxPerCall), u64le(minIdleBuffer)]),
-    ),
+    vaultIx('set_deposit_cap', { admin: ctx.admin.address, vault: ctx.pdas.vault }, u64le(depositCap)),
   ]);
 }
 
@@ -401,9 +459,9 @@ export async function vaultPause(ctx) {
 }
 
 export async function vaultUnpause(ctx) {
-  return sendIxs(ctx.svm, ctx.admin, [
-    vaultIx('unpause', { admin: ctx.admin.address, vault: ctx.pdas.vault }),
-  ]);
+  await vaultProposeConfig(ctx, ACTION_UNPAUSE, SYSTEM_PROGRAM);
+  warpClock(ctx.svm, DEPOSIT_DELAY_SECS);
+  return vaultExecuteConfig(ctx, ACTION_UNPAUSE);
 }
 
 export async function donateUsdc(ctx, user, amount) {
