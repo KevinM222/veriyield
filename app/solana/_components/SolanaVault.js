@@ -82,7 +82,8 @@ export function SolanaVault() {
     <section className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan/20 shadow-xl">
       <h2 className="text-lg mb-3 text-cyan">USDC vault</h2>
       {!view ? <p className="text-sm text-gray-300">Loading vault…</p> : null}
-      {view && view.deployed === false ? (
+      {view && view.ok === false ? <p className="text-sm text-gray-300">Unavailable</p> : null}
+      {view && view.ok !== false && view.deployed === false ? (
         <p className="text-sm text-gray-300">Not deployed yet</p>
       ) : null}
       {view?.deployed ? (
@@ -136,7 +137,7 @@ export function SolanaVault() {
             </button>
           </>
         ) : (
-          <p className="mt-3 text-sm text-gray-300">{view?.deployed ? 'Connect a wallet to preview.' : 'Preview waits until the vault is deployed.'}</p>
+          <p className="mt-3 text-sm text-gray-300">{view?.ok === false ? 'Vault data is unavailable.' : view?.deployed ? 'Connect a wallet to preview.' : 'Preview waits until the vault is deployed.'}</p>
         )}
         {error ? <p className="mt-3 text-sm text-gray-300" role="alert">{error}</p> : null}
         {preview ? (
