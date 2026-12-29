@@ -178,3 +178,136 @@ describe("Guardrails security follow-ups from #174", () => {
     expect(view.status).toBe("partial");
   });
 });
+
+const AFTER_DEC_31 = {
+  ...LIVE,
+  minIdleBps: 0n,
+  configs: [true, 40_000_000_000n, 10_000n],
+  totalDebt: 3_009_946_066n,
+  totalIdle: 0n,
+};
+
+function viemRevert() {
+  // Shape viem 2 throws for a reverted eth_call.
+  const rpc = Object.assign(new Error("RPC Request failed.\n\nDetails: execution reverted"), {
+    name: "RpcRequestError",
+    code: 3,
+  });
+  const reverted = Object.assign(new Error("execution reverted"), { name: "ContractFunctionRevertedError", cause: rpc });
+  return Object.assign(new Error("The contract function \"cooldown\" reverted."), {
+    name: "ContractFunctionExecutionError",
+    cause: reverted,
+  });
+}
+
+describe("Guardrails copy follows the on-chain guard in both states", () => {
+  it("shows today's 80% cap and 20% idle floor from the chain", async () => {
+    const view = await readOnchainGuardrails(fakeClient(LIVE), GATE);
+    expect(view.rows[0].value).toBe("80% of vault assets (now about 2,408 USDC) · hard max 40,000 USDC");
+    expect(view.rows[2].value).toBe("20% (601.989213 USDC now)");
+  });
+
+  it("shows 100% cap and a 0% idle floor after the Dec 31 setParams, with no code change", async () => {
+    const view = await readOnchainGuardrails(fakeClient(AFTER_DEC_31), GATE);
+    expect(view.status).toBe("live");
+    expect(view.rows.map((row) => row.label + ": " + row.value)).toEqual([
+      "Strategy cap: 100% of vault assets (now about 3,010 USDC) · hard max 40,000 USDC",
+      "Whole vault (all depositors): Invested: 100% (3,009.946066 USDC in strategy · 0 USDC idle)",
+      "Idle floor: 0% (no minimum idle required)",
+      "Epoch move cap: 25% · cooldown 1 hour",
+      "Deposit cap: 1,000,000 USDC",
+    ]);
+    const text = view.rows.map((row) => row.value).join(" ");
+    expect(text).not.toMatch(/80%|20%/);
+  });
+
+  it("still decodes the live v1 guard's 3-field configs and a later 4-field configs", async () => {
+    const three = await readOnchainGuardrails(fakeClient({ ...AFTER_DEC_31, configs: [true, 40_000_000_000n, 10_000n] }), GATE);
+    const four = await readOnchainGuardrails(fakeClient({ ...AFTER_DEC_31, configs: [true, 40_000_000_000n, 10_000n, 1n] }), GATE);
+    const named = await readOnchainGuardrails(fakeClient({ ...AFTER_DEC_31, configs: { approved: true, capAbs: 40_000_000_000n, capBps: 10_000n, maxLossBps: 1n } }), GATE);
+    for (const view of [three, four, named]) {
+      expect(view.rows[0].value).toBe("100% of vault assets (now about 3,010 USDC) · hard max 40,000 USDC");
+    }
+  });
+});
+
+describe("Guardrails security follow-ups from #178", () => {
+  it("Low1: the hook's load path turns a thrown read into Unavailable", async () => {
+    const { loadGuardrailsView } = await import("../_hooks/useOnchainGuardrails.js");
+    const thrown = await loadGuardrailsView(async () => { throw new Error("read exploded"); });
+    expect(thrown.status).toBe("unavailable");
+    expect(thrown.rows.length).toBeGreaterThan(0);
+    expect(thrown.rows.every((row) => row.value === "Unavailable")).toBe(true);
+    const rejected = await loadGuardrailsView(() => Promise.reject(new Error("rejected")));
+    expect(rejected.status).toBe("unavailable");
+    expect((await loadGuardrailsView(async () => undefined)).status).toBe("unavailable");
+    expect((await loadGuardrailsView(async () => ({ status: "live" }))).status).toBe("unavailable");
+    const ok = await loadGuardrailsView(() => readOnchainGuardrails(fakeClient(LIVE), GATE));
+    expect(ok.status).toBe("live");
+    const hook = readFileSync("app/dashboard/_hooks/useOnchainGuardrails.js", "utf8");
+    expect(hook).toContain("const next = await loadGuardrailsView();");
+  });
+
+  it("Low2: a viem revert wrapped around RpcRequestError code 3 is a per-field failure, not a transport failure", async () => {
+    const { isTransportFailure, isContractCallFailure } = await import("./guardrailsRead");
+    expect(isContractCallFailure(viemRevert())).toBe(true);
+    expect(isTransportFailure(viemRevert())).toBe(false);
+    const bareCode3 = Object.assign(new Error("RPC Request failed."), { name: "RpcRequestError", code: 3 });
+    expect(isTransportFailure(bareCode3)).toBe(false);
+    const timeout = Object.assign(new Error("The request took too long to respond."), { name: "TimeoutError" });
+    expect(isTransportFailure(timeout)).toBe(true);
+    const limited = Object.assign(new Error("Too Many Requests"), { name: "HttpRequestError", status: 429 });
+    expect(isTransportFailure(limited)).toBe(true);
+  });
+
+  it("Low2: a revert on the primary marks only that row Unavailable (Partial) and does not reread from publicnode", async () => {
+    const primaryCalls = [];
+    const fallbackCalls = [];
+    const view = await readOnchainGuardrails([
+      fakeClient({ ...LIVE, cooldown: viemRevert() }, primaryCalls),
+      fakeClient({ ...LIVE, cooldown: viemRevert() }, fallbackCalls),
+    ], GATE);
+    expect(fallbackCalls.length).toBe(0);
+    expect(view.status).toBe("partial");
+    expect(view.rows.find((row) => row.id === "epoch").value).toBe("Unavailable");
+    expect(view.rows.find((row) => row.id === "strategy").value).toMatch(/^80% of vault assets/);
+    expect(view.rows.at(-1).id).toBe("partial");
+  });
+
+  it("Low2: a transport failure on the primary still falls back to publicnode", async () => {
+    const fallbackCalls = [];
+    const down = Object.assign(new Error("HTTP request failed."), { name: "HttpRequestError", status: 503 });
+    const view = await readOnchainGuardrails([
+      fakeClient({ ...LIVE, cap: down }, []),
+      fakeClient(AFTER_DEC_31, fallbackCalls),
+    ], GATE);
+    expect(fallbackCalls.length).toBe(8);
+    expect(view.status).toBe("live");
+    expect(view.rows[0].value).toMatch(/^100% of vault assets/);
+  });
+
+  it("reads the whole snapshot at one block when the client reports a block number", async () => {
+    const calls = [];
+    const client = { ...fakeClient(LIVE, calls), async getBlockNumber() { return 77_918_938n; } };
+    const view = await readOnchainGuardrails(client, GATE);
+    expect(view.status).toBe("live");
+    expect(calls.length).toBe(8);
+    for (const call of calls) expect(call.blockNumber).toBe(77_918_938n);
+  });
+
+  it("falls back when the primary cannot report a block number because of a transport failure", async () => {
+    const fallbackCalls = [];
+    const primary = { ...fakeClient(LIVE), async getBlockNumber() { throw Object.assign(new Error("fetch failed"), { name: "HttpRequestError" }); } };
+    const view = await readOnchainGuardrails([primary, fakeClient(LIVE, fallbackCalls)], GATE);
+    expect(fallbackCalls.length).toBe(8);
+    expect(view.status).toBe("live");
+  });
+
+  it("Info: the primary RPC does not retry before the fallback, and dead helpers are gone", () => {
+    const source = readFileSync("app/dashboard/_lib/guardrailsRead.js", "utf8");
+    expect(source).toContain("retryCount: index === 0 ? 0 : 1");
+    expect(source).not.toContain("guardrailsReadClient()");
+    const limits = readFileSync("app/dashboard/_lib/vaultLimits.js", "utf8");
+    expect(limits).not.toMatch(/selectVaultLimits|formatVaultLimits|LIMITS_/);
+  });
+});

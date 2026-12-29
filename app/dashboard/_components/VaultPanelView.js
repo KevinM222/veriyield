@@ -7,6 +7,7 @@ import {
   WITHDRAW_ROUNDING_HINT,
 } from "../_lib/vaultActions";
 import { DetailsSection, InfoTip, bpsToPercent } from "./PlainHelp";
+import { VaultFeeLine } from "./VaultFeeLine";
 
 const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950";
 const fieldClass = `mt-1 w-full min-h-11 p-2 text-base bg-gray-800 rounded-lg text-white border border-gray-600 disabled:opacity-60 ${focusRing}`;
@@ -201,6 +202,7 @@ export function VaultPanelView({
     return (
       <section className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-4 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
         <h2 className="text-lg font-semibold mb-2 text-cyan-400">Testnet vault</h2>
+        <VaultFeeLine />
         <StatusBlock state={state} />
         <div className="mt-4 flex flex-col sm:flex-row gap-3">
           <button type="button" disabled aria-label="Deposit unavailable until the Base Sepolia vault is deployed" className="min-h-11 bg-slate-700 text-slate-100 px-4 py-2 rounded-lg cursor-not-allowed opacity-60">Deposit</button>
@@ -304,6 +306,7 @@ function ActivePanel({
   return (
     <section className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-3 rounded-2xl border border-cyan-500/20 shadow-xl mb-8">
       <h2 className="text-lg font-semibold mb-2 text-cyan-400">Testnet vault</h2>
+      <VaultFeeLine />
       <StatusBlock state={state} />
       {feedbackText ? (
         <p role={feedback.tone === "error" ? "alert" : "status"} aria-live={feedback.tone === "error" ? "assertive" : "polite"} className={"text-sm mb-3 break-words " + (feedback.tone === "error" ? "text-amber-200" : "text-gray-300")}>{feedbackText}</p>

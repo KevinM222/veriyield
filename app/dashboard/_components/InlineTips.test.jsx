@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -26,6 +27,8 @@ vi.mock("wagmi", () => ({
 import { InfoTip } from "./PlainHelp";
 import { VaultOraclePanel } from "./VaultOraclePanel";
 import { formatGuardrailRows, selectGuardrailRows } from "../_lib/vaultLimits";
+import { VaultPanelView } from "./VaultPanelView";
+import { deriveVaultPanelState } from "../_lib/vaultPanelState";
 
 afterEach(() => {
   cleanup();
@@ -154,6 +157,30 @@ describe("Guardrails (on-chain) rows", () => {
 
   it("shows nothing off Base Sepolia", () => {
     expect(selectGuardrailRows({ enabled: false, ...live })).toEqual({ status: "off", rows: [] });
+  });
+
+  it("shows the 100% cap and 0% idle floor read from the guard after the Dec 31 setParams", () => {
+    const view = formatGuardrailRows({
+      ...live,
+      minIdleBps: 0n,
+      strategyConfig: [true, 40_000_000_000n, 10_000n],
+      totalDebt: 3_009_999_573n,
+      totalIdle: 0n,
+    });
+    expect(view.status).toBe("live");
+    expect(view.rows.map((row) => row.label + ": " + row.value)).toEqual([
+      "Strategy cap: 100% of vault assets (now about 3,010 USDC) · hard max 40,000 USDC",
+      "Whole vault (all depositors): Invested: 100% (3,009.999573 USDC in strategy · 0 USDC idle)",
+      "Idle floor: 0% (no minimum idle required)",
+      "Epoch move cap: 25% · cooldown 1 hour",
+      "Deposit cap: 1,000,000 USDC",
+    ]);
+  });
+
+  it("shows the vault card fee line as 0% on the v1 testnet vault", () => {
+    const html = renderToStaticMarkup(createElement(VaultPanelView, { state: deriveVaultPanelState({ gateEnabled: true, gateLabel: "Base Sepolia testnet vault", connected: false, chainId: 84532, readStatus: "ready" }) }));
+    expect(html).toContain("Fees: 0% (testnet)");
+    expect(html).not.toContain("8% of profit");
   });
 
   it("replaces the browser-only risk preview on the dashboard", () => {

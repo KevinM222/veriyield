@@ -19,17 +19,14 @@ let readClients;
 
 export function guardrailsReadClients() {
   if (!readClients) {
-    readClients = GUARDRAILS_RPC_URLS.map((url) => createPublicClient({
+    // The primary does not retry: a failed primary hands off to the fallback
+    // straight away instead of waiting for a retry. The fallback retries once.
+    readClients = GUARDRAILS_RPC_URLS.map((url, index) => createPublicClient({
       chain: baseSepolia,
-      transport: http(url, { timeout: 8_000, retryCount: 1 }),
+      transport: http(url, { timeout: 8_000, retryCount: index === 0 ? 0 : 1 }),
     }));
   }
   return readClients;
-}
-
-/** First endpoint's client. Kept for callers that want a single client. */
-export function guardrailsReadClient() {
-  return guardrailsReadClients()[0];
 }
 
 const vaultAbi = [
@@ -78,26 +75,78 @@ const TRANSPORT_ERROR_NAMES = new Set([
   "WebSocketRequestError",
 ]);
 
+const REVERT_ERROR_NAMES = new Set([
+  "ContractFunctionExecutionError",
+  "ContractFunctionRevertedError",
+  "ContractFunctionZeroDataError",
+  "RawContractError",
+  "ExecutionRevertedError",
+]);
+
+/** JSON-RPC "execution reverted". */
+const EXECUTION_REVERTED_CODE = 3;
+
+function chainOf(error) {
+  const chain = [];
+  let current = error;
+  for (let depth = 0; current && typeof current === "object" && depth < 8; depth += 1) {
+    chain.push(current);
+    current = current.cause;
+  }
+  return chain;
+}
+
+/**
+ * True when the contract call itself failed: it reverted, or the address
+ * returned no data (not a contract, or no such function). viem wraps that as a
+ * ContractFunctionExecutionError whose cause chain holds the RpcRequestError
+ * with code 3, so this is checked before the transport names.
+ */
+export function isContractCallFailure(error) {
+  return chainOf(error).some((entry) => (
+    REVERT_ERROR_NAMES.has(entry.name)
+    || entry.code === EXECUTION_REVERTED_CODE
+    || /execution reverted|returned no data/i.test(String(entry.shortMessage || entry.message || ""))
+  ));
+}
+
 /**
  * True when a read failed because the RPC endpoint failed (HTTP error, timeout,
  * rate limit, network), not because the contract call itself reverted.
  */
 export function isTransportFailure(error) {
-  let current = error;
-  for (let depth = 0; current && depth < 8; depth += 1) {
+  if (isContractCallFailure(error)) return false;
+  for (const current of chainOf(error)) {
     if (TRANSPORT_ERROR_NAMES.has(current.name)) return true;
     if (typeof current.status === "number" && current.status >= 400) return true;
     if (/fetch failed|network|timed? ?out|ECONN|ENOTFOUND|EAI_AGAIN|429|too many requests/i.test(String(current.message || ""))
       && !/revert/i.test(String(current.message || ""))) return true;
-    current = current.cause;
   }
   return false;
 }
 
+/**
+ * One block for the whole snapshot, so the rows cannot mix values from
+ * different blocks. Null when the client cannot report a block number.
+ */
+async function snapshotBlock(client) {
+  if (typeof client.getBlockNumber !== "function") return { blockNumber: null };
+  try {
+    const blockNumber = await client.getBlockNumber();
+    return { blockNumber: typeof blockNumber === "bigint" ? blockNumber : null };
+  } catch (error) {
+    if (isTransportFailure(error)) return { transportFailed: true };
+    return { blockNumber: null };
+  }
+}
+
 async function readSnapshot(client, contracts) {
+  const block = await snapshotBlock(client);
+  if (block.transportFailed) return { results: [], transportFailed: true };
+  const at = block.blockNumber != null ? { blockNumber: block.blockNumber } : {};
   // One eth_call per value, so a single failing read only marks its own row.
   const settled = await Promise.allSettled(contracts.map((contract) => (
-    contract ? client.readContract(contract) : Promise.reject(new Error("strategy address missing"))
+    contract ? client.readContract({ ...contract, ...at }) : Promise.reject(new Error("strategy address missing"))
   )));
   const results = settled.map((entry) => (
     entry.status === "fulfilled" ? { status: "success", result: entry.value } : { status: "failure" }

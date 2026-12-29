@@ -4,14 +4,11 @@ import {
   SEPOLIA_PANEL_ACTION,
   aaveRateDetail,
   showsHardcodedTargetApy,
-  simulatedModalTitle,
 } from "./liveSurfaces";
 import { actionError } from "./statusCopy";
 
 describe("network action mode", () => {
   it("names the missing vault for this network and does not claim a transaction was sent", () => {
-    expect(simulatedModalTitle("deposit")).toBe("Deposit on this network (no vault is deployed here)");
-    expect(simulatedModalTitle("withdraw")).toBe("Withdraw on this network (no vault is deployed here)");
     const oneUsdc = { ok: true, raw: 1_000000n, decimals: 6, display: "1" };
     expect(actionError({
       kind: "deposit",

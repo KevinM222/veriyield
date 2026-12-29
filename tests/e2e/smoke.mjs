@@ -1438,3 +1438,37 @@ test('Guardrails card reads the Base Sepolia testnet while disconnected, and say
     await failing.close();
   }
 });
+
+test('Guardrails and vault fee copy follow the chain: 80%/20% today, 100%/0% after the Dec 31 setParams', { timeout: 90000 }, async () => {
+  const today = await openSession();
+  try {
+    await today.page.setViewport({ width: 390, height: 844 });
+    await goto(today.page, '/dashboard');
+    await expectText(today.page, 'Strategy cap: 80% of vault assets (now about 0 USDC) · hard max 40,000 USDC');
+    await expectText(today.page, 'Idle floor: 20% (0 USDC now)');
+    await expectText(today.page, 'Fees: 0% (testnet)');
+    await assertNeverSigned(today);
+  } finally {
+    await today.close();
+  }
+
+  const after = await openSession();
+  try {
+    after.scenario.strategyCapBps = 10_000n;
+    after.scenario.minIdleBps = 0n;
+    after.scenario.totalAssets = 3_000_000_000n;
+    after.scenario.totalDebt = 3_000_000_000n;
+    after.scenario.totalIdle = 0n;
+    await after.page.setViewport({ width: 390, height: 844 });
+    await goto(after.page, '/dashboard');
+    await expectText(after.page, 'Strategy cap: 100% of vault assets (now about 3,000 USDC) · hard max 40,000 USDC');
+    await expectText(after.page, 'Idle floor: 0% (no minimum idle required)');
+    await expectText(after.page, 'Invested: 100% (3,000 USDC in strategy · 0 USDC idle)');
+    await expectText(after.page, 'Fees: 0% (testnet)');
+    const card = await guardrailsCardText(after.page);
+    if (/80%|20%/.test(card)) throw new Error('100%/0% guard still showed old 80/20 copy: ' + card);
+    await assertNeverSigned(after);
+  } finally {
+    await after.close();
+  }
+});
