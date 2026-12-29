@@ -1,5 +1,6 @@
-import { findAssociatedTokenPda } from '@solana-program/token';
+import { findAssociatedTokenPda, getCreateAssociatedTokenIdempotentInstruction } from '@solana-program/token';
 import { address } from '@solana/kit';
+import { createNoopSigner } from '@solana/signers';
 import { prepareKaminoPreview } from '../../kamino-simulate/_lib/simulate.js';
 import { deriveVaultPdas } from '../../../solana/_lib/vaultAccounts.js';
 import { buildVaultInstruction, vaultUserAccounts } from '../../../solana/_lib/vaultIx.js';
@@ -28,6 +29,15 @@ export function parseVaultPreview(body) {
   const raw = BigInt(whole + frac.padEnd(6, '0'));
   if (raw <= 0n) return { ok: false, error: 'invalid amount' };
   return { ok: true, wallet, action, amount, raw };
+}
+
+export function depositShareAtaInstruction({ wallet, shareMint, shareAta }) {
+  return getCreateAssociatedTokenIdempotentInstruction({
+    payer: createNoopSigner(address(wallet)),
+    ata: address(shareAta),
+    owner: address(wallet),
+    mint: address(shareMint),
+  });
 }
 
 export async function simulateVaultAction(input, urls) {
@@ -118,7 +128,15 @@ export async function simulateVaultAction(input, urls) {
   const lifetime = blockhashBody?.result?.value;
   if (!lifetime?.blockhash) return { ok: false, status: 503, error: 'unavailable' };
 
-  const instructions = [prepared.instructions[refreshIndex], ix];
+  const instructions = [prepared.instructions[refreshIndex]];
+  if (input.action === 'deposit') {
+    instructions.push(depositShareAtaInstruction({
+      wallet: input.wallet,
+      shareMint: pdas.shareMint,
+      shareAta: userSharesAta,
+    }));
+  }
+  instructions.push(ix);
   const message = buildVersionedMessage({
     version: 0,
     feePayer: input.wallet,

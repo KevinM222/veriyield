@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createVaultUser, setupVaultFork, vaultDeposit } from '../helpers/vaultFork.mjs';
+import { fundEphemeralWallet } from '../helpers/kaminoFork.mjs';
 import { simulateVaultAction } from '../../app/api/solana-vault-simulate/_lib/simulate.js';
 
 test('vault deposit preview simulates on the local fork', { timeout: 180_000 }, async () => {
@@ -29,6 +30,16 @@ test('vault deposit preview simulates on the local fork', { timeout: 180_000 }, 
     assert.equal(preview.preview.success, true, JSON.stringify(preview.preview));
     assert.ok(BigInt(preview.preview.expected) > 0n);
     await vaultDeposit(ctx, user, 1_000_000n);
+
+    const fresh = await fundEphemeralWallet(ctx.svm, 2_000_000n);
+    const first = await simulateVaultAction({
+      wallet: fresh.wallet.address,
+      action: 'deposit',
+      amount: '1',
+      raw: 1_000_000n,
+    }, [ctx.rpc.url]);
+    assert.equal(first.ok, true, JSON.stringify(first));
+    assert.equal(first.preview.success, true, JSON.stringify(first.preview));
   } finally {
     for (const [key, value] of Object.entries({
       SOLANA_VAULT_PROGRAM_ID: previous.program,
