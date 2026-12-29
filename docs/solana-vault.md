@@ -8,7 +8,7 @@ The program lives in `programs/veriyield-vault`. It is not deployed. The checked
 
 | Instruction | Who | Notes |
 | --- | --- | --- |
-| `initialize_vault` | upgrade authority | Requires the program upgrade authority as signer. `admin` may be the Squads vault PDA. Pins USDC mint, Kamino market and reserve, sets guardian and deposit cap |
+| `initialize_vault` | upgrade authority | Requires the program upgrade authority as signer. `admin` should be the Admin Squad vault PDA. Pins USDC mint, Kamino market and reserve, sets guardian and deposit cap |
 | `init_vault_ctoken` | admin | Creates the vault cToken account for the pinned reserve |
 | `deposit` | user | USDC in, shares out, `min_shares_out` |
 | `withdraw` | user | Exact assets out, `max_shares_in` |
@@ -83,13 +83,17 @@ Account list, in order, matching `KeeperRebalance`:
 
 ## Squads
 
-Install the isolated Squads dependencies with `npm install --prefix scripts/squads`. `npm run squads:setup` is a dry run. It reads `SOLANA_RPC_URL`, `SQUADS_MEMBER_1`, `SQUADS_MEMBER_2`, `SQUADS_MEMBER_3`, `SQUADS_CREATE_KEY`, and `SQUADS_CREATOR`. It builds a 2-of-3 autonomous multisig with a 0 second Squad time lock (`configAuthority` null), because the program already timelocks config changes. `SOLANA_CLUSTER` must be `mainnet-beta` or `devnet`, and the RPC genesis hash must match. Members must be distinct. Keep the guardian as a separate fast key, not the Squad vault. It sends only when both `--send` and `SQUADS_ALLOW_SEND=1` are set, and only then reads keypair paths from `SQUADS_CREATOR_KEYPAIR` and `SQUADS_CREATE_KEYPAIR`. Do not commit those files.
+Install the isolated Squads dependencies with `npm install --prefix scripts/squads`. `npm run squads:setup -- --role upgrade` and `npm run squads:setup -- --role admin` are dry runs. Each reads `SOLANA_RPC_URL`, `SQUADS_MEMBER_1`, `SQUADS_MEMBER_2`, `SQUADS_MEMBER_3`, `SQUADS_CREATE_KEY`, and `SQUADS_CREATOR`. Use a different create key for each Squad.
 
-The vault PDA at index 0 is the account that should become the program upgrade authority and, later, the vault admin.
+- Upgrade Squad: 2-of-3, 72h Squads time lock. Its vault PDA holds the program upgrade authority. An upgrade bypasses every in-program delay, so this Squad keeps the 72h lock.
+- Admin Squad: 2-of-3, 0 Squads time lock. Its vault PDA holds vault admin and relies on the in-program 72h and 48h delays.
+- Guardian: a separate fast key, or a low-threshold Squad that is never behind a time lock. Do not put pause behind either Squad.
 
-`npm run vault:transfer-authority` derives the Squads vault PDA from `SQUADS_MULTISIG` and refuses any other `SQUADS_VAULT`. It checks `SOLANA_CLUSTER` against the RPC genesis hash, passes the skip-signer flag only after that PDA check, and reads the upgrade authority back after send. It refuses `--final`. It sends only with `--send` and `VAULT_ALLOW_SEND=1`.
+`SOLANA_CLUSTER` must be `mainnet-beta` or `devnet`, and the RPC genesis hash must match. Members must be distinct. Setup sends only when both `--send` and `SQUADS_ALLOW_SEND=1` are set, and only then reads keypair paths from `SQUADS_CREATOR_KEYPAIR` and `SQUADS_CREATE_KEYPAIR`. Do not commit those files.
 
-Squads execute path for a matured admin proposal: the current admin, which should be the Squads vault PDA, signs `execute_config` through a Squads vault transaction. The program does not accept the Squads multisig account as admin or upgrade authority.
+`npm run vault:transfer-authority` derives the Upgrade Squad vault PDA from `SQUADS_MULTISIG` and refuses any other `SQUADS_VAULT`. It reads the multisig account and refuses a Squad whose time lock is under 72 hours. It checks `SOLANA_CLUSTER` against the RPC genesis hash, passes the skip-signer flag only after the PDA and time-lock checks, and reads the upgrade authority back after send. It refuses `--final`. It sends only with `--send` and `VAULT_ALLOW_SEND=1`.
+
+Squads execute path for a matured admin proposal: the current admin, which should be the Admin Squad vault PDA, signs `execute_config` through a Squads vault transaction. The program does not accept a Squads multisig account as admin or upgrade authority.
 
 ## Verifiable build
 

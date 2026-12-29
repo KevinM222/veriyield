@@ -8,11 +8,15 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(join(dirname(fileURLToPath(import.meta.url)), 'squads', 'package.json'));
 const SEND = process.argv.includes('--send');
-// Program config already waits 72h or 48h. A Squad time lock would stack on
-// top of that delay, and a 72h lock would also delay guardian pause if the
-// guardian were the Squad. Keep the Squad time lock at 0 and keep the
-// guardian as a separate fast key.
-const TIME_LOCK_SECS = 0;
+const ROLE_FLAG = process.argv.indexOf('--role');
+const ROLE = ROLE_FLAG >= 0 ? process.argv[ROLE_FLAG + 1] : '';
+// Upgrade Squad holds the program upgrade authority and must wait 72h.
+// Admin Squad holds vault admin and relies on the in-program 72h/48h delays.
+// Guardian stays a separate fast key, never behind either Squad time lock.
+const ROLE_TIME_LOCK = {
+  upgrade: 72 * 60 * 60,
+  admin: 0,
+};
 const GENESIS = {
   'mainnet-beta': '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
@@ -32,6 +36,10 @@ function members() {
 }
 
 async function main() {
+  if (ROLE !== 'upgrade' && ROLE !== 'admin') {
+    throw new Error('pass --role upgrade or --role admin');
+  }
+  const timeLockSecs = ROLE_TIME_LOCK[ROLE];
   const cluster = required('SOLANA_CLUSTER');
   if (!GENESIS[cluster]) throw new Error('SOLANA_CLUSTER must be mainnet-beta or devnet');
   const rpc = required('SOLANA_RPC_URL');
@@ -46,8 +54,9 @@ async function main() {
     mode: SEND ? 'send' : 'dry-run',
     cluster,
     rpc,
+    role: ROLE,
     threshold: THRESHOLD,
-    timeLockSecs: TIME_LOCK_SECS,
+    timeLockSecs,
     configAuthority: null,
     members: memberKeys,
     createKey,
@@ -95,7 +104,7 @@ async function main() {
     creator: new PublicKey(creator),
     multisigPda,
     configAuthority: null,
-    timeLock: TIME_LOCK_SECS,
+    timeLock: timeLockSecs,
     members: memberKeys.map((key) => ({
       key: new PublicKey(key),
       permissions: Permissions.all(),
@@ -129,7 +138,7 @@ async function main() {
     creator: creatorKp,
     multisigPda,
     configAuthority: null,
-    timeLock: TIME_LOCK_SECS,
+    timeLock: timeLockSecs,
     members: memberKeys.map((key) => ({
       key: new PublicKey(key),
       permissions: Permissions.all(),

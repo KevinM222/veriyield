@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SEND = process.argv.includes('--send');
+const MIN_UPGRADE_TIME_LOCK_SECS = 72 * 60 * 60;
 const GENESIS = {
   'mainnet-beta': '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
@@ -59,6 +60,16 @@ async function main() {
   const hash = await genesisHash(rpc);
   if (hash !== GENESIS[cluster]) {
     throw new Error(`RPC genesis hash does not match ${cluster}`);
+  }
+
+  const { Connection } = require('@solana/web3.js');
+  const connection = new Connection(rpc, 'confirmed');
+  const multisigAccount = await multisigSdk.accounts.Multisig.fromAccountAddress(
+    connection,
+    new PublicKey(multisig),
+  );
+  if (multisigAccount.timeLock < MIN_UPGRADE_TIME_LOCK_SECS) {
+    throw new Error('upgrade authority Squad time lock must be at least 72 hours');
   }
 
   const command = [
