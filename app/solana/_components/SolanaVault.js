@@ -6,12 +6,21 @@ import { glossaryText } from '../_lib/glossary';
 import { SolanaInfoTip } from './SolanaInfoTip';
 import { useSolanaSessionReady } from './SolanaProvider';
 
-function usdc(raw) {
-  if (raw == null) return '—';
+function units(raw, decimals, label) {
+  if (raw == null || raw === '') return '—';
   const value = BigInt(raw);
-  const whole = value / 1_000_000n;
-  const frac = (value % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '');
-  return frac ? `${whole}.${frac}` : whole.toString();
+  const scale = 10n ** BigInt(decimals);
+  const whole = value / scale;
+  const frac = (value % scale).toString().padStart(decimals, '0');
+  return `${whole}.${frac} ${label}`;
+}
+
+function usdc(raw) {
+  return units(raw, 6, 'USDC');
+}
+
+function shares(raw) {
+  return units(raw, 6, 'shares');
 }
 
 export function SolanaVault() {
@@ -84,6 +93,10 @@ export function SolanaVault() {
     }
   }
 
+  const amountLabel = action === 'redeem' ? 'Amount (shares)' : 'Amount (USDC)';
+  const expectedLabel = preview?.action === 'redeem' ? usdc(preview.expected) : shares(preview?.expected);
+  const boundLabel = preview?.action === 'redeem' ? usdc(preview.bound) : shares(preview?.bound);
+
   return (
     <section className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan/20 shadow-xl">
       <h2 className="text-lg mb-3 text-cyan">USDC vault</h2>
@@ -96,7 +109,7 @@ export function SolanaVault() {
         <dl className="grid grid-cols-1 gap-2 min-[431px]:grid-cols-2">
           <div>
             <dt className="flex items-center text-xs text-gray-300">Total assets<SolanaInfoTip term="Total assets" text={glossaryText('vaultAssets')} /></dt>
-            <dd className="text-sm text-gray-200">{usdc(view.totalAssets)} USDC</dd>
+            <dd className="text-sm text-gray-200">{usdc(view.totalAssets)}</dd>
           </div>
           <div>
             <dt className="flex items-center text-xs text-gray-300">Idle / Kamino<SolanaInfoTip term="Idle" text={glossaryText('vaultIdle')} /></dt>
@@ -108,11 +121,11 @@ export function SolanaVault() {
           </div>
           <div>
             <dt className="text-xs text-gray-300">Your shares</dt>
-            <dd className="text-sm text-gray-200">{wallet ? `${usdc(view.userShares)} shares · ${usdc(view.userValue)} USDC` : 'Connect a wallet'}</dd>
+            <dd className="text-sm text-gray-200">{wallet ? `${shares(view.userShares)} · ${usdc(view.userValue)}` : 'Connect a wallet'}</dd>
           </div>
           <div>
             <dt className="flex items-center text-xs text-gray-300">Deposit cap<SolanaInfoTip term="Deposit cap" text={glossaryText('depositCap')} /></dt>
-            <dd className="text-sm text-gray-200">{usdc(view.capUsed)} / {usdc(view.depositCap)} USDC</dd>
+            <dd className="text-sm text-gray-200">{usdc(view.capUsed)} / {usdc(view.depositCap)}</dd>
           </div>
           <div>
             <dt className="text-xs text-gray-300">Status</dt>
@@ -128,15 +141,32 @@ export function SolanaVault() {
           <>
             <label className="mt-3 block text-sm text-gray-300" htmlFor="vault-preview-action">
               Action
-              <select id="vault-preview-action" value={action} onChange={(event) => { setAction(event.target.value); clearPreview(); }} className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white">
+              <select
+                id="vault-preview-action"
+                value={action}
+                onChange={(event) => {
+                  setAction(event.target.value);
+                  clearPreview();
+                }}
+                className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white"
+              >
                 <option value="deposit">Deposit</option>
                 <option value="withdraw">Withdraw</option>
                 <option value="redeem">Redeem</option>
               </select>
             </label>
             <label className="mt-3 block text-sm text-gray-300" htmlFor="vault-preview-amount">
-              Amount
-              <input id="vault-preview-amount" inputMode="decimal" value={amount} onChange={(event) => { setAmount(event.target.value); clearPreview(); }} className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white" />
+              {amountLabel}
+              <input
+                id="vault-preview-amount"
+                inputMode="decimal"
+                value={amount}
+                onChange={(event) => {
+                  setAmount(event.target.value);
+                  clearPreview();
+                }}
+                className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white"
+              />
             </label>
             <button type="button" onClick={onPreview} disabled={!sessionReady || !amount.trim()} className="mt-3 min-h-11 rounded-lg bg-cyan px-5 text-sm font-semibold text-navy disabled:bg-slate-700 disabled:text-slate-100">
               Preview (simulation only)
@@ -150,10 +180,10 @@ export function SolanaVault() {
           <div className="mt-4">
             <h4 className="text-sm font-semibold text-gray-300">Pre-sign review</h4>
             <p className="mt-2 text-sm text-gray-300">
-              {preview.action} {preview.amount}. Expected {preview.expected}. Bound {preview.bound}. Signing stays off.
+              {preview.action} {preview.amount} {preview.action === 'redeem' ? 'shares' : 'USDC'}. Expected {expectedLabel}. Bound {boundLabel}. Signing stays off.
             </p>
             <p className="mt-1 text-sm text-gray-300">{preview.success ? 'Simulation succeeded' : (preview.error || 'Simulation failed')}</p>
-            <p className="mt-1 text-sm text-gray-300">{preview.paused ? 'Vault is paused' : 'Vault is open'}. Cap {usdc(preview.capUsed)} / {usdc(preview.depositCap)} USDC.</p>
+            <p className="mt-1 text-sm text-gray-300">{preview.paused ? 'Vault is paused' : 'Vault is open'}. Cap {usdc(preview.capUsed)} / {usdc(preview.depositCap)}.</p>
           </div>
         ) : null}
       </div>
