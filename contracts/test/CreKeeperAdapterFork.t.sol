@@ -124,11 +124,14 @@ contract CreKeeperAdapterForkTest is CreForwarderFixture {
         // A report can change idle, the epoch budget, or the cooldown, so
         // preview.canAllocate is not required to survive poke() after canReport.
         assertEq(headReported, head.canReport);
+        // A report re-books strategy assets, which can change idle, the epoch
+        // budget, or the cooldown. preview.canAllocate before poke() is therefore
+        // not required to match poke()'s allocated flag after canReport.
         if (head.canReport && head.canAllocate && !headAllocated) {
             console2.log("allocate skipped after report");
             TestnetKeeper.Preview memory afterReport = live.preview();
             assertFalse(afterReport.canAllocate, "allocate failed while preview still allowed it");
-        } else {
+        } else if (!head.canReport) {
             assertEq(headAllocated, head.canAllocate);
         }
         assertTrue(headReported || headAllocated);

@@ -1,0 +1,406 @@
+/**
+ * Live Base Sepolia v1 agent activity. Read-only: eth_call, eth_getLogs, receipts.
+ * No keys, no box files, no simulated v2 vault.
+ */
+import { createPublicClient, http, fallback, parseAbi } from 'viem';
+import { baseSepolia } from 'viem/chains';
+import { ACTIVITY_SCHEMA, parseActivityQuery, selectEntries } from '../../../../cre/peg-rate-verification/agentActivity';
+import { evaluateSentinel } from '../../../../cre/peg-rate-verification/sentinel';
+import { loadAgentsConfig } from './v1Config';
+import { vaultAbi, strategyAbi, guardAbi, keeperAbi, feedAbi, hookAbi, guardianAbi, seqAbi, tradingAbi } from '../../../../scripts/agents/lib/abis.js';
+import { readConfigs } from '../../../../scripts/agents/lib/chain.js';
+import { equityUsdc, computePnl, formatPnlBlock, gasToUsdc, maxDrawdownFromPeak } from '../../../../scripts/agents/lib/pnl.js';
+import { usdcToDecimal, isoFromSeconds, isoFromMs } from '../../../../scripts/agents/lib/units.js';
+import { sentinelPolicyFromConfig } from '../../../../scripts/agents/lib/sentinelV1.js';
+
+export const ACTIVITY_NOTICE_V1 =
+  'Current on-chain state of the live Base Sepolia v1 vault, computed at read time. lastActions come from chain logs and receipts for the configured contracts. This is not a persisted audit history.';
+
+const ALLOC_EVENT = parseAbi(['event AllocationExecuted(address indexed strategy, uint256 oldDebt, uint256 newDebt)'])[0];
+const ALLOC_REQ = parseAbi(['event AllocationRequested(address indexed caller, address indexed strategy, uint256 target, uint256 maxLossBps)'])[0];
+const KEEPER_REPORTED = parseAbi(['event Reported()'])[0];
+const KEEPER_ALLOC = parseAbi(['event Allocated(uint256 oldDebt, uint256 newDebt)'])[0];
+const TRADE_EVENT = parseAbi(['event TradeExecuted(bytes32 indexed intentId, address indexed tokenIn, address indexed tokenOut, uint256 amountIn, uint256 amountOut, uint256 oracleOut)'])[0];
+const FLAT_EVENT = parseAbi(['event PositionFlattened(bytes32 indexed intentId, address indexed tokenIn, uint256 amountIn, uint256 usdcOut)'])[0];
+
+function clientFrom(transport, cfg) {
+  if (transport?.publicClient) return transport.publicClient;
+  if (transport?.evmCall) {
+    return {
+      async read(address, abi, functionName, args) {
+        const { encodeFunctionData, decodeFunctionResult } = await import('viem');
+        const data = encodeFunctionData({ abi, functionName, args });
+        const raw = await transport.evmCall(cfg.chainName, address, data, 'latest');
+        return decodeFunctionResult({ abi, functionName, data: raw });
+      },
+      getBlock: transport.getBlock ?? (async () => ({ timestamp: BigInt(Math.floor(Date.now() / 1000)), number: 1n })),
+      getBlockNumber: transport.getBlockNumber ?? (async () => 1n),
+      getLogs: transport.getLogs ?? (async () => []),
+      getTransactionReceipt: transport.getTransactionReceipt ?? (async () => null),
+    };
+  }
+  const urls = cfg.rpcUrls.map((u) => http(u, { timeout: 8_000 }));
+  const pc = createPublicClient({ chain: baseSepolia, transport: urls.length > 1 ? fallback(urls) : urls[0] });
+  return {
+    read: (address, abi, functionName, args) => pc.readContract({ address, abi, functionName, args }),
+    getBlock: (args) => pc.getBlock(args ?? { blockTag: 'latest' }),
+    getBlockNumber: () => pc.getBlockNumber(),
+    getLogs: (args) => pc.getLogs(args),
+    getTransactionReceipt: (args) => pc.getTransactionReceipt(args),
+    _pc: pc,
+  };
+}
+
+async function safe(fn) {
+  try {
+    return { ok: true, v: await fn() };
+  } catch (e) {
+    return { ok: false, e: e instanceof Error ? e.message.split('\n')[0] : String(e) };
+  }
+}
+
+async function logsFor(chain, address, event, fromBlock, toBlock) {
+  const r = await safe(() => chain.getLogs({ address, event, fromBlock, toBlock }));
+  return r.ok ? r.v : [];
+}
+
+async function actionFromLog(chain, log, type, chainId) {
+  let time = null;
+  const receipt = await safe(() => chain.getTransactionReceipt({ hash: log.transactionHash }));
+  const block = log.blockNumber != null ? await safe(() => chain.getBlock({ blockNumber: log.blockNumber })) : { ok: false };
+  if (block.ok) time = isoFromSeconds(block.v.timestamp);
+  return {
+    type,
+    time,
+    chainId,
+    txHash: log.transactionHash ?? null,
+    blockNumber: log.blockNumber != null ? log.blockNumber.toString() : null,
+    gasUsed: receipt.ok && receipt.v ? receipt.v.gasUsed?.toString() ?? null : null,
+  };
+}
+
+function statusOf({ readable, paused, off }) {
+  if (off) return 'off';
+  if (paused) return 'paused';
+  if (readable) return 'live';
+  return 'off';
+}
+
+export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, nowMs = Date.now() } = {}) {
+  const chain = clientFrom(transport, cfg);
+  const errors = [];
+  const blockR = await safe(() => chain.getBlock({ blockTag: 'latest' }));
+  if (!blockR.ok) throw new Error('block read failed');
+  const nowSec = Number(blockR.v.timestamp);
+  const heartbeat = isoFromSeconds(nowSec);
+  const head = blockR.v.number ?? (await chain.getBlockNumber());
+  const lookback = BigInt(cfg.activity.logLookbackBlocks ?? 20_000);
+  const fromBlock = head > lookback ? head - lookback : 0n;
+
+  const vaultAssets = await safe(() => chain.read(cfg.vault, vaultAbi, 'totalAssets'));
+  const vaultIdle = await safe(() => chain.read(cfg.vault, vaultAbi, 'totalIdle'));
+  const vaultShut = await safe(() => chain.read(cfg.vault, vaultAbi, 'isShutdown'));
+  const aaveParams = await safe(() => chain.read(cfg.vault, vaultAbi, 'strategies', [cfg.aaveStrategy]));
+  const feedRound = await safe(() => chain.read(cfg.usdcUsdFeed, feedAbi, 'latestRoundData'));
+  const feedDec = await safe(() => chain.read(cfg.usdcUsdFeed, feedAbi, 'decimals'));
+  const ethRound = await safe(() => chain.read(cfg.ethUsdFeed, feedAbi, 'latestRoundData'));
+  const ethDec = await safe(() => chain.read(cfg.ethUsdFeed, feedAbi, 'decimals'));
+  const seqRound = await safe(() => chain.read(cfg.sequencerFeed, feedAbi, 'latestRoundData'));
+  const bypass = await safe(() => chain.read(cfg.sequencerFeed, seqAbi, 'isTestnetSequencerBypass'));
+  const hookCap = await safe(() => chain.read(cfg.hook, hookAbi, 'cap'));
+  const launch = await safe(() => chain.read(cfg.hook, hookAbi, 'launchUnpaused'));
+  const pausedUntil = await safe(() => chain.read(cfg.hook, hookAbi, 'pausedUntil'));
+  const pauseUsed = await safe(() => chain.read(cfg.hook, hookAbi, 'pauseUsed'));
+  const guardian = await safe(() => chain.read(cfg.guardianModule, guardianAbi, 'guardian'));
+  const stratAssets = await safe(() => chain.read(cfg.aaveStrategy, strategyAbi, 'totalAssets'));
+  const stratShut = await safe(() => chain.read(cfg.aaveStrategy, strategyAbi, 'isShutdown'));
+  const emergency = await safe(() => chain.read(cfg.aaveStrategy, strategyAbi, 'emergencyAdmin'));
+  const minIdle = await safe(() => chain.read(cfg.guard, guardAbi, 'minIdleBps'));
+  const epochMove = await safe(() => chain.read(cfg.guard, guardAbi, 'epochMoveBps'));
+  const cooldown = await safe(() => chain.read(cfg.guard, guardAbi, 'cooldown'));
+  const configs = await safe(async () => {
+    if (chain._pc) return readConfigs(chain._pc, cfg.guard, cfg.aaveStrategy);
+    try {
+      const r = await chain.read(cfg.guard, guardAbi, 'configs', [cfg.aaveStrategy]);
+      return { approved: r[0], capAbs: r[1], capBps: r[2], maxLossBps: r[3] ?? null };
+    } catch {
+      const abi3 = [{ type: 'function', name: 'configs', stateMutability: 'view', inputs: [{ type: 'address' }], outputs: [{ type: 'bool' }, { type: 'uint256' }, { type: 'uint256' }] }];
+      const r = await chain.read(cfg.guard, abi3, 'configs', [cfg.aaveStrategy]);
+      return { approved: r[0], capAbs: r[1], capBps: r[2], maxLossBps: null };
+    }
+  });
+  const preview = await safe(() => chain.read(cfg.keeper, keeperAbi, 'preview'));
+  const keeperAlloc = await safe(() => chain.read(cfg.guard, guardAbi, 'allocators', [cfg.keeper]));
+
+  if (!vaultAssets.ok) errors.push('vault');
+  const round = (v) => (v ? { roundId: v[0], answer: v[1], startedAt: v[2], updatedAt: v[3], answeredInRound: v[4] } : null);
+  const snapshot = {
+    readAt: nowSec,
+    readAtSource: 'block',
+    blockNumber: head?.toString?.() ?? null,
+    addresses: { guardianModule: cfg.guardianModule, vault: cfg.vault, strategy: cfg.aaveStrategy, hook: cfg.hook, feed: cfg.usdcUsdFeed, sequencerFeed: cfg.sequencerFeed },
+    guardian: guardian.ok ? guardian.v : null,
+    feed: { round: round(feedRound.ok ? feedRound.v : null), decimals: feedDec.ok ? Number(feedDec.v) : null },
+    sequencer: { round: round(seqRound.ok ? seqRound.v : null), testnetBypass: bypass.ok ? bypass.v : null },
+    vault: { totalAssets: vaultAssets.ok ? vaultAssets.v : null, totalIdle: vaultIdle.ok ? vaultIdle.v : null, isShutdown: vaultShut.ok ? vaultShut.v : null },
+    strategy: {
+      currentDebt: aaveParams.ok ? aaveParams.v[2] : null,
+      maxDebt: aaveParams.ok ? aaveParams.v[3] : null,
+      lastReport: aaveParams.ok ? aaveParams.v[1] : null,
+      totalAssets: stratAssets.ok ? stratAssets.v : null,
+      isShutdown: stratShut.ok ? stratShut.v : null,
+      emergencyAdmin: emergency.ok ? emergency.v : null,
+    },
+    hook: {
+      cap: hookCap.ok ? hookCap.v : null,
+      launchUnpaused: launch.ok ? launch.v : null,
+      pausedUntil: pausedUntil.ok ? pausedUntil.v : null,
+      pauseUsed: pauseUsed.ok ? pauseUsed.v : null,
+    },
+    allocator: {
+      minIdleBps: minIdle.ok ? minIdle.v : null,
+      capAbs: configs.ok ? configs.v.capAbs : null,
+      capBps: configs.ok ? configs.v.capBps : null,
+    },
+    errors: {},
+  };
+  const sentinel = evaluateSentinel(snapshot, sentinelPolicyFromConfig(cfg));
+
+  const keeperLogs = [
+    ...(await logsFor(chain, cfg.keeper, KEEPER_REPORTED, fromBlock, head)).map((l) => ({ log: l, type: 'poke.report' })),
+    ...(await logsFor(chain, cfg.keeper, KEEPER_ALLOC, fromBlock, head)).map((l) => ({ log: l, type: 'poke.allocate' })),
+  ];
+  const rebLogs = [
+    ...(await logsFor(chain, cfg.guard, ALLOC_EVENT, fromBlock, head)).map((l) => ({ log: l, type: 'setTargetDebt' })),
+    ...(await logsFor(chain, cfg.guard, ALLOC_REQ, fromBlock, head)).map((l) => ({ log: l, type: 'allocationRequested' })),
+  ];
+
+  const keeperActions = [];
+  for (const x of keeperLogs.slice(-10)) keeperActions.push(await actionFromLog(chain, x.log, x.type, cfg.chainId));
+  const rebActions = [];
+  for (const x of rebLogs.slice(-10)) rebActions.push(await actionFromLog(chain, x.log, x.type, cfg.chainId));
+
+  let trading = {
+    chainId: cfg.chainId,
+    heartbeat,
+    status: 'off',
+    lastActions: [],
+    limits: null,
+    pnl: null,
+    strategy: cfg.tradingStrategy,
+    notice: 'VeriYieldBoundedTradingStrategy is not deployed; address is config-driven and currently null.',
+  };
+
+  if (cfg.tradingStrategy) {
+    const pos = await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'getPositionState'));
+    const lim = await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'limits'));
+    const shut = await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'isShutdown'));
+    const tradeLogs = await logsFor(chain, cfg.tradingStrategy, TRADE_EVENT, fromBlock, head);
+    const flatLogs = await logsFor(chain, cfg.tradingStrategy, FLAT_EVENT, fromBlock, head);
+    const lastActions = [];
+    for (const l of [...tradeLogs, ...flatLogs].slice(-10)) {
+      lastActions.push(await actionFromLog(chain, l, l.eventName === 'PositionFlattened' ? 'flattenToUSDC' : 'executeTrade', cfg.chainId));
+    }
+    let pnl = null;
+    if (pos.ok && ethRound.ok && feedRound.ok) {
+      const idle = pos.v.idleUsdc ?? pos.v[0];
+      const weth = pos.v.heldWeth ?? pos.v[1];
+      const eq = equityUsdc({ usdcUnits: idle, wethWei: weth, ethUsdAnswer: ethRound.v[1], usdcUsdAnswer: feedRound.v[1] });
+      let gasWei = 0n;
+      for (const a of lastActions) {
+        if (!a.txHash) continue;
+        const rec = await safe(() => chain.getTransactionReceipt({ hash: a.txHash }));
+        if (rec.ok && rec.v) gasWei += rec.v.gasUsed * (rec.v.effectiveGasPrice ?? 0n);
+      }
+      const gas = gasToUsdc(gasWei, ethRound.v[1], feedRound.v[1]);
+      const flows = [];
+      for (const x of rebLogs) {
+        if (String(x.log.args?.strategy ?? '').toLowerCase() !== String(cfg.tradingStrategy).toLowerCase()) continue;
+        const oldD = x.log.args.oldDebt;
+        const newD = x.log.args.newDebt;
+        if (newD > oldD) flows.push({ direction: 'in', amount: newD - oldD });
+        else if (oldD > newD) flows.push({ direction: 'out', amount: oldD - newD });
+      }
+      const start = flows.filter((f) => f.direction === 'in').reduce((s, f) => s + f.amount, 0n) || eq;
+      const computed = computePnl({ equityNow: eq, startEquity: start, flows, gasUsdc: gas, dayStartEquity: start });
+      computed.maxDrawdownBps = Number(maxDrawdownFromPeak([start, eq]).maxDrawdownBps);
+      const mark = {
+        price: (Number(ethRound.v[1]) / 1e8).toFixed(8),
+        feed: cfg.ethUsdFeed,
+        updatedAtIso: isoFromSeconds(ethRound.v[3]),
+        ageSeconds: nowSec - Number(ethRound.v[3]),
+      };
+      pnl = formatPnlBlock(computed, mark);
+    }
+    trading = {
+      chainId: cfg.chainId,
+      heartbeat,
+      status: statusOf({ readable: pos.ok, paused: Boolean(shut.ok && shut.v) || Boolean(pos.ok && (pos.v.breakerTripped ?? pos.v[6])), off: false }),
+      lastActions,
+      limits: lim.ok
+        ? {
+            maxTradeAbs: usdcToDecimal(lim.v[0]),
+            turnoverAbs: usdcToDecimal(lim.v[1]),
+            maxExposureBps: Number(lim.v[2]),
+            cooldown: Number(lim.v[3]),
+            maxSlippageBps: Number(lim.v[4]),
+            maxDrawdownBps: Number(lim.v[5]),
+          }
+        : null,
+      pnl,
+      strategy: cfg.tradingStrategy,
+      position: pos.ok
+        ? {
+            idleUsdc: usdcToDecimal(pos.v.idleUsdc ?? pos.v[0]),
+            heldWeth: (pos.v.heldWeth ?? pos.v[1]).toString(),
+            oracleNav: usdcToDecimal(pos.v.oracleNav ?? pos.v[2]),
+            breakerTripped: Boolean(pos.v.breakerTripped ?? pos.v[6]),
+          }
+        : null,
+    };
+  }
+
+  const agents = {
+    sentinel: {
+      chainId: cfg.chainId,
+      heartbeat,
+      status: statusOf({ readable: vaultAssets.ok, paused: Boolean(vaultShut.ok && vaultShut.v), off: false }),
+      lastActions: [],
+      limits: {
+        depegWarningBps: cfg.sentinel.depeg.warningBps,
+        feedStaleSeconds: cfg.sentinel.feedHeartbeatSeconds + cfg.sentinel.stalenessMarginSeconds,
+      },
+      tier: sentinel.tier,
+    },
+    keeper: {
+      chainId: cfg.chainId,
+      heartbeat,
+      status: statusOf({ readable: preview.ok, paused: Boolean(vaultShut.ok && vaultShut.v), off: !preview.ok }),
+      lastActions: keeperActions,
+      limits: {
+        reportIntervalSeconds: 43200,
+        minIdleBps: minIdle.ok ? Number(minIdle.v) : null,
+        epochMoveBps: epochMove.ok ? Number(epochMove.v) : null,
+        cooldown: cooldown.ok ? Number(cooldown.v) : null,
+        isAllocator: keeperAlloc.ok ? keeperAlloc.v : null,
+      },
+      preview: preview.ok ? { canReport: preview.v[0], canAllocate: preview.v[1], currentDebt: usdcToDecimal(preview.v[2]), targetDebt: usdcToDecimal(preview.v[3]) } : null,
+    },
+    rebalancer3b: {
+      chainId: cfg.chainId,
+      heartbeat,
+      status: statusOf({ readable: configs.ok, paused: Boolean(vaultShut.ok && vaultShut.v), off: false }),
+      lastActions: rebActions,
+      limits: configs.ok
+        ? {
+            capAbs: usdcToDecimal(configs.v.capAbs),
+            capBps: Number(configs.v.capBps),
+            minIdleBps: minIdle.ok ? Number(minIdle.v) : null,
+            epochMoveBps: epochMove.ok ? Number(epochMove.v) : null,
+            cooldown: cooldown.ok ? Number(cooldown.v) : null,
+            maxLossBps: configs.v.maxLossBps == null ? 10 : Number(configs.v.maxLossBps),
+          }
+        : null,
+    },
+    trading4: trading,
+  };
+
+  const entries = [];
+  const ts = nowMs;
+  entries.push({
+    id: 'agent-1-sentinel:TIER_' + sentinel.tier + ':' + (snapshot.blockNumber ?? 'noblock') + ':assess',
+    seq: null,
+    timestamp: ts,
+    source: 'chainlink',
+    category: 'risk_tier',
+    title: 'Sentinel risk tier ' + sentinel.tier,
+    outcome: sentinel.tier === 'CRITICAL' ? 'critical' : sentinel.tier === 'WARNING' ? 'warning' : sentinel.tier === 'WATCH' ? 'info' : 'ok',
+    reasoning: sentinel.summary,
+    agentId: 'agent-1-sentinel',
+    intentId: null,
+    correlationId: null,
+    mode: 'live',
+    chainId: cfg.chainId,
+    network: 'eip155:' + cfg.chainId,
+    address: cfg.vault.toLowerCase(),
+    actor: null,
+    txHash: null,
+    prevHash: null,
+    hash: null,
+    chainlink: { severity: sentinel.tier === 'CRITICAL' ? 'critical' : sentinel.tier === 'WARNING' ? 'warning' : 'ok', tier: sentinel.tier, passed: null, total: null, schemaRef: 'veriyield.sentinel/v1' },
+    decision: { code: 'TIER_' + sentinel.tier, action: null, blockNumber: snapshot.blockNumber, sent: false, requiresHumanSignature: false },
+  });
+  for (const a of keeperActions) {
+    entries.push({
+      id: 'agent-2-keeper:' + a.type + ':' + (a.txHash ?? 'none'),
+      seq: null,
+      timestamp: a.time ? Date.parse(a.time) : ts,
+      source: 'chainlink',
+      category: 'keeper_action',
+      title: 'Keeper ' + a.type,
+      outcome: 'ok',
+      reasoning: 'On-chain keeper action ' + a.type,
+      agentId: 'agent-2-keeper',
+      intentId: null,
+      correlationId: null,
+      mode: 'live',
+      chainId: cfg.chainId,
+      network: 'eip155:' + cfg.chainId,
+      address: cfg.vault.toLowerCase(),
+      actor: cfg.keeper.toLowerCase(),
+      txHash: a.txHash,
+      prevHash: null,
+      hash: null,
+      chainlink: { severity: 'ok', tier: sentinel.tier, passed: null, total: null, schemaRef: 'veriyield.keeper/v1' },
+      decision: { code: a.type, action: a.type, blockNumber: a.blockNumber, sent: true, requiresHumanSignature: false },
+    });
+  }
+
+  return {
+    schema: ACTIVITY_SCHEMA,
+    readAtMs: nowMs,
+    chainId: cfg.chainId,
+    vault: cfg.vault.toLowerCase(),
+    sentinel,
+    agents,
+    entries,
+    errors,
+    reads: { vault: vaultAssets.ok, keeper: preview.ok, guard: configs.ok },
+    blockNumber: snapshot.blockNumber,
+    facts: {
+      totalAssets: vaultAssets.ok ? usdcToDecimal(vaultAssets.v) : null,
+      totalIdle: vaultIdle.ok ? usdcToDecimal(vaultIdle.v) : null,
+    },
+  };
+}
+
+export function buildV1ActivityResponse(run, query, { nowMs, stale, runner }) {
+  const { entries, nextCursor } = selectEntries(run.entries, query);
+  return {
+    ok: true,
+    schema: ACTIVITY_SCHEMA,
+    updatedAt: isoFromMs(run.readAtMs),
+    stale: stale === true,
+    persisted: false,
+    notice: ACTIVITY_NOTICE_V1,
+    runner,
+    enforcement: { mode: 'none', runtimeSeenAt: null },
+    read: {
+      chainId: run.chainId,
+      network: 'eip155:' + run.chainId,
+      label: 'Base Sepolia v1 vault',
+      vault: run.vault,
+      sentinelTier: run.sentinel?.tier ?? null,
+      monitor: null,
+      reads: run.reads,
+      blockNumbers: { check: run.blockNumber, keeper: run.blockNumber, rebalancer: run.blockNumber },
+      totalAssets: run.facts.totalAssets,
+      totalIdle: run.facts.totalIdle,
+    },
+    agents: run.agents,
+    entries,
+    ...(nextCursor ? { nextCursor } : {}),
+  };
+}
+
+export { parseActivityQuery };

@@ -1,29 +1,34 @@
-// GET /api/agent-activity: the CURRENT decisions of Agent 1 (sentinel), Agent 2 (keeper), Agent 3A (rebalancer) and Agent 3B (rebalancer execute),
-// computed from one read-only pass over the Base Sepolia v2 vault at request time and shaped as veriyield.agent-activity/v1.
-// It is NOT a persisted audit history. It signs nothing, sends nothing, uses no key or secret, and makes eth_call reads
-// only (Multicall3 over the same public RPCs as /api/chainlink-status). It is an off-chain runner, not a CRE DON run.
+// GET /api/agent-activity: live on-chain state of the Base Sepolia v1 vault and the interim agents
+// (sentinel, keeper, rebalancer 3B, trading 4), shaped as veriyield.agent-activity/v1.
+// Read-only: eth_call, logs and receipts over public RPCs. No key, no secret, no box files.
 import { configSchema } from '../../../../cre/peg-rate-verification/config';
 import sepoliaV2Json from '../../../../cre/peg-rate-verification/config.sepolia-v2.json';
 import { hydrateV2Profile, loadCandidateManifestFromDisk } from '../../../../cre/peg-rate-verification/loadV2Config';
-import { httpTransport } from '../../../../cre/peg-rate-verification/live';
-import { ACTIVITY_SCHEMA, allReadsFailed, buildActivityResponse, collectAgentRun, parseActivityQuery, transportReader } from '../../../../cre/peg-rate-verification/agentActivity';
+import { ACTIVITY_SCHEMA, parseActivityQuery } from '../../../../cre/peg-rate-verification/agentActivity';
 import { jsonResponse } from './http';
+import { collectV1Activity, buildV1ActivityResponse } from './v1Activity';
+import { loadAgentsConfig } from './v1Config';
 
 export const RUNNER = Object.freeze({
   type: 'off-chain-runner',
   creDonRun: false,
-  source: 'cre/peg-rate-verification agent modules (sentinel, keeper, rebalancer, rebalancer execute) over public Base Sepolia RPCs',
+  source: 'Base Sepolia v1 vault, TestnetKeeper, AllocatorGuard and Chainlink feeds over public RPCs',
   notice:
-    'This is an off-chain runner on the VeriYield server that evaluates the Agent 1, 2, 3A and 3B decision code on live reads. The Agent 3B rebalancer executes in simulation only, and its adapter is not deployed yet. It is not a Chainlink CRE DON run, nothing is deployed to CRE, and nothing is signed or sent.',
+    'This is an off-chain runner on the VeriYield server. It reads the live v1 vault and reports on-chain actions for the configured agents. It is not a Chainlink CRE DON run. Trading stays off until VeriYieldBoundedTradingStrategy is deployed and its address is configured.',
 });
 
 export const TTL_MS = 60_000;
 export const RUN_TIMEOUT_MS = 20_000;
 export const STALE_GRACE_MS = 300_000;
 
+/** Kept for /api/agent-policy, which still snapshots the reviewed v2 CRE config. */
 export function v2Config(candidateManifest = loadCandidateManifestFromDisk(process.cwd())) {
   const parsed = configSchema.parse(JSON.parse(JSON.stringify(sepoliaV2Json))).sepoliaV2;
   return hydrateV2Profile(parsed, candidateManifest);
+}
+
+export function v1AgentsConfig() {
+  return loadAgentsConfig();
 }
 
 export function sharedState() {
@@ -41,22 +46,21 @@ function withTimeout(promise, ms) {
 }
 
 async function compute({ transport, nowMs, cfg }) {
-  const t = transport ?? httpTransport({ timeoutMs: 6000, attemptsPerUrl: 1 });
-  const run = await collectAgentRun(cfg, transportReader(t, cfg), nowMs);
-  if (allReadsFailed(run)) throw new Error('every read failed');
+  const run = await collectV1Activity({ cfg, transport, nowMs });
+  if (!run.reads.vault && !run.reads.keeper && !run.reads.guard) throw new Error('every read failed');
   return run;
 }
 
 /**
  * The route logic, with the chain, the clock and the cache injectable for tests.
- * One in-memory copy for TTL_MS (it carries its own readAt), one flight at a time, a timeout, and the last good answer
+ * One in-memory copy for TTL_MS, one flight at a time, a timeout, and the last good answer
  * (marked stale) for a few minutes if a refresh fails.
  */
-export async function activityGet(url, { transport, now = Date.now, state = sharedState(), cfg = v2Config(), timeoutMs = RUN_TIMEOUT_MS } = {}) {
+export async function activityGet(url, { transport, now = Date.now, state = sharedState(), cfg = v1AgentsConfig(), timeoutMs = RUN_TIMEOUT_MS } = {}) {
   const parsed = parseActivityQuery(new URL(url).searchParams);
   if (!parsed.ok) return jsonResponse(400, { ok: false, schema: ACTIVITY_SCHEMA, error: 'bad_request', message: parsed.error });
   const nowMs = now();
-  const respond = (run, stale) => jsonResponse(200, buildActivityResponse(run, parsed.query, { nowMs, stale, runner: RUNNER }));
+  const respond = (run, stale) => jsonResponse(200, buildV1ActivityResponse(run, parsed.query, { nowMs, stale, runner: RUNNER }));
   if (state.cache && state.cache.expires > nowMs) return respond(state.cache.run, false);
   try {
     if (!state.flight) {
