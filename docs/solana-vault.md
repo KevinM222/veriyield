@@ -145,13 +145,8 @@ npm run test:vault-fuzz
 4. Devnet rehearsal
 5. Internal security review
 
-## Residuals plan
-
-This branch closes the non-devnet residuals left after the internal review. Devnet Kamino pins stay out of this PR.
-
 ## Known limitations
 
 - One pinned Kamino reserve. This binary uses mainnet Kamino, USDC, and Scope addresses, so it cannot rehearse against devnet Kamino.
-- A large USDC donation into an empty vault can still make a later small first deposit mint zero shares. The first deposit must be at least 1 USDC, and a zero-share mint fails with `ZeroShares`.
 - No vault fees.
 - The local program id is not the deploy id.
