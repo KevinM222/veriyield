@@ -19,17 +19,14 @@ let readClients;
 
 export function guardrailsReadClients() {
   if (!readClients) {
-    readClients = GUARDRAILS_RPC_URLS.map((url) => createPublicClient({
+    // The primary does not retry: a failed primary hands off to the fallback
+    // straight away instead of waiting for a retry. The fallback retries once.
+    readClients = GUARDRAILS_RPC_URLS.map((url, index) => createPublicClient({
       chain: baseSepolia,
-      transport: http(url, { timeout: 8_000, retryCount: 1 }),
+      transport: http(url, { timeout: 8_000, retryCount: index === 0 ? 0 : 1 }),
     }));
   }
   return readClients;
-}
-
-/** First endpoint's client. Kept for callers that want a single client. */
-export function guardrailsReadClient() {
-  return guardrailsReadClients()[0];
 }
 
 const vaultAbi = [
@@ -70,34 +67,114 @@ function bigintOrNull(result) {
 const TRANSPORT_ERROR_NAMES = new Set([
   "HttpRequestError",
   "TimeoutError",
-  "RpcRequestError",
   "InternalRpcError",
   "LimitExceededRpcError",
   "RpcTransportError",
   "SocketClosedError",
   "WebSocketRequestError",
+  "ResourceUnavailableRpcError",
 ]);
+
+/** The contract call itself failed: it reverted, or the address returned no data. */
+const CONTRACT_FAILURE_NAMES = new Set([
+  "ContractFunctionRevertedError",
+  "ContractFunctionZeroDataError",
+  "AbiDecodingZeroDataError",
+  "ExecutionRevertedError",
+]);
+
+/** JSON-RPC "execution reverted". */
+const EXECUTION_REVERTED_CODE = 3;
+
+/**
+ * The error and its causes. viem errors expose walk(); plain errors are
+ * followed through `cause`.
+ */
+function chainOf(error) {
+  const chain = [];
+  if (error && typeof error === "object" && typeof error.walk === "function") {
+    try {
+      error.walk((entry) => {
+        if (entry && typeof entry === "object") chain.push(entry);
+        return false;
+      });
+      if (chain.length > 0) return chain;
+    } catch {
+      chain.length = 0;
+    }
+  }
+  let current = error;
+  for (let depth = 0; current && typeof current === "object" && depth < 8; depth += 1) {
+    chain.push(current);
+    current = current.cause;
+  }
+  return chain;
+}
+
+function isTransportEntry(entry) {
+  if (TRANSPORT_ERROR_NAMES.has(entry.name)) return true;
+  if (typeof entry.status === "number" && entry.status >= 400) return true;
+  // -32603 internal error, -32005 limit exceeded. viem wraps -32603 in
+  // ContractFunctionRevertedError, so the wrapped cause decides, not the wrapper.
+  if (entry.code === -32603 || entry.code === -32005 || entry.code === 429) return true;
+  return /fetch failed|network|timed? ?out|ECONN|ENOTFOUND|EAI_AGAIN|429|too many requests/i.test(String(entry.message || ""))
+    && !/revert/i.test(String(entry.message || ""));
+}
+
+function isRevertEntry(entry) {
+  if (CONTRACT_FAILURE_NAMES.has(entry.name)) return true;
+  if (entry.code === EXECUTION_REVERTED_CODE) return true;
+  return /execution reverted|returned no data/i.test(String(entry.shortMessage || "") + " " + String(entry.message || ""));
+}
+
+/**
+ * True when the contract call itself failed: it reverted, or the address
+ * returned no data (not a contract, or no such function).
+ * viem wraps EVERY readContract error in ContractFunctionExecutionError,
+ * including HTTP 503/429, rate limits, -32603, and timeouts, so the wrapper
+ * name says nothing. The wrapped cause decides: a transport cause anywhere in
+ * the chain wins, and only then does a revert or no-data cause count.
+ */
+export function isContractCallFailure(error) {
+  const chain = chainOf(error);
+  if (chain.some(isTransportEntry)) return false;
+  return chain.some(isRevertEntry);
+}
 
 /**
  * True when a read failed because the RPC endpoint failed (HTTP error, timeout,
- * rate limit, network), not because the contract call itself reverted.
+ * rate limit, internal error, network), not because the contract call itself
+ * reverted. Anything that is not a recognized contract failure counts as a
+ * transport failure, so the fallback RPC is tried.
  */
 export function isTransportFailure(error) {
-  let current = error;
-  for (let depth = 0; current && depth < 8; depth += 1) {
-    if (TRANSPORT_ERROR_NAMES.has(current.name)) return true;
-    if (typeof current.status === "number" && current.status >= 400) return true;
-    if (/fetch failed|network|timed? ?out|ECONN|ENOTFOUND|EAI_AGAIN|429|too many requests/i.test(String(current.message || ""))
-      && !/revert/i.test(String(current.message || ""))) return true;
-    current = current.cause;
+  return !isContractCallFailure(error);
+}
+
+/**
+ * One block for the whole snapshot, so the rows cannot mix values from
+ * different blocks. Null when the client cannot report a block number.
+ */
+async function snapshotBlock(client) {
+  if (typeof client.getBlockNumber !== "function") return { blockNumber: null };
+  try {
+    const blockNumber = await client.getBlockNumber();
+    if (typeof blockNumber === "bigint") return { blockNumber };
+  } catch {
+    // Without a block number the reads could not be pinned to one block, so
+    // this endpoint is abandoned and the next one is tried.
+    return { transportFailed: true };
   }
-  return false;
+  return { transportFailed: true };
 }
 
 async function readSnapshot(client, contracts) {
+  const block = await snapshotBlock(client);
+  if (block.transportFailed) return { results: [], transportFailed: true };
+  const at = block.blockNumber != null ? { blockNumber: block.blockNumber } : {};
   // One eth_call per value, so a single failing read only marks its own row.
   const settled = await Promise.allSettled(contracts.map((contract) => (
-    contract ? client.readContract(contract) : Promise.reject(new Error("strategy address missing"))
+    contract ? client.readContract({ ...contract, ...at }) : Promise.reject(new Error("strategy address missing"))
   )));
   const results = settled.map((entry) => (
     entry.status === "fulfilled" ? { status: "success", result: entry.value } : { status: "failure" }

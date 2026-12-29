@@ -1,17 +1,13 @@
 import { formatUsdcCap } from "./positionReadout";
 
-export const LIMITS_LOADING = "Reading vault limits…";
-export const LIMITS_UNAVAILABLE = "Vault limits could not be read.";
-export const LIMITS_OFF = { status: "off", lines: [] };
-
-/**
- * Other chains and an inactive gate have no vault-limit read. Missing values
- * there are not a failed read.
- */
-export function selectVaultLimits({ enabled = false, ...fields } = {}) {
-  if (!enabled) return LIMITS_OFF;
-  return formatVaultLimits(fields);
-}
+export const GUARDRAILS_OFF = { status: "off", rows: [] };
+export const GUARDRAILS_PARTIAL_NOTE = "Partial: some values could not be read, so the rows marked Unavailable are missing.";
+const IDLE_TIP = "Idle floor: the share of vault USDC kept unlent in the vault so withdrawals can be paid quickly. At 0% the guard requires no minimum, so the vault may lend out all of its idle USDC.";
+const EPOCH_TIP = "Epoch move cap: the most the vault may move in one period, and the cooldown is the wait between moves.";
+const DEPOSIT_TIP = "Deposit cap: the most USDC the vault will hold in total.";
+export const STRATEGY_CAP_TIP = "Strategy cap: the most of the vault's USDC that may be lent to the strategy. It is a share of vault assets, and the hard max is a fixed USDC ceiling from the guard contract. The lower of the two applies.";
+export const WHOLE_VAULT_LABEL = "Whole vault (all depositors)";
+const WHOLE_VAULT_TIP = "Whole vault (all depositors): how much of all the USDC in the testnet vault is lent to the strategy, and how much sits idle in the vault. This is the whole vault, not your own position.";
 
 function bpsLabel(bps) {
   if (typeof bps !== "bigint" || bps < 0n) return null;
@@ -38,60 +34,6 @@ function floorAssets(totalAssets, minIdleBps) {
   if (totalAssets < 0n || minIdleBps < 0n) return null;
   return (totalAssets * minIdleBps) / 10_000n;
 }
-
-/**
- * Read-only deposit cap, idle floor, and allocator epoch settings.
- * Remaining room stays on the vault card. A zero that was actually read stays zero.
- */
-export function formatVaultLimits({
-  pending = false,
-  failed = false,
-  cap,
-  remaining,
-  totalAssets,
-  minIdleBps,
-  minimumIdle,
-  epochMoveBps,
-  cooldown,
-} = {}) {
-  if (pending) return { status: "loading", lines: [LIMITS_LOADING] };
-  if (failed) return { status: "unavailable", lines: [LIMITS_UNAVAILABLE] };
-  if (
-    typeof cap !== "bigint"
-    || typeof remaining !== "bigint"
-    || typeof totalAssets !== "bigint"
-    || typeof minIdleBps !== "bigint"
-    || typeof minimumIdle !== "bigint"
-    || typeof epochMoveBps !== "bigint"
-    || typeof cooldown !== "bigint"
-  ) {
-    return { status: "unavailable", lines: [LIMITS_UNAVAILABLE] };
-  }
-  const floor = floorAssets(totalAssets, minIdleBps);
-  const floorPercent = bpsLabel(minIdleBps);
-  const epoch = bpsLabel(epochMoveBps);
-  const wait = cooldownLabel(cooldown);
-  if (floor == null || !floorPercent || !epoch || !wait) {
-    return { status: "unavailable", lines: [LIMITS_UNAVAILABLE] };
-  }
-  return {
-    status: "live",
-    lines: [
-      `Deposit cap ${formatUsdcCap(cap)}`,
-      `Idle floor: ${formatUsdcCap(floor)} (${floorPercent})`,
-      `Epoch move cap ${epoch} · cooldown ${wait}`,
-    ],
-  };
-}
-
-export const GUARDRAILS_OFF = { status: "off", rows: [] };
-export const GUARDRAILS_PARTIAL_NOTE = "Partial: some values could not be read, so the rows marked Unavailable are missing.";
-const IDLE_TIP = "Idle floor: the share of vault USDC kept unlent in the vault so withdrawals can be paid quickly.";
-const EPOCH_TIP = "Epoch move cap: the most the vault may move in one period, and the cooldown is the wait between moves.";
-const DEPOSIT_TIP = "Deposit cap: the most USDC the vault will hold in total.";
-export const STRATEGY_CAP_TIP = "Strategy cap: the most of the vault's USDC that may be lent to the strategy. It is a share of vault assets, and the hard max is a fixed USDC ceiling from the guard contract. The lower of the two applies.";
-export const WHOLE_VAULT_LABEL = "Whole vault (all depositors)";
-const WHOLE_VAULT_TIP = "Whole vault (all depositors): how much of all the USDC in the testnet vault is lent to the strategy, and how much sits idle in the vault. This is the whole vault, not your own position.";
 
 function tupleField(config, index, key) {
   if (Array.isArray(config)) return config[index];
@@ -166,7 +108,13 @@ export function formatGuardrailRows({
   const floorPercent = bpsLabel(typeof minIdleBps === "bigint" ? minIdleBps : null);
   const floor = floorAssets(totalAssets, minIdleBps);
   rows.push(floorPercent && floor != null
-    ? { id: "idle", label: "Idle floor", value: floorPercent + " (" + formatUsdcCap(floor) + " now)", tip: IDLE_TIP }
+    ? {
+      id: "idle",
+      label: "Idle floor",
+      // A 0% floor is no minimum at all, so it is not phrased as an amount kept idle.
+      value: minIdleBps === 0n ? "0% (no minimum idle required)" : floorPercent + " (" + formatUsdcCap(floor) + " now)",
+      tip: IDLE_TIP,
+    }
     : { id: "idle", label: "Idle floor", value: "Unavailable", tip: IDLE_TIP, muted: true });
   const epoch = bpsLabel(typeof epochMoveBps === "bigint" ? epochMoveBps : null);
   const wait = cooldownLabel(typeof cooldown === "bigint" ? cooldown : null);
