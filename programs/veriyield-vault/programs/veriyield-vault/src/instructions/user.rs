@@ -151,7 +151,7 @@ pub fn deposit(ctx: Context<UserVault>, assets: u64, min_shares_out: u64) -> Res
     // The first user deposit ignores donated idle USDC so a donation cannot
     // round the minted shares to zero. Dead shares absorb that donation.
     let shares = if ctx.accounts.vault.accounted_assets == 0 {
-        convert_to_shares(assets, 0, 0)?
+        convert_to_shares(assets, 0, shares_before)?
     } else {
         convert_to_shares(assets, assets_before, shares_before)?
     };

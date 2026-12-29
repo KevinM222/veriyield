@@ -59,7 +59,10 @@ export async function simulateVaultAction(input, urls) {
   if (input.action === 'deposit') {
     if (view.paused) blocked = 'Vault is paused';
     else if (totalAssets + input.raw > BigInt(view.depositCap)) blocked = 'Deposit would exceed the cap';
-    expected = convertToShares(input.raw, totalAssets, shareSupply);
+    // Dead shares are minted at initialize. Until a user deposits, share
+    // pricing ignores donated idle USDC, matching the program.
+    const pricedAssets = shareSupply <= 1000n ? 0n : totalAssets;
+    expected = convertToShares(input.raw, pricedAssets, shareSupply);
     bound = applySlippageDown(expected);
   } else if (input.action === 'withdraw') {
     expected = convertToSharesUp(input.raw, totalAssets, shareSupply);
