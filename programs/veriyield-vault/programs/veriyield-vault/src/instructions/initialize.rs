@@ -1,0 +1,167 @@
+use anchor_lang::prelude::*;
+use anchor_spl::token::{Mint, Token, TokenAccount};
+
+use crate::constants::*;
+use crate::errors::VaultError;
+use crate::state::Vault;
+
+#[derive(Accounts)]
+pub struct InitializeVault<'info> {
+    #[account(mut)]
+    pub admin: Signer<'info>,
+
+    /// CHECK: stored as the guardian; later PRs may require a Squads member.
+    pub guardian: UncheckedAccount<'info>,
+
+    #[account(address = USDC_MINT @ VaultError::InvalidMint)]
+    pub usdc_mint: Account<'info, Mint>,
+
+    #[account(
+        init,
+        payer = admin,
+        space = 8 + Vault::INIT_SPACE,
+        seeds = [VAULT_SEED, usdc_mint.key().as_ref()],
+        bump
+    )]
+    pub vault: Account<'info, Vault>,
+
+    /// CHECK: PDA that owns vault token accounts and the share mint.
+    #[account(
+        seeds = [AUTHORITY_SEED, usdc_mint.key().as_ref()],
+        bump
+    )]
+    pub vault_authority: UncheckedAccount<'info>,
+
+    #[account(
+        init,
+        payer = admin,
+        seeds = [SHARE_MINT_SEED, usdc_mint.key().as_ref()],
+        bump,
+        mint::decimals = SHARE_DECIMALS,
+        mint::authority = vault_authority,
+        mint::token_program = token_program
+    )]
+    pub share_mint: Account<'info, Mint>,
+
+    #[account(
+        init,
+        payer = admin,
+        seeds = [VAULT_USDC_SEED, usdc_mint.key().as_ref()],
+        bump,
+        token::mint = usdc_mint,
+        token::authority = vault_authority,
+        token::token_program = token_program
+    )]
+    pub vault_usdc: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+    pub rent: Sysvar<'info, Rent>,
+}
+
+pub fn initialize_vault(
+    ctx: Context<InitializeVault>,
+    kamino_market: Pubkey,
+    kamino_reserve: Pubkey,
+    deposit_cap: u64,
+) -> Result<()> {
+    require_keys_eq!(kamino_market, KAMINO_MAIN_MARKET, VaultError::InvalidMarket);
+    require_keys_eq!(
+        kamino_reserve,
+        KAMINO_USDC_RESERVE,
+        VaultError::InvalidReserve
+    );
+    require!(deposit_cap > 0, VaultError::InvalidDepositCap);
+    require!(
+        ctx.accounts.guardian.key() != Pubkey::default(),
+        VaultError::InvalidGuardian
+    );
+    require!(
+        ctx.accounts.share_mint.freeze_authority.is_none(),
+        VaultError::InvalidShareMint
+    );
+
+    let vault = &mut ctx.accounts.vault;
+    vault.admin = ctx.accounts.admin.key();
+    vault.guardian = ctx.accounts.guardian.key();
+    vault.usdc_mint = ctx.accounts.usdc_mint.key();
+    vault.share_mint = ctx.accounts.share_mint.key();
+    vault.kamino_market = kamino_market;
+    vault.kamino_reserve = kamino_reserve;
+    vault.deposit_cap = deposit_cap;
+    vault.paused = false;
+    vault.bump = ctx.bumps.vault;
+    vault.authority_bump = ctx.bumps.vault_authority;
+    vault.share_mint_bump = ctx.bumps.share_mint;
+    vault.vault_usdc_bump = ctx.bumps.vault_usdc;
+    vault.vault_ctoken_bump = 0;
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct InitVaultCtoken<'info> {
+    #[account(mut, address = vault.admin @ VaultError::UnauthorizedAdmin)]
+    pub admin: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [VAULT_SEED, vault.usdc_mint.as_ref()],
+        bump = vault.bump,
+        has_one = admin
+    )]
+    pub vault: Account<'info, Vault>,
+
+    /// CHECK: PDA authority.
+    #[account(
+        seeds = [AUTHORITY_SEED, vault.usdc_mint.as_ref()],
+        bump = vault.authority_bump
+    )]
+    pub vault_authority: UncheckedAccount<'info>,
+
+    #[account(address = vault.kamino_reserve @ VaultError::InvalidReserve)]
+    /// CHECK: pinned reserve; mint is validated against the derived PDA.
+    pub reserve: UncheckedAccount<'info>,
+
+    #[account(
+        init,
+        payer = admin,
+        seeds = [VAULT_CTOKEN_SEED, vault.usdc_mint.as_ref()],
+        bump,
+        token::mint = collateral_mint,
+        token::authority = vault_authority,
+        token::token_program = token_program
+    )]
+    pub vault_ctoken: Account<'info, TokenAccount>,
+
+    pub collateral_mint: Account<'info, Mint>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+pub fn init_vault_ctoken(ctx: Context<InitVaultCtoken>) -> Result<()> {
+    require_keys_eq!(
+        ctx.accounts.collateral_mint.key(),
+        USDC_COLLATERAL_MINT,
+        VaultError::InvalidKaminoAccount
+    );
+    let data = ctx.accounts.reserve.try_borrow_data()?;
+    let reserve = klend_interface::state::from_account_data::<klend_interface::state::Reserve>(&data)
+        .map_err(|_| VaultError::InvalidReserve)?;
+    require_keys_eq!(
+        reserve.collateral.mint_pubkey,
+        USDC_COLLATERAL_MINT,
+        VaultError::InvalidKaminoAccount
+    );
+    require_keys_eq!(
+        reserve.liquidity.supply_vault,
+        USDC_LIQUIDITY_SUPPLY,
+        VaultError::InvalidKaminoAccount
+    );
+    require_keys_eq!(
+        reserve.config.token_info.scope_configuration.price_feed,
+        SCOPE_PRICES,
+        VaultError::InvalidScopePrices
+    );
+    ctx.accounts.vault.vault_ctoken_bump = ctx.bumps.vault_ctoken;
+    Ok(())
+}

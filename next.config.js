@@ -24,6 +24,10 @@ const nextConfig = {
       net: false,
       tls: false,
     };
+    config.watchOptions = {
+      ...config.watchOptions,
+      ignored: ['**/node_modules/**', '**/programs/**', '**/contracts/out/**'],
+    };
     return config;
   },
   async headers() {

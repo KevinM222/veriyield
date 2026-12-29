@@ -1,0 +1,370 @@
+// LiteSVM helpers for the VeriYield Solana vault. Uses the committed Kamino
+// fork fixtures. Tests never talk to a public RPC and never use a real key.
+
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { FailedTransactionMetadata } from 'litesvm';
+import {
+  AccountRole,
+  address,
+  compileTransaction,
+  generateKeyPairSigner,
+  getAddressEncoder,
+  getProgramDerivedAddress,
+  lamports,
+  signTransaction,
+} from '@solana/kit';
+import {
+  findAssociatedTokenPda,
+  getCreateAssociatedTokenInstruction,
+  getTransferInstruction,
+  TOKEN_PROGRAM_ADDRESS,
+} from '@solana-program/token';
+import { prepareKaminoPreview, resetSimulateCache } from '../../app/api/kamino-simulate/_lib/simulate.js';
+import { resetKaminoMarketCache } from '../../app/api/kamino-market.js';
+import { KLEND_PROGRAM_ID, SCOPE_PROGRAM_ID } from '../../app/solana/_lib/kaminoSimulateInput.js';
+import { buildVersionedMessage, simulationResourceLimits } from '../../app/solana/_lib/txMessage.js';
+import {
+  USDC_COLLATERAL_MINT,
+  USDC_LIQUIDITY_VAULT,
+  USDC_MINT,
+  USDC_RESERVE,
+  drainReserveLiquidity,
+  fundEphemeralWallet,
+  installForkFetch,
+  loadForkSvm,
+  startForkRpc,
+  tokenAmount,
+} from './kaminoFork.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const VAULT_PROGRAM_ID = 'Hg8sRWsUU5BsY2S3BJ3AwzwkesysVYjZTY6vR12QNQUL';
+export const KAMINO_MAIN_MARKET = '7u3HeHxYDLhnCoErrtycNokbQYbWGzLs6JSDqGAv5PfF';
+export const KAMINO_MARKET_AUTHORITY = '9DrvZvyWh1HuAoZxvYWMvkf2XCzryCpGgHqrMjyDWpmo';
+export const SCOPE_PRICES = '3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH';
+export const SYSTEM_PROGRAM = '11111111111111111111111111111111';
+export const RENT_SYSVAR = 'SysvarRent111111111111111111111111111111111';
+export const INSTRUCTIONS_SYSVAR = 'Sysvar1nstructions1111111111111111111111111';
+
+const IDL = JSON.parse(
+  readFileSync(join(ROOT, 'programs', 'veriyield-vault', 'target', 'idl', 'veriyield_vault.json'), 'utf8'),
+);
+const PROGRAM_SO = readFileSync(join(ROOT, 'programs', 'veriyield-vault', 'target', 'deploy', 'veriyield_vault.so'));
+
+const IX = Object.fromEntries(IDL.instructions.map((ix) => [ix.name, ix]));
+export const VAULT_ERRORS = Object.fromEntries(IDL.errors.map((err) => [err.name, err.code]));
+
+function u64le(value) {
+  const buf = Buffer.alloc(8);
+  buf.writeBigUInt64LE(BigInt(value));
+  return buf;
+}
+
+function pubkeyBytes(value) {
+  return Buffer.from(getAddressEncoder().encode(address(value)));
+}
+
+async function pda(seeds) {
+  const [addr] = await getProgramDerivedAddress({
+    programAddress: address(VAULT_PROGRAM_ID),
+    seeds,
+  });
+  return addr;
+}
+
+export async function deriveVaultAddresses() {
+  const mint = pubkeyBytes(USDC_MINT);
+  return {
+    vault: await pda([Buffer.from('vault'), mint]),
+    authority: await pda([Buffer.from('authority'), mint]),
+    shareMint: await pda([Buffer.from('share-mint'), mint]),
+    vaultUsdc: await pda([Buffer.from('vault-usdc'), mint]),
+    vaultCtoken: await pda([Buffer.from('vault-ctoken'), mint]),
+  };
+}
+
+function role(writable, signer) {
+  if (writable && signer) return AccountRole.WRITABLE_SIGNER;
+  if (signer) return AccountRole.READONLY_SIGNER;
+  if (writable) return AccountRole.WRITABLE;
+  return AccountRole.READONLY;
+}
+
+function vaultIx(name, accounts, data = Buffer.alloc(0)) {
+  const spec = IX[name];
+  if (!spec) throw new Error(`unknown vault instruction ${name}`);
+  return {
+    programAddress: address(VAULT_PROGRAM_ID),
+    accounts: spec.accounts.map((meta) => ({
+      address: address(accounts[meta.name]),
+      role: role(Boolean(meta.writable), Boolean(meta.signer)),
+    })),
+    data: Uint8Array.from(Buffer.concat([Buffer.from(spec.discriminator), data])),
+  };
+}
+
+function litesvmError(result) {
+  const err = result.err();
+  const logs = result.meta()?.logs?.() || [];
+  if (err && typeof err === 'object' && typeof err.index === 'number' && typeof err.err === 'function') {
+    const inner = err.err();
+    if (inner && typeof inner.code === 'number') {
+      return { err: { InstructionError: [err.index, { Custom: inner.code }] }, logs };
+    }
+    return { err: { InstructionError: [err.index, String(inner)] }, logs };
+  }
+  return { err: String(err), logs };
+}
+
+export function customErrorCode(error) {
+  const custom = error?.svmErr?.InstructionError?.[1]?.Custom;
+  return typeof custom === 'number' ? custom : null;
+}
+
+export async function sendIxs(svm, payer, instructions, extraSigners = []) {
+  const message = buildVersionedMessage({
+    version: 0,
+    feePayer: payer.address,
+    instructions,
+    lifetime: { blockhash: svm.latestBlockhash(), lastValidBlockHeight: Number(svm.getClock().slot) + 150 },
+    ...simulationResourceLimits(0),
+    computeUnitLimit: 1_400_000,
+  });
+  const signed = await signTransaction([payer.keyPair, ...extraSigners.map((s) => s.keyPair)], compileTransaction(message));
+  const sent = svm.sendTransaction(signed);
+  if (sent instanceof FailedTransactionMetadata) {
+    const decoded = litesvmError(sent);
+    const error = new Error(`vault transaction failed: ${JSON.stringify(decoded.err)}`);
+    error.logs = decoded.logs;
+    error.svmErr = decoded.err;
+    throw error;
+  }
+  svm.expireBlockhash();
+  return sent;
+}
+
+async function scopeRefreshIx(rpcUrl, wallet) {
+  resetSimulateCache();
+  resetKaminoMarketCache();
+  const prepared = await prepareKaminoPreview({
+    wallet: wallet.address,
+    action: 'deposit',
+    reserve: USDC_RESERVE,
+    amount: '1',
+  }, [rpcUrl], Date.now() + 45_000);
+  if (!prepared.ok) throw new Error(`scope refresh build failed: ${prepared.error}`);
+  const index = prepared.labels.indexOf('refreshScopePrices');
+  if (index < 0) throw new Error('scope refresh instruction missing');
+  return prepared.instructions[index];
+}
+
+export async function setupVaultFork({ depositCap = 50_000_000_000n } = {}) {
+  const { svm, meta } = loadForkSvm();
+  svm.addProgram(address(VAULT_PROGRAM_ID), PROGRAM_SO);
+  const restoreFetch = installForkFetch(meta);
+  const rpc = await startForkRpc(svm, meta);
+  const admin = await generateKeyPairSigner();
+  const guardian = await generateKeyPairSigner();
+  svm.airdrop(admin.address, lamports(5_000_000_000n));
+  svm.airdrop(guardian.address, lamports(1_000_000_000n));
+  const pdas = await deriveVaultAddresses();
+
+  await sendIxs(svm, admin, [
+    vaultIx('initialize_vault', {
+      admin: admin.address,
+      guardian: guardian.address,
+      usdc_mint: USDC_MINT,
+      vault: pdas.vault,
+      vault_authority: pdas.authority,
+      share_mint: pdas.shareMint,
+      vault_usdc: pdas.vaultUsdc,
+      token_program: TOKEN_PROGRAM_ADDRESS,
+      system_program: SYSTEM_PROGRAM,
+      rent: RENT_SYSVAR,
+    }, Buffer.concat([
+      pubkeyBytes(KAMINO_MAIN_MARKET),
+      pubkeyBytes(USDC_RESERVE),
+      u64le(depositCap),
+    ])),
+  ]);
+
+  await sendIxs(svm, admin, [
+    vaultIx('init_vault_ctoken', {
+      admin: admin.address,
+      vault: pdas.vault,
+      vault_authority: pdas.authority,
+      reserve: USDC_RESERVE,
+      vault_ctoken: pdas.vaultCtoken,
+      collateral_mint: USDC_COLLATERAL_MINT,
+      token_program: TOKEN_PROGRAM_ADDRESS,
+      system_program: SYSTEM_PROGRAM,
+    }),
+  ]);
+
+  return {
+    svm,
+    meta,
+    rpc,
+    admin,
+    guardian,
+    pdas,
+    restoreFetch,
+    async close() {
+      restoreFetch();
+      await rpc.close();
+    },
+  };
+}
+
+export async function createVaultUser(ctx, usdcAmount) {
+  const funded = await fundEphemeralWallet(ctx.svm, usdcAmount);
+  const [shareAta] = await findAssociatedTokenPda({
+    owner: funded.wallet.address,
+    mint: address(ctx.pdas.shareMint),
+    tokenProgram: TOKEN_PROGRAM_ADDRESS,
+  });
+  await sendIxs(ctx.svm, funded.wallet, [
+    getCreateAssociatedTokenInstruction({
+      payer: funded.wallet,
+      ata: shareAta,
+      owner: funded.wallet.address,
+      mint: address(ctx.pdas.shareMint),
+    }),
+  ]);
+  return { ...funded, shareAta };
+}
+
+function userAccounts(ctx, user) {
+  return {
+    user: user.wallet.address,
+    vault: ctx.pdas.vault,
+    vault_authority: ctx.pdas.authority,
+    share_mint: ctx.pdas.shareMint,
+    vault_usdc: ctx.pdas.vaultUsdc,
+    vault_ctoken: ctx.pdas.vaultCtoken,
+    user_usdc: user.ata,
+    user_shares: user.shareAta,
+    klend_program: KLEND_PROGRAM_ID,
+    reserve: USDC_RESERVE,
+    lending_market: KAMINO_MAIN_MARKET,
+    lending_market_authority: KAMINO_MARKET_AUTHORITY,
+    liquidity_mint: USDC_MINT,
+    liquidity_supply: USDC_LIQUIDITY_VAULT,
+    collateral_mint: USDC_COLLATERAL_MINT,
+    scope_prices: SCOPE_PRICES,
+    instructions_sysvar: INSTRUCTIONS_SYSVAR,
+    token_program: TOKEN_PROGRAM_ADDRESS,
+  };
+}
+
+function adminLiquidityAccounts(ctx, overrides = {}) {
+  return {
+    admin: ctx.admin.address,
+    vault: ctx.pdas.vault,
+    vault_authority: ctx.pdas.authority,
+    vault_usdc: ctx.pdas.vaultUsdc,
+    vault_ctoken: ctx.pdas.vaultCtoken,
+    klend_program: KLEND_PROGRAM_ID,
+    reserve: USDC_RESERVE,
+    lending_market: KAMINO_MAIN_MARKET,
+    lending_market_authority: KAMINO_MARKET_AUTHORITY,
+    liquidity_mint: USDC_MINT,
+    liquidity_supply: USDC_LIQUIDITY_VAULT,
+    collateral_mint: USDC_COLLATERAL_MINT,
+    scope_prices: SCOPE_PRICES,
+    instructions_sysvar: INSTRUCTIONS_SYSVAR,
+    token_program: TOKEN_PROGRAM_ADDRESS,
+    ...overrides,
+  };
+}
+
+async function withScope(ctx, wallet, ix) {
+  const refresh = await scopeRefreshIx(ctx.rpc.url, wallet);
+  return [refresh, ix];
+}
+
+export async function vaultDeposit(ctx, user, assets, minSharesOut = 0n) {
+  const ix = vaultIx('deposit', userAccounts(ctx, user), Buffer.concat([u64le(assets), u64le(minSharesOut)]));
+  return sendIxs(ctx.svm, user.wallet, await withScope(ctx, user.wallet, ix));
+}
+
+export async function vaultWithdraw(ctx, user, assets, maxSharesIn = 2n ** 64n - 1n) {
+  const ix = vaultIx('withdraw', userAccounts(ctx, user), Buffer.concat([u64le(assets), u64le(maxSharesIn)]));
+  return sendIxs(ctx.svm, user.wallet, await withScope(ctx, user.wallet, ix));
+}
+
+export async function patchReserveStoredAddress(svm, currentAddress, nextAddress) {
+  const reserveAddress = address(USDC_RESERVE);
+  const encoded = svm.getAccount(reserveAddress);
+  const data = Buffer.from(encoded.data);
+  const current = Buffer.from(getAddressEncoder().encode(address(currentAddress)));
+  const next = Buffer.from(getAddressEncoder().encode(address(nextAddress)));
+  const offset = data.indexOf(current);
+  if (offset < 0) throw new Error(`reserve field ${currentAddress} not found`);
+  next.copy(data, offset);
+  svm.setAccount({
+    address: reserveAddress,
+    data,
+    executable: false,
+    lamports: encoded.lamports,
+    programAddress: encoded.programAddress,
+  });
+}
+
+export async function vaultRedeem(ctx, user, shares, minAssetsOut = 0n) {
+  const ix = vaultIx('redeem', userAccounts(ctx, user), Buffer.concat([u64le(shares), u64le(minAssetsOut)]));
+  return sendIxs(ctx.svm, user.wallet, await withScope(ctx, user.wallet, ix));
+}
+
+export async function vaultInvest(ctx, amount, signer = ctx.admin, overrides = {}) {
+  const accounts = adminLiquidityAccounts(ctx, { admin: signer.address, ...overrides });
+  const ix = vaultIx('invest_idle', accounts, u64le(amount));
+  return sendIxs(ctx.svm, signer, await withScope(ctx, signer, ix));
+}
+
+export async function vaultDivest(ctx, ctokens) {
+  const ix = vaultIx('divest', adminLiquidityAccounts(ctx), u64le(ctokens));
+  return sendIxs(ctx.svm, ctx.admin, await withScope(ctx, ctx.admin, ix));
+}
+
+export async function vaultPause(ctx) {
+  return sendIxs(ctx.svm, ctx.guardian, [
+    vaultIx('pause', { guardian: ctx.guardian.address, vault: ctx.pdas.vault }),
+  ]);
+}
+
+export async function vaultUnpause(ctx) {
+  return sendIxs(ctx.svm, ctx.admin, [
+    vaultIx('unpause', { admin: ctx.admin.address, vault: ctx.pdas.vault }),
+  ]);
+}
+
+export async function donateUsdc(ctx, user, amount) {
+  return sendIxs(ctx.svm, user.wallet, [
+    getTransferInstruction({
+      source: user.ata,
+      destination: address(ctx.pdas.vaultUsdc),
+      authority: user.wallet,
+      amount,
+    }),
+  ]);
+}
+
+export function warpClock(svm, seconds) {
+  const clock = svm.getClock();
+  clock.unixTimestamp = clock.unixTimestamp + BigInt(seconds);
+  clock.slot = clock.slot + BigInt(seconds) * 2n;
+  svm.setClock(clock);
+}
+
+export {
+  USDC_COLLATERAL_MINT,
+  USDC_LIQUIDITY_VAULT,
+  USDC_MINT,
+  USDC_RESERVE,
+  drainReserveLiquidity,
+  tokenAmount,
+  KLEND_PROGRAM_ID,
+  SCOPE_PROGRAM_ID,
+};
