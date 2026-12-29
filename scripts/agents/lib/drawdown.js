@@ -57,6 +57,16 @@ export function applyFlowsToUnits({ equityBefore, units, flows }) {
   return { units: u, equityAfterFlows: eq };
 }
 
+/** Sleeve flows from allocation debt deltas. Trading does not change vault debt. */
+export function flowsFromDebtDelta(previousDebt, currentDebt) {
+  if (previousDebt == null || currentDebt == null) return [];
+  const prev = BigInt(previousDebt);
+  const cur = BigInt(currentDebt);
+  if (cur > prev) return [{ direction: 'in', amount: cur - prev }];
+  if (prev > cur) return [{ direction: 'out', amount: prev - cur }];
+  return [];
+}
+
 export function navPerUnit(equity, units) {
   const e = BigInt(equity);
   const u = BigInt(units ?? 0);

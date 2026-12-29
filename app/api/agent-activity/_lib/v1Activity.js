@@ -89,12 +89,16 @@ async function txParties(chain, hash, receipt) {
 }
 
 async function actionFromLog(chain, log, type, chainId) {
+  const errors = [];
   let time = null;
   const receiptR = await safe(() => chain.getTransactionReceipt({ hash: log.transactionHash }));
   const receipt = receiptR.ok ? receiptR.v : null;
+  if (!receiptR.ok) errors.push('receipt ' + (log.transactionHash ?? '') + ': ' + receiptR.e);
+  else if (!receipt) errors.push('receipt ' + (log.transactionHash ?? '') + ': missing');
   const parties = await txParties(chain, log.transactionHash, receipt);
-  const block = log.blockNumber != null ? await safe(() => chain.getBlock({ blockNumber: log.blockNumber })) : { ok: false };
+  const block = log.blockNumber != null ? await safe(() => chain.getBlock({ blockNumber: log.blockNumber })) : { ok: false, e: 'missing block number' };
   if (block.ok) time = isoFromSeconds(block.v.timestamp);
+  else errors.push('block ' + (log.blockNumber ?? '') + ': ' + (block.e ?? 'unreadable'));
   return {
     type,
     time,
@@ -105,6 +109,7 @@ async function actionFromLog(chain, log, type, chainId) {
     from: parties.from,
     to: parties.to,
     caller: log.args?.caller ?? null,
+    readErrors: errors,
   };
 }
 
@@ -208,6 +213,7 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
   const guardReq = await logsFor(chain, cfg.guard, ALLOC_REQ, fromBlock, head, logChunk);
   const keeperLogErrors = [...keeperReported.errors, ...keeperAllocLogs.errors];
   const rebLogErrors = [...guardExec.errors, ...guardReq.errors];
+  // Receipt and block read errors are appended after actions are built.
   const keeperLogs = [
     ...keeperReported.logs.map((l) => ({ log: l, type: 'poke.report' })),
     ...keeperAllocLogs.logs.map((l) => ({ log: l, type: 'poke.allocate' })),
@@ -218,13 +224,19 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
   ];
 
   const keeperActions = [];
+  const keeperReadErrors = [];
   for (const x of keeperLogs.slice(-20)) {
     const action = await actionFromLog(chain, x.log, x.type, cfg.chainId);
+    keeperReadErrors.push(...(action.readErrors ?? []));
+    delete action.readErrors;
     if (isKeeperAction({ txTo: action.to, keeper: cfg.keeper })) keeperActions.push(action);
   }
   const rebActions = [];
+  const rebReadErrors = [];
   for (const x of rebLogs.slice(-20)) {
     const action = await actionFromLog(chain, x.log, x.type === 'allocationRequested' ? 'setTargetDebt' : x.type, cfg.chainId);
+    rebReadErrors.push(...(action.readErrors ?? []));
+    delete action.readErrors;
     if (isRebalancer3bAction({
       txFrom: action.from,
       txTo: action.to,
@@ -234,6 +246,8 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
       keeper: cfg.keeper,
     })) rebActions.push(action);
   }
+  keeperLogErrors.push(...keeperReadErrors);
+  rebLogErrors.push(...rebReadErrors);
   const keeperLast = dedupeActions(keeperActions).slice(-10);
   const rebLast = dedupeActions(rebActions).slice(-10);
 
@@ -248,6 +262,7 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
     notice: 'VeriYieldBoundedTradingStrategy is not deployed; address is config-driven and currently null.',
     partial: false,
     errors: [],
+    dailyPnlReason: 'trading strategy is not deployed',
   };
 
   if (cfg.tradingStrategy) {
@@ -260,6 +275,8 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
     const lastActions = [];
     for (const l of [...tradeLogs.logs, ...flatLogs.logs].slice(-20)) {
       const action = await actionFromLog(chain, l, l.eventName === 'PositionFlattened' ? 'flattenToUSDC' : 'executeTrade', cfg.chainId);
+      tradeLogErrors.push(...(action.readErrors ?? []));
+      delete action.readErrors;
       if (isTradingAction({ txFrom: action.from, txTo: action.to, trader, strategy: cfg.tradingStrategy })) lastActions.push(action);
     }
     const dedupedTrades = dedupeActions(lastActions);
@@ -276,6 +293,7 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
         if (!a.txHash) continue;
         const rec = await safe(() => chain.getTransactionReceipt({ hash: a.txHash }));
         if (rec.ok && rec.v) gasWei += rec.v.gasUsed * (rec.v.effectiveGasPrice ?? 0n);
+        else tradeLogErrors.push('receipt ' + a.txHash + ': ' + (rec.e ?? 'missing'));
       }
       const gas = gasToUsdc(gasWei, ethRound.v[1], feedRound.v[1]);
       const flows = [];
@@ -287,7 +305,7 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
         else if (oldD > newD) flows.push({ direction: 'out', amount: oldD - newD });
       }
       const start = 0n;
-      const computed = computePnl({ equityNow: eq, startEquity: start, flows, gasUsdc: gas, dayStartEquity: null });
+      const computed = computePnl({ equityNow: eq, startEquity: start, flows, gasUsdc: gas, dayStartEquity: null, dailyReason: 'day-start equity is not read on this route; daily PnL is reported by the daily report' });
       computed.maxDrawdownBps = Number(maxDrawdownFromPeak([start, eq]).maxDrawdownBps);
       const mark = {
         price: (Number(ethRound.v[1]) / 1e8).toFixed(8),

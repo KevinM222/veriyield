@@ -2,7 +2,7 @@
  * Shared runner controls: dry-run by default, --live to send, stop file, JSON-lines log,
  * gas floor, key loaded from a file path in an env var (never logged).
  */
-import { existsSync, readFileSync, appendFileSync, writeFileSync, mkdirSync, openSync, closeSync, unlinkSync, writeSync } from 'node:fs';
+import { existsSync, readFileSync, appendFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { spawn } from 'node:child_process';
@@ -97,71 +97,92 @@ export function envPaths(env = process.env, cfg = {}, agent = 'agent') {
   };
 }
 
+export function lockTimeoutMs(env = process.env) {
+  const raw = env.VERIYIELD_LOCK_TIMEOUT_SECONDS;
+  const seconds = raw == null || raw === '' ? 300 : Number(raw);
+  if (!Number.isFinite(seconds) || seconds <= 0) return 300_000;
+  return Math.round(seconds * 1000);
+}
+
+const heldLocks = new Map();
+
+function lockError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
 /**
- * Exclusive lock compatible with `flock(1)` on the same path.
- * Holds the lock until the returned release() runs.
+ * Exclusive flock on signer.lock. Fail closed: no alternate lock file.
+ * Reentrant for the same process so a nested send does not deadlock.
+ * Compatible with the poke script's `flock -w 300` on the same path.
  */
-export async function acquireSignerLock(lockPath, { timeoutMs = 60_000 } = {}) {
+export async function acquireSignerLock(lockPath, { timeoutMs = lockTimeoutMs() } = {}) {
+  const existing = heldLocks.get(lockPath);
+  if (existing) {
+    existing.depth += 1;
+    return async () => {
+      existing.depth -= 1;
+    };
+  }
   mkdirSync(dirname(lockPath), { recursive: true });
-  const started = Date.now();
-  const tryPython = () => new Promise((resolve, reject) => {
+  const release = await new Promise((resolve, reject) => {
     const child = spawn('python3', ['-c', `
-import fcntl, sys
-f = open(sys.argv[1], "a")
-fcntl.flock(f, fcntl.LOCK_EX)
+import fcntl, sys, time
+path = sys.argv[1]
+timeout = float(sys.argv[2])
+f = open(path, "a")
+deadline = time.time() + timeout
+while True:
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+    except BlockingIOError:
+        if time.time() >= deadline:
+            sys.exit(2)
+        time.sleep(0.05)
 sys.stdout.write("LOCKED\\n")
 sys.stdout.flush()
 sys.stdin.read()
-`, lockPath], { stdio: ['pipe', 'pipe', 'pipe'] });
+`, lockPath, String(timeoutMs / 1000)], { stdio: ['pipe', 'pipe', 'pipe'] });
     let buf = '';
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL');
-      reject(new Error('signer lock timeout'));
-    }, timeoutMs);
+    let settled = false;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      try { child.kill('SIGKILL'); } catch { /* already gone */ }
+      reject(err);
+    };
     child.stdout.on('data', (d) => {
       buf += d.toString();
-      if (buf.includes('LOCKED')) {
-        clearTimeout(timer);
+      if (!settled && buf.includes('LOCKED')) {
+        settled = true;
         resolve(async () => {
           child.stdin.end();
           await new Promise((r) => child.on('close', r));
         });
       }
     });
-    child.on('error', (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
+    child.on('error', () => fail(lockError('LOCK_UNAVAILABLE', 'flock helper is unavailable')));
     child.on('exit', (code) => {
-      if (!buf.includes('LOCKED')) {
-        clearTimeout(timer);
-        reject(new Error('signer lock helper exited ' + code));
-      }
+      if (settled) return;
+      if (code === 2) fail(lockError('LOCK_TIMEOUT', 'signer lock timeout'));
+      else fail(lockError('LOCK_UNAVAILABLE', 'signer lock helper exited ' + code));
     });
   });
-  try {
-    return await tryPython();
-  } catch {
-    // Fallback exclusive create if python3/flock is unavailable.
-    for (;;) {
-      try {
-        const fd = openSync(lockPath + '.excl', 'wx');
-        writeSync(fd, String(process.pid));
-        return async () => {
-          closeSync(fd);
-          try { unlinkSync(lockPath + '.excl'); } catch { /* already gone */ }
-        };
-      } catch (e) {
-        if (e.code !== 'EEXIST') throw e;
-        if (Date.now() - started > timeoutMs) throw new Error('signer lock timeout');
-        await new Promise((r) => setTimeout(r, 150));
-      }
-    }
-  }
+  heldLocks.set(lockPath, { depth: 1, release });
+  return async () => {
+    const cur = heldLocks.get(lockPath);
+    if (!cur) return;
+    cur.depth -= 1;
+    if (cur.depth > 0) return;
+    heldLocks.delete(lockPath);
+    await cur.release();
+  };
 }
 
-export async function withSignerLock(lockPath, fn) {
-  const release = await acquireSignerLock(lockPath);
+export async function withSignerLock(lockPath, fn, opts) {
+  const release = await acquireSignerLock(lockPath, opts);
   try {
     return await fn();
   } finally {
@@ -176,6 +197,11 @@ export async function sendAndWait({ publicClient, wallet, account, request, stop
     throw err;
   }
   const nonce = await publicClient.getTransactionCount({ address: account.address, blockTag: 'pending' });
+  if (stopFilePresent(stopFile)) {
+    const err = new Error('stop file present');
+    err.code = 'STOP';
+    throw err;
+  }
   const hash = await wallet.writeContract({ ...request, nonce, account });
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
   const status = receipt.status === 'success' || receipt.status === 1 || receipt.status === '0x1' ? 1 : 0;

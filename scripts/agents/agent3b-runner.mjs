@@ -157,7 +157,9 @@ async function runOnce({ cfg, client, live, account, paths }) {
       appendLog(paths.logFile, { type: 'STOP', agent: 'rebalancer3b', detail: 'stop file present before send' });
       break;
     }
-    const receipt = await withSignerLock(paths.lockFile, () => sendAndWait({
+    let receipt;
+    try {
+      receipt = await withSignerLock(paths.lockFile, () => sendAndWait({
       publicClient: client,
       wallet,
       account,
@@ -173,6 +175,12 @@ async function runOnce({ cfg, client, live, account, paths }) {
         args: [d.strategy, BigInt(d.targetDebt), BigInt(d.maxLossBps)],
       },
     }));
+    } catch (e) {
+      if (e?.code === 'LOCK_TIMEOUT' || e?.code === 'LOCK_UNAVAILABLE') {
+        appendLog(paths.logFile, { type: 'LOCK_TIMEOUT', agent: 'rebalancer3b', detail: e.message });
+      }
+      throw e;
+    }
     sent.push({ strategy: d.strategy, txHash: receipt.hash, blockNumber: receipt.receipt.blockNumber?.toString?.() ?? null, status: receipt.status, targetDebt: usdcToDecimal(BigInt(d.targetDebt)) });
   }
   return { ...summary, sent };

@@ -345,6 +345,8 @@ export function evaluateSentinel(s: SentinelSnapshot, p: SentinelPolicy): Sentin
     const skew = 120n;
     const bad =
       q.startedAt === 0n ? "startedAt is 0"
+      : q.updatedAt === 0n ? "updatedAt is 0"
+      : q.updatedAt > now ? "updatedAt " + q.updatedAt + " is after the read block"
       : q.startedAt > now + skew ? "startedAt is after the read block"
       : null;
     if (q.answer !== 0n) {

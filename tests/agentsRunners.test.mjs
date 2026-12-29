@@ -5,7 +5,9 @@ import { quoteWithinOracle, gateBothDirections, oracleOut } from '../scripts/age
 import { hardDrawdownStop, markEquityUsdc, updatePeak, drawdownBps, applyFlowsToUnits, navPerUnit } from '../scripts/agents/lib/drawdown.js';
 import { computePnl, equityUsdc, gasToUsdc, maxDrawdownFromPeak, netFlows } from '../scripts/agents/lib/pnl.js';
 import { isLegacyMissingFunction } from '../scripts/agents/lib/chain.js';
-import { assertExpectedSigner, envPaths, gasFloorFor, withSignerLock } from '../scripts/agents/lib/runner.js';
+import { assertExpectedSigner, envPaths, gasFloorFor, withSignerLock, acquireSignerLock } from '../scripts/agents/lib/runner.js';
+import { flowsFromDebtDelta } from '../scripts/agents/lib/drawdown.js';
+import { blockAtOrBefore } from '../scripts/agents/lib/blocks.js';
 import { loadAgentConfig } from '../scripts/agents/lib/loadConfig.js';
 import { dedupeActions } from '../app/api/agent-activity/_lib/attribution.js';
 import { existsSync, readFileSync } from 'node:fs';
@@ -260,15 +262,96 @@ describe('review fixes', () => {
   it('refuses a key whose address is not the expected signer', () => {
     assert.throws(() => assertExpectedSigner({ address: '0x1111111111111111111111111111111111111111' }, '0x2222222222222222222222222222222222222222'), /does not match/);
   });
-  it('serializes sends on the signer lock', async () => {
+  it('serializes sends on the signer lock without overlapping', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'vy-lock-'));
     const lock = join(dir, 'signer.lock');
-    const order = [];
-    const first = withSignerLock(lock, async () => { order.push('a-start'); await new Promise((r) => setTimeout(r, 80)); order.push('a-end'); });
-    await new Promise((r) => setTimeout(r, 20));
-    const second = withSignerLock(lock, async () => { order.push('b'); });
-    await Promise.all([first, second]);
-    assert.deepEqual(order, ['a-start', 'a-end', 'b']);
+    let active = 0;
+    let maxActive = 0;
+    const run = () => withSignerLock(lock, async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((r) => setTimeout(r, 60));
+      active -= 1;
+    });
+    await Promise.all([run(), run()]);
+    assert.equal(maxActive, 1);
+  });
+  it('a held lock times out and does not send', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vy-lock-held-'));
+    const lock = join(dir, 'signer.lock');
+    const { spawn } = await import('node:child_process');
+    const holder = spawn('python3', ['-c', `
+import fcntl, sys, time
+f = open(sys.argv[1], "a")
+fcntl.flock(f, fcntl.LOCK_EX)
+sys.stdout.write("LOCKED\\n")
+sys.stdout.flush()
+time.sleep(5)
+`, lock], { stdio: ['ignore', 'pipe', 'pipe'] });
+    await new Promise((resolve, reject) => {
+      holder.stdout.on('data', (d) => { if (String(d).includes('LOCKED')) resolve(); });
+      holder.on('exit', () => reject(new Error('holder exited')));
+    });
+    let sent = false;
+    try {
+      await assert.rejects(
+        () => withSignerLock(lock, async () => { sent = true; }, { timeoutMs: 400 }),
+        (e) => e.code === 'LOCK_TIMEOUT',
+      );
+      assert.equal(sent, false);
+    } finally {
+      holder.kill('SIGKILL');
+    }
+  });
+  it('withdrawal, deposit, and a real loss move the NAV index correctly', () => {
+    const feeds = { ethUsd: { answer: 2000n * 10n ** 8n }, usdcUsd: { answer: 10n ** 8n } };
+    const base = {
+      now: NOW,
+      closes: Array(20).fill(1000),
+      limits: { maxTradeAbs: 2_000n * U, maxSlippageBps: 100n },
+      quotes: { buyOut: 1n, sellOut: 1n, buyOracle: 1n, sellOracle: 1n },
+      feeds: { ethUsd: { answer: 2000n * 10n ** 8n, decimals: 8 }, usdcUsd: { answer: 10n ** 8n, decimals: 8 } },
+      tokens: { usdc: '0xba50Cd2A20f6DA35D788639E581bca8d0B5d4D5f', weth: '0x4200000000000000000000000000000000000006', poolFee: 500 },
+      hardDrawdownBps: 500,
+    };
+    void feeds;
+    const withdrawn = applyFlowsToUnits({ equityBefore: 300n * U, units: 300n * U, flows: flowsFromDebtDelta(300n * U, 250n * U) });
+    const afterWithdraw = decideTrading({
+      ...base,
+      position: { idleUsdc: 250n * U, heldWeth: 0n, remainingTurnover: 10_000n * U, nextTradeTime: 0n, breakerTripped: false },
+      peakEquity: navPerUnit(300n * U, 300n * U),
+      navUnits: withdrawn.units,
+    });
+    assert.notEqual(afterWithdraw.action, 'HALT');
+    const deposited = applyFlowsToUnits({ equityBefore: 300n * U, units: 300n * U, flows: flowsFromDebtDelta(300n * U, 350n * U) });
+    const afterDeposit = decideTrading({
+      ...base,
+      position: { idleUsdc: 330n * U, heldWeth: 0n, remainingTurnover: 10_000n * U, nextTradeTime: 0n, breakerTripped: false },
+      peakEquity: navPerUnit(300n * U, 300n * U),
+      navUnits: deposited.units,
+    });
+    assert.equal(afterDeposit.action, 'HALT');
+    const realLoss = decideTrading({
+      ...base,
+      position: { idleUsdc: 280n * U, heldWeth: 0n, remainingTurnover: 10_000n * U, nextTradeTime: 0n, breakerTripped: false },
+      peakEquity: navPerUnit(300n * U, 300n * U),
+      navUnits: 300n * U,
+    });
+    assert.equal(realLoss.action, 'HALT');
+  });
+  it('blockAtOrBefore stays inside a recent window and skips pruned blocks', async () => {
+    const head = { number: 1_000n, timestamp: 10_000n };
+    const client = {
+      async getBlock({ blockTag, blockNumber }) {
+        if (blockTag === 'latest') return head;
+        if (blockNumber < 900n) throw new Error('pruned history unavailable');
+        return { number: blockNumber, timestamp: 8_000n + blockNumber * 2n };
+      },
+    };
+    const found = await blockAtOrBefore(client, 9_900, { windowSeconds: 400 });
+    assert.ok(found);
+    assert.ok(found.number >= 900n);
+    assert.ok(Number(found.timestamp) <= 9_900);
   });
   it('dedupes actions by tx hash and type', () => {
     const hash = '0xabc';

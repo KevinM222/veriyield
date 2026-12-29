@@ -59,6 +59,7 @@ export function computePnl({
   dayStartEquity = null,
   dayFlows = [],
   dayGasUsdc = null,
+  dailyReason = null,
 }) {
   const now = BigInt(equityNow);
   const start = BigInt(startEquity);
@@ -81,6 +82,7 @@ export function computePnl({
     daily,
     sinceStartPct: pct,
     dailyPct,
+    dailyReason: daily == null ? (dailyReason ?? 'day-start equity unavailable') : null,
   };
 }
 
@@ -96,6 +98,7 @@ export function formatPnlBlock(pnl, mark) {
     feed: mark?.feed ?? null,
     roundUpdatedAt: mark?.updatedAtIso ?? null,
     roundAgeSeconds: mark?.ageSeconds ?? null,
+    dailyPnlReason: pnl.daily == null ? (pnl.dailyReason ?? 'day-start equity unavailable') : null,
   };
 }
 

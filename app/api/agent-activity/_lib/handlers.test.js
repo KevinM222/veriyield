@@ -252,6 +252,22 @@ describe('GET /api/agent-activity handler (mocked v1 chain)', () => {
     expect(j.agents.rebalancer3b.errors.length).toBeGreaterThan(0);
   });
 
+  it('marks the response partial when a receipt read fails', async () => {
+    const transport = mockTransport();
+    transport.getTransactionReceipt = async () => { throw new Error('receipt down'); };
+    const j = await body(await activityGet(URL_BASE, { transport, now: () => NOW, state: fresh(), cfg }));
+    expect(j.partial).toBe(true);
+    expect(j.agents.keeper.partial).toBe(true);
+    expect(j.agents.keeper.errors.some((e) => String(e).includes('receipt'))).toBe(true);
+  });
+
+  it('marks daily PnL null with a reason while trading is off', async () => {
+    const transport = mockTransport();
+    const j = await body(await activityGet(URL_BASE, { transport, now: () => NOW, state: fresh(), cfg }));
+    expect(j.agents.trading4.pnl).toBeNull();
+    expect(j.agents.trading4.dailyPnlReason).toMatch(/not deployed/);
+  });
+
   it('applies source filters: guardrail and agent_firm are valid and empty', async () => {
     const transport = mockTransport();
     const opts = { transport, now: () => NOW, state: fresh(), cfg };

@@ -8,7 +8,7 @@
 import { keccak256, encodePacked, toHex } from 'viem';
 import { loadAgentConfig } from './lib/loadConfig.js';
 import { publicClientFor, walletClientFor, readFeed } from './lib/chain.js';
-import { tradingAbi, quoterAbi, erc20Abi } from './lib/abis.js';
+import { tradingAbi, quoterAbi, erc20Abi, vaultAbi } from './lib/abis.js';
 import { decideTrading } from './lib/decide4.js';
 import { oracleOut } from './lib/slippage.js';
 import {
@@ -16,7 +16,7 @@ import {
   envPaths, assertExpectedSigner, withSignerLock, sendAndWait, gasFloorFor,
 } from './lib/runner.js';
 import { lastClosedBarStart } from './lib/smaTrend.js';
-import { applyFlowsToUnits } from './lib/drawdown.js';
+import { applyFlowsToUnits, flowsFromDebtDelta, markEquityUsdc } from './lib/drawdown.js';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
@@ -31,7 +31,7 @@ Env: VERIYIELD_AGENT_KEY_FILE, VERIYIELD_AGENT_STOP_FILE, VERIYIELD_AGENT_LOG_FI
 `;
 
 function emptyState() {
-  return { closes: [], lastDecidedBar: null, peakEquity: null, navUnits: null, halted: false, lastEquity: null, initialized: false };
+  return { closes: [], lastDecidedBar: null, peakEquity: null, navUnits: null, halted: false, lastEquity: null, lastDebt: null, initialized: false };
 }
 
 function loadState(path) {
@@ -108,6 +108,10 @@ async function flattenNow({ cfg, client, live, account, paths, pos, decision, no
     return { flat: held === 0n, txHash: sent.hash, receipt: sent.receipt };
   } catch (e) {
     const reason = e instanceof Error ? e.message.split('\n')[0] : String(e);
+    if (e?.code === 'LOCK_TIMEOUT' || e?.code === 'LOCK_UNAVAILABLE') {
+      appendLog(paths.logFile, { type: 'LOCK_TIMEOUT', agent: 'trading4', detail: reason });
+      throw e;
+    }
     appendLog(paths.logFile, { type: 'FLATTEN_FAILED', agent: 'trading4', detail: reason, live: true });
     return { flat: false, error: reason };
   }
@@ -175,9 +179,23 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
   const buyOracle = oracleOut({ tokenIn: cfg.asset, tokenOut: cfg.weth, amountIn: buyAmount, usdc: cfg.asset, weth: cfg.weth, ethUsd, usdcUsd });
   const sellOracle = oracleOut({ tokenIn: cfg.weth, tokenOut: cfg.asset, amountIn: sellAmount, usdc: cfg.asset, weth: cfg.weth, ethUsd, usdcUsd });
 
-  const { markEquityUsdc } = await import('./lib/drawdown.js');
   const markedNow = markEquityUsdc({ usdcUnits: pos.idleUsdc, wethWei: pos.heldWeth, ethUsd, usdcUsd });
-  if (state.navUnits == null) state.navUnits = (markedNow > 0n ? markedNow : 1n).toString();
+  let currentDebt = null;
+  try {
+    const params = await client.readContract({ address: cfg.vault, abi: vaultAbi, functionName: 'strategies', args: [cfg.tradingStrategy] });
+    currentDebt = params[2];
+  } catch {
+    currentDebt = null;
+  }
+  const flows = flowsFromDebtDelta(state.lastDebt, currentDebt);
+  if (state.navUnits == null) {
+    state.navUnits = (markedNow > 0n ? markedNow : 1n).toString();
+  } else if (flows.length) {
+    const equityBefore = state.lastEquity == null ? markedNow : BigInt(state.lastEquity);
+    const adjusted = applyFlowsToUnits({ equityBefore, units: state.navUnits, flows });
+    if (adjusted.units != null) state.navUnits = adjusted.units.toString();
+  }
+  if (currentDebt != null) state.lastDebt = currentDebt.toString();
 
   const decision = decideTrading({
     now,
@@ -200,21 +218,28 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
     sleeveUsdc: null,
   });
 
+  if (decision.action === 'HALT' && persist) {
+    state.halted = true;
+    if (decision.peak != null) state.peakEquity = decision.peak.toString();
+    if (decision.equity != null) state.lastEquity = decision.equity.toString();
+    saveState(statePath, state);
+  }
+
   if (account) {
     const gas = await checkGasFloor(client, account.address, gasFloorFor(cfg, 'trading4'));
     if (!gas.ok) {
       decision.gasWarning = 'LOW_GAS';
       appendLog(paths.logFile, { type: 'LOW_GAS', agent: 'trading4', balance: gas.balance.toString(), floor: gas.floor.toString(), live });
       if (live) {
-        decision.action = 'SKIP';
-        decision.code = 'LOW_GAS';
+        decision.action = decision.action === 'HALT' ? 'HALT' : 'SKIP';
+        decision.code = decision.action === 'HALT' ? decision.code : 'LOW_GAS';
+        if (persist) saveState(statePath, state);
         return decision;
       }
     }
   }
 
   if (decision.action === 'HALT') {
-    if (persist) state.halted = true;
     appendLog(paths.logFile, { type: 'HALT', agent: 'trading4', chainId: cfg.chainId, detail: decision.detail, equity: decision.equity?.toString(), peak: decision.peak?.toString() });
     const flat = await flattenNow({ cfg, client, live, account, paths, pos, decision, now, sellOracle });
     decision.flattenResult = flat;
@@ -248,7 +273,9 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
         decision.simError = e instanceof Error ? e.message.split('\n')[0] : String(e);
       }
     } else if (account) {
-      const sent = await withSignerLock(paths.lockFile, () => sendAndWait({
+      let sent;
+      try {
+        sent = await withSignerLock(paths.lockFile, () => sendAndWait({
         publicClient: client,
         wallet: walletClientFor(account, cfg.rpcUrls),
         account,
@@ -263,7 +290,13 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
           functionName: 'executeTrade',
           args: [intentId, decision.trade.tokenIn, decision.trade.tokenOut, decision.trade.amountIn, decision.trade.minAmountOut, decision.trade.poolFee, deadline],
         },
-      }));
+        }));
+      } catch (e) {
+        if (e?.code === 'LOCK_TIMEOUT' || e?.code === 'LOCK_UNAVAILABLE') {
+          appendLog(paths.logFile, { type: 'LOCK_TIMEOUT', agent: 'trading4', detail: e.message });
+        }
+        throw e;
+      }
       decision.txHash = sent.hash;
     }
   }
@@ -318,4 +351,3 @@ if (isDirect) {
 
 void toHex;
 void erc20Abi;
-void applyFlowsToUnits;

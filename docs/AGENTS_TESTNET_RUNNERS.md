@@ -48,11 +48,7 @@ The Sepolia 0.05% pool is initialized with no usable liquidity. Agent 4 holds wh
 | `VERIYIELD_SIGNER_LOCK` | exclusive lock shared with the keeper poke. Default `$HOME/.veriyield-testnet/signer.lock` |
 | gas floor | 3B default `0.0003` ETH, Agent 4 default `0.001` ETH. Dry-run logs `LOW_GAS` as a warning. Live skips the send. |
 
-Unknown flags are errors. `--live` and `--dry-run` together are an error. The loaded key must match the configured signer. Each send waits for a receipt with status 1, uses the pending nonce, rechecks the stop file immediately before sending, and holds the signer lock. The keeper poke script must take the same lock:
-
-```bash
-flock -x "$HOME/.veriyield-testnet/signer.lock" node --experimental-strip-types scripts/agents/agent3b-runner.mjs --live
-```
+Unknown flags are errors. `--live` and `--dry-run` together are an error. The loaded key must match the configured signer. Each send waits for a receipt with status 1, uses the pending nonce, and rechecks the stop file after the pending nonce and immediately before signing. The runner takes `$HOME/.veriyield-testnet/signer.lock` itself with the same flock the poke uses (`flock -w 300` on that path). Do not wrap the runner in an outer `flock`: the lock is reentrant only inside the runner process, and a second process waits up to `VERIYIELD_LOCK_TIMEOUT_SECONDS` (default 300). If the lock times out or flock is unavailable, the runner logs `LOCK_TIMEOUT` and exits nonzero without sending.
 
 ## Agent 3B (`scripts/agents/agent3b-runner.mjs`)
 
@@ -60,15 +56,14 @@ Reads the vault, guard, Aave strategy, optional trading sleeve, USDC/USD, and `e
 
 Run it **after** the poke job. If `TestnetKeeper.preview().canAllocate` is true, 3B skips so the two allocators do not fight.
 
-Cadence: every 15 minutes at `:07`, `:22`, `:37`, and `:52`, after the poke job.
+Cadence: every 15 minutes at `:07`, `:22`, `:37`, and `:52`, after the poke job. Stop and log paths default to `$HOME/.veriyield-testnet/agent3b.stop` and `$HOME/.veriyield-testnet/agent3b.jsonl`.
 
 ```bash
 # dry-run
 node --experimental-strip-types scripts/agents/agent3b-runner.mjs
 
-# live (approval required). Same lock as the poke.
+# live (approval required). The runner takes signer.lock itself.
 VERIYIELD_AGENT_KEY_FILE=/path/to/keyfile \
-flock -x "$HOME/.veriyield-testnet/signer.lock" \
 node --experimental-strip-types scripts/agents/agent3b-runner.mjs --live
 ```
 

@@ -16,6 +16,7 @@ import { computePnl, equityUsdc, formatPnlBlock, maxDrawdownFromPeak, gasToUsdc,
 import { shadowEquityFromFills, shadowReport, aaveHoldBenchmark, SHADOW_APPROXIMATION } from './lib/shadow.js';
 import { usdcToDecimal, isoFromSeconds } from './lib/units.js';
 import { parseAbi } from 'viem';
+import { blockAtOrBefore } from './lib/blocks.js';
 
 async function quoteMainnet(client, cfg, tokenIn, tokenOut, amountIn) {
   try {
@@ -31,25 +32,7 @@ async function quoteMainnet(client, cfg, tokenIn, tokenOut, amountIn) {
   }
 }
 
-export async function blockAtOrBefore(client, timestamp) {
-  const head = await client.getBlock({ blockTag: 'latest' });
-  if (Number(head.timestamp) <= timestamp) return head;
-  let lo = 1n;
-  let hi = head.number;
-  let best = null;
-  while (lo <= hi) {
-    const mid = (lo + hi) / 2n;
-    const b = await client.getBlock({ blockNumber: mid }).catch(() => null);
-    if (!b) break;
-    if (Number(b.timestamp) <= timestamp) {
-      best = b;
-      lo = mid + 1n;
-    } else {
-      hi = mid - 1n;
-    }
-  }
-  return best;
-}
+export { blockAtOrBefore };
 
 async function readIndex(client, cfg, blockNumber) {
   if (!cfg.aavePool) return null;
@@ -110,16 +93,53 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
     usdcUsdUpdatedAt: isoFromSeconds(usdc.updatedAt),
   };
 
+  const dayStart = utcDayStart(now);
+  const dayBlock = await blockAtOrBefore(sepolia, dayStart).catch(() => null);
+  let startIndex = dayBlock ? await readIndex(sepolia, cfg, dayBlock.number) : null;
+  let endIndex = await readIndex(sepolia, cfg, null);
+  let method = 'aave liquidityIndex';
+  if (startIndex == null || endIndex == null) {
+    startIndex = dayBlock ? await strategyGrowth(sepolia, cfg, dayBlock.number) : null;
+    endIndex = await strategyGrowth(sepolia, cfg, null);
+    method = 'v1 strategy totalAssets/currentDebt growth';
+  }
+  const dailyInputs = {
+    dayStart,
+    dayBlock: dayBlock?.number?.toString?.() ?? null,
+    dayBlockTimestamp: dayBlock ? Number(dayBlock.timestamp) : null,
+    dayStartEquity: null,
+    equityNow: null,
+    reason: null,
+  };
+
   if (!cfg.tradingStrategy) {
+    const principal = await strategyGrowth(sepolia, cfg, null);
+    void principal;
+    const dayAssets = dayBlock
+      ? await sepolia.readContract({ address: cfg.aaveStrategy, abi: strategyAbi, functionName: 'totalAssets', blockNumber: dayBlock.number }).catch(() => null)
+      : null;
+    const nowAssets = await sepolia.readContract({ address: cfg.aaveStrategy, abi: strategyAbi, functionName: 'totalAssets' }).catch(() => null);
+    dailyInputs.dayStartEquity = dayAssets == null ? null : dayAssets.toString();
+    dailyInputs.equityNow = nowAssets == null ? null : nowAssets.toString();
+    dailyInputs.reason = 'trading strategy is not deployed; day-start and current inputs are the v1 Aave strategy totalAssets at the day block and at head';
+    const aave = aaveHoldBenchmark({ principalUsdc: dayAssets ?? 0n, startIndex, currentIndex: endIndex });
     return {
       schema: 'veriyield.trading-pnl/v1',
       generatedAt: new Date(nowMs).toISOString(),
       tradingStrategy: null,
       status: 'off',
-      notice: 'VeriYieldBoundedTradingStrategy is not deployed; PnL is unavailable.',
+      notice: 'VeriYieldBoundedTradingStrategy is not deployed; trading PnL is unavailable.',
       mark,
+      dailyInputs,
       pnl: null,
-      shadow: { approximation: SHADOW_APPROXIMATION, status: 'off' },
+      shadow: {
+        approximation: SHADOW_APPROXIMATION,
+        status: 'off',
+        aaveMethod: method,
+        aaveStartIndex: startIndex == null ? null : startIndex.toString(),
+        aaveEndIndex: endIndex == null ? null : endIndex.toString(),
+        aaveHoldPnlUsdc: aave.pnl == null ? null : usdcToDecimal(aave.pnl),
+      },
     };
   }
 
@@ -150,8 +170,6 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
     event: parseAbi(['event AllocationExecuted(address indexed strategy, uint256 oldDebt, uint256 newDebt)'])[0],
   }).catch(() => []);
 
-  const dayStart = utcDayStart(now);
-  const dayBlock = await blockAtOrBefore(sepolia, dayStart).catch(() => null);
   const flows = [];
   const dayFlows = [];
   for (const log of allocLogs) {
@@ -193,6 +211,9 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
   // Window starts before any funding, so equity_start is 0 and the funding inflow is subtracted once.
   const startEquity = 0n;
   const dayStartEquity = dayBlock ? await equityAt(sepolia, cfg, dayBlock.number, eth, usdc) : null;
+  dailyInputs.dayStartEquity = dayStartEquity == null ? null : dayStartEquity.toString();
+  dailyInputs.equityNow = equity.toString();
+  dailyInputs.reason = dayStartEquity == null ? 'day-start trading equity unavailable' : null;
   const pnl = computePnl({
     equityNow: equity,
     startEquity,
@@ -201,6 +222,7 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
     dayStartEquity,
     dayFlows,
     dayGasUsdc,
+    dailyReason: dailyInputs.reason,
   });
   const dd = maxDrawdownFromPeak([startEquity, equity]);
   pnl.maxDrawdownBps = Number(dd.maxDrawdownBps);
@@ -222,15 +244,11 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
   const withdrawn = flows.filter((f) => f.direction === 'out').reduce((a, f) => a + f.amount, 0n);
   const shadowPnl = shadowMarked - funded + withdrawn - gasUsdc;
 
-  let startIndex = dayBlock ? await readIndex(sepolia, cfg, dayBlock.number) : null;
-  let endIndex = await readIndex(sepolia, cfg, null);
-  let method = 'aave liquidityIndex';
-  if (startIndex == null || endIndex == null) {
-    startIndex = dayBlock ? await strategyGrowth(sepolia, cfg, dayBlock.number) : null;
-    endIndex = await strategyGrowth(sepolia, cfg, null);
-    method = 'v1 strategy totalAssets/currentDebt growth';
-  }
-  const principal = dayStartEquity ?? funded;
+  const fundedToday = dayFlows.filter((f) => f.direction === 'in').reduce((a, f) => a + f.amount, 0n);
+  const withdrawnToday = dayFlows.filter((f) => f.direction === 'out').reduce((a, f) => a + f.amount, 0n);
+  const basePrincipal = dayStartEquity == null ? 0n : dayStartEquity;
+  // A sleeve funded during the day has a zero day-start equity. Use the post-funding principal.
+  const principal = basePrincipal > 0n ? basePrincipal : (fundedToday > withdrawnToday ? fundedToday - withdrawnToday : funded);
   const aave = aaveHoldBenchmark({ principalUsdc: principal, startIndex, currentIndex: endIndex });
   aave.note = method + '; ' + aave.note;
   const shadow = shadowReport({ testnetPnl: pnl.sinceStart, shadowPnl, aavePnl: aave.pnl });
@@ -245,6 +263,7 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
     status: 'live',
     mark,
     balances: { usdc: usdcToDecimal(idle), wethWei: weth.toString() },
+    dailyInputs,
     pnl: formatPnlBlock(pnl, mark),
     shadow,
     fills: fills.map((f) => ({ txHash: f.txHash, amountIn: f.amountIn.toString(), shadowAmountOut: f.shadowAmountOut?.toString() ?? null })),

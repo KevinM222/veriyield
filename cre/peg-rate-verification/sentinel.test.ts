@@ -261,9 +261,10 @@ describe("sequencer uptime (OracleDepositHook._sequencerOk)", () => {
     expect(codes(r)).toEqual(["SEQUENCER_DOWN:CRITICAL"]);
     expect(actions(r)).toEqual(["pauseDeposits", "lowerMaxDebt"]);
   });
-  it("startedAt 0 is CRITICAL SEQUENCER_INVALID; a one-second updatedAt skew is not", () => {
+  it("startedAt 0, updatedAt 0, or updatedAt in the future is CRITICAL SEQUENCER_INVALID", () => {
     expect(codes(run(seq({ startedAt: 0n })))).toEqual(["SEQUENCER_INVALID:CRITICAL"]);
-    expect(run(seq({ updatedAt: BigInt(NOW + 1) })).tier).toBe("NORMAL");
+    expect(codes(run(seq({ updatedAt: 0n })))).toEqual(["SEQUENCER_INVALID:CRITICAL"]);
+    expect(codes(run(seq({ updatedAt: BigInt(NOW + 1) })))).toEqual(["SEQUENCER_INVALID:CRITICAL"]);
     expect(codes(run(seq({ startedAt: BigInt(NOW + 121) })))).toEqual(["SEQUENCER_INVALID:CRITICAL"]);
   });
   it("grace period boundary: up == grace is WARNING, grace + 1 is NORMAL", () => {
