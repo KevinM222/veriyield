@@ -95,6 +95,12 @@ pub fn initialize_vault(
     vault.share_mint_bump = ctx.bumps.share_mint;
     vault.vault_usdc_bump = ctx.bumps.vault_usdc;
     vault.vault_ctoken_bump = 0;
+    vault.keeper = Pubkey::default();
+    vault.rebalance_max_per_call = 0;
+    vault.min_idle_buffer = 0;
+    vault.window_start_ts = 0;
+    vault.window_moved = 0;
+    vault.last_rebalance_ts = 0;
     Ok(())
 }
 

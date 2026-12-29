@@ -47,4 +47,18 @@ pub enum VaultError {
     InvalidDepositCap,
     #[msg("Guardian cannot be the default pubkey")]
     InvalidGuardian,
+    #[msg("Only the keeper or admin may rebalance")]
+    UnauthorizedKeeper,
+    #[msg("Rebalance exceeds the 25 percent 24 hour cap")]
+    RebalanceCapExceeded,
+    #[msg("Rebalance cooldown has not elapsed")]
+    RebalanceCooldown,
+    #[msg("Rebalance exceeds the per-call maximum")]
+    RebalanceMaxExceeded,
+    #[msg("Invest would breach the idle USDC buffer")]
+    IdleBufferBreached,
+    #[msg("Rebalance maximum must be greater than zero")]
+    InvalidRebalanceMax,
+    #[msg("Keeper cannot be the default pubkey")]
+    InvalidKeeper,
 }

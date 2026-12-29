@@ -1,9 +1,7 @@
 //! VeriYield non-custodial Solana USDC vault.
 //!
-//! Later PRs add the keeper rebalance path, Squads plus timelock, app
-//! integration, fuzzing, and devnet rehearsal. This program keeps those
-//! slots: admin-only invest/divest, stored admin/guardian, and pinned
-//! Kamino accounts.
+//! Later PRs add Squads plus timelock, the CRE receiver, app integration,
+//! fuzzing, and devnet rehearsal. Rebalances go through one capped path.
 
 use anchor_lang::prelude::*;
 
@@ -13,6 +11,7 @@ pub mod events;
 pub mod instructions;
 pub mod kamino;
 pub mod math;
+pub mod rebalance;
 pub mod state;
 
 use instructions::*;
@@ -70,5 +69,29 @@ pub mod veriyield_vault {
 
     pub fn set_deposit_cap(ctx: Context<AdminConfig>, deposit_cap: u64) -> Result<()> {
         instructions::set_deposit_cap(ctx, deposit_cap)
+    }
+
+    pub fn set_keeper(ctx: Context<AdminConfig>, keeper: Pubkey) -> Result<()> {
+        instructions::set_keeper(ctx, keeper)
+    }
+
+    pub fn remove_keeper(ctx: Context<GuardianPause>) -> Result<()> {
+        instructions::remove_keeper(ctx)
+    }
+
+    pub fn set_rebalance_limits(
+        ctx: Context<AdminConfig>,
+        max_per_call: u64,
+        min_idle_buffer: u64,
+    ) -> Result<()> {
+        instructions::set_rebalance_limits(ctx, max_per_call, min_idle_buffer)
+    }
+
+    pub fn keeper_rebalance(
+        ctx: Context<KeeperRebalance>,
+        direction: RebalanceDirection,
+        amount: u64,
+    ) -> Result<()> {
+        instructions::keeper_rebalance(ctx, direction, amount)
     }
 }
