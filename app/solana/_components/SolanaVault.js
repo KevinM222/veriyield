@@ -62,20 +62,26 @@ export function SolanaVault() {
     previewAbort.current = controller;
     setError('');
     setPreview(null);
-    const response = await fetch('/api/solana-vault-simulate', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ wallet, action, amount }),
-      signal: controller.signal,
-    });
-    const body = await response.json().catch(() => null);
-    if (requestId !== previewRequest.current) return;
-    if (!response.ok || !body?.ok) {
-      setError(body?.error === 'not deployed yet' ? 'Not deployed yet' : 'Preview failed.');
-      return;
+    try {
+      const response = await fetch('/api/solana-vault-simulate', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ wallet, action, amount }),
+        signal: controller.signal,
+      });
+      const body = await response.json().catch(() => null);
+      if (requestId !== previewRequest.current) return;
+      if (!response.ok || !body?.ok) {
+        const server = typeof body?.error === 'string' ? body.error : '';
+        setError(server === 'not deployed yet' ? 'Not deployed yet' : (server ? `Preview failed. ${server}` : 'Preview failed'));
+        return;
+      }
+      setPreview(body.preview);
+    } catch (caught) {
+      if (controller.signal.aborted || requestId !== previewRequest.current) return;
+      setError(caught?.message ? `Preview failed. ${caught.message}` : 'Preview failed');
     }
-    setPreview(body.preview);
   }
 
   return (
