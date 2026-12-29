@@ -62,9 +62,15 @@ async function safe(fn) {
   }
 }
 
-async function logsFor(chain, address, event, fromBlock, toBlock) {
-  const r = await safe(() => chain.getLogs({ address, event, fromBlock, toBlock }));
-  return r.ok ? r.v : [];
+async function logsFor(chain, address, event, fromBlock, toBlock, chunk = 9000n) {
+  const out = [];
+  const step = BigInt(chunk);
+  for (let start = fromBlock; start <= toBlock; start += step) {
+    const end = start + step - 1n > toBlock ? toBlock : start + step - 1n;
+    const r = await safe(() => chain.getLogs({ address, event, fromBlock: start, toBlock: end }));
+    if (r.ok) out.push(...r.v);
+  }
+  return out;
 }
 
 async function txParties(chain, hash, receipt) {
@@ -108,7 +114,8 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
   const nowSec = Number(blockR.v.timestamp);
   const heartbeat = isoFromSeconds(nowSec);
   const head = blockR.v.number ?? (await chain.getBlockNumber());
-  const lookback = BigInt(cfg.activity.logLookbackBlocks ?? 20_000);
+  const lookback = BigInt(cfg.activity.logLookbackBlocks ?? 50_000);
+  const logChunk = BigInt(cfg.activity.logChunkBlocks ?? 9_000);
   const fromBlock = head > lookback ? head - lookback : 0n;
 
   const vaultAssets = await safe(() => chain.read(cfg.vault, vaultAbi, 'totalAssets'));
@@ -184,12 +191,12 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
   const sentinel = evaluateSentinel(snapshot, sentinelPolicyFromConfig(cfg));
 
   const keeperLogs = [
-    ...(await logsFor(chain, cfg.keeper, KEEPER_REPORTED, fromBlock, head)).map((l) => ({ log: l, type: 'poke.report' })),
-    ...(await logsFor(chain, cfg.keeper, KEEPER_ALLOC, fromBlock, head)).map((l) => ({ log: l, type: 'poke.allocate' })),
+    ...(await logsFor(chain, cfg.keeper, KEEPER_REPORTED, fromBlock, head, logChunk)).map((l) => ({ log: l, type: 'poke.report' })),
+    ...(await logsFor(chain, cfg.keeper, KEEPER_ALLOC, fromBlock, head, logChunk)).map((l) => ({ log: l, type: 'poke.allocate' })),
   ];
   const rebLogs = [
-    ...(await logsFor(chain, cfg.guard, ALLOC_EVENT, fromBlock, head)).map((l) => ({ log: l, type: 'setTargetDebt' })),
-    ...(await logsFor(chain, cfg.guard, ALLOC_REQ, fromBlock, head)).map((l) => ({ log: l, type: 'allocationRequested' })),
+    ...(await logsFor(chain, cfg.guard, ALLOC_EVENT, fromBlock, head, logChunk)).map((l) => ({ log: l, type: 'setTargetDebt' })),
+    ...(await logsFor(chain, cfg.guard, ALLOC_REQ, fromBlock, head, logChunk)).map((l) => ({ log: l, type: 'allocationRequested' })),
   ];
 
   const keeperActions = [];
@@ -227,8 +234,8 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
     const pos = await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'getPositionState'));
     const lim = await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'limits'));
     const shut = await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'isShutdown'));
-    const tradeLogs = await logsFor(chain, cfg.tradingStrategy, TRADE_EVENT, fromBlock, head);
-    const flatLogs = await logsFor(chain, cfg.tradingStrategy, FLAT_EVENT, fromBlock, head);
+    const tradeLogs = await logsFor(chain, cfg.tradingStrategy, TRADE_EVENT, fromBlock, head, logChunk);
+    const flatLogs = await logsFor(chain, cfg.tradingStrategy, FLAT_EVENT, fromBlock, head, logChunk);
     const lastActions = [];
     for (const l of [...tradeLogs, ...flatLogs].slice(-20)) {
       const action = await actionFromLog(chain, l, l.eventName === 'PositionFlattened' ? 'flattenToUSDC' : 'executeTrade', cfg.chainId);

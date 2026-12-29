@@ -84,7 +84,8 @@
     "sequencerGraceSeconds": 3600
   },
   "activity": {
-    "logLookbackBlocks": 20000,
+    "logLookbackBlocks": 50000,
+    "logChunkBlocks": 9000,
     "keeperSigner": "0x76360B6e54132e35F009BA5C9467221093b33f75",
     "rebalancerSigner": "0x76360B6e54132e35F009BA5C9467221093b33f75",
     "traderSigner": null,
