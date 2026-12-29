@@ -210,9 +210,31 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
   if (state.navUnits == null) {
     state.navUnits = (markedNow > 0n ? markedNow : 1n).toString();
   } else if (flows.length) {
-    const equityBefore = state.lastEquity == null ? markedNow : BigInt(state.lastEquity);
-    const adjusted = applyFlowsToUnits({ equityBefore, units: state.navUnits, flows });
-    if (adjusted.units != null) state.navUnits = adjusted.units.toString();
+    const { applyFlowsAtBlockEquity } = await import('./lib/drawdown.js');
+    const valued = [];
+    for (const flow of flows) {
+      const at = flow.blockNumber > 0n ? flow.blockNumber - 1n : flow.blockNumber;
+      try {
+        const positionAt = await client.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'getPositionState', blockNumber: at });
+        const ethAt = await readFeed(client, cfg.ethUsdFeed, at);
+        const usdcAt = await readFeed(client, cfg.usdcUsdFeed, at);
+        valued.push({
+          ...flow,
+          equityBefore: markEquityUsdc({
+            usdcUnits: positionAt.idleUsdc ?? positionAt[0],
+            wethWei: positionAt.heldWeth ?? positionAt[1],
+            ethUsd: ethAt,
+            usdcUsd: usdcAt,
+          }),
+        });
+      } catch (e) {
+        const detail = e instanceof Error ? e.message.split('\n')[0] : String(e);
+        appendLog(paths.logFile, { type: 'READ_FAILED', agent: 'trading4', detail });
+        return { action: 'HOLD', code: 'READ_FAILED', detail, buy: false };
+      }
+    }
+    const units = applyFlowsAtBlockEquity({ units: state.navUnits, flows: valued });
+    if (units != null) state.navUnits = units.toString();
   }
 
   const decision = decideTrading({
@@ -342,6 +364,10 @@ export async function main(argv = process.argv.slice(2)) {
   const statePath = paths.stateFile;
   if (args.initState) {
     if (!existsSync(statePath)) saveState(statePath, { ...emptyState(), initialized: true });
+    if (cfg.tradingStrategy) {
+      const { initInception } = await import('./daily-report.mjs');
+      await initInception({ cfg, sepolia: client });
+    }
   }
   const tick = async () => {
     const result = await runOnce({ cfg, client, live: args.live, account, paths, statePath, initState: args.initState, persist: args.live });

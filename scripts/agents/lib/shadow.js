@@ -40,6 +40,7 @@ export function shadowEquityFromFills({ startUsdc, fills, ethUsdAnswer, usdcUsdA
 }
 
 export function labelTestnetArtifact({ testnetPnl, shadowPnl }) {
+  if (testnetPnl == null) return { artifact: null, label: null };
   const t = BigInt(testnetPnl);
   const s = shadowPnl == null ? null : BigInt(shadowPnl);
   if (s == null) return { artifact: null, label: null };
@@ -63,7 +64,7 @@ export function shadowReport({ testnetPnl, shadowPnl, aavePnl }) {
   const artifact = labelTestnetArtifact({ testnetPnl, shadowPnl });
   return {
     approximation: SHADOW_APPROXIMATION,
-    testnetPnlUsdc: usdcToDecimal(testnetPnl),
+    testnetPnlUsdc: testnetPnl == null ? null : usdcToDecimal(testnetPnl),
     shadowPnlUsdc: shadowPnl == null ? null : usdcToDecimal(shadowPnl),
     aaveHoldPnlUsdc: aavePnl == null ? null : usdcToDecimal(aavePnl),
     testnetArtifactUsdc: artifact.artifact == null ? null : usdcToDecimal(artifact.artifact),

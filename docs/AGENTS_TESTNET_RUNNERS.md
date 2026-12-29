@@ -86,15 +86,20 @@ node --experimental-strip-types scripts/agents/agent4-runner.mjs --init-state
 
 ```bash
 node --experimental-strip-types scripts/agents/daily-report.mjs
+
+# Record inception when the sleeve is first funded. Since-start PnL stays null until this exists.
+node --experimental-strip-types scripts/agents/daily-report.mjs --init-inception
 ```
 
-Equity = USDC + WETH at Chainlink ETH/USD (USDC at USDC/USD). Since-start PnL is `equity_end - equity_start - net_inflows - gas`, with funding in positive and withdrawals negative. `equity_start` is 0 before the first funding, so holding the initial 300 USDC reports 0, not -300. Daily PnL uses the equity at the last block at or before UTC midnight, not the since-start baseline.
+Equity = USDC + WETH at Chainlink ETH/USD (USDC at USDC/USD). Daily PnL uses the equity at the last block at or before UTC midnight, net of vault-strategy transfers since that block. Since-start PnL is null with `NO_INCEPTION_SNAPSHOT` until an inception snapshot exists at `$HOME/.veriyield-testnet/pnl-inception.json`. The snapshot stores the block and equity at first funding. Later flows after that block are scanned in full and subtracted. Agent 4 `--init-state` writes the same snapshot once the trading strategy is configured. A snapshot from yesterday plus principal funded since must net those later flows; principal is never reported as profit.
 
 Shadow mainnet re-prices each testnet fill with QuoterV2 on Base mainnet at the **current** block for the same size and direction. That is a liquidity approximation, not a historical archive quote. Testnet-only gains that the shadow does not reproduce are labeled `testnet artifact`. The Aave-hold benchmark reads `getReserveData(USDC).liquidityIndex` on the configured pool at period start and end. On testnet, if that index is unreadable, it uses the v1 Aave strategy `totalAssets / currentDebt` growth instead.
 
 ## `/api/agent-activity`
 
 The route reads the live v1 vault (not the shut-down v2 vault). The `veriyield.agent-activity/v1` conventions stay: ISO-8601 times, epoch-ms entry timestamps, USDC as decimal strings, `null` when unknown. Additive `agents` object: `sentinel`, `keeper`, `rebalancer3b`, `trading4`, each with `chainId`, `heartbeat`, `status`, `lastActions[]`, and live contract limits. Trading includes a `pnl` block computed server-side from chain state and Chainlink. Responses stay `no-store`. `/api/agent-policy` is unchanged.
+
+`lastActions` come from a recent-history window (default 50,000 blocks), labeled `historyWindow`. That window is separate from PnL, which scans flows from the day-start block.
 
 `lastActions` are attributed by sender and target:
 - keeper: transactions whose `to` is TestnetKeeper `0x50fbcf3d2BF63C923b8f710A82AA919714B06513`

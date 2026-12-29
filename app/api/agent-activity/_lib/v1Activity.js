@@ -14,6 +14,45 @@ import { usdcToDecimal, isoFromSeconds, isoFromMs } from '../../../../scripts/ag
 import { sentinelPolicyFromConfig } from '../../../../scripts/agents/lib/sentinelV1.js';
 import { dedupeActions, deriveAgentStatus, isKeeperAction, isRebalancer3bAction, isTradingAction, latestActionTimeSec } from './attribution';
 
+const flowCache = { day: null, block: null, flows: null, checkpoint: null, expires: 0 };
+
+async function cachedDayFlows(chain, cfg, nowSec, head) {
+  const nowMs = Date.now();
+  const { utcDayStart } = await import('../../../../scripts/agents/lib/pnl.js');
+  const { blockAtOrBefore } = await import('../../../../scripts/agents/lib/blocks.js');
+  const { vaultStrategyTransfers } = await import('../../../../scripts/agents/lib/logs.js');
+  const day = utcDayStart(nowSec);
+  if (flowCache.day === day && flowCache.expires > nowMs && flowCache.flows) {
+    if (flowCache.checkpoint != null && flowCache.checkpoint < head) {
+      const more = await vaultStrategyTransfers(chain, {
+        asset: cfg.asset,
+        vault: cfg.vault,
+        strategy: cfg.tradingStrategy ?? cfg.aaveStrategy,
+        fromBlock: flowCache.checkpoint + 1n,
+        toBlock: head,
+      });
+      flowCache.flows = [...flowCache.flows, ...more];
+      flowCache.checkpoint = head;
+    }
+    return { dayBlock: flowCache.block, flows: flowCache.flows };
+  }
+  const dayBlock = await blockAtOrBefore(chain, utcDayStart(nowSec));
+  if (!dayBlock) throw new Error('day-start block unavailable');
+  const flows = await vaultStrategyTransfers(chain, {
+    asset: cfg.asset,
+    vault: cfg.vault,
+    strategy: cfg.tradingStrategy ?? cfg.aaveStrategy,
+    fromBlock: dayBlock.number,
+    toBlock: head,
+  });
+  flowCache.day = day;
+  flowCache.block = dayBlock;
+  flowCache.flows = flows;
+  flowCache.checkpoint = head;
+  flowCache.expires = nowMs + 60_000;
+  return { dayBlock, flows };
+}
+
 export const ACTIVITY_NOTICE_V1 =
   'Current on-chain state of the live Base Sepolia v1 vault, computed at read time. lastActions come from chain logs and receipts for the configured contracts. This is not a persisted audit history.';
 
@@ -36,7 +75,7 @@ function clientFrom(transport, cfg) {
       },
       getBlock: transport.getBlock ?? (async () => ({ timestamp: BigInt(Math.floor(Date.now() / 1000)), number: 1n })),
       getBlockNumber: transport.getBlockNumber ?? (async () => 1n),
-      getLogs: transport.getLogs ?? (async () => []),
+      getLogs: transport.getLogs ?? (async () => { throw new Error('getLogs unavailable'); }),
       getTransactionReceipt: transport.getTransactionReceipt ?? (async () => null),
       getTransaction: transport.getTransaction ?? (async () => null),
     };
@@ -125,6 +164,7 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
   const lookback = BigInt(cfg.activity.logLookbackBlocks ?? 50_000);
   const logChunk = BigInt(cfg.activity.logChunkBlocks ?? 9_000);
   const fromBlock = head > lookback ? head - lookback : 0n;
+  const historyWindow = { kind: 'recent-history', blocks: lookback.toString(), fromBlock: fromBlock.toString(), note: 'lastActions use this recent window; PnL flow scans are separate' };
 
   const vaultAssets = await safe(() => chain.read(cfg.vault, vaultAbi, 'totalAssets', undefined, pin));
   const vaultIdle = await safe(() => chain.read(cfg.vault, vaultAbi, 'totalIdle', undefined, pin));
@@ -263,7 +303,69 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
     partial: false,
     errors: [],
     dailyPnlReason: 'trading strategy is not deployed',
+    historyWindow: null,
   };
+
+  if (!cfg.tradingStrategy) {
+    const aaveErrors = [];
+    let pnl = null;
+    try {
+      const assetsNow = await safe(() => chain.read(cfg.aaveStrategy, strategyAbi, 'totalAssets', undefined, pin));
+      if (!assetsNow.ok) throw new Error(assetsNow.e);
+      const scanned = await cachedDayFlows(chain, cfg, nowSec, head);
+      const dayAssets = await safe(() => chain.read(cfg.aaveStrategy, strategyAbi, 'totalAssets', undefined, scanned.dayBlock.number));
+      if (!dayAssets.ok) throw new Error(dayAssets.e);
+      const { loadInception, sinceStartFromSnapshot, NO_INCEPTION } = await import('../../../../scripts/agents/lib/inception.js');
+      const inception = loadInception();
+      const computed = computePnl({
+        equityNow: assetsNow.v,
+        startEquity: dayAssets.v,
+        flows: [],
+        gasUsdc: 0n,
+        dayStartEquity: dayAssets.v,
+        dayFlows: scanned.flows,
+        dayGasUsdc: 0n,
+      });
+      computed.sinceStart = null;
+      computed.sinceStartReason = NO_INCEPTION;
+      if (inception?.block != null) {
+        const { vaultStrategyTransfers } = await import('../../../../scripts/agents/lib/logs.js');
+        const after = await vaultStrategyTransfers(chain, {
+          asset: cfg.asset,
+          vault: cfg.vault,
+          strategy: cfg.aaveStrategy,
+          fromBlock: BigInt(inception.block) + 1n,
+          toBlock: head,
+        });
+        const since = sinceStartFromSnapshot({ equityNow: assetsNow.v, snapshot: inception, flowsAfter: after });
+        computed.sinceStart = since.sinceStart;
+        computed.sinceStartReason = since.reason;
+      }
+      pnl = formatPnlBlock(computed, {
+        price: ethRound.ok ? (Number(ethRound.v[1]) / 1e8).toFixed(8) : null,
+        feed: cfg.ethUsdFeed,
+        updatedAtIso: ethRound.ok ? isoFromSeconds(ethRound.v[3]) : null,
+        ageSeconds: ethRound.ok ? nowSec - Number(ethRound.v[3]) : null,
+      });
+      pnl.sinceStartReason = computed.sinceStartReason;
+      pnl.subject = 'v1-aave';
+    } catch (e) {
+      aaveErrors.push(e instanceof Error ? e.message.split('\n')[0] : String(e));
+      pnl = {
+        equityUsdc: null,
+        dailyPnlUsdc: null,
+        sinceStartPnlUsdc: null,
+        dailyPnlReason: 'flows incomplete, PnL null',
+        sinceStartReason: 'NO_INCEPTION_SNAPSHOT',
+        subject: 'v1-aave',
+      };
+    }
+    trading.pnl = pnl;
+    trading.dailyPnlReason = pnl?.dailyPnlReason ?? trading.dailyPnlReason;
+    trading.errors = aaveErrors;
+    trading.partial = aaveErrors.length > 0;
+    trading.notice = 'Trading strategy is not deployed. pnl is the v1 Aave strategy, net of vault transfers. Since-start stays null without an inception snapshot.';
+  }
 
   if (cfg.tradingStrategy) {
     const pos = await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'getPositionState'));
@@ -289,13 +391,17 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
       const weth = pos.v.heldWeth ?? pos.v[1];
       const eq = equityUsdc({ usdcUnits: idle, wethWei: weth, ethUsdAnswer: ethRound.v[1], usdcUsdAnswer: feedRound.v[1] });
       let gasWei = 0n;
+      let gasUnknown = false;
       for (const a of lastActions) {
         if (!a.txHash) continue;
         const rec = await safe(() => chain.getTransactionReceipt({ hash: a.txHash }));
         if (rec.ok && rec.v) gasWei += rec.v.gasUsed * (rec.v.effectiveGasPrice ?? 0n);
-        else tradeLogErrors.push('receipt ' + a.txHash + ': ' + (rec.e ?? 'missing'));
+        else {
+          gasUnknown = true;
+          tradeLogErrors.push('receipt ' + a.txHash + ': ' + (rec.e ?? 'missing'));
+        }
       }
-      const gas = gasToUsdc(gasWei, ethRound.v[1], feedRound.v[1]);
+      const gas = gasUnknown ? null : gasToUsdc(gasWei, ethRound.v[1], feedRound.v[1]);
       const flows = [];
       let flowsIncomplete = false;
       try {
@@ -318,20 +424,43 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
         flowsIncomplete = true;
         tradeLogErrors.push('flows incomplete: ' + (e instanceof Error ? e.message.split('\n')[0] : String(e)));
       }
-      const start = 0n;
+      const { loadInception, sinceStartFromSnapshot, NO_INCEPTION } = await import('../../../../scripts/agents/lib/inception.js');
+      const inception = loadInception();
       const computed = computePnl({
         equityNow: eq,
-        startEquity: start,
-        flows: flowsIncomplete ? [] : flows,
-        gasUsdc: gas,
+        startEquity: inception?.equity != null ? BigInt(inception.equity) : eq,
+        flows: [],
+        gasUsdc: gas ?? 0n,
         dayStartEquity: null,
         dailyReason: flowsIncomplete ? 'flows incomplete, PnL null' : 'day-start equity is not read on this route; daily PnL is reported by the daily report',
       });
-      if (flowsIncomplete) {
-        computed.sinceStart = null;
-        computed.daily = null;
+      computed.sinceStart = null;
+      computed.sinceStartPct = null;
+      computed.sinceStartReason = NO_INCEPTION;
+      if (inception?.block != null && !flowsIncomplete && !gasUnknown && chain._pc) {
+        try {
+          const { vaultStrategyTransfers } = await import('../../../../scripts/agents/lib/logs.js');
+          const after = await vaultStrategyTransfers(chain._pc, {
+            asset: cfg.asset,
+            vault: cfg.vault,
+            strategy: cfg.tradingStrategy,
+            fromBlock: BigInt(inception.block) + 1n,
+            toBlock: head,
+          });
+          const since = sinceStartFromSnapshot({ equityNow: eq, snapshot: inception, flowsAfter: after, gasUsdc: gas });
+          computed.sinceStart = since.sinceStart;
+          computed.sinceStartReason = since.reason;
+        } catch (e) {
+          computed.sinceStart = null;
+          computed.sinceStartReason = 'flows incomplete, PnL null';
+          tradeLogErrors.push('since-start flows incomplete: ' + (e instanceof Error ? e.message.split('\n')[0] : String(e)));
+        }
       }
-      computed.maxDrawdownBps = Number(maxDrawdownFromPeak([start, eq]).maxDrawdownBps);
+      if (flowsIncomplete || gasUnknown) {
+        computed.daily = null;
+        computed.dailyReason = flowsIncomplete ? 'flows incomplete, PnL null' : 'gas unknown: receipt missing';
+      }
+      computed.maxDrawdownBps = Number(maxDrawdownFromPeak([eq, eq]).maxDrawdownBps);
       const mark = {
         price: (Number(ethRound.v[1]) / 1e8).toFixed(8),
         feed: cfg.ethUsdFeed,
@@ -514,6 +643,7 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
       totalAssets: vaultAssets.ok ? usdcToDecimal(vaultAssets.v) : null,
       totalIdle: vaultIdle.ok ? usdcToDecimal(vaultIdle.v) : null,
     },
+    historyWindow,
   };
 }
 
@@ -542,6 +672,7 @@ export function buildV1ActivityResponse(run, query, { nowMs, stale, runner }) {
       totalIdle: run.facts.totalIdle,
     },
     agents: run.agents,
+    historyWindow: run.historyWindow ?? null,
     entries,
     ...(nextCursor ? { nextCursor } : {}),
   };

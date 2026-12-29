@@ -19,9 +19,7 @@ import { parseAbi } from 'viem';
 import { blockAtOrBefore } from './lib/blocks.js';
 import { vaultStrategyTransfers } from './lib/logs.js';
 import { timeWeightedAave } from './lib/benchmark.js';
-import { defaultStateDir } from './lib/runner.js';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { loadInception, saveInception, sinceStartFromSnapshot, NO_INCEPTION, inceptionPath } from './lib/inception.js';
 
 async function quoteMainnet(client, cfg, tokenIn, tokenOut, amountIn) {
   try {
@@ -118,8 +116,7 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
   };
 
   const head = await sepolia.getBlockNumber();
-  const inceptionPath = join(defaultStateDir(), 'pnl-inception.json');
-  const inception = existsSync(inceptionPath) ? JSON.parse(readFileSync(inceptionPath, 'utf8')) : null;
+  const inception = loadInception();
 
   async function periodFlows(strategy, fromBlock) {
     if (fromBlock == null) return { ok: false, flows: [], error: 'period start block unavailable' };
@@ -160,36 +157,58 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
     const errors = scanned.ok ? [] : [scanned.error];
     if (!scanned.ok || dayAssets == null || nowAssets == null) {
       dailyInputs.reason = !scanned.ok ? 'flows incomplete, PnL null' : 'day-start or current Aave equity unavailable';
+      pnl = {
+        equityUsdc: nowAssets == null ? null : usdcToDecimal(nowAssets),
+        dailyPnlUsdc: null,
+        dailyPnlPct: null,
+        sinceStartPnlUsdc: null,
+        sinceStartPnlPct: null,
+        maxDrawdownBps: null,
+        dailyPnlReason: dailyInputs.reason,
+        sinceStartReason: NO_INCEPTION,
+      };
     } else {
       const computed = computePnl({
         equityNow: nowAssets,
-        startEquity: inception?.equity != null ? BigInt(inception.equity) : 0n,
+        startEquity: inception?.equity != null ? BigInt(inception.equity) : dayAssets,
         flows: [],
         gasUsdc: 0n,
         dayStartEquity: dayAssets,
         dayFlows,
         dayGasUsdc: 0n,
       });
-      if (inception?.equity == null) {
+      let sinceFlows = [];
+      if (inception?.block != null) {
+        const sinceScan = await periodFlows(cfg.aaveStrategy, BigInt(inception.block) + 1n);
+        if (!sinceScan.ok) {
+          partial = true;
+          errors.push(sinceScan.error);
+          computed.sinceStart = null;
+          computed.sinceStartReason = 'flows incomplete, PnL null';
+        } else {
+          sinceFlows = sinceScan.flows;
+          const since = sinceStartFromSnapshot({ equityNow: nowAssets, snapshot: inception, flowsAfter: sinceFlows });
+          computed.sinceStart = since.sinceStart;
+          computed.sinceStartReason = since.reason;
+        }
+      } else {
         computed.sinceStart = null;
         computed.sinceStartPct = null;
-        computed.dailyReason = null;
+        computed.sinceStartReason = NO_INCEPTION;
       }
       pnl = formatPnlBlock(computed, mark);
-      if (inception?.equity == null) {
-        pnl.sinceStartPnlUsdc = null;
-        pnl.sinceStartPnlPct = null;
-        pnl.sinceStartReason = 'inception snapshot missing';
-      }
+      pnl.sinceStartReason = computed.sinceStartReason ?? null;
       dailyInputs.reason = null;
     }
-    const indexed = scanned.ok ? await withFlowIndexes(dayFlows) : [];
-    const bench = timeWeightedAave({
-      startEquity: dayAssets ?? 0n,
-      startIndex,
-      endIndex,
-      flows: indexed,
-    });
+    const indexed = scanned.ok && !partial ? await withFlowIndexes(dayFlows) : [];
+    const bench = partial
+      ? { pnl: null, reason: 'partial report; Aave benchmark omitted' }
+      : timeWeightedAave({
+          startEquity: dayAssets ?? 0n,
+          startIndex,
+          endIndex,
+          flows: indexed,
+        });
     return {
       schema: 'veriyield.trading-pnl/v1',
       generatedAt: new Date(nowMs).toISOString(),
@@ -256,7 +275,9 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
   const fills = [];
   for (const log of [...tradeLogs, ...flatLogs]) {
     const receipt = await sepolia.getTransactionReceipt({ hash: log.transactionHash }).catch(() => null);
-    if (receipt) {
+    if (!receipt) {
+      flowError = flowError ?? ('receipt missing for ' + log.transactionHash);
+    } else {
       const g = receipt.gasUsed * (receipt.effectiveGasPrice ?? 0n);
       gasWei += g;
       if (dayBlock && receipt.blockNumber > dayBlock.number) dayGasWei += g;
@@ -278,8 +299,13 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
 
   const gasUsdc = gasToUsdc(gasWei, eth.answer, usdc.answer);
   const dayGasUsdc = gasToUsdc(dayGasWei, eth.answer, usdc.answer);
-  // Window starts before any funding, so equity_start is 0 and the funding inflow is subtracted once.
   const startEquity = inception?.equity != null ? BigInt(inception.equity) : null;
+  let sinceStartFlows = [];
+  if (inception?.block != null && !flowError) {
+    const sinceScan = await periodFlows(cfg.tradingStrategy, BigInt(inception.block) + 1n);
+    if (!sinceScan.ok) flowError = sinceScan.error;
+    else sinceStartFlows = sinceScan.flows;
+  }
   const dayStartEquity = dayBlock ? await equityAt(sepolia, cfg, dayBlock.number, eth, usdc) : null;
   dailyInputs.dayStartEquity = dayStartEquity == null ? null : dayStartEquity.toString();
   dailyInputs.equityNow = equity.toString();
@@ -287,16 +313,21 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
   const pnl = computePnl({
     equityNow: equity,
     startEquity: startEquity ?? 0n,
-    flows: startEquity == null ? [] : flows,
-    gasUsdc,
+    flows: [],
+    gasUsdc: flowError ? 0n : gasUsdc,
     dayStartEquity: flowError ? null : dayStartEquity,
     dayFlows: flowError ? [] : dayFlows,
-    dayGasUsdc,
+    dayGasUsdc: flowError ? 0n : dayGasUsdc,
     dailyReason: dailyInputs.reason,
   });
   if (flowError || startEquity == null) {
     pnl.sinceStart = null;
     pnl.sinceStartPct = null;
+    pnl.sinceStartReason = flowError ? 'flows incomplete, PnL null' : NO_INCEPTION;
+  } else {
+    const since = sinceStartFromSnapshot({ equityNow: equity, snapshot: inception, flowsAfter: sinceStartFlows, gasUsdc });
+    pnl.sinceStart = since.sinceStart;
+    pnl.sinceStartReason = since.reason;
   }
   if (flowError) {
     pnl.daily = null;
@@ -324,10 +355,12 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
 
   const indexedFlows = [];
   for (const f of dayFlows) indexedFlows.push({ ...f, index: await readIndex(sepolia, cfg, f.blockNumber) });
-  const bench = timeWeightedAave({ startEquity: dayStartEquity ?? 0n, startIndex, endIndex, flows: indexedFlows });
+  const bench = flowError
+    ? { pnl: null, reason: 'partial report; Aave benchmark omitted' }
+    : timeWeightedAave({ startEquity: dayStartEquity ?? 0n, startIndex, endIndex, flows: indexedFlows });
   const aave = { pnl: bench.pnl, note: bench.reason ?? 'time-weighted Aave index from each flow block' };
   aave.note = method + '; ' + aave.note;
-  const shadow = shadowReport({ testnetPnl: pnl.sinceStart, shadowPnl, aavePnl: aave.pnl });
+  const shadow = shadowReport({ testnetPnl: pnl.sinceStart, shadowPnl: flowError ? null : shadowPnl, aavePnl: aave.pnl });
   shadow.aaveMethod = method;
   shadow.aaveStartIndex = startIndex == null ? null : startIndex.toString();
   shadow.aaveEndIndex = endIndex == null ? null : endIndex.toString();
@@ -349,9 +382,41 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
   };
 }
 
-export async function main() {
+export async function initInception({ cfg, sepolia }) {
+  const block = await sepolia.getBlock({ blockTag: 'latest' });
+  const strategy = cfg.tradingStrategy ?? cfg.aaveStrategy;
+  let equity;
+  if (cfg.tradingStrategy) {
+    const position = await sepolia.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'getPositionState' });
+    const eth = await readFeed(sepolia, cfg.ethUsdFeed);
+    const usdc = await readFeed(sepolia, cfg.usdcUsdFeed);
+    equity = equityUsdc({
+      usdcUnits: position.idleUsdc ?? position[0],
+      wethWei: position.heldWeth ?? position[1],
+      ethUsdAnswer: eth.answer,
+      usdcUsdAnswer: usdc.answer,
+    });
+  } else {
+    equity = await sepolia.readContract({ address: cfg.aaveStrategy, abi: strategyAbi, functionName: 'totalAssets' });
+  }
+  const snapshot = {
+    block: block.number.toString(),
+    equity: equity.toString(),
+    strategy,
+    createdAt: new Date().toISOString(),
+  };
+  saveInception(snapshot);
+  return { path: inceptionPath(), snapshot };
+}
+
+export async function main(argv = process.argv.slice(2)) {
   const cfg = loadAgentConfig();
   const sepolia = publicClientFor(cfg.rpcUrls);
+  if (argv.includes('--init-inception')) {
+    const created = await initInception({ cfg, sepolia });
+    process.stdout.write(JSON.stringify(created, null, 2) + '\n');
+    return;
+  }
   const mainnet = publicClientFor(cfg.mainnetShadow.rpcUrls, chainForId(8453));
   const report = await buildDailyReport({ cfg, sepolia, mainnet });
   process.stdout.write(JSON.stringify(report, null, 2) + '\n');

@@ -9,9 +9,13 @@ import { assertExpectedSigner, envPaths, gasFloorFor, withSignerLock, acquireSig
 import { evaluateSleeveMove, flowsFromTransfers } from '../scripts/agents/lib/drawdown.js';
 import { getLogsChunked } from '../scripts/agents/lib/logs.js';
 import { timeWeightedAave } from '../scripts/agents/lib/benchmark.js';
+import { sinceStartFromSnapshot, NO_INCEPTION } from '../scripts/agents/lib/inception.js';
+import { shadowReport } from '../scripts/agents/lib/shadow.js';
+import { applyFlowsAtBlockEquity } from '../scripts/agents/lib/drawdown.js';
 import { computePnl as computePnlAgain } from '../scripts/agents/lib/pnl.js';
 import { blockAtOrBefore } from '../scripts/agents/lib/blocks.js';
 import { loadAgentConfig } from '../scripts/agents/lib/loadConfig.js';
+import { buildDailyReport } from '../scripts/agents/daily-report.mjs';
 import { dedupeActions } from '../app/api/agent-activity/_lib/attribution.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { shadowFill, shadowEquityFromFills, labelTestnetArtifact, aaveHoldBenchmark, SHADOW_APPROXIMATION } from '../scripts/agents/lib/shadow.js';
@@ -446,5 +450,72 @@ time.sleep(5)
     });
     // 100 grows 10%; the later 50 grows from 1050 to 1100.
     assert.equal(bench.pnl, 10n * U + (50n * U * 1_100n) / 1_050n - 50n * U);
+  });
+  it('since-start is null without an inception snapshot and nets later principal', () => {
+    const missing = sinceStartFromSnapshot({ equityNow: 1_761_429_009n, snapshot: null, flowsAfter: [] });
+    assert.equal(missing.sinceStart, null);
+    assert.equal(missing.reason, NO_INCEPTION);
+    const later = sinceStartFromSnapshot({
+      equityNow: 300n * U,
+      snapshot: { block: '10', equity: '0' },
+      flowsAfter: [{ direction: 'in', amount: 300n * U }],
+    });
+    assert.equal(later.sinceStart, 0n);
+  });
+  it('shadow report accepts a null since-start PnL', () => {
+    const report = shadowReport({ testnetPnl: null, shadowPnl: null, aavePnl: null });
+    assert.equal(report.testnetPnlUsdc, null);
+    assert.equal(report.testnetArtifactUsdc, null);
+  });
+  it('values a flow at the equity of its own block', () => {
+    const units = applyFlowsAtBlockEquity({
+      units: 300n * U,
+      flows: [{ direction: 'in', amount: 50n * U, equityBefore: 270n * U }],
+    });
+    assert.ok(units > 300n * U);
+  });
+  it('trading daily report stays partial when inception is missing or a log read fails', async () => {
+    const cfg = { ...loadAgentConfig(), tradingStrategy: '0x1111111111111111111111111111111111111111' };
+    const head = 100_000n;
+    const nowSec = 1_798_555_200;
+    const client = (failLogs) => ({
+      async getBlock({ blockNumber } = {}) {
+        const n = blockNumber ?? head;
+        return { number: n, timestamp: BigInt(nowSec) - (head - n) * 2n };
+      },
+      async getBlockNumber() { return head; },
+      async readContract({ functionName }) {
+        if (functionName === 'latestRoundData') return [1n, 2_000n * 100_000_000n, 0n, BigInt(nowSec), 1n];
+        if (functionName === 'decimals') return 8;
+        if (functionName === 'description') return 'feed';
+        if (functionName === 'getPositionState') return [300n * U, 0n, 0n, 0n, 0n, 0n, false];
+        if (functionName === 'getReserveData') return [0n, 10n ** 27n];
+        if (functionName === 'totalAssets') return 300n * U;
+        if (functionName === 'strategies') return [true, 0n, 300n * U];
+        throw new Error('unexpected ' + functionName);
+      },
+      async getLogs() {
+        if (failLogs) throw new Error('log chunk failed');
+        return [];
+      },
+      async getTransactionReceipt() { return null; },
+    });
+    const prev = process.env.VERIYIELD_PNL_INCEPTION;
+    process.env.VERIYIELD_PNL_INCEPTION = join(tmpdir(), 'missing-inception-' + Date.now() + '.json');
+    try {
+      const missing = await buildDailyReport({ cfg, sepolia: client(false), mainnet: client(false), nowMs: nowSec * 1000 });
+      assert.equal(missing.pnl.sinceStartPnlUsdc, null);
+      assert.equal(missing.pnl.sinceStartReason, NO_INCEPTION);
+      assert.equal(missing.shadow.testnetPnlUsdc, null);
+      const failed = await buildDailyReport({ cfg, sepolia: client(true), mainnet: client(true), nowMs: nowSec * 1000 });
+      assert.equal(failed.partial, true);
+      assert.equal(failed.pnl.dailyPnlUsdc, null);
+      assert.equal(failed.pnl.sinceStartPnlUsdc, null);
+      assert.equal(failed.shadow.aaveHoldPnlUsdc, null);
+      assert.ok(failed.errors.length > 0);
+    } finally {
+      if (prev == null) delete process.env.VERIYIELD_PNL_INCEPTION;
+      else process.env.VERIYIELD_PNL_INCEPTION = prev;
+    }
   });
 });

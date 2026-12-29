@@ -91,14 +91,15 @@ export function formatPnlBlock(pnl, mark) {
     equityUsdc: usdcToDecimal(pnl.equityNow),
     dailyPnlUsdc: pnl.daily == null ? null : usdcToDecimal(pnl.daily),
     dailyPnlPct: pnl.dailyPct,
-    sinceStartPnlUsdc: usdcToDecimal(pnl.sinceStart),
-    sinceStartPnlPct: pnl.sinceStartPct,
+    sinceStartPnlUsdc: pnl.sinceStart == null ? null : usdcToDecimal(pnl.sinceStart),
+    sinceStartPnlPct: pnl.sinceStart == null ? null : pnl.sinceStartPct,
     maxDrawdownBps: pnl.maxDrawdownBps ?? null,
     markPrice: mark?.price ?? null,
     feed: mark?.feed ?? null,
     roundUpdatedAt: mark?.updatedAtIso ?? null,
     roundAgeSeconds: mark?.ageSeconds ?? null,
     dailyPnlReason: pnl.daily == null ? (pnl.dailyReason ?? 'day-start equity unavailable') : null,
+    sinceStartReason: pnl.sinceStart == null ? (pnl.sinceStartReason ?? 'NO_INCEPTION_SNAPSHOT') : null,
   };
 }
 

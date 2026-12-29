@@ -41,20 +41,22 @@ export async function getLogsChunked(client, query, { chunk = 9_000n, retries = 
 
 /** Asset transfers between the vault and a strategy. Debt reports do not move tokens. */
 export async function vaultStrategyTransfers(client, { asset, vault, strategy, fromBlock, toBlock }) {
-  const inbound = await getLogsChunked(client, {
-    address: asset,
-    event: TRANSFER_EVENT,
-    args: { from: vault, to: strategy },
-    fromBlock,
-    toBlock,
-  });
-  const outbound = await getLogsChunked(client, {
-    address: asset,
-    event: TRANSFER_EVENT,
-    args: { from: strategy, to: vault },
-    fromBlock,
-    toBlock,
-  });
+  const [inbound, outbound] = await Promise.all([
+    getLogsChunked(client, {
+      address: asset,
+      event: TRANSFER_EVENT,
+      args: { from: vault, to: strategy },
+      fromBlock,
+      toBlock,
+    }),
+    getLogsChunked(client, {
+      address: asset,
+      event: TRANSFER_EVENT,
+      args: { from: strategy, to: vault },
+      fromBlock,
+      toBlock,
+    }),
+  ]);
   const flows = [
     ...inbound.map((log) => ({ direction: 'in', amount: log.args.value, blockNumber: log.blockNumber, txHash: log.transactionHash })),
     ...outbound.map((log) => ({ direction: 'out', amount: log.args.value, blockNumber: log.blockNumber, txHash: log.transactionHash })),

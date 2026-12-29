@@ -100,7 +100,10 @@ function mockTransport(over = {}) {
       if (t === cfg.sequencerFeed.toLowerCase()) return encode(seqAbi, 'isTestnetSequencerBypass', true);
       throw new Error('unexpected call ' + to + ' ' + data.slice(0, 10));
     },
-    async getBlock() { return { timestamp: BigInt(NOW_SEC), number: 20_000_000n }; },
+    async getBlock({ blockNumber } = {}) {
+      const n = blockNumber ?? 20_000_000n;
+      return { timestamp: BigInt(NOW_SEC) - (20_000_000n - n) * 2n, number: n };
+    },
     async getBlockNumber() { return 20_000_000n; },
     async getLogs({ address, event } = {}) {
       const a = String(address ?? '').toLowerCase();
@@ -158,7 +161,8 @@ describe('GET /api/agent-activity handler (mocked v1 chain)', () => {
     expect(j.agents.rebalancer3b.lastActions).toEqual([]);
     expect(j.agents.rebalancer3b.isAllocator).toBe(false);
     expect(j.agents.trading4.status).toBe('off');
-    expect(j.agents.trading4.pnl).toBeNull();
+    expect(j.agents.trading4.pnl?.sinceStartPnlUsdc ?? null).toBeNull();
+    expect(j.agents.trading4.pnl?.sinceStartReason).toBe('NO_INCEPTION_SNAPSHOT');
     expect(j.agents.trading4.strategy).toBeNull();
     expect(j.updatedAt).toBe(new Date(NOW).toISOString());
     for (const e of j.entries) {
@@ -264,8 +268,8 @@ describe('GET /api/agent-activity handler (mocked v1 chain)', () => {
   it('marks daily PnL null with a reason while trading is off', async () => {
     const transport = mockTransport();
     const j = await body(await activityGet(URL_BASE, { transport, now: () => NOW, state: fresh(), cfg }));
-    expect(j.agents.trading4.pnl).toBeNull();
-    expect(j.agents.trading4.dailyPnlReason).toMatch(/not deployed/);
+    expect(j.agents.trading4.pnl?.sinceStartPnlUsdc ?? null).toBeNull();
+    expect(j.agents.trading4.pnl?.sinceStartReason).toBe('NO_INCEPTION_SNAPSHOT');
   });
 
   it('applies source filters: guardrail and agent_firm are valid and empty', async () => {

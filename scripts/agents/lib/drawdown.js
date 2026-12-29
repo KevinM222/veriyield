@@ -77,6 +77,17 @@ export function flowsFromTransfers(transfers, { vault, strategy }) {
  * Drawdown decision from strategy equity and token-transfer flows.
  * A read failure fails closed: no buy, and HALT stays evaluable later.
  */
+/** Apply each flow at the equity read for that flow's block, so an earlier loss is not diluted. */
+export function applyFlowsAtBlockEquity({ units, flows }) {
+  let u = units == null ? null : BigInt(units);
+  for (const f of flows ?? []) {
+    if (f.equityBefore == null) throw new Error('flow equity unavailable');
+    const next = applyFlowsToUnits({ equityBefore: f.equityBefore, units: u, flows: [f] });
+    u = next.units;
+  }
+  return u;
+}
+
 export function evaluateSleeveMove({ equity, equityBefore, peakNav, units, flows, readError, maxDrawdownBps = 500 }) {
   if (readError) {
     return { action: 'HOLD', code: 'READ_FAILED', halt: false, buy: false, detail: String(readError), units, peakNav };
