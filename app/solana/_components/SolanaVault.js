@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSelectedWalletAccount } from '@solana/react';
 import { glossaryText } from '../_lib/glossary';
 import { SolanaInfoTip } from './SolanaInfoTip';
@@ -23,9 +23,16 @@ export function SolanaVault() {
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState('');
   const wallet = account?.address || '';
+  const previewRequest = useRef(0);
+  const previewAbort = useRef(null);
 
   useEffect(() => {
     let cancelled = false;
+    setView(null);
+    setPreview(null);
+    setError('');
+    previewRequest.current += 1;
+    previewAbort.current?.abort();
     const query = wallet ? `?wallet=${encodeURIComponent(wallet)}` : '';
     fetch(`/api/solana-vault${query}`)
       .then((response) => response.json())
@@ -40,7 +47,19 @@ export function SolanaVault() {
     };
   }, [wallet]);
 
+  function clearPreview() {
+    previewRequest.current += 1;
+    previewAbort.current?.abort();
+    setPreview(null);
+    setError('');
+  }
+
   async function onPreview() {
+    const requestId = previewRequest.current + 1;
+    previewRequest.current = requestId;
+    previewAbort.current?.abort();
+    const controller = new AbortController();
+    previewAbort.current = controller;
     setError('');
     setPreview(null);
     const response = await fetch('/api/solana-vault-simulate', {
@@ -48,8 +67,10 @@ export function SolanaVault() {
       credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ wallet, action, amount }),
+      signal: controller.signal,
     });
     const body = await response.json().catch(() => null);
+    if (requestId !== previewRequest.current) return;
     if (!response.ok || !body?.ok) {
       setError(body?.error === 'not deployed yet' ? 'Not deployed yet' : 'Preview failed.');
       return;
@@ -100,7 +121,7 @@ export function SolanaVault() {
           <>
             <label className="mt-3 block text-sm text-gray-300" htmlFor="vault-preview-action">
               Action
-              <select id="vault-preview-action" value={action} onChange={(event) => setAction(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white">
+              <select id="vault-preview-action" value={action} onChange={(event) => { setAction(event.target.value); clearPreview(); }} className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white">
                 <option value="deposit">Deposit</option>
                 <option value="withdraw">Withdraw</option>
                 <option value="redeem">Redeem</option>
@@ -108,7 +129,7 @@ export function SolanaVault() {
             </label>
             <label className="mt-3 block text-sm text-gray-300" htmlFor="vault-preview-amount">
               Amount
-              <input id="vault-preview-amount" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white" />
+              <input id="vault-preview-amount" inputMode="decimal" value={amount} onChange={(event) => { setAmount(event.target.value); clearPreview(); }} className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white" />
             </label>
             <button type="button" onClick={onPreview} disabled={!sessionReady || !amount.trim()} className="mt-3 min-h-11 rounded-lg bg-cyan px-5 text-sm font-semibold text-navy disabled:bg-slate-700 disabled:text-slate-100">
               Preview (simulation only)
