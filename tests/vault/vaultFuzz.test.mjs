@@ -57,7 +57,7 @@ function snapshot(ctx, user) {
 }
 
 function assertInvariants(before, after, userAction) {
-  if (after.assets === 0n) assert.equal(after.supply, 0n);
+  if (after.assets === 0n) assert.ok(after.supply <= 1_000n);
   if (after.supply > 0n) {
     const proRata = convertToAssets(after.shares, after.assets, after.supply);
     assert.ok(proRata <= after.assets);

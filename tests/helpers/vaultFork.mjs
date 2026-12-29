@@ -82,6 +82,7 @@ export async function deriveVaultAddresses() {
     shareMint: await pda([Buffer.from('share-mint'), mint]),
     vaultUsdc: await pda([Buffer.from('vault-usdc'), mint]),
     vaultCtoken: await pda([Buffer.from('vault-ctoken'), mint]),
+    deadShares: await pda([Buffer.from('dead-shares'), mint]),
   };
 }
 
@@ -232,6 +233,7 @@ export async function setupVaultFork({ depositCap = 50_000_000_000n, initialize 
     vaultIx('initialize_vault', {
       upgrade_authority: admin.address,
       admin: admin.address,
+      admin_multisig: guardian.address,
       guardian: guardian.address,
       program: VAULT_PROGRAM_ID,
       program_data: programDataAddress(svm, VAULT_PROGRAM_ID),
@@ -240,6 +242,7 @@ export async function setupVaultFork({ depositCap = 50_000_000_000n, initialize 
       vault_authority: pdas.authority,
       share_mint: pdas.shareMint,
       vault_usdc: pdas.vaultUsdc,
+      dead_shares: pdas.deadShares,
       token_program: TOKEN_PROGRAM_ADDRESS,
       system_program: SYSTEM_PROGRAM,
       rent: RENT_SYSVAR,
@@ -291,6 +294,7 @@ export async function initializeVault(ctx, upgradeAuthority = ctx.admin, admin =
     vaultIx('initialize_vault', {
       upgrade_authority: upgradeAuthority.address,
       admin: admin.address,
+      admin_multisig: ctx.guardian.address,
       guardian: ctx.guardian.address,
       program: VAULT_PROGRAM_ID,
       program_data: programDataAddress(ctx.svm, VAULT_PROGRAM_ID),
@@ -299,6 +303,7 @@ export async function initializeVault(ctx, upgradeAuthority = ctx.admin, admin =
       vault_authority: ctx.pdas.authority,
       share_mint: ctx.pdas.shareMint,
       vault_usdc: ctx.pdas.vaultUsdc,
+      dead_shares: ctx.pdas.deadShares,
       token_program: TOKEN_PROGRAM_ADDRESS,
       system_program: SYSTEM_PROGRAM,
       rent: RENT_SYSVAR,

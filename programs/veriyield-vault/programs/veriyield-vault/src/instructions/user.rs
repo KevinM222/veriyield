@@ -134,6 +134,9 @@ pub fn deposit(ctx: Context<UserVault>, assets: u64, min_shares_out: u64) -> Res
     );
 
     let (assets_before, shares_before) = ctx.accounts.refresh_and_total_assets()?;
+    let reserve = load_reserve_view(&ctx.accounts.reserve.to_account_info())?;
+    let kamino_value = ctoken_value(&reserve, ctx.accounts.vault_ctoken.amount)?;
+    realize_kamino(&mut ctx.accounts.vault, kamino_value)?;
     let projected = assets_before
         .checked_add(assets)
         .ok_or(VaultError::MathOverflow)?;
@@ -142,10 +145,16 @@ pub fn deposit(ctx: Context<UserVault>, assets: u64, min_shares_out: u64) -> Res
         VaultError::DepositCapExceeded
     );
 
-    if shares_before == 0 {
+    if ctx.accounts.vault.accounted_assets == 0 {
         require!(assets >= MIN_FIRST_DEPOSIT, VaultError::FirstDepositTooSmall);
     }
-    let shares = convert_to_shares(assets, assets_before, shares_before)?;
+    // The first user deposit ignores donated idle USDC so a donation cannot
+    // round the minted shares to zero. Dead shares absorb that donation.
+    let shares = if ctx.accounts.vault.accounted_assets == 0 {
+        convert_to_shares(assets, 0, 0)?
+    } else {
+        convert_to_shares(assets, assets_before, shares_before)?
+    };
     require!(shares > 0, VaultError::ZeroShares);
     require!(shares >= min_shares_out, VaultError::SlippageExceeded);
 
@@ -179,6 +188,10 @@ pub fn deposit(ctx: Context<UserVault>, assets: u64, min_shares_out: u64) -> Res
         shares,
     )?;
 
+    let accounted_before = ctx.accounts.vault.accounted_assets;
+    ctx.accounts.vault.accounted_assets = accounted_before
+        .checked_add(assets)
+        .ok_or(VaultError::MathOverflow)?;
     let now = Clock::get()?.unix_timestamp;
     let observed = crate::rebalance::observe_tvl(
         now,
@@ -189,8 +202,8 @@ pub fn deposit(ctx: Context<UserVault>, assets: u64, min_shares_out: u64) -> Res
             tvl_snapshot: ctx.accounts.vault.window_tvl_snapshot,
             last_observed_tvl: ctx.accounts.vault.last_observed_tvl,
         },
-        assets_before,
-        projected,
+        accounted_before,
+        ctx.accounts.vault.accounted_assets,
     )?;
     ctx.accounts.vault.window_start_ts = observed.start_ts;
     ctx.accounts.vault.window_moved = observed.moved;
@@ -263,6 +276,18 @@ fn ensure_idle(
     Ok(())
 }
 
+pub(crate) fn realize_kamino(vault: &mut Vault, kamino_value: u64) -> Result<()> {
+    if kamino_value > vault.last_kamino_value {
+        let gain = kamino_value - vault.last_kamino_value;
+        vault.accounted_assets = vault
+            .accounted_assets
+            .checked_add(gain)
+            .ok_or(VaultError::MathOverflow)?;
+    }
+    vault.last_kamino_value = kamino_value;
+    Ok(())
+}
+
 fn payout(
     ctx: &mut Context<UserVault>,
     shares: u64,
@@ -317,7 +342,15 @@ fn payout(
         ctoken_value(&reserve, ctx.accounts.vault_ctoken.amount)?,
     )?;
 
-    observe_after_exit(&mut ctx.accounts.vault, remaining.saturating_add(assets), remaining)?;
+    let kamino_value = ctoken_value(&reserve, ctx.accounts.vault_ctoken.amount)?;
+    realize_kamino(&mut ctx.accounts.vault, kamino_value)?;
+    ctx.accounts.vault.accounted_assets = ctx.accounts.vault.accounted_assets.saturating_sub(assets);
+    let accounted_after = ctx.accounts.vault.accounted_assets;
+    observe_after_exit(
+        &mut ctx.accounts.vault,
+        accounted_after.saturating_add(assets),
+        accounted_after,
+    )?;
 
     emit!(WithdrawEvent {
         vault: ctx.accounts.vault.key(),

@@ -13,6 +13,8 @@ name = "veriyield_vault"
 
 [features]
 default = []
+# LiteSVM tests only. Release and verifiable builds leave this off.
+insecure-test-admin = []
 cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []

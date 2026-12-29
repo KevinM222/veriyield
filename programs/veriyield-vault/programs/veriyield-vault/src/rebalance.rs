@@ -57,14 +57,10 @@ pub fn observe_tvl(now: i64, mut state: WindowState, tvl_before: u64, tvl_after:
     if window_expired(now, state)? {
         state.start_ts = now;
         state.moved = 0;
-        state.tvl_snapshot = if state.last_observed_tvl > 0 {
-            state.last_observed_tvl
-        } else {
-            tvl_before
-        };
-        if state.tvl_snapshot == 0 {
-            state.tvl_snapshot = tvl_after;
-        }
+        // Snapshot accounted assets only. Raw token balance can include a
+        // donation that landed before the first deposit.
+        state.tvl_snapshot = tvl_after;
+        let _ = tvl_before;
     }
     state.last_observed_tvl = tvl_after;
     Ok(state)

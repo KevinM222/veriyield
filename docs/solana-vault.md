@@ -91,7 +91,9 @@ Install the isolated Squads dependencies with `npm install --prefix scripts/squa
 
 `SOLANA_CLUSTER` must be `mainnet-beta` or `devnet`, and the RPC genesis hash must match. Members must be distinct. Setup sends only when both `--send` and `SQUADS_ALLOW_SEND=1` are set, and only then reads keypair paths from `SQUADS_CREATOR_KEYPAIR` and `SQUADS_CREATE_KEYPAIR`. Do not commit those files.
 
-`initialize_vault` must run while the deployer still holds the program upgrade authority, and before that authority moves to the Upgrade Squad. The `admin` account should be the Admin Squad vault PDA.
+`initialize_vault` must run while the deployer still holds the program upgrade authority, and before that authority moves to the Upgrade Squad. The `admin` account must be the Admin Squad vault PDA for index 0, derived from `admin_multisig` and the Squads v4 program. Initialize also mints 1,000 dead shares to the vault authority so a later donation cannot round a 1 USDC first deposit to zero shares. The rebalance window is sized from accounted assets: deposits minus withdrawals, plus realized Kamino value. A donation does not raise that cap.
+
+LiteSVM tests build with `VAULT_TEST_ADMIN=1`, which enables the `insecure-test-admin` feature. Release and verifiable builds leave that feature off.
 
 `npm run vault:transfer-authority` derives the Upgrade Squad vault PDA from `SQUADS_MULTISIG` and refuses any other `SQUADS_VAULT`. It reads the multisig account and refuses a Squad whose time lock is under 72 hours. It checks `SOLANA_CLUSTER` against the RPC genesis hash, passes the skip-signer flag only after the PDA and time-lock checks, and reads the upgrade authority back after send. It refuses `--final`. It sends only with `--send` and `VAULT_ALLOW_SEND=1`.
 
@@ -103,12 +105,20 @@ Squads execute path for a matured admin proposal: the current admin, which shoul
 npm run build:vault:verifiable
 ```
 
-That runs `anchor build --verifiable` and needs Docker. After a reviewed commit is deployed, compare the on-chain executable hash with the hash from that commit:
+That runs `anchor build --verifiable` and needs Docker. The script requires Anchor 1.2.2, Rust 1.89.0, and Solana platform-tools v1.54. `Anchor.toml` pins Anchor 1.2.2. `rust-toolchain.toml` pins Rust 1.89.0. `platform-tools-version` pins platform-tools v1.54.
+
+Compare hashes as follows:
+
+1. Build the reviewed commit with `npm run build:vault:verifiable`.
+2. Record `solana-verify get-executable-hash target/verifiable/veriyield_vault.so`.
+3. After deploy, read the on-chain hash and verify the repo commit:
 
 ```bash
 solana-verify get-program-hash --url "$SOLANA_RPC_URL" "$VAULT_PROGRAM_ID"
 solana-verify verify-from-repo --url "$SOLANA_RPC_URL" --program-id "$VAULT_PROGRAM_ID" "$REPO_URL" --commit-hash "$REVIEWED_COMMIT" --library-name veriyield_vault --mount-path programs/veriyield-vault
 ```
+
+The local executable hash, the on-chain hash, and the verified repo hash must match before the upgrade authority moves to Squads. The older comparison commands remain:
 
 The hashes must match before the upgrade authority moves to Squads.
 

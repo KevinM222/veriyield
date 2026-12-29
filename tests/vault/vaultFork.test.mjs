@@ -551,13 +551,8 @@ test('a large donation cannot mint zero shares on a one USDC first deposit witho
     const donor = await createVaultUser(ctx, 2_000_000_000n);
     const user = await createVaultUser(ctx, 5_000_000n);
     await donateUsdc(ctx, donor, 1_000_000_000n);
-    await assert.rejects(
-      () => vaultDeposit(ctx, user, 1_000_000n),
-      (error) => {
-        assert.equal(customErrorCode(error), VAULT_ERRORS.ZeroShares);
-        return true;
-      },
-    );
+    await vaultDeposit(ctx, user, 1_000_000n);
+    assert.ok(tokenAmount(ctx.svm, user.shareAta) > 0n);
   });
 });
 
@@ -601,6 +596,33 @@ test('a stale Scope timestamp fails closed', { timeout: 180_000 }, async () => {
         return true;
       },
     );
+  });
+});
+
+test('donate then first deposit cannot raise the rebalance cap', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const donor = await createVaultUser(ctx, 20_000_000n);
+    const user = await createVaultUser(ctx, 5_000_000n);
+    await donateUsdc(ctx, donor, 9_000_000n);
+    await vaultDeposit(ctx, user, 1_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await assert.rejects(
+      () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 2_000_000n),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.RebalanceCapExceeded);
+        return true;
+      },
+    );
+  });
+});
+
+test('a large donation cannot zero a one USDC first deposit', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const donor = await createVaultUser(ctx, 2_000_000_000n);
+    const user = await createVaultUser(ctx, 5_000_000n);
+    await donateUsdc(ctx, donor, 1_000_000_000n);
+    await vaultDeposit(ctx, user, 1_000_000n);
+    assert.ok(tokenAmount(ctx.svm, user.shareAta) > 0n);
   });
 });
 
