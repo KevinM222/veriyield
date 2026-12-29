@@ -1,0 +1,134 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { useSelectedWalletAccount } from '@solana/react';
+import { glossaryText } from '../_lib/glossary';
+import { SolanaInfoTip } from './SolanaInfoTip';
+import { useSolanaSessionReady } from './SolanaProvider';
+
+function usdc(raw) {
+  if (raw == null) return '—';
+  const value = BigInt(raw);
+  const whole = value / 1_000_000n;
+  const frac = (value % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '');
+  return frac ? `${whole}.${frac}` : whole.toString();
+}
+
+export function SolanaVault() {
+  const [account] = useSelectedWalletAccount();
+  const sessionReady = useSolanaSessionReady();
+  const [view, setView] = useState(null);
+  const [action, setAction] = useState('deposit');
+  const [amount, setAmount] = useState('');
+  const [preview, setPreview] = useState(null);
+  const [error, setError] = useState('');
+  const wallet = account?.address || '';
+
+  useEffect(() => {
+    let cancelled = false;
+    const query = wallet ? `?wallet=${encodeURIComponent(wallet)}` : '';
+    fetch(`/api/solana-vault${query}`)
+      .then((response) => response.json())
+      .then((body) => {
+        if (!cancelled) setView(body);
+      })
+      .catch(() => {
+        if (!cancelled) setView({ ok: false });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [wallet]);
+
+  async function onPreview() {
+    setError('');
+    setPreview(null);
+    const response = await fetch('/api/solana-vault-simulate', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ wallet, action, amount }),
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok || !body?.ok) {
+      setError(body?.error === 'not deployed yet' ? 'Not deployed yet' : 'Preview failed.');
+      return;
+    }
+    setPreview(body.preview);
+  }
+
+  return (
+    <section className="min-w-0 bg-gradient-to-br from-gray-900/90 to-slate-800/90 p-6 rounded-2xl border border-cyan/20 shadow-xl">
+      <h2 className="text-lg mb-3 text-cyan">USDC vault</h2>
+      {!view ? <p className="text-sm text-gray-300">Loading vault…</p> : null}
+      {view && view.deployed === false ? (
+        <p className="text-sm text-gray-300">Not deployed yet</p>
+      ) : null}
+      {view?.deployed ? (
+        <dl className="grid grid-cols-1 gap-2 min-[431px]:grid-cols-2">
+          <div>
+            <dt className="flex items-center text-xs text-gray-300">Total assets<SolanaInfoTip term="Total assets" text={glossaryText('vaultAssets')} /></dt>
+            <dd className="text-sm text-gray-200">{usdc(view.totalAssets)} USDC</dd>
+          </div>
+          <div>
+            <dt className="flex items-center text-xs text-gray-300">Idle / Kamino<SolanaInfoTip term="Idle" text={glossaryText('vaultIdle')} /></dt>
+            <dd className="text-sm text-gray-200">{usdc(view.idle)} idle · {usdc(view.kamino)} Kamino</dd>
+          </div>
+          <div>
+            <dt className="flex items-center text-xs text-gray-300">Share price<SolanaInfoTip term="Share price" text={glossaryText('sharePrice')} /></dt>
+            <dd className="text-sm text-gray-200">{view.sharePrice}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-gray-300">Your shares</dt>
+            <dd className="text-sm text-gray-200">{wallet ? `${usdc(view.userShares)} shares · ${usdc(view.userValue)} USDC` : 'Connect a wallet'}</dd>
+          </div>
+          <div>
+            <dt className="flex items-center text-xs text-gray-300">Deposit cap<SolanaInfoTip term="Deposit cap" text={glossaryText('depositCap')} /></dt>
+            <dd className="text-sm text-gray-200">{usdc(view.capUsed)} / {usdc(view.depositCap)} USDC</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-gray-300">Status</dt>
+            <dd className="text-sm text-gray-200">{view.paused ? 'Paused' : 'Open'}</dd>
+          </div>
+        </dl>
+      ) : null}
+
+      <div className="mt-5 rounded-xl border border-gray-700 p-4">
+        <h3 className="text-sm font-semibold tracking-wide text-gray-300">Preview (simulation only)</h3>
+        <p className="mt-2 text-sm text-gray-300">Nothing is signed or sent.</p>
+        {view?.deployed && wallet ? (
+          <>
+            <label className="mt-3 block text-sm text-gray-300" htmlFor="vault-preview-action">
+              Action
+              <select id="vault-preview-action" value={action} onChange={(event) => setAction(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white">
+                <option value="deposit">Deposit</option>
+                <option value="withdraw">Withdraw</option>
+                <option value="redeem">Redeem</option>
+              </select>
+            </label>
+            <label className="mt-3 block text-sm text-gray-300" htmlFor="vault-preview-amount">
+              Amount
+              <input id="vault-preview-amount" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white" />
+            </label>
+            <button type="button" onClick={onPreview} disabled={!sessionReady || !amount.trim()} className="mt-3 min-h-11 rounded-lg bg-cyan px-5 text-sm font-semibold text-navy disabled:bg-slate-700 disabled:text-slate-100">
+              Preview (simulation only)
+            </button>
+          </>
+        ) : (
+          <p className="mt-3 text-sm text-gray-300">{view?.deployed ? 'Connect a wallet to preview.' : 'Preview waits until the vault is deployed.'}</p>
+        )}
+        {error ? <p className="mt-3 text-sm text-gray-300" role="alert">{error}</p> : null}
+        {preview ? (
+          <div className="mt-4">
+            <h4 className="text-sm font-semibold text-gray-300">Pre-sign review</h4>
+            <p className="mt-2 text-sm text-gray-300">
+              {preview.action} {preview.amount}. Expected {preview.expected}. Bound {preview.bound}. Signing stays off.
+            </p>
+            <p className="mt-1 text-sm text-gray-300">{preview.success ? 'Simulation succeeded' : (preview.error || 'Simulation failed')}</p>
+            <p className="mt-1 text-sm text-gray-300">{preview.paused ? 'Vault is paused' : 'Vault is open'}. Cap {usdc(preview.capUsed)} / {usdc(preview.depositCap)} USDC.</p>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}

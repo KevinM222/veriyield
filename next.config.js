@@ -12,6 +12,8 @@ const nextConfig = {
   outputFileTracingIncludes: {
     '/api/kamino-positions': ['./node_modules/@orca-so/whirlpools-core/dist/nodejs/**/*'],
     '/api/kamino-simulate': ['./node_modules/@orca-so/whirlpools-core/dist/nodejs/**/*'],
+    '/api/solana-vault': ['./node_modules/@orca-so/whirlpools-core/dist/nodejs/**/*'],
+    '/api/solana-vault-simulate': ['./node_modules/@orca-so/whirlpools-core/dist/nodejs/**/*'],
   },
   webpack: (config) => {
     config.resolve.fallback = {
