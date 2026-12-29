@@ -36,3 +36,9 @@ pub const USDC_COLLATERAL_MINT: Pubkey = pubkey!("B8V6WVjPxW1UGwVDfxH2d2r8SyT4cq
 
 /// Kamino scaled-fraction bit width (`_sf` fields).
 pub const FRACTION_BITS: u32 = 60;
+
+/// Shared keeper/admin rebalance cap: 25% of total assets per window.
+pub const REBALANCE_CAP_BPS: u64 = 2_500;
+pub const BPS_DENOMINATOR: u64 = 10_000;
+pub const REBALANCE_WINDOW_SECS: i64 = 24 * 60 * 60;
+pub const REBALANCE_COOLDOWN_SECS: i64 = 60 * 60;

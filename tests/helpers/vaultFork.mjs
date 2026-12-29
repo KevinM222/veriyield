@@ -138,6 +138,7 @@ export async function sendIxs(svm, payer, instructions, extraSigners = []) {
     const error = new Error(`vault transaction failed: ${JSON.stringify(decoded.err)}`);
     error.logs = decoded.logs;
     error.svmErr = decoded.err;
+    svm.expireBlockhash();
     throw error;
   }
   svm.expireBlockhash();
@@ -202,12 +203,22 @@ export async function setupVaultFork({ depositCap = 50_000_000_000n } = {}) {
     }),
   ]);
 
+  const keeper = await generateKeyPairSigner();
+  svm.airdrop(keeper.address, lamports(1_000_000_000n));
+  await sendIxs(svm, admin, [
+    vaultIx('set_rebalance_limits', {
+      admin: admin.address,
+      vault: pdas.vault,
+    }, Buffer.concat([u64le(50_000_000_000n), u64le(0n)])),
+  ]);
+
   return {
     svm,
     meta,
     rpc,
     admin,
     guardian,
+    keeper,
     pdas,
     restoreFetch,
     async close() {
@@ -255,6 +266,27 @@ function userAccounts(ctx, user) {
     scope_prices: SCOPE_PRICES,
     instructions_sysvar: INSTRUCTIONS_SYSVAR,
     token_program: TOKEN_PROGRAM_ADDRESS,
+  };
+}
+
+function keeperRebalanceAccounts(ctx, caller, overrides = {}) {
+  return {
+    caller: caller.address,
+    vault: ctx.pdas.vault,
+    vault_authority: ctx.pdas.authority,
+    vault_usdc: ctx.pdas.vaultUsdc,
+    vault_ctoken: ctx.pdas.vaultCtoken,
+    klend_program: KLEND_PROGRAM_ID,
+    reserve: USDC_RESERVE,
+    lending_market: KAMINO_MAIN_MARKET,
+    lending_market_authority: KAMINO_MARKET_AUTHORITY,
+    liquidity_mint: USDC_MINT,
+    liquidity_supply: USDC_LIQUIDITY_VAULT,
+    collateral_mint: USDC_COLLATERAL_MINT,
+    scope_prices: SCOPE_PRICES,
+    instructions_sysvar: INSTRUCTIONS_SYSVAR,
+    token_program: TOKEN_PROGRAM_ADDRESS,
+    ...overrides,
   };
 }
 
@@ -323,10 +355,44 @@ export async function vaultInvest(ctx, amount, signer = ctx.admin, overrides = {
   return sendIxs(ctx.svm, signer, await withScope(ctx, signer, ix));
 }
 
-export async function vaultDivest(ctx, ctokens) {
-  const ix = vaultIx('divest', adminLiquidityAccounts(ctx), u64le(ctokens));
+export async function vaultDivest(ctx, amount) {
+  const ix = vaultIx('divest', adminLiquidityAccounts(ctx), u64le(amount));
   return sendIxs(ctx.svm, ctx.admin, await withScope(ctx, ctx.admin, ix));
 }
+
+export async function vaultSetKeeper(ctx, keeperAddress) {
+  return sendIxs(ctx.svm, ctx.admin, [
+    vaultIx('set_keeper', { admin: ctx.admin.address, vault: ctx.pdas.vault }, pubkeyBytes(keeperAddress)),
+  ]);
+}
+
+export async function vaultRemoveKeeper(ctx, signer = ctx.guardian) {
+  return sendIxs(ctx.svm, signer, [
+    vaultIx('remove_keeper', { guardian: signer.address, vault: ctx.pdas.vault }),
+  ]);
+}
+
+export async function vaultSetRebalanceLimits(ctx, maxPerCall, minIdleBuffer) {
+  return sendIxs(ctx.svm, ctx.admin, [
+    vaultIx(
+      'set_rebalance_limits',
+      { admin: ctx.admin.address, vault: ctx.pdas.vault },
+      Buffer.concat([u64le(maxPerCall), u64le(minIdleBuffer)]),
+    ),
+  ]);
+}
+
+export async function vaultKeeperRebalance(ctx, direction, amount, signer = ctx.keeper, overrides = {}) {
+  const ix = vaultIx(
+    'keeper_rebalance',
+    keeperRebalanceAccounts(ctx, signer, overrides),
+    Buffer.concat([Buffer.from([direction]), u64le(amount)]),
+  );
+  return sendIxs(ctx.svm, signer, await withScope(ctx, signer, ix));
+}
+
+export const REBALANCE_INVEST = 0;
+export const REBALANCE_DIVEST = 1;
 
 export async function vaultPause(ctx) {
   return sendIxs(ctx.svm, ctx.guardian, [

@@ -11,7 +11,13 @@ import {
   tokenAmount,
   vaultDeposit,
   vaultInvest,
+  vaultKeeperRebalance,
   vaultPause,
+  vaultRemoveKeeper,
+  vaultSetKeeper,
+  vaultSetRebalanceLimits,
+  REBALANCE_DIVEST,
+  REBALANCE_INVEST,
   vaultRedeem,
   vaultUnpause,
   vaultWithdraw,
@@ -45,8 +51,8 @@ test('admin invest moves idle USDC into Kamino', { timeout: 180_000 }, async () 
   await withVault(async (ctx) => {
     const user = await createVaultUser(ctx, 20_000_000n);
     await vaultDeposit(ctx, user, 10_000_000n);
-    await vaultInvest(ctx, 10_000_000n);
-    assert.equal(tokenAmount(ctx.svm, address(ctx.pdas.vaultUsdc)), 0n);
+    await vaultInvest(ctx, 2_500_000n);
+    assert.equal(tokenAmount(ctx.svm, address(ctx.pdas.vaultUsdc)), 7_500_000n);
     assert.ok(tokenAmount(ctx.svm, address(ctx.pdas.vaultCtoken)) > 0n);
   });
 });
@@ -55,7 +61,7 @@ test('interest accrual raises the share price after the clock warps', { timeout:
   await withVault(async (ctx) => {
     const user = await createVaultUser(ctx, 20_000_000n);
     await vaultDeposit(ctx, user, 10_000_000n);
-    await vaultInvest(ctx, 10_000_000n);
+    await vaultInvest(ctx, 2_500_000n);
     const shares = tokenAmount(ctx.svm, user.shareAta);
     await vaultRedeem(ctx, user, shares / 2n, 1n);
     const assetsBefore = tokenAmount(ctx.svm, user.ata);
@@ -72,9 +78,9 @@ test('partial and full withdraw redeem from Kamino when idle USDC is short', { t
   await withVault(async (ctx) => {
     const user = await createVaultUser(ctx, 20_000_000n);
     await vaultDeposit(ctx, user, 10_000_000n);
-    await vaultInvest(ctx, 10_000_000n);
-    await vaultWithdraw(ctx, user, 4_000_000n);
-    assert.ok(tokenAmount(ctx.svm, user.ata) >= 14_000_000n);
+    await vaultInvest(ctx, 2_500_000n);
+    await vaultWithdraw(ctx, user, 8_000_000n);
+    assert.ok(tokenAmount(ctx.svm, user.ata) >= 18_000_000n);
     const shares = tokenAmount(ctx.svm, user.shareAta);
     await vaultRedeem(ctx, user, shares, 1n);
     assert.ok(tokenAmount(ctx.svm, user.ata) >= 19_990_000n);
@@ -86,10 +92,10 @@ test('withdraw succeeds while the vault is paused', { timeout: 180_000 }, async 
   await withVault(async (ctx) => {
     const user = await createVaultUser(ctx, 20_000_000n);
     await vaultDeposit(ctx, user, 10_000_000n);
-    await vaultInvest(ctx, 10_000_000n);
+    await vaultInvest(ctx, 2_500_000n);
     await vaultPause(ctx);
-    await vaultWithdraw(ctx, user, 3_000_000n);
-    assert.ok(tokenAmount(ctx.svm, user.ata) >= 13_000_000n);
+    await vaultWithdraw(ctx, user, 8_000_000n);
+    assert.ok(tokenAmount(ctx.svm, user.ata) >= 18_000_000n);
   });
 });
 
@@ -167,9 +173,9 @@ test('Kamino liquidity shortfall returns a clean vault error', { timeout: 180_00
   await withVault(async (ctx) => {
     const user = await createVaultUser(ctx, 20_000_000n);
     await vaultDeposit(ctx, user, 10_000_000n);
-    await vaultInvest(ctx, 10_000_000n);
+    await vaultInvest(ctx, 2_500_000n);
     await drainReserveLiquidity(ctx.svm, 1n);
-    await assert.rejects(() => vaultWithdraw(ctx, user, 4_000_000n), (error) => {
+    await assert.rejects(() => vaultWithdraw(ctx, user, 8_000_000n), (error) => {
       assert.equal(customErrorCode(error), VAULT_ERRORS.KaminoLiquidityShortfall);
       assert.match(String(error.logs || ''), /Kamino reserve does not have enough liquidity|custom program error: 0x1782/i);
       return true;
@@ -198,6 +204,163 @@ test('reserve stored supply vault that differs from the pin is rejected', { time
       assert.equal(customErrorCode(error), VAULT_ERRORS.InvalidKaminoAccount);
       return true;
     });
+  });
+});
+
+test('keeper invest and divest move funds through the capped path', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await vaultKeeperRebalance(ctx, REBALANCE_INVEST, 2_000_000n);
+    assert.equal(tokenAmount(ctx.svm, address(ctx.pdas.vaultUsdc)), 8_000_000n);
+    assert.ok(tokenAmount(ctx.svm, address(ctx.pdas.vaultCtoken)) > 0n);
+    warpClock(ctx.svm, 3600);
+    await vaultKeeperRebalance(ctx, REBALANCE_DIVEST, 400_000n);
+    assert.ok(tokenAmount(ctx.svm, address(ctx.pdas.vaultUsdc)) > 8_000_000n);
+  });
+});
+
+test('non-keeper rebalance is rejected', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await assert.rejects(
+      () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 1_000_000n, user.wallet),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.UnauthorizedKeeper);
+        return true;
+      },
+    );
+  });
+});
+
+test('25 percent window cap is shared and resets after 24 hours', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await vaultKeeperRebalance(ctx, REBALANCE_INVEST, 1_500_000n);
+    warpClock(ctx.svm, 3600);
+    await vaultInvest(ctx, 900_000n);
+    warpClock(ctx.svm, 3600);
+    await assert.rejects(
+      () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 200_000n),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.RebalanceCapExceeded);
+        return true;
+      },
+    );
+    warpClock(ctx.svm, 24 * 3600);
+    await vaultKeeperRebalance(ctx, REBALANCE_INVEST, 1_000_000n);
+    assert.ok(tokenAmount(ctx.svm, address(ctx.pdas.vaultCtoken)) > 0n);
+  });
+});
+
+test('rebalance cooldown is enforced and then released', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await vaultKeeperRebalance(ctx, REBALANCE_INVEST, 1_000_000n);
+    await assert.rejects(
+      () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 500_000n),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.RebalanceCooldown);
+        return true;
+      },
+    );
+    warpClock(ctx.svm, 3600);
+    await vaultKeeperRebalance(ctx, REBALANCE_INVEST, 500_000n);
+  });
+});
+
+test('per-call max is enforced', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await vaultSetRebalanceLimits(ctx, 1_000_000n, 0n);
+    await assert.rejects(
+      () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 1_000_001n),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.RebalanceMaxExceeded);
+        return true;
+      },
+    );
+  });
+});
+
+test('invest respects the idle USDC buffer', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await vaultSetRebalanceLimits(ctx, 5_000_000n, 8_000_000n);
+    await assert.rejects(
+      () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 2_500_000n),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.IdleBufferBreached);
+        return true;
+      },
+    );
+    await vaultKeeperRebalance(ctx, REBALANCE_INVEST, 2_000_000n);
+    assert.equal(tokenAmount(ctx.svm, address(ctx.pdas.vaultUsdc)), 8_000_000n);
+  });
+});
+
+test('paused vault rejects invest and allows divest', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await vaultKeeperRebalance(ctx, REBALANCE_INVEST, 2_000_000n);
+    await vaultPause(ctx);
+    await assert.rejects(
+      () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 500_000n),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.VaultPaused);
+        return true;
+      },
+    );
+    warpClock(ctx.svm, 3600);
+    const idleBefore = tokenAmount(ctx.svm, address(ctx.pdas.vaultUsdc));
+    await vaultKeeperRebalance(ctx, REBALANCE_DIVEST, 500_000n);
+    assert.ok(tokenAmount(ctx.svm, address(ctx.pdas.vaultUsdc)) > idleBefore);
+  });
+});
+
+test('guardian can remove the keeper immediately', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await vaultRemoveKeeper(ctx, ctx.guardian);
+    await assert.rejects(
+      () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 1_000_000n),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.UnauthorizedKeeper);
+        return true;
+      },
+    );
+  });
+});
+
+test('admin rebalance counts against the same window cap', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n);
+    await vaultInvest(ctx, 2_400_000n);
+    warpClock(ctx.svm, 3600);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await assert.rejects(
+      () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 200_000n),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.RebalanceCapExceeded);
+        return true;
+      },
+    );
   });
 });
 

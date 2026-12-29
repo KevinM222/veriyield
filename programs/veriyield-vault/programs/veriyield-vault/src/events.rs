@@ -32,3 +32,21 @@ pub struct PauseEvent {
     pub guardian: Pubkey,
     pub paused: bool,
 }
+
+#[event]
+pub struct RebalanceEvent {
+    pub vault: Pubkey,
+    pub caller: Pubkey,
+    /// 0 = Invest, 1 = Divest. Matches `RebalanceDirection`.
+    pub direction: u8,
+    pub amount: u64,
+    pub window_moved: u64,
+    pub total_assets: u64,
+}
+
+#[event]
+pub struct KeeperEvent {
+    pub vault: Pubkey,
+    pub actor: Pubkey,
+    pub keeper: Pubkey,
+}

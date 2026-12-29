@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 
 use crate::constants::*;
 use crate::errors::VaultError;
-use crate::events::PauseEvent;
+use crate::events::{KeeperEvent, PauseEvent};
 use crate::state::Vault;
 
 #[derive(Accounts)]
@@ -63,6 +63,46 @@ pub fn pause(ctx: Context<GuardianPause>) -> Result<()> {
 
 /// TODO(timelock PR): unpause will require the timelock. The guardian can
 /// pause immediately; unpause is admin-only for now.
+/// TODO(timelock PR): adding or replacing a keeper will be timelocked.
+/// Removal is immediate for the admin here and for the guardian below.
+pub fn set_keeper(ctx: Context<AdminConfig>, keeper: Pubkey) -> Result<()> {
+    require!(keeper != Pubkey::default(), VaultError::InvalidKeeper);
+    ctx.accounts.vault.keeper = keeper;
+    emit!(KeeperEvent {
+        vault: ctx.accounts.vault.key(),
+        actor: ctx.accounts.admin.key(),
+        keeper,
+    });
+    Ok(())
+}
+
+pub fn remove_keeper(ctx: Context<GuardianPause>) -> Result<()> {
+    let signer = ctx.accounts.guardian.key();
+    require!(
+        signer == ctx.accounts.vault.guardian || signer == ctx.accounts.vault.admin,
+        VaultError::UnauthorizedGuardian
+    );
+    ctx.accounts.vault.keeper = Pubkey::default();
+    emit!(KeeperEvent {
+        vault: ctx.accounts.vault.key(),
+        actor: signer,
+        keeper: Pubkey::default(),
+    });
+    Ok(())
+}
+
+/// TODO(timelock PR): rebalance limit changes will be timelocked.
+pub fn set_rebalance_limits(
+    ctx: Context<AdminConfig>,
+    max_per_call: u64,
+    min_idle_buffer: u64,
+) -> Result<()> {
+    require!(max_per_call > 0, VaultError::InvalidRebalanceMax);
+    ctx.accounts.vault.rebalance_max_per_call = max_per_call;
+    ctx.accounts.vault.min_idle_buffer = min_idle_buffer;
+    Ok(())
+}
+
 pub fn unpause(ctx: Context<AdminConfig>) -> Result<()> {
     ctx.accounts.vault.paused = false;
     emit!(PauseEvent {

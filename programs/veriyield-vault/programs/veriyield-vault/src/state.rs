@@ -21,6 +21,20 @@ pub struct Vault {
     pub share_mint_bump: u8,
     pub vault_usdc_bump: u8,
     pub vault_ctoken_bump: u8,
+    /// Permissioned keeper. Default pubkey means no keeper is set.
+    /// TODO(timelock PR): adding a keeper will be timelocked. Removal stays
+    /// immediate for the admin and the guardian.
+    pub keeper: Pubkey,
+    /// Per-call USDC maximum. Zero blocks rebalances until the admin sets it.
+    pub rebalance_max_per_call: u64,
+    /// Idle USDC that invest must leave behind for withdrawals.
+    pub min_idle_buffer: u64,
+    /// Start of the current 24h rebalance window. Zero means no window yet.
+    pub window_start_ts: i64,
+    /// USDC moved by keeper and admin rebalances inside the current window.
+    pub window_moved: u64,
+    /// Unix timestamp of the last successful rebalance. Zero means none yet.
+    pub last_rebalance_ts: i64,
 }
 
 impl Vault {
