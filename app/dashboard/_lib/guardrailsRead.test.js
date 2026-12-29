@@ -311,3 +311,143 @@ describe("Guardrails security follow-ups from #178", () => {
     expect(limits).not.toMatch(/selectVaultLimits|formatVaultLimits|LIMITS_/);
   });
 });
+
+import { createPublicClient, custom, encodeFunctionResult, HttpRequestError, TimeoutError } from "viem";
+import { baseSepolia } from "viem/chains";
+
+/**
+ * A real viem public client over a mocked transport. `failCall(call)` may
+ * return an Error to throw, "0x" to answer with no data, or nothing to answer
+ * normally. getBlockNumber always succeeds.
+ */
+function viemClient(values, failCall = () => undefined, log = []) {
+  return createPublicClient({
+    chain: baseSepolia,
+    transport: custom({
+      async request({ method, params }) {
+        if (method === "eth_blockNumber") {
+          log.push({ method });
+          return "0x4a4f0fa";
+        }
+        if (method !== "eth_call") return "0x0";
+        const [{ to, data }, block] = params;
+        const selector = data.slice(0, 10);
+        const abi = [
+          { type: "function", name: "cap", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+          { type: "function", name: "totalAssets", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+          { type: "function", name: "minIdleBps", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+          { type: "function", name: "epochMoveBps", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+          { type: "function", name: "cooldown", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+          { type: "function", name: "configs", stateMutability: "view", inputs: [{ type: "address" }], outputs: [{ type: "bool" }, { type: "uint256" }, { type: "uint256" }] },
+          { type: "function", name: "totalDebt", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+          { type: "function", name: "totalIdle", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+        ];
+        const { toFunctionSelector } = await import("viem");
+        const fn = abi.find((item) => toFunctionSelector(item) === selector);
+        const call = { method, to: String(to).toLowerCase(), functionName: fn?.name, block };
+        log.push(call);
+        const failure = failCall(call);
+        if (failure instanceof Error) throw failure;
+        if (failure === "0x") return "0x";
+        const result = fn.name === "configs" ? values.configs : values[fn.name];
+        return encodeFunctionResult({ abi, functionName: fn.name, result });
+      },
+    }, { retryCount: 0 }),
+  });
+}
+
+const rpcError = (code, message, data) => Object.assign(new Error(message), { code, data });
+
+describe("Guardrails fallback with real viem clients (security review of #181, Medium 1)", () => {
+  const transportFailures = {
+    "HTTP 503": () => new HttpRequestError({ status: 503, url: "https://sepolia.base.org" }),
+    "HTTP 429": () => new HttpRequestError({ status: 429, url: "https://sepolia.base.org" }),
+    timeout: () => new TimeoutError({ url: "https://sepolia.base.org" }),
+    "JSON-RPC -32005 limit": () => rpcError(-32005, "limit exceeded"),
+    "JSON-RPC -32603 internal error": () => rpcError(-32603, "internal error"),
+    "JSON-RPC -32000 header not found": () => rpcError(-32000, "header not found"),
+  };
+
+  for (const [label, makeError] of Object.entries(transportFailures)) {
+    it(`${label} on one eth_call after a good block number falls back to the second RPC and renders full values`, async () => {
+      const primaryLog = [];
+      const fallbackLog = [];
+      let failedOnce = false;
+      const primary = viemClient(LIVE, (call) => {
+        if (call.functionName === "cooldown" && !failedOnce) {
+          failedOnce = true;
+          return makeError();
+        }
+        return undefined;
+      }, primaryLog);
+      const fallback = viemClient(AFTER_DEC_31, () => undefined, fallbackLog);
+      const view = await readOnchainGuardrails([primary, fallback], GATE);
+      expect(primaryLog.some((entry) => entry.method === "eth_blockNumber")).toBe(true);
+      expect(fallbackLog.filter((entry) => entry.method === "eth_call").length).toBe(8);
+      expect(view.status).toBe("live");
+      // Every row comes from the fallback snapshot.
+      expect(view.rows[0].value).toBe("100% of vault assets (now about 3,010 USDC) · hard max 40,000 USDC");
+      expect(view.rows[2].value).toBe("0% (no minimum idle required)");
+    });
+  }
+
+  it("HTTP 503 on every eth_call falls back and renders full values", async () => {
+    const fallbackLog = [];
+    const primary = viemClient(LIVE, () => new HttpRequestError({ status: 503, url: "https://sepolia.base.org" }));
+    const view = await readOnchainGuardrails([primary, viemClient(LIVE, () => undefined, fallbackLog)], GATE);
+    expect(fallbackLog.filter((entry) => entry.method === "eth_call").length).toBe(8);
+    expect(view.status).toBe("live");
+  });
+
+  const reverts = {
+    "revert code 3": () => rpcError(3, "execution reverted", "0x"),
+    "revert -32000 execution reverted": () => rpcError(-32000, "execution reverted"),
+    "no data (0x)": () => "0x",
+  };
+
+  for (const [label, makeFailure] of Object.entries(reverts)) {
+    it(`${label} on one eth_call shows Partial and does not fall back`, async () => {
+      const fallbackLog = [];
+      const primary = viemClient(LIVE, (call) => (call.functionName === "cooldown" ? makeFailure() : undefined));
+      const view = await readOnchainGuardrails([primary, viemClient(LIVE, () => undefined, fallbackLog)], GATE);
+      expect(fallbackLog.length).toBe(0);
+      expect(view.status).toBe("partial");
+      expect(view.rows.find((row) => row.id === "epoch").value).toBe("Unavailable");
+      expect(view.rows[0].value).toMatch(/^80% of vault assets/);
+    });
+  }
+
+  it("pins every eth_call to the block number it read", async () => {
+    const log = [];
+    const view = await readOnchainGuardrails(viemClient(LIVE, () => undefined, log), GATE);
+    expect(view.status).toBe("live");
+    const calls = log.filter((entry) => entry.method === "eth_call");
+    expect(calls.length).toBe(8);
+    for (const call of calls) expect(call.block).toBe("0x4a4f0fa");
+  });
+
+  it("classifies wrapped viem errors by their cause", async () => {
+    const { isContractCallFailure, isTransportFailure } = await import("./guardrailsRead");
+    const capture = async (failure) => {
+      const client = viemClient(LIVE, () => failure);
+      try {
+        await client.readContract({ address: GATE.allocatorGuard, abi: [{ type: "function", name: "cooldown", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] }], functionName: "cooldown" });
+      } catch (error) {
+        return error;
+      }
+      return null;
+    };
+    for (const makeError of Object.values(transportFailures)) {
+      const error = await capture(makeError());
+      expect(error.name).toBe("ContractFunctionExecutionError");
+      expect(isTransportFailure(error)).toBe(true);
+      expect(isContractCallFailure(error)).toBe(false);
+    }
+    for (const makeFailure of Object.values(reverts)) {
+      const error = await capture(makeFailure());
+      expect(isContractCallFailure(error)).toBe(true);
+      expect(isTransportFailure(error)).toBe(false);
+    }
+    expect(isTransportFailure(new Error("something unexpected"))).toBe(true);
+  });
+});

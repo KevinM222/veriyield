@@ -6,37 +6,34 @@ import { subscribeVaultReads } from "../_lib/vaultReads";
 import {
   FEE_LOADING_LINE,
   TESTNET_NO_FEE_LINE,
-  feeCapableVaultForChain,
-  readFeeLine,
-  testnetV1Strategy,
+  feeLinePlan,
+  readFeeLineWithFallback,
 } from "../_lib/vaultFee";
 
-const BASE_SEPOLIA_CHAIN_ID = 84532;
-
 /**
- * Fee line on the Testnet vault card. The v1 testnet vault has no fee, so the
- * line is "Fees: 0% (testnet)" and no read is made. Only a configured
- * fee-capable vault reads its fee live from the strategy.
+ * Fee line on the vault card.
+ * - The known v1 testnet vault (0x1c324c6e…, strategy 0x901a7b86…) has no fee:
+ *   "Fees: 0% (testnet)", with no read.
+ * - A vault registered in FEE_CAPABLE_VAULTS reads its fee live from its strategy.
+ * - Any other vault, or no deployed vault, shows no fee line.
  * The card always shows the Base Sepolia testnet vault, on every network.
+ * No mainnet fee card exists yet; the mainnet entry stays unused until one does.
  */
 export function VaultFeeLine() {
-  const feeVault = feeCapableVaultForChain(BASE_SEPOLIA_CHAIN_ID);
-  const live = Boolean(feeVault) && feeVault.strategy.toLowerCase() !== String(testnetV1Strategy() || "").toLowerCase();
-  const [line, setLine] = useState(live ? FEE_LOADING_LINE : TESTNET_NO_FEE_LINE);
+  const plan = feeLinePlan();
+  const kind = plan.kind;
+  const [line, setLine] = useState(kind === "live" ? FEE_LOADING_LINE : TESTNET_NO_FEE_LINE);
 
   useEffect(() => {
-    if (!live) {
-      setLine(TESTNET_NO_FEE_LINE);
-      return undefined;
-    }
+    if (kind !== "live") return undefined;
     let cancelled = false;
+    let latest = 0;
     const load = async () => {
-      let next = null;
-      for (const client of guardrailsReadClients()) {
-        next = await readFeeLine(client, feeVault);
-        if (!next.endsWith("Unavailable") && !next.includes("accrued Unavailable")) break;
-      }
-      if (!cancelled && next) setLine(next);
+      // Only the newest refresh may update the line, so an older, slower
+      // result cannot overwrite a newer one.
+      const ticket = ++latest;
+      const next = await readFeeLineWithFallback(guardrailsReadClients(), plan);
+      if (!cancelled && ticket === latest) setLine(next);
     };
     void load();
     const timer = setInterval(() => { void load(); }, 30_000);
@@ -46,9 +43,10 @@ export function VaultFeeLine() {
       clearInterval(timer);
       stop();
     };
-    // feeVault is a fresh object each render; its addresses are stable.
+    // plan is a fresh object each render; its fields are stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [live, feeVault?.strategy, feeVault?.safe]);
+  }, [kind, plan.strategy, plan.safe]);
 
-  return <p className="text-xs text-gray-300 mb-2 break-words" data-testid="vault-fee-line">{line}</p>;
+  if (kind === "none") return null;
+  return <p className="text-xs text-gray-300 mb-2 break-words" data-testid="vault-fee-line">{kind === "testnet" ? TESTNET_NO_FEE_LINE : line}</p>;
 }

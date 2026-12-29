@@ -5,7 +5,11 @@ import {
   feeCapableVaultForChain,
   formatFeeLine,
   readFeeLine,
-  testnetV1Strategy,
+  TESTNET_V1_STRATEGY,
+  TESTNET_V1_VAULT,
+  feeLinePlan,
+  readFeeLineResult,
+  readFeeLineWithFallback,
 } from "./vaultFee";
 
 const STRATEGY = "0x1111111111111111111111111111111111111111";
@@ -41,19 +45,22 @@ describe("vault card fee line", () => {
     expect(feeCapableVaultForChain(8453)).toBeNull();
     expect(feeCapableVaultForChain(84532)).toBeNull();
     expect(feeCapableVaultForChain(undefined)).toBeNull();
-    expect(testnetV1Strategy()).toBe("0x901a7b8633e3d5b90781bb80e4ed6f5ecef7ebfd");
+    expect(TESTNET_V1_STRATEGY).toBe("0x901a7b8633e3d5b90781bb80e4ed6f5ecef7ebfd");
+    expect(TESTNET_V1_VAULT).toBe("0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2");
   });
 
   it("only accepts a configured fee-capable strategy address", () => {
-    expect(feeCapableVaultForChain(8453, { 8453: { strategy: STRATEGY, safe: SAFE } })).toEqual({ strategy: STRATEGY, safe: SAFE });
-    expect(feeCapableVaultForChain(8453, { 8453: { strategy: "0x0000000000000000000000000000000000000000" } })).toBeNull();
-    expect(feeCapableVaultForChain(8453, { 8453: { strategy: STRATEGY } })).toEqual({ strategy: STRATEGY, safe: null });
+    const VAULT = "0x4444444444444444444444444444444444444444";
+    expect(feeCapableVaultForChain(8453, { 8453: { vault: VAULT, strategy: STRATEGY, safe: SAFE } })).toEqual({ vault: VAULT, strategy: STRATEGY, safe: SAFE });
+    expect(feeCapableVaultForChain(8453, { 8453: { vault: VAULT, strategy: "0x0000000000000000000000000000000000000000" } })).toBeNull();
+    expect(feeCapableVaultForChain(8453, { 8453: { strategy: STRATEGY } })).toBeNull();
+    expect(feeCapableVaultForChain(8453, { 8453: { vault: VAULT, strategy: STRATEGY } })).toEqual({ vault: VAULT, strategy: STRATEGY, safe: null });
   });
 
   it("formats the live mainnet fee with Kevin's wording", () => {
     expect(formatFeeLine({ feeBps: 800, recipient: SAFE, accruedAssets: 12_750_000n, safe: SAFE }))
       .toBe("Fees: 8% of profit (max 25%) · goes to VeriYield Safe · accrued 12.75 USDC · fee changes take 72 hours");
-    expect(formatFeeLine({ feeBps: 0, recipient: SAFE, accruedAssets: 0n }))
+    expect(formatFeeLine({ feeBps: 0, recipient: SAFE, accruedAssets: 0n, safe: SAFE }))
       .toBe("Fees: 0% of profit (max 25%) · goes to VeriYield Safe · accrued 0 USDC · fee changes take 72 hours");
     expect(formatFeeLine({ feeBps: 2_500, recipient: SAFE, accruedAssets: 1_000_000_000n }))
       .toContain("Fees: 25% of profit (max 25%)");
@@ -67,9 +74,44 @@ describe("vault card fee line", () => {
     expect(formatFeeLine({ feeBps: 800, recipient: SAFE, accruedAssets: null })).toContain("accrued Unavailable");
   });
 
-  it("does not call a different recipient the VeriYield Safe", () => {
+  it("calls the recipient the VeriYield Safe only when it matches a configured safe", () => {
     expect(formatFeeLine({ feeBps: 800, recipient: OTHER, accruedAssets: 0n, safe: SAFE }))
       .toContain("goes to the fee recipient 0x3333…3333");
+    const noSafe = formatFeeLine({ feeBps: 800, recipient: SAFE, accruedAssets: 0n });
+    expect(noSafe).not.toContain("VeriYield Safe");
+    expect(noSafe).toContain("goes to the fee recipient 0x2222…2222");
+  });
+
+  it("ties the fixed 0% testnet line to the v1 vault and v1 strategy only", () => {
+    const v1 = { enabled: true, vault: TESTNET_V1_VAULT, strategy: TESTNET_V1_STRATEGY };
+    expect(feeLinePlan(v1)).toEqual({ kind: "testnet" });
+    expect(feeLinePlan({ ...v1, vault: TESTNET_V1_VAULT.toUpperCase().replace("0X", "0x") })).toEqual({ kind: "testnet" });
+    // A different vault, a different strategy, or no vault: no fee line, never a confident 0%.
+    expect(feeLinePlan({ ...v1, vault: "0x4444444444444444444444444444444444444444" })).toEqual({ kind: "none" });
+    expect(feeLinePlan({ ...v1, strategy: OTHER })).toEqual({ kind: "none" });
+    expect(feeLinePlan({ ...v1, enabled: false })).toEqual({ kind: "none" });
+  });
+
+  it("reads a registered fee-capable vault live, matched by the vault the card shows", () => {
+    const vault = "0x4444444444444444444444444444444444444444";
+    const table = { 84532: { vault, strategy: STRATEGY, safe: SAFE } };
+    expect(feeLinePlan({ enabled: true, vault, strategy: STRATEGY }, 84532, table))
+      .toEqual({ kind: "live", strategy: STRATEGY, safe: SAFE });
+    // The v1 vault registered as fee-capable is read live, not shown as 0%.
+    const v1Table = { 84532: { vault: TESTNET_V1_VAULT, strategy: TESTNET_V1_STRATEGY, safe: SAFE } };
+    expect(feeLinePlan({ enabled: true, vault: TESTNET_V1_VAULT, strategy: TESTNET_V1_STRATEGY }, 84532, v1Table).kind).toBe("live");
+    // A registered strategy that is not the shown vault's strategy is not read.
+    expect(feeLinePlan({ enabled: true, vault, strategy: OTHER }, 84532, table)).toEqual({ kind: "none" });
+  });
+
+  it("does not read unpinned when the block number cannot be read, and falls back", async () => {
+    const calls = [];
+    const broken = { ...feeClient(LIVE, calls), async getBlockNumber() { throw new Error("down"); } };
+    const result = await readFeeLineResult(broken, { strategy: STRATEGY, safe: SAFE });
+    expect(result).toEqual({ line: FEE_UNAVAILABLE_LINE, transportFailed: true });
+    expect(calls.length).toBe(0);
+    const line = await readFeeLineWithFallback([broken, feeClient(LIVE)], { strategy: STRATEGY, safe: SAFE });
+    expect(line).toBe("Fees: 8% of profit (max 25%) · goes to VeriYield Safe · accrued 12.75 USDC · fee changes take 72 hours");
   });
 
   it("reads the fee, recipient, and accrued fee shares at one block", async () => {
