@@ -69,4 +69,18 @@ pub enum VaultError {
     DepositCapIncreaseRequiresTimelock,
     #[msg("Deposit cap decrease must be lower than the current cap")]
     DepositCapNotLower,
+    #[msg("Only the program upgrade authority may initialize the vault")]
+    UnauthorizedInitializer,
+    #[msg("Admin cannot be the default pubkey")]
+    InvalidAdmin,
+    #[msg("Deposit would mint zero shares")]
+    ZeroShares,
+    #[msg("First deposit is below the minimum")]
+    FirstDepositTooSmall,
+    #[msg("Idle buffer must be greater than zero")]
+    InvalidIdleBuffer,
+    #[msg("Scope prices are stale")]
+    StaleScopePrices,
+    #[msg("Scope prices account is invalid")]
+    InvalidScopeAccount,
 }

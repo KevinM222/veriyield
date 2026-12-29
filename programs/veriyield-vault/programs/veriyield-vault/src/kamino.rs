@@ -22,6 +22,8 @@ use crate::math::{ctokens_to_liquidity, liquidity_to_ctokens_up, reserve_total_l
 #[derive(Clone, Copy)]
 pub struct ReserveView {
     pub available_liquidity: u64,
+    pub queued_collateral: u64,
+    pub scope_price_index: u16,
     pub borrowed_sf: u128,
     pub protocol_fees_sf: u128,
     pub referrer_fees_sf: u128,
@@ -48,6 +50,8 @@ pub struct KaminoAccounts<'info> {
 fn reserve_view(reserve: &Reserve) -> ReserveView {
     ReserveView {
         available_liquidity: reserve.available_liquidity(),
+        queued_collateral: reserve.withdraw_queue.queued_collateral_amount,
+        scope_price_index: reserve.config.token_info.scope_configuration.price_chain[0],
         borrowed_sf: reserve.borrowed_amount(),
         protocol_fees_sf: reserve.accumulated_protocol_fees(),
         referrer_fees_sf: reserve.accumulated_referrer_fees(),
@@ -160,7 +164,46 @@ pub fn validate_kamino_accounts(accounts: &KaminoAccounts) -> Result<ReserveView
         SCOPE_PRICES,
         VaultError::InvalidScopePrices
     );
-    Ok(reserve_view(reserve))
+    require_keys_eq!(
+        *accounts.scope_prices.owner,
+        SCOPE_PROGRAM_ID,
+        VaultError::InvalidScopeAccount
+    );
+    require_keys_eq!(
+        *accounts.liquidity_supply.owner,
+        TOKEN_PROGRAM_ID,
+        VaultError::InvalidKaminoAccount
+    );
+    let view = reserve_view(reserve);
+    require_fresh_scope(&accounts.scope_prices, view.scope_price_index)?;
+    Ok(view)
+}
+
+const TOKEN_PROGRAM_ID: Pubkey = pubkey!("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+const SCOPE_PRICES_HEADER: usize = 8 + 32;
+const DATED_PRICE_SIZE: usize = 56;
+
+fn require_fresh_scope(scope_prices: &AccountInfo, index: u16) -> Result<()> {
+    require!(index != u16::MAX, VaultError::InvalidScopePrices);
+    let data = scope_prices.try_borrow_data()?;
+    let offset = SCOPE_PRICES_HEADER
+        .checked_add((index as usize).checked_mul(DATED_PRICE_SIZE).ok_or(VaultError::MathOverflow)?)
+        .ok_or(VaultError::MathOverflow)?;
+    require!(
+        data.len() >= offset + DATED_PRICE_SIZE,
+        VaultError::InvalidScopeAccount
+    );
+    let ts_offset = offset + 24;
+    let updated = i64::from_le_bytes(data[ts_offset..ts_offset + 8].try_into().unwrap());
+    let now = Clock::get()?.unix_timestamp;
+    let age = now.checked_sub(updated).ok_or(VaultError::MathOverflow)?;
+    require!(age >= 0 && age <= SCOPE_MAX_AGE_SECS, VaultError::StaleScopePrices);
+    Ok(())
+}
+
+pub fn freely_available_liquidity(reserve: &ReserveView) -> Result<u64> {
+    let queued = ctoken_value(reserve, reserve.queued_collateral)?;
+    Ok(reserve.available_liquidity.saturating_sub(queued))
 }
 
 pub fn load_reserve_view(reserve_account: &AccountInfo) -> Result<ReserveView> {
@@ -248,7 +291,7 @@ pub fn redeem_ctokens_cpi(
     refresh_reserve_cpi(accounts)?;
     let reserve = load_reserve_view(&accounts.reserve)?;
     require!(
-        reserve.available_liquidity >= 1,
+        freely_available_liquidity(&reserve)? >= 1,
         VaultError::KaminoLiquidityShortfall
     );
     let ix = redeem_reserve_collateral(
@@ -285,7 +328,7 @@ pub fn redeem_ctokens_cpi(
         ],
         signer_seeds,
     )
-    .map_err(|_| error!(VaultError::KaminoLiquidityShortfall))?;
+    ?;
     Ok(())
 }
 
@@ -325,5 +368,9 @@ pub fn ctokens_for_liquidity(
     available_ctokens: u64,
 ) -> Result<u64> {
     let needed = ctokens_needed_for_liquidity(reserve, liquidity)?;
-    Ok(needed.min(available_ctokens))
+    require!(
+        needed > 0 && needed <= available_ctokens,
+        VaultError::InsufficientVaultAssets
+    );
+    Ok(needed)
 }

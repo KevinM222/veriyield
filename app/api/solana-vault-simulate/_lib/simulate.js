@@ -24,9 +24,13 @@ export function parseVaultPreview(body) {
   const amount = typeof body.amount === 'string' ? body.amount.trim() : '';
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet)) return { ok: false, error: 'invalid address' };
   if (!ACTIONS.has(action)) return { ok: false, error: 'invalid action' };
-  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(amount) || amount === '0') return { ok: false, error: 'invalid amount' };
+  const decimals = action === 'redeem' ? 9 : 6;
+  const amountPattern = decimals === 9
+    ? /^(?:0|[1-9]\d*)(?:\.\d{1,9})?$/
+    : /^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/;
+  if (!amountPattern.test(amount) || amount === '0') return { ok: false, error: 'invalid amount' };
   const [whole, frac = ''] = amount.split('.');
-  const raw = BigInt(whole + frac.padEnd(6, '0'));
+  const raw = BigInt(whole + frac.padEnd(decimals, '0'));
   if (raw <= 0n || raw > 2n ** 64n - 1n) return { ok: false, error: 'invalid amount' };
   return { ok: true, wallet, action, amount, raw };
 }

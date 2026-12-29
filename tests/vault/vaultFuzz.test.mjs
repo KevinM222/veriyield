@@ -49,7 +49,7 @@ function snapshot(ctx, user) {
     supply,
     shares,
     assets,
-    price: supply === 0n ? 0n : convertToAssets(1_000_000n, assets, supply),
+    price: supply === 0n ? 0n : convertToAssets(1_000_000_000n, assets, supply),
     paused: vaultByte(ctx.svm, ctx.pdas.vault, 208) === 1,
     windowMoved: vaultU64(ctx.svm, ctx.pdas.vault, 270),
     lastRebalance: vaultI64(ctx.svm, ctx.pdas.vault, 278),

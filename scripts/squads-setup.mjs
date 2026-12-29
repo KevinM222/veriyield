@@ -8,7 +8,19 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(join(dirname(fileURLToPath(import.meta.url)), 'squads', 'package.json'));
 const SEND = process.argv.includes('--send');
-const TIME_LOCK_SECS = 72 * 60 * 60;
+const ROLE_FLAG = process.argv.indexOf('--role');
+const ROLE = ROLE_FLAG >= 0 ? process.argv[ROLE_FLAG + 1] : '';
+// Upgrade Squad holds the program upgrade authority and must wait 72h.
+// Admin Squad holds vault admin and relies on the in-program 72h/48h delays.
+// Guardian stays a separate fast key, never behind either Squad time lock.
+const ROLE_TIME_LOCK = {
+  upgrade: 72 * 60 * 60,
+  admin: 0,
+};
+const GENESIS = {
+  'mainnet-beta': '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
+  devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
+};
 const THRESHOLD = 2;
 
 function required(name) {
@@ -24,16 +36,27 @@ function members() {
 }
 
 async function main() {
+  if (ROLE !== 'upgrade' && ROLE !== 'admin') {
+    throw new Error('pass --role upgrade or --role admin');
+  }
+  const timeLockSecs = ROLE_TIME_LOCK[ROLE];
+  const cluster = required('SOLANA_CLUSTER');
+  if (!GENESIS[cluster]) throw new Error('SOLANA_CLUSTER must be mainnet-beta or devnet');
   const rpc = required('SOLANA_RPC_URL');
   const memberKeys = members();
+  if (new Set(memberKeys).size !== memberKeys.length) {
+    throw new Error('Squads members must be distinct');
+  }
   const createKey = required('SQUADS_CREATE_KEY');
   const creator = required('SQUADS_CREATOR');
 
   const plan = {
     mode: SEND ? 'send' : 'dry-run',
+    cluster,
     rpc,
+    role: ROLE,
     threshold: THRESHOLD,
-    timeLockSecs: TIME_LOCK_SECS,
+    timeLockSecs,
     configAuthority: null,
     members: memberKeys,
     createKey,
@@ -52,6 +75,10 @@ async function main() {
 
   const { Connection, Keypair, PublicKey } = require('@solana/web3.js');
   const connection = new Connection(rpc, 'confirmed');
+  const genesis = await connection.getGenesisHash();
+  if (genesis !== GENESIS[cluster]) {
+    throw new Error(`RPC genesis hash does not match ${cluster}`);
+  }
   const createKeyPk = new PublicKey(createKey);
   const [multisigPda] = multisig.getMultisigPda({ createKey: createKeyPk });
   const [vaultPda] = multisig.getVaultPda({ multisigPda, index: 0 });
@@ -77,7 +104,7 @@ async function main() {
     creator: new PublicKey(creator),
     multisigPda,
     configAuthority: null,
-    timeLock: TIME_LOCK_SECS,
+    timeLock: timeLockSecs,
     members: memberKeys.map((key) => ({
       key: new PublicKey(key),
       permissions: Permissions.all(),
@@ -111,7 +138,7 @@ async function main() {
     creator: creatorKp,
     multisigPda,
     configAuthority: null,
-    timeLock: TIME_LOCK_SECS,
+    timeLock: timeLockSecs,
     members: memberKeys.map((key) => ({
       key: new PublicKey(key),
       permissions: Permissions.all(),

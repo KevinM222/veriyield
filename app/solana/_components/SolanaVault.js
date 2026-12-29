@@ -20,7 +20,7 @@ function usdc(raw) {
 }
 
 function shares(raw) {
-  return units(raw, 6, 'shares');
+  return units(raw, 9, 'shares');
 }
 
 export function SolanaVault() {
@@ -137,6 +137,10 @@ export function SolanaVault() {
             <dt className="text-xs text-gray-300">Status</dt>
             <dd className="text-sm text-gray-200">{view.paused ? 'Paused' : 'Open'}</dd>
           </div>
+          <div>
+            <dt className="text-xs text-gray-300">Price source</dt>
+            <dd className="text-sm text-gray-200">Unrefreshed reserve mark</dd>
+          </div>
         </dl>
       ) : null}
 
@@ -166,6 +170,8 @@ export function SolanaVault() {
               <input
                 id="vault-preview-amount"
                 inputMode="decimal"
+                step={action === 'redeem' ? '0.000000001' : '0.000001'}
+                placeholder={action === 'redeem' ? 'Shares, up to 9 decimals' : 'USDC, up to 6 decimals'}
                 value={amount}
                 onChange={(event) => {
                   setAmount(event.target.value);

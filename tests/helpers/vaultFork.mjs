@@ -11,6 +11,7 @@ import {
   compileTransaction,
   generateKeyPairSigner,
   getAddressEncoder,
+  getAddressDecoder,
   getProgramDerivedAddress,
   lamports,
   signTransaction,
@@ -89,6 +90,7 @@ export const ACTION_SET_GUARDIAN = 1;
 export const ACTION_INCREASE_DEPOSIT_CAP = 2;
 export const ACTION_SET_REBALANCE_LIMITS = 3;
 export const ACTION_UNPAUSE = 4;
+export const ACTION_SET_ADMIN = 5;
 export const CONFIG_DELAY_SECS = 72 * 3600;
 export const DEPOSIT_DELAY_SECS = 48 * 3600;
 export const SYSTEM_PROGRAM_ID = SYSTEM_PROGRAM;
@@ -178,21 +180,61 @@ async function scopeRefreshIx(rpcUrl, wallet) {
   return prepared.instructions[index];
 }
 
-export async function setupVaultFork({ depositCap = 50_000_000_000n } = {}) {
+function programDataAddress(svm, programId) {
+  const program = svm.getAccount(address(programId));
+  return getAddressDecoder().decode(Buffer.from(program.data).subarray(4, 36));
+}
+
+function setUpgradeAuthority(svm, programId, authority) {
+  const programData = programDataAddress(svm, programId);
+  const encoded = svm.getAccount(programData);
+  const data = Buffer.from(encoded.data);
+  data[12] = 1;
+  pubkeyBytes(authority).copy(data, 13);
+  svm.setAccount({
+    address: programData,
+    data,
+    executable: false,
+    lamports: encoded.lamports,
+    programAddress: encoded.programAddress,
+    space: data.length,
+  });
+}
+
+export async function setupVaultFork({ depositCap = 50_000_000_000n, initialize = true } = {}) {
   const { svm, meta } = loadForkSvm();
   svm.addProgram(address(VAULT_PROGRAM_ID), PROGRAM_SO);
   const restoreFetch = installForkFetch(meta);
   const rpc = await startForkRpc(svm, meta);
   const admin = await generateKeyPairSigner();
+  setUpgradeAuthority(svm, VAULT_PROGRAM_ID, admin.address);
   const guardian = await generateKeyPairSigner();
   svm.airdrop(admin.address, lamports(5_000_000_000n));
   svm.airdrop(guardian.address, lamports(1_000_000_000n));
   const pdas = await deriveVaultAddresses();
+  if (!initialize) {
+    return {
+      svm,
+      meta,
+      rpc,
+      admin,
+      guardian,
+      pdas,
+      restoreFetch,
+      async close() {
+        restoreFetch();
+        await rpc.close();
+      },
+    };
+  }
 
   await sendIxs(svm, admin, [
     vaultIx('initialize_vault', {
+      upgrade_authority: admin.address,
       admin: admin.address,
       guardian: guardian.address,
+      program: VAULT_PROGRAM_ID,
+      program_data: programDataAddress(svm, VAULT_PROGRAM_ID),
       usdc_mint: USDC_MINT,
       vault: pdas.vault,
       vault_authority: pdas.authority,
@@ -224,7 +266,7 @@ export async function setupVaultFork({ depositCap = 50_000_000_000n } = {}) {
   const keeper = await generateKeyPairSigner();
   svm.airdrop(keeper.address, lamports(1_000_000_000n));
   const setupCtx = { svm, admin, pdas };
-  await vaultProposeConfig(setupCtx, ACTION_SET_REBALANCE_LIMITS, SYSTEM_PROGRAM, 50_000_000_000n, 0n);
+  await vaultProposeConfig(setupCtx, ACTION_SET_REBALANCE_LIMITS, SYSTEM_PROGRAM, 50_000_000_000n, 1_000_000n);
   warpClock(svm, CONFIG_DELAY_SECS);
   await vaultExecuteConfig(setupCtx, ACTION_SET_REBALANCE_LIMITS);
 
@@ -242,6 +284,30 @@ export async function setupVaultFork({ depositCap = 50_000_000_000n } = {}) {
       await rpc.close();
     },
   };
+}
+
+export async function initializeVault(ctx, upgradeAuthority = ctx.admin, admin = ctx.admin) {
+  return sendIxs(ctx.svm, upgradeAuthority, [
+    vaultIx('initialize_vault', {
+      upgrade_authority: upgradeAuthority.address,
+      admin: admin.address,
+      guardian: ctx.guardian.address,
+      program: VAULT_PROGRAM_ID,
+      program_data: programDataAddress(ctx.svm, VAULT_PROGRAM_ID),
+      usdc_mint: USDC_MINT,
+      vault: ctx.pdas.vault,
+      vault_authority: ctx.pdas.authority,
+      share_mint: ctx.pdas.shareMint,
+      vault_usdc: ctx.pdas.vaultUsdc,
+      token_program: TOKEN_PROGRAM_ADDRESS,
+      system_program: SYSTEM_PROGRAM,
+      rent: RENT_SYSVAR,
+    }, Buffer.concat([
+      pubkeyBytes(KAMINO_MAIN_MARKET),
+      pubkeyBytes(USDC_RESERVE),
+      u64le(50_000_000_000n),
+    ])),
+  ]);
 }
 
 export async function createVaultUser(ctx, usdcAmount) {
@@ -327,14 +393,58 @@ function adminLiquidityAccounts(ctx, overrides = {}) {
   };
 }
 
+export function touchScopePrices(svm) {
+  const scope = address(SCOPE_PRICES);
+  const encoded = svm.getAccount(scope);
+  const data = Buffer.from(encoded.data);
+  const clock = svm.getClock();
+  for (let index = 0; index < 512; index += 1) {
+    const offset = 40 + index * 56;
+    if (offset + 56 > data.length) break;
+    data.writeBigUInt64LE(BigInt(clock.slot), offset + 16);
+    data.writeBigInt64LE(BigInt(clock.unixTimestamp), offset + 24);
+  }
+  svm.setAccount({
+    address: scope,
+    data,
+    executable: false,
+    lamports: encoded.lamports,
+    programAddress: encoded.programAddress,
+    space: data.length,
+  });
+}
+
 async function withScope(ctx, wallet, ix) {
+  touchScopePrices(ctx.svm);
   const refresh = await scopeRefreshIx(ctx.rpc.url, wallet);
   return [refresh, ix];
 }
 
-export async function vaultDeposit(ctx, user, assets, minSharesOut = 0n) {
+export async function vaultDeposit(ctx, user, assets, minSharesOut = 0n, { refreshScope = true } = {}) {
   const ix = vaultIx('deposit', userAccounts(ctx, user), Buffer.concat([u64le(assets), u64le(minSharesOut)]));
+  if (!refreshScope) return sendIxs(ctx.svm, user.wallet, [ix]);
   return sendIxs(ctx.svm, user.wallet, await withScope(ctx, user.wallet, ix));
+}
+
+export function setScopePriceAge(svm, ageSecs) {
+  const scope = address(SCOPE_PRICES);
+  const encoded = svm.getAccount(scope);
+  const data = Buffer.from(encoded.data);
+  const clock = svm.getClock();
+  const timestamp = BigInt(clock.unixTimestamp) - BigInt(ageSecs);
+  for (let index = 0; index < 512; index += 1) {
+    const offset = 40 + index * 56;
+    if (offset + 56 > data.length) break;
+    data.writeBigInt64LE(timestamp, offset + 24);
+  }
+  svm.setAccount({
+    address: scope,
+    data,
+    executable: false,
+    lamports: encoded.lamports,
+    programAddress: encoded.programAddress,
+    space: data.length,
+  });
 }
 
 export async function vaultWithdraw(ctx, user, assets, maxSharesIn = 2n ** 64n - 1n) {

@@ -10,12 +10,17 @@ pub const VAULT_USDC_SEED: &[u8] = b"vault-usdc";
 pub const VAULT_CTOKEN_SEED: &[u8] = b"vault-ctoken";
 
 pub const USDC_DECIMALS: u8 = 6;
-pub const SHARE_DECIMALS: u8 = 6;
 
 /// OpenZeppelin ERC-4626 virtual offset. Virtual shares = 10^offset.
 /// Combined with 1 virtual asset this blocks the first-depositor inflation
 /// attack without copying Kamino kVault's 1:1 first-deposit ratio.
 pub const VIRTUAL_OFFSET: u32 = 3;
+/// OpenZeppelin share decimals: asset decimals plus the virtual offset.
+pub const SHARE_DECIMALS: u8 = USDC_DECIMALS + VIRTUAL_OFFSET as u8;
+/// Minimum first deposit, in USDC units. Later deposits may be smaller.
+pub const MIN_FIRST_DEPOSIT: u64 = 1_000_000;
+/// Idle USDC the vault keeps at initialize, before any limits proposal.
+pub const DEFAULT_MIN_IDLE_BUFFER: u64 = 1_000_000;
 pub const VIRTUAL_SHARES: u64 = 1_000;
 pub const VIRTUAL_ASSETS: u64 = 1;
 
@@ -54,3 +59,8 @@ pub const ACTION_SET_GUARDIAN: u8 = 1;
 pub const ACTION_INCREASE_DEPOSIT_CAP: u8 = 2;
 pub const ACTION_SET_REBALANCE_LIMITS: u8 = 3;
 pub const ACTION_UNPAUSE: u8 = 4;
+pub const ACTION_SET_ADMIN: u8 = 5;
+/// Scope prices older than this many seconds are rejected.
+pub const SCOPE_MAX_AGE_SECS: i64 = 180;
+
+pub const BPF_LOADER_UPGRADEABLE: Pubkey = pubkey!("BPFLoaderUpgradeab1e11111111111111111111111");

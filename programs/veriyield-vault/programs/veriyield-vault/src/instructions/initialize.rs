@@ -5,20 +5,59 @@ use crate::constants::*;
 use crate::errors::VaultError;
 use crate::state::Vault;
 
+fn upgrade_authority(program: &AccountInfo, program_data: &AccountInfo) -> Result<Pubkey> {
+    require_keys_eq!(*program.owner, BPF_LOADER_UPGRADEABLE, VaultError::UnauthorizedInitializer);
+    require_keys_eq!(
+        *program_data.owner,
+        BPF_LOADER_UPGRADEABLE,
+        VaultError::UnauthorizedInitializer
+    );
+    let program_bytes = program.try_borrow_data()?;
+    require!(program_bytes.len() >= 36, VaultError::UnauthorizedInitializer);
+    require!(
+        u32::from_le_bytes(program_bytes[0..4].try_into().unwrap()) == 2,
+        VaultError::UnauthorizedInitializer
+    );
+    let expected_program_data = Pubkey::try_from(&program_bytes[4..36]).unwrap();
+    require_keys_eq!(
+        program_data.key(),
+        expected_program_data,
+        VaultError::UnauthorizedInitializer
+    );
+    let data = program_data.try_borrow_data()?;
+    require!(data.len() >= 45, VaultError::UnauthorizedInitializer);
+    require!(
+        u32::from_le_bytes(data[0..4].try_into().unwrap()) == 3,
+        VaultError::UnauthorizedInitializer
+    );
+    require!(data[12] == 1, VaultError::UnauthorizedInitializer);
+    Ok(Pubkey::try_from(&data[13..45]).unwrap())
+}
+
 #[derive(Accounts)]
 pub struct InitializeVault<'info> {
     #[account(mut)]
-    pub admin: Signer<'info>,
+    pub upgrade_authority: Signer<'info>,
+
+    /// CHECK: stored as vault admin. May be the Squads vault PDA.
+    pub admin: UncheckedAccount<'info>,
 
     /// CHECK: stored as the guardian; later PRs may require a Squads member.
     pub guardian: UncheckedAccount<'info>,
+
+    /// CHECK: this program's upgradeable loader account.
+    #[account(address = crate::ID)]
+    pub program: UncheckedAccount<'info>,
+
+    /// CHECK: program data account that stores the upgrade authority.
+    pub program_data: UncheckedAccount<'info>,
 
     #[account(address = USDC_MINT @ VaultError::InvalidMint)]
     pub usdc_mint: Account<'info, Mint>,
 
     #[account(
         init,
-        payer = admin,
+        payer = upgrade_authority,
         space = 8 + Vault::INIT_SPACE,
         seeds = [VAULT_SEED, usdc_mint.key().as_ref()],
         bump
@@ -34,7 +73,7 @@ pub struct InitializeVault<'info> {
 
     #[account(
         init,
-        payer = admin,
+        payer = upgrade_authority,
         seeds = [SHARE_MINT_SEED, usdc_mint.key().as_ref()],
         bump,
         mint::decimals = SHARE_DECIMALS,
@@ -45,7 +84,7 @@ pub struct InitializeVault<'info> {
 
     #[account(
         init,
-        payer = admin,
+        payer = upgrade_authority,
         seeds = [VAULT_USDC_SEED, usdc_mint.key().as_ref()],
         bump,
         token::mint = usdc_mint,
@@ -73,8 +112,21 @@ pub fn initialize_vault(
     );
     require!(deposit_cap > 0, VaultError::InvalidDepositCap);
     require!(
+        ctx.accounts.admin.key() != Pubkey::default(),
+        VaultError::InvalidAdmin
+    );
+    require!(
         ctx.accounts.guardian.key() != Pubkey::default(),
         VaultError::InvalidGuardian
+    );
+    let authority = upgrade_authority(
+        &ctx.accounts.program.to_account_info(),
+        &ctx.accounts.program_data.to_account_info(),
+    )?;
+    require_keys_eq!(
+        authority,
+        ctx.accounts.upgrade_authority.key(),
+        VaultError::UnauthorizedInitializer
     );
     require!(
         ctx.accounts.share_mint.freeze_authority.is_none(),
@@ -97,12 +149,20 @@ pub fn initialize_vault(
     vault.vault_ctoken_bump = 0;
     vault.keeper = Pubkey::default();
     vault.rebalance_max_per_call = 0;
-    vault.min_idle_buffer = 0;
+    vault.min_idle_buffer = DEFAULT_MIN_IDLE_BUFFER;
     vault.window_start_ts = 0;
     vault.window_moved = 0;
     vault.last_rebalance_ts = 0;
     vault.config_delay_secs = CONFIG_DELAY_SECS;
     vault.deposit_delay_secs = DEPOSIT_DELAY_SECS;
+    vault.window_tvl_snapshot = 0;
+    vault.last_observed_tvl = 0;
+    emit!(crate::events::InitializeEvent {
+        vault: vault.key(),
+        admin: vault.admin,
+        guardian: vault.guardian,
+        deposit_cap,
+    });
     Ok(())
 }
 
@@ -126,8 +186,11 @@ pub struct InitVaultCtoken<'info> {
     )]
     pub vault_authority: UncheckedAccount<'info>,
 
-    #[account(address = vault.kamino_reserve @ VaultError::InvalidReserve)]
-    /// CHECK: pinned reserve; mint is validated against the derived PDA.
+    #[account(
+        address = vault.kamino_reserve @ VaultError::InvalidReserve,
+        owner = KLEND_PROGRAM_ID @ VaultError::InvalidReserve
+    )]
+    /// CHECK: pinned reserve; owner and mint are validated.
     pub reserve: UncheckedAccount<'info>,
 
     #[account(
