@@ -29,6 +29,8 @@ import { useOnchainGuardrails } from './_hooks/useOnchainGuardrails';
 import { useAgentStatus } from './_hooks/useAgentStatus';
 import { portfolioSnapshotReady, readQueryAccount } from './_lib/portfolioBalances';
 import { DetailsSection, InfoTip } from './_components/PlainHelp';
+import { AgentStatusCards } from './_components/AgentStatusCards';
+import { ChainStatusList } from './_components/ChainStatusList';
 
 const mockPerformance = [
   { day: 'Day 1', value: 10000 },
@@ -575,6 +577,8 @@ export default function Dashboard() {
       />
       </div>
       <VaultAccounting chainId={activeChainId} />
+      <AgentStatusCards />
+      <ChainStatusList />
 
       {/* The Testnet vault panel is the only Deposit and Withdraw, on every network. */}
 
