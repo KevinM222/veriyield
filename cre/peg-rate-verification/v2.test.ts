@@ -119,14 +119,21 @@ describe("config.sepolia-v2.json: schema, drift against the deployments file and
     expect(c.pegMax * constant("PRICE_DECIMALS") / 100).toBeCloseTo(c.hook.depegMax / 100, 6);
   });
 
-  it("pins the allocator limits, cap and flow numbers to BaseConstants", () => {
+  it("pins the allocator limits to the live testnet deployment, and the seed to BaseConstants", () => {
     const e = v2Cfg.governance!.allocatorExpected;
-    expect(e.capAbs).toBe(constant("AAVE_CAP_ABS"));
-    expect(e.capBps).toBe(constant("AAVE_CAP_BPS"));
-    expect(e.epochMoveBps).toBe(constant("EPOCH_MOVE_BPS"));
-    expect(e.cooldown).toBe(constant("COOLDOWN"));
-    expect(e.minIdleBps).toBe(constant("MIN_IDLE_BPS"));
+    const pin = JSON.parse(text("./testnet-allocator-limits.json"));
+    expect(e).toEqual({ capAbs: pin.capAbs, capBps: pin.capBps, epochMoveBps: pin.epochMoveBps, cooldown: pin.cooldown, minIdleBps: pin.minIdleBps });
+    expect(e.capAbs).toBe(40_000_000_000);
+    expect(e.capBps).toBe(8000);
+    expect(e.minIdleBps).toBe(2000);
     expect(v2Cfg.flow!.seedSharesMin).toBe(constant("SEED"));
+  });
+
+  it("mainnet BaseConstants defaults are the full-investment limits, read from Solidity", () => {
+    expect(constant("AAVE_CAP_BPS")).toBe(10_000);
+    expect(constant("MIN_IDLE_BPS")).toBe(0);
+    expect(constant("MIN_IDLE")).toBe(0);
+    expect(constant("AAVE_CAP_ABS")).toBe(50_000 * constant("USDC_UNIT"));
   });
 
   it("vault role masks equal VaultRoles.sol and the timelock role ids are the OpenZeppelin ones", () => {

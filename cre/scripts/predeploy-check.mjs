@@ -24,6 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { alertingOffGate, configSanityGate, liveMonitorWorkflowGate, solanaConfigGate, solanaLiveGate, forbiddenCommandScan, manifestGate, secretScan, simulationGate, workflowYamlGate, writerGate } from "./lib/gates.mjs";
 import { v2ConfigGate } from "./lib/gatesV2.mjs";
+import { baseConstantsGate, mainnetDefaultsGate, testnetAllocatorPinGate } from "./lib/ready.mjs";
 import { creBinary, simulate } from "./lib/runSim.mjs";
 
 const creDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -96,6 +97,16 @@ record("static", "live-monitor-workflow", r, ms);
   sepoliaV2Cfg,
 ));
 record("static", "writer-simulation-only", r, ms);
+const baseConstantsSol = readFileSync(join(repo, "contracts/src/libraries/BaseConstants.sol"), "utf8");
+const testnetLimits = json(join(pkgDir, "testnet-allocator-limits.json"));
+[r, ms] = timed(() => baseConstantsGate(sepoliaCfg, baseConstantsSol));
+record("static", "sepolia-shared-constants", r, ms);
+[r, ms] = timed(() => testnetAllocatorPinGate("sepolia", sepoliaCfg.sepolia?.governance?.allocatorExpected, testnetLimits));
+record("static", "sepolia-allocator-pin", r, ms);
+[r, ms] = timed(() => testnetAllocatorPinGate("sepoliaV2", sepoliaV2Cfg.sepoliaV2?.governance?.allocatorExpected, testnetLimits));
+record("static", "sepolia-v2-allocator-pin", r, ms);
+[r, ms] = timed(() => mainnetDefaultsGate(baseConstantsSol, json(join(creDir, "veriyield-writer/config.sepolia.json"))));
+record("static", "mainnet-defaults", r, ms);
 
 if (!offline) {
   // ---------------------------------------------------------------- build gates

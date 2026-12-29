@@ -20,7 +20,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEPLOY_OPT_IN_ENV, alertingOffGate, deployOptInGate, forbiddenCommandScan, manifestGate, secretScan, workflowYamlGate } from "./lib/gates.mjs";
-import { DEPLOY_TARGET, accessGate, baseConstantsGate, loginGate, parseWhoami, readBudgetGate, simulationRunGate } from "./lib/ready.mjs";
+import { DEPLOY_TARGET, accessGate, baseConstantsGate, loginGate, mainnetDefaultsGate, parseWhoami, readBudgetGate, simulationRunGate, testnetAllocatorPinGate } from "./lib/ready.mjs";
 import { creBinary, simulate } from "./lib/runSim.mjs";
 
 const creDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -81,6 +81,9 @@ record("workflow.yaml deploy candidate", workflowYamlGate(readFileSync(join(pkgD
 record("alerting-off (no HTTP)", alertingOffGate({ "config.sepolia.json": sepoliaCfg }));
 record("config == base-sepolia.json", manifestGate(sepoliaCfg, json(join(repo, "contracts/deployments/base-sepolia.json"))));
 record("config == BaseConstants.sol", baseConstantsGate(sepoliaCfg, readFileSync(join(repo, "contracts/src/libraries/BaseConstants.sol"), "utf8")));
+const testnetLimits = json(join(pkgDir, "testnet-allocator-limits.json"));
+record("sepolia allocator pin", testnetAllocatorPinGate("sepolia", sepoliaCfg.sepolia?.governance?.allocatorExpected, testnetLimits));
+record("mainnet defaults == BaseConstants.sol", mainnetDefaultsGate(readFileSync(join(repo, "contracts/src/libraries/BaseConstants.sol"), "utf8"), json(join(creDir, "veriyield-writer/config.sepolia.json"))));
 record("read budget", readBudgetGate(sepoliaCfg));
 
 // 4. the repo's own predeploy gates (offline static set always; build + sources unless --quick)
