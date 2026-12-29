@@ -135,6 +135,10 @@ npm run test:vault-fuzz
 4. Devnet rehearsal
 5. Internal security review
 
+## Residuals plan
+
+This branch closes the non-devnet residuals left after the internal review. Devnet Kamino pins stay out of this PR.
+
 ## Known limitations
 
 - One pinned Kamino reserve. This binary uses mainnet Kamino, USDC, and Scope addresses, so it cannot rehearse against devnet Kamino.
