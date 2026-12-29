@@ -7,4 +7,6 @@ export PATH="${HOME}/.local/bin:${HOME}/.local/share/solana/install/active_relea
 cd "$ROOT"
 cargo test -p veriyield-vault --lib
 cd "$REPO"
-node --import ./tests/esm-loader.mjs --test tests/vault/vaultFork.test.mjs
+node --import ./tests/esm-loader.mjs --test tests/vault/vaultFork.test.mjs tests/vault/vaultSimulate.test.mjs
+node --import ./tests/esm-loader.mjs --test tests/vaultIx.test.mjs
+node -e "const built=require('./programs/veriyield-vault/target/idl/veriyield_vault.json'); const fixture=require('./tests/fixtures/vault-user-idl.json'); for (const ix of fixture.instructions) { const live=built.instructions.find((item)=>item.name===ix.name); if (!live || JSON.stringify(live.discriminator)!==JSON.stringify(ix.discriminator)) { console.error('IDL mismatch', ix.name); process.exit(1);} }"

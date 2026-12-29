@@ -11,6 +11,7 @@ import {
   address,
   compileTransaction,
   generateKeyPairSigner,
+  getTransactionDecoder,
   lamports,
   signTransaction,
 } from '@solana/kit';
@@ -100,6 +101,30 @@ function rpcAccount(svm, key) {
   };
 }
 
+function simulateForkTransaction(svm, id, wire) {
+  try {
+    const bytes = Buffer.from(String(wire || ''), 'base64');
+    const tx = getTransactionDecoder().decode(bytes);
+    const simulated = svm.simulateTransaction(tx);
+    if (simulated instanceof FailedTransactionMetadata) {
+      return jsonRpcResult(id, {
+        context: { slot: Number(svm.getClock().slot) },
+        value: { err: simulated.err?.() || 'failed', logs: simulated.meta?.()?.logs?.() || [], unitsConsumed: 0 },
+      });
+    }
+    return jsonRpcResult(id, {
+      context: { slot: Number(svm.getClock().slot) },
+      value: {
+        err: null,
+        logs: simulated.meta?.()?.logs?.() || [],
+        unitsConsumed: Number(simulated.meta?.()?.computeUnitsConsumed?.() || 0),
+      },
+    });
+  } catch (error) {
+    return jsonRpcError(id, error.message || 'simulate failed');
+  }
+}
+
 function jsonRpcResult(id, result) {
   return { jsonrpc: '2.0', id: id ?? 1, result };
 }
@@ -144,6 +169,9 @@ export function startForkRpc(svm, meta) {
         if (method === 'getRecentPrioritizationFees') return jsonRpcResult(id, []);
         if (method === 'getMinimumBalanceForRentExemption') {
           return jsonRpcResult(id, Number(svm.minimumBalanceForRentExemption(BigInt(params[0] || 0))));
+        }
+        if (method === 'simulateTransaction') {
+          return simulateForkTransaction(svm, id, params[0]);
         }
         if (method === 'getAccountInfo') {
           return jsonRpcResult(id, {

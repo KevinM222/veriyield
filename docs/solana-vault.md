@@ -103,6 +103,10 @@ solana-verify verify-from-repo --url "$SOLANA_RPC_URL" --program-id "$VAULT_PROG
 
 The hashes must match before the upgrade authority moves to Squads.
 
+## App view
+
+`/solana` shows the vault when `SOLANA_VAULT_PROGRAM_ID` and `SOLANA_VAULT_ADDRESS` are set. If either is unset, the page says Not deployed yet. Deposit, withdraw, and redeem stay preview-only while the signing flags are off.
+
 ## How to run
 
 ```bash
