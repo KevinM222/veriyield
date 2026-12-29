@@ -16,7 +16,9 @@ import {
   vaultUnpause,
   vaultWithdraw,
   warpClock,
+  patchReserveStoredAddress,
   USDC_RESERVE,
+  USDC_LIQUIDITY_VAULT,
 } from '../helpers/vaultFork.mjs';
 
 async function withVault(fn, options) {
@@ -71,7 +73,7 @@ test('partial and full withdraw redeem from Kamino when idle USDC is short', { t
     const user = await createVaultUser(ctx, 20_000_000n);
     await vaultDeposit(ctx, user, 10_000_000n);
     await vaultInvest(ctx, 10_000_000n);
-    await vaultWithdraw(ctx, user, 4_000_000n, 4_000_000n);
+    await vaultWithdraw(ctx, user, 4_000_000n);
     assert.ok(tokenAmount(ctx.svm, user.ata) >= 14_000_000n);
     const shares = tokenAmount(ctx.svm, user.shareAta);
     await vaultRedeem(ctx, user, shares, 1n);
@@ -86,7 +88,7 @@ test('withdraw succeeds while the vault is paused', { timeout: 180_000 }, async 
     await vaultDeposit(ctx, user, 10_000_000n);
     await vaultInvest(ctx, 10_000_000n);
     await vaultPause(ctx);
-    await vaultWithdraw(ctx, user, 3_000_000n, 3_000_000n);
+    await vaultWithdraw(ctx, user, 3_000_000n);
     assert.ok(tokenAmount(ctx.svm, user.ata) >= 13_000_000n);
   });
 });
@@ -167,9 +169,33 @@ test('Kamino liquidity shortfall returns a clean vault error', { timeout: 180_00
     await vaultDeposit(ctx, user, 10_000_000n);
     await vaultInvest(ctx, 10_000_000n);
     await drainReserveLiquidity(ctx.svm, 1n);
-    await assert.rejects(() => vaultWithdraw(ctx, user, 4_000_000n, 1n), (error) => {
+    await assert.rejects(() => vaultWithdraw(ctx, user, 4_000_000n), (error) => {
       assert.equal(customErrorCode(error), VAULT_ERRORS.KaminoLiquidityShortfall);
       assert.match(String(error.logs || ''), /Kamino reserve does not have enough liquidity|custom program error: 0x1782/i);
+      return true;
+    });
+  });
+});
+
+test('withdraw fails when shares burned exceed max_shares_in', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 10_000_000n);
+    await assert.rejects(() => vaultWithdraw(ctx, user, 1_000_000n, 1n), (error) => {
+      assert.equal(customErrorCode(error), VAULT_ERRORS.SlippageExceeded);
+      return true;
+    });
+    assert.equal(tokenAmount(ctx.svm, user.ata), 10_000_000n);
+  });
+});
+
+test('reserve stored supply vault that differs from the pin is rejected', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 20_000_000n);
+    await vaultDeposit(ctx, user, 5_000_000n);
+    patchReserveStoredAddress(ctx.svm, USDC_LIQUIDITY_VAULT, ctx.pdas.vaultUsdc);
+    await assert.rejects(() => vaultInvest(ctx, 1_000_000n), (error) => {
+      assert.equal(customErrorCode(error), VAULT_ERRORS.InvalidKaminoAccount);
       return true;
     });
   });

@@ -123,9 +123,21 @@ pub fn validate_kamino_accounts(accounts: &KaminoAccounts) -> Result<ReserveView
         USDC_MINT,
         VaultError::InvalidMint
     );
+    // Fail closed if Kamino migrates these accounts: the live reserve data
+    // must still name the pinned supply vault, collateral mint, and Scope feed.
+    require_keys_eq!(
+        reserve.liquidity.supply_vault,
+        USDC_LIQUIDITY_SUPPLY,
+        VaultError::InvalidKaminoAccount
+    );
     require_keys_eq!(
         reserve.liquidity.supply_vault,
         accounts.liquidity_supply.key(),
+        VaultError::InvalidKaminoAccount
+    );
+    require_keys_eq!(
+        reserve.collateral.mint_pubkey,
+        USDC_COLLATERAL_MINT,
         VaultError::InvalidKaminoAccount
     );
     require_keys_eq!(
@@ -136,6 +148,11 @@ pub fn validate_kamino_accounts(accounts: &KaminoAccounts) -> Result<ReserveView
     require_keys_eq!(
         reserve.config.token_info.scope_configuration.price_feed,
         SCOPE_PRICES,
+        VaultError::InvalidScopePrices
+    );
+    require_keys_eq!(
+        accounts.scope_prices.key(),
+        reserve.config.token_info.scope_configuration.price_feed,
         VaultError::InvalidScopePrices
     );
     require_keys_eq!(

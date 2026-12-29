@@ -289,9 +289,27 @@ export async function vaultDeposit(ctx, user, assets, minSharesOut = 0n) {
   return sendIxs(ctx.svm, user.wallet, await withScope(ctx, user.wallet, ix));
 }
 
-export async function vaultWithdraw(ctx, user, assets, minAssetsOut = 0n) {
-  const ix = vaultIx('withdraw', userAccounts(ctx, user), Buffer.concat([u64le(assets), u64le(minAssetsOut)]));
+export async function vaultWithdraw(ctx, user, assets, maxSharesIn = 2n ** 64n - 1n) {
+  const ix = vaultIx('withdraw', userAccounts(ctx, user), Buffer.concat([u64le(assets), u64le(maxSharesIn)]));
   return sendIxs(ctx.svm, user.wallet, await withScope(ctx, user.wallet, ix));
+}
+
+export async function patchReserveStoredAddress(svm, currentAddress, nextAddress) {
+  const reserveAddress = address(USDC_RESERVE);
+  const encoded = svm.getAccount(reserveAddress);
+  const data = Buffer.from(encoded.data);
+  const current = Buffer.from(getAddressEncoder().encode(address(currentAddress)));
+  const next = Buffer.from(getAddressEncoder().encode(address(nextAddress)));
+  const offset = data.indexOf(current);
+  if (offset < 0) throw new Error(`reserve field ${currentAddress} not found`);
+  next.copy(data, offset);
+  svm.setAccount({
+    address: reserveAddress,
+    data,
+    executable: false,
+    lamports: encoded.lamports,
+    programAddress: encoded.programAddress,
+  });
 }
 
 export async function vaultRedeem(ctx, user, shares, minAssetsOut = 0n) {

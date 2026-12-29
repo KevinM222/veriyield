@@ -7,7 +7,7 @@ pub enum VaultError {
     ZeroAmount,
     #[msg("Deposit would exceed the vault deposit cap")]
     DepositCapExceeded,
-    #[msg("Shares minted are below min_shares_out")]
+    #[msg("Share amount is outside the slippage bound")]
     SlippageExceeded,
     #[msg("Assets returned are below min_assets_out")]
     AssetsSlippageExceeded,

@@ -40,8 +40,8 @@ pub mod veriyield_vault {
         instructions::deposit(ctx, assets, min_shares_out)
     }
 
-    pub fn withdraw(ctx: Context<UserVault>, assets: u64, min_assets_out: u64) -> Result<()> {
-        instructions::withdraw(ctx, assets, min_assets_out)
+    pub fn withdraw(ctx: Context<UserVault>, assets: u64, max_shares_in: u64) -> Result<()> {
+        instructions::withdraw(ctx, assets, max_shares_in)
     }
 
     pub fn redeem(ctx: Context<UserVault>, shares: u64, min_assets_out: u64) -> Result<()> {

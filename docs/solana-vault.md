@@ -11,7 +11,7 @@ The program lives in `programs/veriyield-vault`. It is not deployed. The checked
 | `initialize_vault` | admin | Pins USDC mint, Kamino market and reserve, sets guardian and deposit cap, creates a classic SPL share mint with no freeze authority |
 | `init_vault_ctoken` | admin | Creates the vault cToken account for the pinned reserve |
 | `deposit` | user | USDC in, shares out, `min_shares_out` |
-| `withdraw` | user | Assets out to the user's USDC account, `min_assets_out` |
+| `withdraw` | user | Exact assets out to the user's USDC account, `max_shares_in` |
 | `redeem` | user | Burns shares for USDC to the user's account, `min_assets_out` |
 | `invest_idle` | admin | Moves idle USDC into Kamino. Placeholder for the keeper PR |
 | `divest` | admin | Redeems cTokens back to idle USDC. Placeholder for the keeper PR |
@@ -19,6 +19,8 @@ The program lives in `programs/veriyield-vault`. It is not deployed. The checked
 | `set_guardian` / `set_deposit_cap` | admin | Immediate in this PR. Timelock comes later |
 
 Callers must refresh Scope prices in the same transaction before deposit, withdraw, redeem, invest, or divest. The program then CPIs `refresh_reserve` before reading the exchange rate or moving funds.
+
+On every Kamino call the vault checks the passed liquidity supply vault, collateral mint, and Scope prices against both the pinned constants and the addresses stored in the reserve account. If Kamino migrates any of those accounts, the instruction fails closed.
 
 ## Share math
 

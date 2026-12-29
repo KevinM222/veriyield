@@ -144,6 +144,24 @@ pub fn init_vault_ctoken(ctx: Context<InitVaultCtoken>) -> Result<()> {
         USDC_COLLATERAL_MINT,
         VaultError::InvalidKaminoAccount
     );
+    let data = ctx.accounts.reserve.try_borrow_data()?;
+    let reserve = klend_interface::state::from_account_data::<klend_interface::state::Reserve>(&data)
+        .map_err(|_| VaultError::InvalidReserve)?;
+    require_keys_eq!(
+        reserve.collateral.mint_pubkey,
+        USDC_COLLATERAL_MINT,
+        VaultError::InvalidKaminoAccount
+    );
+    require_keys_eq!(
+        reserve.liquidity.supply_vault,
+        USDC_LIQUIDITY_SUPPLY,
+        VaultError::InvalidKaminoAccount
+    );
+    require_keys_eq!(
+        reserve.config.token_info.scope_configuration.price_feed,
+        SCOPE_PRICES,
+        VaultError::InvalidScopePrices
+    );
     ctx.accounts.vault.vault_ctoken_bump = ctx.bumps.vault_ctoken;
     Ok(())
 }

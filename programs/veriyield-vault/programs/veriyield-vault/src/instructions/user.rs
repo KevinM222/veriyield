@@ -224,9 +224,11 @@ fn payout(
     ctx: &mut Context<UserVault>,
     shares: u64,
     assets: u64,
-    min_assets_out: u64,
+    min_assets_out: Option<u64>,
 ) -> Result<()> {
-    require!(assets >= min_assets_out, VaultError::AssetsSlippageExceeded);
+    if let Some(min_assets_out) = min_assets_out {
+        require!(assets >= min_assets_out, VaultError::AssetsSlippageExceeded);
+    }
     require!(
         ctx.accounts.user_usdc.owner == ctx.accounts.user.key(),
         VaultError::InvalidWithdrawDestination
@@ -291,18 +293,19 @@ pub fn redeem(mut ctx: Context<UserVault>, shares: u64, min_assets_out: u64) -> 
     let (total, supply) = ctx.accounts.refresh_and_total_assets()?;
     let assets = convert_to_assets(shares, total, supply)?;
     require!(assets > 0, VaultError::ZeroAmount);
-    payout(&mut ctx, shares, assets, min_assets_out)
+    payout(&mut ctx, shares, assets, Some(min_assets_out))
 }
 
-pub fn withdraw(mut ctx: Context<UserVault>, assets: u64, min_assets_out: u64) -> Result<()> {
+pub fn withdraw(mut ctx: Context<UserVault>, assets: u64, max_shares_in: u64) -> Result<()> {
     require!(assets > 0, VaultError::ZeroAmount);
     let (total, supply) = ctx.accounts.refresh_and_total_assets()?;
     require!(assets <= total, VaultError::InsufficientVaultAssets);
     let shares = convert_to_shares_up(assets, total, supply)?;
     require!(shares > 0, VaultError::ZeroAmount);
+    require!(shares <= max_shares_in, VaultError::SlippageExceeded);
     require!(
         ctx.accounts.user_shares.amount >= shares,
         VaultError::InsufficientShares
     );
-    payout(&mut ctx, shares, assets, min_assets_out)
+    payout(&mut ctx, shares, assets, None)
 }
