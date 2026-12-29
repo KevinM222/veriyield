@@ -8,7 +8,7 @@
 import { keccak256, encodePacked, toHex } from 'viem';
 import { loadAgentConfig } from './lib/loadConfig.js';
 import { publicClientFor, walletClientFor, readFeed } from './lib/chain.js';
-import { tradingAbi, quoterAbi, erc20Abi, vaultAbi } from './lib/abis.js';
+import { tradingAbi, quoterAbi, erc20Abi } from './lib/abis.js';
 import { decideTrading } from './lib/decide4.js';
 import { oracleOut } from './lib/slippage.js';
 import {
@@ -16,7 +16,8 @@ import {
   envPaths, assertExpectedSigner, withSignerLock, sendAndWait, gasFloorFor,
 } from './lib/runner.js';
 import { lastClosedBarStart } from './lib/smaTrend.js';
-import { applyFlowsToUnits, flowsFromDebtDelta, markEquityUsdc } from './lib/drawdown.js';
+import { applyFlowsToUnits, markEquityUsdc } from './lib/drawdown.js';
+import { vaultStrategyTransfers } from './lib/logs.js';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
@@ -31,7 +32,7 @@ Env: VERIYIELD_AGENT_KEY_FILE, VERIYIELD_AGENT_STOP_FILE, VERIYIELD_AGENT_LOG_FI
 `;
 
 function emptyState() {
-  return { closes: [], lastDecidedBar: null, peakEquity: null, navUnits: null, halted: false, lastEquity: null, lastDebt: null, initialized: false };
+  return { closes: [], lastDecidedBar: null, peakEquity: null, navUnits: null, halted: false, lastEquity: null, lastFlowBlock: null, initialized: false };
 }
 
 function loadState(path) {
@@ -179,15 +180,33 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
   const buyOracle = oracleOut({ tokenIn: cfg.asset, tokenOut: cfg.weth, amountIn: buyAmount, usdc: cfg.asset, weth: cfg.weth, ethUsd, usdcUsd });
   const sellOracle = oracleOut({ tokenIn: cfg.weth, tokenOut: cfg.asset, amountIn: sellAmount, usdc: cfg.asset, weth: cfg.weth, ethUsd, usdcUsd });
 
-  const markedNow = markEquityUsdc({ usdcUnits: pos.idleUsdc, wethWei: pos.heldWeth, ethUsd, usdcUsd });
-  let currentDebt = null;
+  let markedNow;
   try {
-    const params = await client.readContract({ address: cfg.vault, abi: vaultAbi, functionName: 'strategies', args: [cfg.tradingStrategy] });
-    currentDebt = params[2];
-  } catch {
-    currentDebt = null;
+    markedNow = markEquityUsdc({ usdcUnits: pos.idleUsdc, wethWei: pos.heldWeth, ethUsd, usdcUsd });
+  } catch (e) {
+    const detail = e instanceof Error ? e.message.split('\n')[0] : String(e);
+    appendLog(paths.logFile, { type: 'READ_FAILED', agent: 'trading4', detail });
+    return { action: 'HOLD', code: 'READ_FAILED', detail, buy: false };
   }
-  const flows = flowsFromDebtDelta(state.lastDebt, currentDebt);
+  let flows = [];
+  try {
+    const head = block.number;
+    const from = state.lastFlowBlock == null ? head : BigInt(state.lastFlowBlock) + 1n;
+    if (from <= head) {
+      flows = await vaultStrategyTransfers(client, {
+        asset: cfg.asset,
+        vault: cfg.vault,
+        strategy: cfg.tradingStrategy,
+        fromBlock: from,
+        toBlock: head,
+      });
+    }
+    state.lastFlowBlock = head.toString();
+  } catch (e) {
+    const detail = e instanceof Error ? e.message.split('\n')[0] : String(e);
+    appendLog(paths.logFile, { type: 'READ_FAILED', agent: 'trading4', detail });
+    return { action: 'HOLD', code: 'READ_FAILED', detail, buy: false };
+  }
   if (state.navUnits == null) {
     state.navUnits = (markedNow > 0n ? markedNow : 1n).toString();
   } else if (flows.length) {
@@ -195,7 +214,6 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
     const adjusted = applyFlowsToUnits({ equityBefore, units: state.navUnits, flows });
     if (adjusted.units != null) state.navUnits = adjusted.units.toString();
   }
-  if (currentDebt != null) state.lastDebt = currentDebt.toString();
 
   const decision = decideTrading({
     now,

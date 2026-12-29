@@ -57,14 +57,45 @@ export function applyFlowsToUnits({ equityBefore, units, flows }) {
   return { units: u, equityAfterFlows: eq };
 }
 
-/** Sleeve flows from allocation debt deltas. Trading does not change vault debt. */
-export function flowsFromDebtDelta(previousDebt, currentDebt) {
-  if (previousDebt == null || currentDebt == null) return [];
-  const prev = BigInt(previousDebt);
-  const cur = BigInt(currentDebt);
-  if (cur > prev) return [{ direction: 'in', amount: cur - prev }];
-  if (prev > cur) return [{ direction: 'out', amount: prev - cur }];
-  return [];
+/** Debt deltas are not flows. process_report rewrites current_debt without moving tokens. */
+export function flowsFromTransfers(transfers, { vault, strategy }) {
+  const v = String(vault).toLowerCase();
+  const s = String(strategy).toLowerCase();
+  const flows = [];
+  for (const t of transfers ?? []) {
+    const from = String(t.from ?? '').toLowerCase();
+    const to = String(t.to ?? '').toLowerCase();
+    const amount = BigInt(t.amount ?? t.value ?? 0);
+    if (amount === 0n) continue;
+    if (from === v && to === s) flows.push({ direction: 'in', amount, blockNumber: t.blockNumber ?? null });
+    else if (from === s && to === v) flows.push({ direction: 'out', amount, blockNumber: t.blockNumber ?? null });
+  }
+  return flows;
+}
+
+/**
+ * Drawdown decision from strategy equity and token-transfer flows.
+ * A read failure fails closed: no buy, and HALT stays evaluable later.
+ */
+export function evaluateSleeveMove({ equity, equityBefore, peakNav, units, flows, readError, maxDrawdownBps = 500 }) {
+  if (readError) {
+    return { action: 'HOLD', code: 'READ_FAILED', halt: false, buy: false, detail: String(readError), units, peakNav };
+  }
+  const adjusted = applyFlowsToUnits({ equityBefore: equityBefore ?? equity, units, flows });
+  const nextUnits = adjusted.units ?? units;
+  const nav = navPerUnit(equity, nextUnits);
+  const peak = updatePeak(peakNav, nav);
+  const stop = hardDrawdownStop({ peak, equity: nav, maxDrawdownBps });
+  return {
+    action: stop.tripped ? 'HALT' : 'CONTINUE',
+    code: stop.tripped ? 'HARD_DRAWDOWN' : 'OK',
+    halt: stop.tripped,
+    buy: !stop.tripped,
+    nav,
+    units: nextUnits,
+    peakNav: peak,
+    drawdownBps: stop.drawdownBps,
+  };
 }
 
 export function navPerUnit(equity, units) {

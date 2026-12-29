@@ -297,15 +297,40 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
       }
       const gas = gasToUsdc(gasWei, ethRound.v[1], feedRound.v[1]);
       const flows = [];
-      for (const x of rebLogs) {
-        if (String(x.log.args?.strategy ?? '').toLowerCase() !== String(cfg.tradingStrategy).toLowerCase()) continue;
-        const oldD = x.log.args.oldDebt;
-        const newD = x.log.args.newDebt;
-        if (newD > oldD) flows.push({ direction: 'in', amount: newD - oldD });
-        else if (oldD > newD) flows.push({ direction: 'out', amount: oldD - newD });
+      let flowsIncomplete = false;
+      try {
+        const { vaultStrategyTransfers } = await import('../../../../scripts/agents/lib/logs.js');
+        const { blockAtOrBefore } = await import('../../../../scripts/agents/lib/blocks.js');
+        const { utcDayStart } = await import('../../../../scripts/agents/lib/pnl.js');
+        const dayBlock = chain._pc ? await blockAtOrBefore(chain._pc, utcDayStart(nowSec)) : null;
+        if (!dayBlock) flowsIncomplete = true;
+        else {
+          const scanned = await vaultStrategyTransfers(chain._pc, {
+            asset: cfg.asset,
+            vault: cfg.vault,
+            strategy: cfg.tradingStrategy,
+            fromBlock: dayBlock.number,
+            toBlock: head,
+          });
+          flows.push(...scanned);
+        }
+      } catch (e) {
+        flowsIncomplete = true;
+        tradeLogErrors.push('flows incomplete: ' + (e instanceof Error ? e.message.split('\n')[0] : String(e)));
       }
       const start = 0n;
-      const computed = computePnl({ equityNow: eq, startEquity: start, flows, gasUsdc: gas, dayStartEquity: null, dailyReason: 'day-start equity is not read on this route; daily PnL is reported by the daily report' });
+      const computed = computePnl({
+        equityNow: eq,
+        startEquity: start,
+        flows: flowsIncomplete ? [] : flows,
+        gasUsdc: gas,
+        dayStartEquity: null,
+        dailyReason: flowsIncomplete ? 'flows incomplete, PnL null' : 'day-start equity is not read on this route; daily PnL is reported by the daily report',
+      });
+      if (flowsIncomplete) {
+        computed.sinceStart = null;
+        computed.daily = null;
+      }
       computed.maxDrawdownBps = Number(maxDrawdownFromPeak([start, eq]).maxDrawdownBps);
       const mark = {
         price: (Number(ethRound.v[1]) / 1e8).toFixed(8),

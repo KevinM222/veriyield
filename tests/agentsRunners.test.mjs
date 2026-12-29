@@ -6,7 +6,10 @@ import { hardDrawdownStop, markEquityUsdc, updatePeak, drawdownBps, applyFlowsTo
 import { computePnl, equityUsdc, gasToUsdc, maxDrawdownFromPeak, netFlows } from '../scripts/agents/lib/pnl.js';
 import { isLegacyMissingFunction } from '../scripts/agents/lib/chain.js';
 import { assertExpectedSigner, envPaths, gasFloorFor, withSignerLock, acquireSignerLock } from '../scripts/agents/lib/runner.js';
-import { flowsFromDebtDelta } from '../scripts/agents/lib/drawdown.js';
+import { evaluateSleeveMove, flowsFromTransfers } from '../scripts/agents/lib/drawdown.js';
+import { getLogsChunked } from '../scripts/agents/lib/logs.js';
+import { timeWeightedAave } from '../scripts/agents/lib/benchmark.js';
+import { computePnl as computePnlAgain } from '../scripts/agents/lib/pnl.js';
 import { blockAtOrBefore } from '../scripts/agents/lib/blocks.js';
 import { loadAgentConfig } from '../scripts/agents/lib/loadConfig.js';
 import { dedupeActions } from '../app/api/agent-activity/_lib/attribution.js';
@@ -315,7 +318,7 @@ time.sleep(5)
       hardDrawdownBps: 500,
     };
     void feeds;
-    const withdrawn = applyFlowsToUnits({ equityBefore: 300n * U, units: 300n * U, flows: flowsFromDebtDelta(300n * U, 250n * U) });
+    const withdrawn = applyFlowsToUnits({ equityBefore: 300n * U, units: 300n * U, flows: [{ direction: 'out', amount: 50n * U }] });
     const afterWithdraw = decideTrading({
       ...base,
       position: { idleUsdc: 250n * U, heldWeth: 0n, remainingTurnover: 10_000n * U, nextTradeTime: 0n, breakerTripped: false },
@@ -323,7 +326,7 @@ time.sleep(5)
       navUnits: withdrawn.units,
     });
     assert.notEqual(afterWithdraw.action, 'HALT');
-    const deposited = applyFlowsToUnits({ equityBefore: 300n * U, units: 300n * U, flows: flowsFromDebtDelta(300n * U, 350n * U) });
+    const deposited = applyFlowsToUnits({ equityBefore: 300n * U, units: 300n * U, flows: [{ direction: 'in', amount: 50n * U }] });
     const afterDeposit = decideTrading({
       ...base,
       position: { idleUsdc: 330n * U, heldWeth: 0n, remainingTurnover: 10_000n * U, nextTradeTime: 0n, breakerTripped: false },
@@ -369,5 +372,79 @@ time.sleep(5)
     assert.match(src, /persist: args\.live/);
     assert.equal(src.includes("writeStopFile(paths.stopFile, 'HALT hard drawdown')"), false);
     assert.equal(existsSync('/tmp/should-not-exist-vy'), false);
+  });
+  it('an allocation older than 50k blocks is still a flow, not profit', async () => {
+    const head = 200_000n;
+    const oldBlock = head - 80_000n;
+    const client = {
+      async getLogs({ fromBlock, toBlock }) {
+        if (oldBlock >= fromBlock && oldBlock <= toBlock) {
+          return [{ blockNumber: oldBlock, transactionHash: '0xold', args: { value: 646_510_215n } }];
+        }
+        return [];
+      },
+    };
+    const logs = await getLogsChunked(client, { fromBlock: head - 120_000n, toBlock: head }, { chunk: 10_000n });
+    assert.equal(logs.length, 1);
+    const recentOnly = await getLogsChunked(client, { fromBlock: head - 50_000n, toBlock: head }, { chunk: 10_000n });
+    assert.equal(recentOnly.length, 0);
+    const pnl = computePnlAgain({
+      equityNow: 2_407_942_975n,
+      startEquity: 1_761_447_457n,
+      flows: [],
+      dayStartEquity: 1_761_447_457n,
+      dayFlows: [{ direction: 'in', amount: 646_510_215n }],
+      dayGasUsdc: 0n,
+    });
+    assert.ok(pnl.daily < 0n);
+    assert.ok(pnl.daily > -50_000n);
+  });
+  it('a failed log chunk is an error, not an empty list', async () => {
+    const client = { async getLogs() { throw new Error('rpc down'); } };
+    await assert.rejects(() => getLogsChunked(client, { fromBlock: 1n, toBlock: 10n }, { retries: 1 }), /log read failed/);
+  });
+  it('a reported loss halts, a withdrawal does not, and a failed read does not buy', () => {
+    const vault = '0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2';
+    const strategy = '0x901a7b8633e3d5b90781bb80e4ed6f5ecef7ebfd';
+    const reported = evaluateSleeveMove({
+      equity: 270n * U,
+      equityBefore: 300n * U,
+      peakNav: 1_000_000_000_000n,
+      units: 300n * U,
+      flows: flowsFromTransfers([], { vault, strategy }),
+      maxDrawdownBps: 500,
+    });
+    assert.equal(reported.action, 'HALT');
+    let peak = 1_000_000_000_000n;
+    let units = 300n * U;
+    let last = null;
+    for (const equity of [295n * U, 290n * U, 284n * U]) {
+      last = evaluateSleeveMove({ equity, equityBefore: 300n * U, peakNav: peak, units, flows: [], maxDrawdownBps: 500 });
+      peak = last.peakNav;
+      units = last.units;
+    }
+    assert.equal(last.action, 'HALT');
+    const withdrawal = evaluateSleeveMove({
+      equity: 250n * U,
+      equityBefore: 300n * U,
+      peakNav: 1_000_000_000_000n,
+      units: 300n * U,
+      flows: flowsFromTransfers([{ from: strategy, to: vault, amount: 50n * U }], { vault, strategy }),
+      maxDrawdownBps: 500,
+    });
+    assert.notEqual(withdrawal.action, 'HALT');
+    const failed = evaluateSleeveMove({ equity: 300n * U, peakNav: 1n, units: 300n * U, flows: [], readError: 'rpc down' });
+    assert.equal(failed.buy, false);
+    assert.equal(failed.code, 'READ_FAILED');
+  });
+  it('time-weights Aave principal from each funding block', () => {
+    const bench = timeWeightedAave({
+      startEquity: 100n * U,
+      startIndex: 1_000n,
+      endIndex: 1_100n,
+      flows: [{ direction: 'in', amount: 50n * U, index: 1_050n }],
+    });
+    // 100 grows 10%; the later 50 grows from 1050 to 1100.
+    assert.equal(bench.pnl, 10n * U + (50n * U * 1_100n) / 1_050n - 50n * U);
   });
 });
