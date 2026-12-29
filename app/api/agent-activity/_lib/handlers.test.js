@@ -69,7 +69,14 @@ function mockTransport(over = {}) {
         if (d?.functionName === 'minIdleBps') return encode(guardAbi, 'minIdleBps', 2000n);
         if (d?.functionName === 'epochMoveBps') return encode(guardAbi, 'epochMoveBps', 2500n);
         if (d?.functionName === 'cooldown') return encode(guardAbi, 'cooldown', 3600n);
-        if (d?.functionName === 'allocators') return encode(guardAbi, 'allocators', true);
+        if (d?.functionName === 'allocators') {
+          const who = String(d.args[0]).toLowerCase();
+          if (who === cfg.keeper.toLowerCase()) return encode(guardAbi, 'allocators', state.keeperAllocator ?? true);
+          if (cfg.activity?.rebalancerSigner && who === cfg.activity.rebalancerSigner.toLowerCase()) {
+            return encode(guardAbi, 'allocators', state.rebalancerAllocator ?? false);
+          }
+          return encode(guardAbi, 'allocators', false);
+        }
       }
       if (t === cfg.keeper.toLowerCase()) {
         return encode(keeperAbi, 'preview', [false, false, 2_400_000_000n, 2_400_000_000n, '0x' + '00'.repeat(32), '0x' + '00'.repeat(32)]);
@@ -95,15 +102,36 @@ function mockTransport(over = {}) {
     },
     async getBlock() { return { timestamp: BigInt(NOW_SEC), number: 20_000_000n }; },
     async getBlockNumber() { return 20_000_000n; },
-    async getLogs() {
-      return [{
-        transactionHash: '0x' + 'ab'.repeat(32),
-        blockNumber: 19_999_000n,
-        args: { strategy: cfg.aaveStrategy, oldDebt: 0n, newDebt: 1_000_000n, caller: cfg.keeper },
-        eventName: 'AllocationExecuted',
-      }];
+    async getLogs({ address, event } = {}) {
+      const a = String(address ?? '').toLowerCase();
+      const poke = '0xe79792f50dcbe7b720b68de654fd7f0a12a63147efc83a99b20ee476d5432c09';
+      let logs = [];
+      if (a === cfg.keeper.toLowerCase()) {
+        logs = [
+          { address: cfg.keeper, transactionHash: poke, blockNumber: 19_999_000n, eventName: 'Reported', args: {} },
+          { address: cfg.keeper, transactionHash: poke, blockNumber: 19_999_000n, eventName: 'Allocated', args: { oldDebt: 2_400_000_000n, newDebt: 2_407_942_792n } },
+        ];
+      } else if (a === cfg.guard.toLowerCase()) {
+        logs = [
+          { address: cfg.guard, transactionHash: poke, blockNumber: 19_999_000n, eventName: 'AllocationRequested', args: { caller: cfg.keeper, strategy: cfg.aaveStrategy, target: 2_407_942_792n, maxLossBps: 10n } },
+          { address: cfg.guard, transactionHash: poke, blockNumber: 19_999_000n, eventName: 'AllocationExecuted', args: { strategy: cfg.aaveStrategy, oldDebt: 2_400_000_000n, newDebt: 2_407_942_792n } },
+        ];
+      }
+      const name = event?.name;
+      return name ? logs.filter((l) => l.eventName === name) : logs;
     },
-    async getTransactionReceipt() { return { gasUsed: 100_000n, effectiveGasPrice: 1_000_000n }; },
+    async getTransactionReceipt({ hash } = {}) {
+      return {
+        gasUsed: 364_862n,
+        effectiveGasPrice: 1_000_000n,
+        from: cfg.activity.rebalancerSigner,
+        to: cfg.keeper,
+        transactionHash: hash,
+      };
+    },
+    async getTransaction({ hash } = {}) {
+      return { hash, from: cfg.activity.rebalancerSigner, to: cfg.keeper };
+    },
   };
   return transport;
 }
@@ -124,10 +152,14 @@ describe('GET /api/agent-activity handler (mocked v1 chain)', () => {
     expect(j.read.totalAssets).toBe('3009.928491');
     expect(j.agents.sentinel.chainId).toBe(84532);
     expect(j.agents.keeper.status).toBe('live');
+    expect(j.agents.keeper.lastActions.some((a) => a.type === 'poke.allocate')).toBe(true);
     expect(j.agents.rebalancer3b.limits.capBps).toBe(8000);
+    expect(j.agents.rebalancer3b.status).toBe('off');
+    expect(j.agents.rebalancer3b.lastActions).toEqual([]);
+    expect(j.agents.rebalancer3b.isAllocator).toBe(false);
     expect(j.agents.trading4.status).toBe('off');
     expect(j.agents.trading4.pnl).toBeNull();
-    expect(j.agents.rebalancer3b.lastActions[0].txHash).toMatch(/^0x/);
+    expect(j.agents.trading4.strategy).toBeNull();
     expect(j.updatedAt).toBe(new Date(NOW).toISOString());
     for (const e of j.entries) {
       expect(typeof e.timestamp).toBe('number');
@@ -170,6 +202,30 @@ describe('GET /api/agent-activity handler (mocked v1 chain)', () => {
     expect((await body(stale)).stale).toBe(true);
     const gone = await activityGet(URL_BASE, { transport: down, now: () => NOW + TTL_MS + STALE_GRACE_MS + 1, state, cfg });
     expect(gone.status).toBe(503);
+  });
+
+  it('does not attribute a keeper poke setTargetDebt to rebalancer3b', async () => {
+    const transport = mockTransport();
+    const j = await body(await activityGet(URL_BASE, { transport, now: () => NOW, state: fresh(), cfg }));
+    const poke = '0xe79792f50dcbe7b720b68de654fd7f0a12a63147efc83a99b20ee476d5432c09';
+    expect(j.agents.keeper.lastActions.map((a) => a.txHash)).toContain(poke);
+    expect(j.agents.rebalancer3b.lastActions.map((a) => a.txHash)).not.toContain(poke);
+    expect(j.agents.rebalancer3b.lastActions).toEqual([]);
+  });
+
+  it('marks rebalancer3b off while its signer is not an allocator', async () => {
+    const transport = mockTransport({ rebalancerAllocator: false });
+    const j = await body(await activityGet(URL_BASE, { transport, now: () => NOW, state: fresh(), cfg }));
+    expect(j.agents.rebalancer3b.status).toBe('off');
+    expect(j.agents.rebalancer3b.isAllocator).toBe(false);
+  });
+
+  it('marks trading4 off while the trading strategy is null', async () => {
+    const transport = mockTransport();
+    const j = await body(await activityGet(URL_BASE, { transport, now: () => NOW, state: fresh(), cfg: { ...cfg, tradingStrategy: null } }));
+    expect(j.agents.trading4.status).toBe('off');
+    expect(j.agents.trading4.strategy).toBeNull();
+    expect(j.agents.trading4.lastActions).toEqual([]);
   });
 
   it('applies source filters: guardrail and agent_firm are valid and empty', async () => {

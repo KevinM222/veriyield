@@ -89,7 +89,20 @@ Shadow mainnet re-prices each testnet fill with QuoterV2 on Base mainnet at the 
 
 ## `/api/agent-activity`
 
-The route reads the live v1 vault (not the shut-down v2 vault). The `veriyield.agent-activity/v1` conventions stay: ISO-8601 times, epoch-ms entry timestamps, USDC as decimal strings, `null` when unknown. Additive `agents` object: `sentinel`, `keeper`, `rebalancer3b`, `trading4`, each with `chainId`, `heartbeat`, `status` (`live` / `paused` / `off`), `lastActions[]`, and live contract limits. Trading includes a `pnl` block computed server-side from chain state and Chainlink. Responses stay `no-store`. `/api/agent-policy` is unchanged.
+The route reads the live v1 vault (not the shut-down v2 vault). The `veriyield.agent-activity/v1` conventions stay: ISO-8601 times, epoch-ms entry timestamps, USDC as decimal strings, `null` when unknown. Additive `agents` object: `sentinel`, `keeper`, `rebalancer3b`, `trading4`, each with `chainId`, `heartbeat`, `status`, `lastActions[]`, and live contract limits. Trading includes a `pnl` block computed server-side from chain state and Chainlink. Responses stay `no-store`. `/api/agent-policy` is unchanged.
+
+`lastActions` are attributed by sender and target:
+- keeper: transactions whose `to` is TestnetKeeper `0x50fbcf3d2BF63C923b8f710A82AA919714B06513`
+- rebalancer3b: `setTargetDebt` sent by the 3B signer directly to the guard. A keeper poke may use the same EOA, but `to` is the keeper, so the inner allocation stays under keeper as `poke.allocate`
+- trading4: `executeTrade` / `flattenToUSDC` sent by the trader to the trading strategy
+
+`status` values:
+- `off`: not authorized (3B signer not in `allocators()`, or trading strategy null / not attached), or authorized but never acted
+- `paused`: vault or strategy shutdown / breaker
+- `live`: authorized and the latest attributed action is inside the live window (3B: 24h, because the runner only acts when a move is needed; keeper and trading: 2x cadence)
+- `idle`: additive. Authorized and has acted before, but the latest action is older than the live window
+
+Addresses are config-driven with v1 defaults. Env overrides: `VERIYIELD_KEEPER`, `VERIYIELD_3B_SIGNER` (default `0x76360B6e54132e35F009BA5C9467221093b33f75`), `VERIYIELD_TRADING_STRATEGY`, `VERIYIELD_TRADER_SIGNER`.
 
 ## Approval-gated go-live
 

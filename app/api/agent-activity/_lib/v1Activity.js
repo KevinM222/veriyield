@@ -12,6 +12,7 @@ import { readConfigs } from '../../../../scripts/agents/lib/chain.js';
 import { equityUsdc, computePnl, formatPnlBlock, gasToUsdc, maxDrawdownFromPeak } from '../../../../scripts/agents/lib/pnl.js';
 import { usdcToDecimal, isoFromSeconds, isoFromMs } from '../../../../scripts/agents/lib/units.js';
 import { sentinelPolicyFromConfig } from '../../../../scripts/agents/lib/sentinelV1.js';
+import { deriveAgentStatus, isKeeperAction, isRebalancer3bAction, isTradingAction, latestActionTimeSec } from './attribution';
 
 export const ACTIVITY_NOTICE_V1 =
   'Current on-chain state of the live Base Sepolia v1 vault, computed at read time. lastActions come from chain logs and receipts for the configured contracts. This is not a persisted audit history.';
@@ -37,6 +38,7 @@ function clientFrom(transport, cfg) {
       getBlockNumber: transport.getBlockNumber ?? (async () => 1n),
       getLogs: transport.getLogs ?? (async () => []),
       getTransactionReceipt: transport.getTransactionReceipt ?? (async () => null),
+      getTransaction: transport.getTransaction ?? (async () => null),
     };
   }
   const urls = cfg.rpcUrls.map((u) => http(u, { timeout: 8_000 }));
@@ -47,6 +49,7 @@ function clientFrom(transport, cfg) {
     getBlockNumber: () => pc.getBlockNumber(),
     getLogs: (args) => pc.getLogs(args),
     getTransactionReceipt: (args) => pc.getTransactionReceipt(args),
+    getTransaction: (args) => pc.getTransaction(args),
     _pc: pc,
   };
 }
@@ -64,9 +67,24 @@ async function logsFor(chain, address, event, fromBlock, toBlock) {
   return r.ok ? r.v : [];
 }
 
+async function txParties(chain, hash, receipt) {
+  let from = receipt?.from ?? null;
+  let to = receipt?.to ?? null;
+  if ((!from || !to) && hash && chain.getTransaction) {
+    const tx = await safe(() => chain.getTransaction({ hash }));
+    if (tx.ok && tx.v) {
+      from = from ?? tx.v.from ?? null;
+      to = to ?? tx.v.to ?? null;
+    }
+  }
+  return { from, to };
+}
+
 async function actionFromLog(chain, log, type, chainId) {
   let time = null;
-  const receipt = await safe(() => chain.getTransactionReceipt({ hash: log.transactionHash }));
+  const receiptR = await safe(() => chain.getTransactionReceipt({ hash: log.transactionHash }));
+  const receipt = receiptR.ok ? receiptR.v : null;
+  const parties = await txParties(chain, log.transactionHash, receipt);
   const block = log.blockNumber != null ? await safe(() => chain.getBlock({ blockNumber: log.blockNumber })) : { ok: false };
   if (block.ok) time = isoFromSeconds(block.v.timestamp);
   return {
@@ -75,15 +93,11 @@ async function actionFromLog(chain, log, type, chainId) {
     chainId,
     txHash: log.transactionHash ?? null,
     blockNumber: log.blockNumber != null ? log.blockNumber.toString() : null,
-    gasUsed: receipt.ok && receipt.v ? receipt.v.gasUsed?.toString() ?? null : null,
+    gasUsed: receipt?.gasUsed != null ? receipt.gasUsed.toString() : null,
+    from: parties.from,
+    to: parties.to,
+    caller: log.args?.caller ?? null,
   };
-}
-
-function statusOf({ readable, paused, off }) {
-  if (off) return 'off';
-  if (paused) return 'paused';
-  if (readable) return 'live';
-  return 'off';
 }
 
 export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, nowMs = Date.now() } = {}) {
@@ -131,6 +145,9 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
   });
   const preview = await safe(() => chain.read(cfg.keeper, keeperAbi, 'preview'));
   const keeperAlloc = await safe(() => chain.read(cfg.guard, guardAbi, 'allocators', [cfg.keeper]));
+  const signer3b = cfg.activity?.rebalancerSigner ?? null;
+  const trader = cfg.activity?.traderSigner ?? null;
+  const rebAlloc = signer3b ? await safe(() => chain.read(cfg.guard, guardAbi, 'allocators', [signer3b])) : { ok: true, v: false };
 
   if (!vaultAssets.ok) errors.push('vault');
   const round = (v) => (v ? { roundId: v[0], answer: v[1], startedAt: v[2], updatedAt: v[3], answeredInRound: v[4] } : null);
@@ -176,9 +193,24 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
   ];
 
   const keeperActions = [];
-  for (const x of keeperLogs.slice(-10)) keeperActions.push(await actionFromLog(chain, x.log, x.type, cfg.chainId));
+  for (const x of keeperLogs.slice(-20)) {
+    const action = await actionFromLog(chain, x.log, x.type, cfg.chainId);
+    if (isKeeperAction({ txTo: action.to, keeper: cfg.keeper })) keeperActions.push(action);
+  }
   const rebActions = [];
-  for (const x of rebLogs.slice(-10)) rebActions.push(await actionFromLog(chain, x.log, x.type, cfg.chainId));
+  for (const x of rebLogs.slice(-20)) {
+    const action = await actionFromLog(chain, x.log, x.type === 'allocationRequested' ? 'setTargetDebt' : x.type, cfg.chainId);
+    if (isRebalancer3bAction({
+      txFrom: action.from,
+      txTo: action.to,
+      eventCaller: action.caller,
+      signer: signer3b,
+      guard: cfg.guard,
+      keeper: cfg.keeper,
+    })) rebActions.push(action);
+  }
+  const keeperLast = keeperActions.slice(-10);
+  const rebLast = rebActions.slice(-10);
 
   let trading = {
     chainId: cfg.chainId,
@@ -198,9 +230,11 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
     const tradeLogs = await logsFor(chain, cfg.tradingStrategy, TRADE_EVENT, fromBlock, head);
     const flatLogs = await logsFor(chain, cfg.tradingStrategy, FLAT_EVENT, fromBlock, head);
     const lastActions = [];
-    for (const l of [...tradeLogs, ...flatLogs].slice(-10)) {
-      lastActions.push(await actionFromLog(chain, l, l.eventName === 'PositionFlattened' ? 'flattenToUSDC' : 'executeTrade', cfg.chainId));
+    for (const l of [...tradeLogs, ...flatLogs].slice(-20)) {
+      const action = await actionFromLog(chain, l, l.eventName === 'PositionFlattened' ? 'flattenToUSDC' : 'executeTrade', cfg.chainId);
+      if (isTradingAction({ txFrom: action.from, txTo: action.to, trader, strategy: cfg.tradingStrategy })) lastActions.push(action);
     }
+    lastActions.splice(0, Math.max(0, lastActions.length - 10));
     let pnl = null;
     if (pos.ok && ethRound.ok && feedRound.ok) {
       const idle = pos.v.idleUsdc ?? pos.v[0];
@@ -232,10 +266,18 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
       };
       pnl = formatPnlBlock(computed, mark);
     }
+    const tradingPaused = Boolean(shut.ok && shut.v) || Boolean(pos.ok && (pos.v.breakerTripped ?? pos.v[6])) || Boolean(vaultShut.ok && vaultShut.v);
+    const tradingAuthorized = Boolean(cfg.tradingStrategy) && pos.ok && Boolean(trader);
     trading = {
       chainId: cfg.chainId,
       heartbeat,
-      status: statusOf({ readable: pos.ok, paused: Boolean(shut.ok && shut.v) || Boolean(pos.ok && (pos.v.breakerTripped ?? pos.v[6])), off: false }),
+      status: deriveAgentStatus({
+        paused: tradingPaused,
+        authorized: tradingAuthorized,
+        lastActionAtSec: latestActionTimeSec(lastActions),
+        nowSec,
+        liveWindowSeconds: 2 * (cfg.activity?.tradingCadenceSeconds ?? 14_400),
+      }),
       lastActions,
       limits: lim.ok
         ? {
@@ -264,7 +306,7 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
     sentinel: {
       chainId: cfg.chainId,
       heartbeat,
-      status: statusOf({ readable: vaultAssets.ok, paused: Boolean(vaultShut.ok && vaultShut.v), off: false }),
+      status: vaultShut.ok && vaultShut.v ? 'paused' : vaultAssets.ok ? 'live' : 'off',
       lastActions: [],
       limits: {
         depegWarningBps: cfg.sentinel.depeg.warningBps,
@@ -275,8 +317,14 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
     keeper: {
       chainId: cfg.chainId,
       heartbeat,
-      status: statusOf({ readable: preview.ok, paused: Boolean(vaultShut.ok && vaultShut.v), off: !preview.ok }),
-      lastActions: keeperActions,
+      status: deriveAgentStatus({
+        paused: Boolean(vaultShut.ok && vaultShut.v),
+        authorized: Boolean(preview.ok && keeperAlloc.ok && keeperAlloc.v),
+        lastActionAtSec: latestActionTimeSec(keeperLast),
+        nowSec,
+        liveWindowSeconds: 2 * (cfg.activity?.keeperCadenceSeconds ?? 43_200),
+      }),
+      lastActions: keeperLast,
       limits: {
         reportIntervalSeconds: 43200,
         minIdleBps: minIdle.ok ? Number(minIdle.v) : null,
@@ -289,8 +337,16 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
     rebalancer3b: {
       chainId: cfg.chainId,
       heartbeat,
-      status: statusOf({ readable: configs.ok, paused: Boolean(vaultShut.ok && vaultShut.v), off: false }),
-      lastActions: rebActions,
+      status: deriveAgentStatus({
+        paused: Boolean(vaultShut.ok && vaultShut.v),
+        authorized: Boolean(signer3b && rebAlloc.ok && rebAlloc.v),
+        lastActionAtSec: latestActionTimeSec(rebLast),
+        nowSec,
+        liveWindowSeconds: cfg.activity?.rebalancerLiveWindowSeconds ?? 86_400,
+      }),
+      lastActions: rebLast,
+      signer: signer3b,
+      isAllocator: rebAlloc.ok ? rebAlloc.v : null,
       limits: configs.ok
         ? {
             capAbs: usdcToDecimal(configs.v.capAbs),

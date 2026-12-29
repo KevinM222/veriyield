@@ -85,8 +85,13 @@
   },
   "activity": {
     "logLookbackBlocks": 20000,
-    "keeperSigner": null,
-    "rebalancerSigner": null,
-    "traderSigner": null
+    "keeperSigner": "0x76360B6e54132e35F009BA5C9467221093b33f75",
+    "rebalancerSigner": "0x76360B6e54132e35F009BA5C9467221093b33f75",
+    "traderSigner": null,
+    "keeperCadenceSeconds": 43200,
+    "rebalancerCadenceSeconds": 900,
+    "rebalancerLiveWindowSeconds": 86400,
+    "tradingCadenceSeconds": 14400,
+    "_signerNote": "3B signer default is the v1 Chainlink EOA 0x76360B6e54132e35F009BA5C9467221093b33f75 from contracts/deployments/base-sepolia.next.json proposer2. Override with VERIYIELD_3B_SIGNER, VERIYIELD_KEEPER, VERIYIELD_TRADING_STRATEGY, VERIYIELD_TRADER_SIGNER."
   }
 }

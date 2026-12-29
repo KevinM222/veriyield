@@ -11,7 +11,7 @@ The contract is the one locked with VeriYield Functionality on 12 Dec 2026: no P
 
 **Current decisions computed at read time, not a persisted audit history.** Each response says so (`notice`, `persisted: false`).
 
-- A request reads the live Base Sepolia **v1** vault (`0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2`), its guard, TestnetKeeper, Reporter, and Chainlink feeds. It does not simulate the shut-down v2 vault. `lastActions` come from chain logs and receipts. Trading stays `off` while `tradingStrategy` is null.
+- A request reads the live Base Sepolia **v1** vault (`0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2`), its guard, TestnetKeeper, Reporter, and Chainlink feeds. It does not simulate the shut-down v2 vault. `lastActions` are attributed by `tx.from` / `tx.to` (and `AllocationRequested.caller` when present). A keeper poke is never listed under rebalancer3b. Trading stays `off` while `tradingStrategy` is null. Additive status `idle` means authorized and previously active, but no action inside the live window.
 - No key, no secret, no signer, no `sendTransaction`, no `writeReport`. The agents are propose-only; every entry has `decision.sent: false`.
 - Nothing is stored. There is no hash chain and no history: Vercel has no durable disk and no store is configured. A real audit trail needs storage or the 1.17 runner-published log.
 - Base Sepolia v1 is the live stack this route reports. Additive `agents` fields cover sentinel, keeper, rebalancer3b, and trading4.
