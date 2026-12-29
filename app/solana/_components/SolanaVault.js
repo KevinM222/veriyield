@@ -31,6 +31,7 @@ export function SolanaVault() {
   const [amount, setAmount] = useState('');
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
   const wallet = account?.address || '';
   const previewRequest = useRef(0);
   const previewAbort = useRef(null);
@@ -40,6 +41,7 @@ export function SolanaVault() {
     setView(null);
     setPreview(null);
     setError('');
+    setPending(false);
     previewRequest.current += 1;
     previewAbort.current?.abort();
     const query = wallet ? `?wallet=${encodeURIComponent(wallet)}` : '';
@@ -61,6 +63,7 @@ export function SolanaVault() {
     previewAbort.current?.abort();
     setPreview(null);
     setError('');
+    setPending(false);
   }
 
   async function onPreview() {
@@ -71,6 +74,7 @@ export function SolanaVault() {
     previewAbort.current = controller;
     setError('');
     setPreview(null);
+    setPending(true);
     try {
       const response = await fetch('/api/solana-vault-simulate', {
         method: 'POST',
@@ -90,6 +94,8 @@ export function SolanaVault() {
     } catch (caught) {
       if (controller.signal.aborted || requestId !== previewRequest.current) return;
       setError(caught?.message ? `Preview failed. ${caught.message}` : 'Preview failed');
+    } finally {
+      if (requestId === previewRequest.current) setPending(false);
     }
   }
 
@@ -168,7 +174,7 @@ export function SolanaVault() {
                 className="mt-1 min-h-11 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-base text-white"
               />
             </label>
-            <button type="button" onClick={onPreview} disabled={!sessionReady || !amount.trim()} className="mt-3 min-h-11 rounded-lg bg-cyan px-5 text-sm font-semibold text-navy disabled:bg-slate-700 disabled:text-slate-100">
+            <button type="button" onClick={onPreview} disabled={!sessionReady || !amount.trim() || pending} className="mt-3 min-h-11 rounded-lg bg-cyan px-5 text-sm font-semibold text-navy disabled:bg-slate-700 disabled:text-slate-100">
               Preview (simulation only)
             </button>
           </>

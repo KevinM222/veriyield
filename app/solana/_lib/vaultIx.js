@@ -56,9 +56,13 @@ function role(signer, writable) {
   return AccountRole.READONLY;
 }
 
+const U64_MAX = 2n ** 64n - 1n;
+
 function u64le(value) {
+  const raw = BigInt(value);
+  if (raw < 0n || raw > U64_MAX) throw new Error('amount exceeds u64');
   const buf = new Uint8Array(8);
-  new DataView(buf.buffer).setBigUint64(0, BigInt(value), true);
+  new DataView(buf.buffer).setBigUint64(0, raw, true);
   return buf;
 }
 

@@ -27,7 +27,7 @@ export function parseVaultPreview(body) {
   if (!/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(amount) || amount === '0') return { ok: false, error: 'invalid amount' };
   const [whole, frac = ''] = amount.split('.');
   const raw = BigInt(whole + frac.padEnd(6, '0'));
-  if (raw <= 0n) return { ok: false, error: 'invalid amount' };
+  if (raw <= 0n || raw > 2n ** 64n - 1n) return { ok: false, error: 'invalid amount' };
   return { ok: true, wallet, action, amount, raw };
 }
 

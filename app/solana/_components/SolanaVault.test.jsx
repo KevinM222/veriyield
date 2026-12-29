@@ -131,6 +131,7 @@ describe('SolanaVault', () => {
     expect(await screen.findByLabelText('Amount (USDC)')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Amount (USDC)'), { target: { value: '1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Preview (simulation only)' }));
+    expect(screen.getByRole('button', { name: 'Preview (simulation only)' }).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText('Amount (USDC)'), { target: { value: '2' } });
     release();
     await delayed;
