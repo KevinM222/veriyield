@@ -125,7 +125,8 @@ export function computeTargetDebt(snapshot, policy = {}) {
 
   const increase = newTarget > current;
   const guardLoss = g.maxLossBps ?? legacyGuardMaxLossBps;
-  const maxLossBps = increase ? increaseMaxLossBps : minB(decreaseMaxLossBps, guardLoss);
+  // Hard caps, independent of config: increases allow 0 bps loss, decreases at most 10 bps.
+  const maxLossBps = increase ? 0n : minB(decreaseMaxLossBps, guardLoss, 10n, legacyGuardMaxLossBps);
   return {
     action: 'setTargetDebt',
     code,

@@ -60,7 +60,7 @@ export async function activityGet(url, { transport, now = Date.now, state = shar
   const parsed = parseActivityQuery(new URL(url).searchParams);
   if (!parsed.ok) return jsonResponse(400, { ok: false, schema: ACTIVITY_SCHEMA, error: 'bad_request', message: parsed.error });
   const nowMs = now();
-  const respond = (run, stale) => jsonResponse(200, buildV1ActivityResponse(run, parsed.query, { nowMs, stale, runner: RUNNER }));
+  const respond = (run, stale) => jsonResponse(200, buildV1ActivityResponse(run, parsed.query, { nowMs, stale: stale || run.partial === true, runner: RUNNER }));
   if (state.cache && state.cache.expires > nowMs) return respond(state.cache.run, false);
   try {
     if (!state.flight) {

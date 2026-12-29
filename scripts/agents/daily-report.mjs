@@ -3,11 +3,16 @@
  * Daily trading PnL report. Reads chain + Chainlink only. No secrets.
  *
  *   node --experimental-strip-types scripts/agents/daily-report.mjs
+ *
+ * PnL = equity_end - equity_start - net_inflows - gas.
+ * Daily PnL uses the equity at the last block at or before UTC midnight.
+ * Aave benchmark: pool liquidityIndex at period start and end; if that read
+ * fails, the v1 Aave strategy totalAssets / currentDebt growth.
  */
 import { loadAgentConfig } from './lib/loadConfig.js';
 import { publicClientFor, readFeed, chainForId } from './lib/chain.js';
-import { tradingAbi, quoterAbi, guardAbi, erc20Abi } from './lib/abis.js';
-import { computePnl, equityUsdc, formatPnlBlock, maxDrawdownFromPeak, gasToUsdc } from './lib/pnl.js';
+import { tradingAbi, quoterAbi, guardAbi, erc20Abi, aavePoolAbi, strategyAbi, vaultAbi } from './lib/abis.js';
+import { computePnl, equityUsdc, formatPnlBlock, maxDrawdownFromPeak, gasToUsdc, utcDayStart } from './lib/pnl.js';
 import { shadowEquityFromFills, shadowReport, aaveHoldBenchmark, SHADOW_APPROXIMATION } from './lib/shadow.js';
 import { usdcToDecimal, isoFromSeconds } from './lib/units.js';
 import { parseAbi } from 'viem';
@@ -21,6 +26,72 @@ async function quoteMainnet(client, cfg, tokenIn, tokenOut, amountIn) {
       args: [{ tokenIn, tokenOut, amountIn, fee: cfg.mainnetShadow.poolFee, sqrtPriceLimitX96: 0n }],
     });
     return result[0];
+  } catch {
+    return null;
+  }
+}
+
+export async function blockAtOrBefore(client, timestamp) {
+  const head = await client.getBlock({ blockTag: 'latest' });
+  if (Number(head.timestamp) <= timestamp) return head;
+  let lo = 1n;
+  let hi = head.number;
+  let best = null;
+  while (lo <= hi) {
+    const mid = (lo + hi) / 2n;
+    const b = await client.getBlock({ blockNumber: mid }).catch(() => null);
+    if (!b) break;
+    if (Number(b.timestamp) <= timestamp) {
+      best = b;
+      lo = mid + 1n;
+    } else {
+      hi = mid - 1n;
+    }
+  }
+  return best;
+}
+
+async function readIndex(client, cfg, blockNumber) {
+  if (!cfg.aavePool) return null;
+  try {
+    const data = await client.readContract({
+      address: cfg.aavePool,
+      abi: aavePoolAbi,
+      functionName: 'getReserveData',
+      args: [cfg.asset],
+      ...(blockNumber == null ? {} : { blockNumber }),
+    });
+    return data[1] ?? data.liquidityIndex ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function strategyGrowth(client, cfg, blockNumber) {
+  try {
+    const at = blockNumber == null ? {} : { blockNumber };
+    const assets = await client.readContract({ address: cfg.aaveStrategy, abi: strategyAbi, functionName: 'totalAssets', ...at });
+    const params = await client.readContract({ address: cfg.vault, abi: vaultAbi, functionName: 'strategies', args: [cfg.aaveStrategy], ...at });
+    const debt = params[2];
+    if (debt === 0n) return null;
+    return (BigInt(assets) * 10n ** 27n) / BigInt(debt);
+  } catch {
+    return null;
+  }
+}
+
+async function equityAt(client, cfg, blockNumber, eth, usdc) {
+  if (!cfg.tradingStrategy || blockNumber == null) return null;
+  try {
+    const position = await client.readContract({
+      address: cfg.tradingStrategy,
+      abi: tradingAbi,
+      functionName: 'getPositionState',
+      blockNumber,
+    });
+    const idle = position.idleUsdc ?? position[0];
+    const weth = position.heldWeth ?? position[1];
+    return equityUsdc({ usdcUnits: idle, wethWei: weth, ethUsdAnswer: eth.answer, usdcUsdAnswer: usdc.answer });
   } catch {
     return null;
   }
@@ -79,20 +150,29 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
     event: parseAbi(['event AllocationExecuted(address indexed strategy, uint256 oldDebt, uint256 newDebt)'])[0],
   }).catch(() => []);
 
+  const dayStart = utcDayStart(now);
+  const dayBlock = await blockAtOrBefore(sepolia, dayStart).catch(() => null);
   const flows = [];
+  const dayFlows = [];
   for (const log of allocLogs) {
     if (String(log.args.strategy).toLowerCase() !== String(cfg.tradingStrategy).toLowerCase()) continue;
     const oldD = log.args.oldDebt;
     const newD = log.args.newDebt;
-    if (newD > oldD) flows.push({ direction: 'in', amount: newD - oldD });
-    else flows.push({ direction: 'out', amount: oldD - newD });
+    const flow = newD > oldD ? { direction: 'in', amount: newD - oldD, blockNumber: log.blockNumber } : { direction: 'out', amount: oldD - newD, blockNumber: log.blockNumber };
+    flows.push(flow);
+    if (dayBlock && log.blockNumber > dayBlock.number) dayFlows.push(flow);
   }
 
   let gasWei = 0n;
+  let dayGasWei = 0n;
   const fills = [];
   for (const log of [...tradeLogs, ...flatLogs]) {
     const receipt = await sepolia.getTransactionReceipt({ hash: log.transactionHash }).catch(() => null);
-    if (receipt) gasWei += receipt.gasUsed * (receipt.effectiveGasPrice ?? 0n);
+    if (receipt) {
+      const g = receipt.gasUsed * (receipt.effectiveGasPrice ?? 0n);
+      gasWei += g;
+      if (dayBlock && receipt.blockNumber > dayBlock.number) dayGasWei += g;
+    }
     const tokenIn = log.args.tokenIn;
     const amountIn = log.args.amountIn;
     const tokenInIsUsdc = String(tokenIn).toLowerCase() === cfg.asset.toLowerCase();
@@ -109,20 +189,54 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
   }
 
   const gasUsdc = gasToUsdc(gasWei, eth.answer, usdc.answer);
-  const startEquity = flows.filter((f) => f.direction === 'in').reduce((a, f) => a + f.amount, 0n) || equity;
-  const pnl = computePnl({ equityNow: equity, startEquity, flows, gasUsdc, dayStartEquity: startEquity });
+  const dayGasUsdc = gasToUsdc(dayGasWei, eth.answer, usdc.answer);
+  // Window starts before any funding, so equity_start is 0 and the funding inflow is subtracted once.
+  const startEquity = 0n;
+  const dayStartEquity = dayBlock ? await equityAt(sepolia, cfg, dayBlock.number, eth, usdc) : null;
+  const pnl = computePnl({
+    equityNow: equity,
+    startEquity,
+    flows,
+    gasUsdc,
+    dayStartEquity,
+    dayFlows,
+    dayGasUsdc,
+  });
   const dd = maxDrawdownFromPeak([startEquity, equity]);
   pnl.maxDrawdownBps = Number(dd.maxDrawdownBps);
 
   const shadowEq = shadowEquityFromFills({
-    startUsdc: startEquity,
+    startUsdc: equity,
+    fills: [],
+    ethUsdAnswer: eth.answer,
+    usdcUsdAnswer: usdc.answer,
+  });
+  void shadowEq;
+  const shadowMarked = shadowEquityFromFills({
+    startUsdc: flows.filter((f) => f.direction === 'in').reduce((a, f) => a + f.amount, 0n),
     fills,
     ethUsdAnswer: eth.answer,
     usdcUsdAnswer: usdc.answer,
   });
-  const shadowPnl = shadowEq - startEquity - gasUsdc;
-  const aave = aaveHoldBenchmark({ principalUsdc: startEquity, startIndex: null, currentIndex: null });
+  const funded = flows.filter((f) => f.direction === 'in').reduce((a, f) => a + f.amount, 0n);
+  const withdrawn = flows.filter((f) => f.direction === 'out').reduce((a, f) => a + f.amount, 0n);
+  const shadowPnl = shadowMarked - funded + withdrawn - gasUsdc;
+
+  let startIndex = dayBlock ? await readIndex(sepolia, cfg, dayBlock.number) : null;
+  let endIndex = await readIndex(sepolia, cfg, null);
+  let method = 'aave liquidityIndex';
+  if (startIndex == null || endIndex == null) {
+    startIndex = dayBlock ? await strategyGrowth(sepolia, cfg, dayBlock.number) : null;
+    endIndex = await strategyGrowth(sepolia, cfg, null);
+    method = 'v1 strategy totalAssets/currentDebt growth';
+  }
+  const principal = dayStartEquity ?? funded;
+  const aave = aaveHoldBenchmark({ principalUsdc: principal, startIndex, currentIndex: endIndex });
+  aave.note = method + '; ' + aave.note;
   const shadow = shadowReport({ testnetPnl: pnl.sinceStart, shadowPnl, aavePnl: aave.pnl });
+  shadow.aaveMethod = method;
+  shadow.aaveStartIndex = startIndex == null ? null : startIndex.toString();
+  shadow.aaveEndIndex = endIndex == null ? null : endIndex.toString();
 
   return {
     schema: 'veriyield.trading-pnl/v1',

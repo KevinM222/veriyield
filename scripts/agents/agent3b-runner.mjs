@@ -12,15 +12,20 @@ import { publicClientFor, walletClientFor, readFeed, readConfigs } from './lib/c
 import { vaultAbi, strategyAbi, guardAbi, keeperAbi } from './lib/abis.js';
 import { computeTargetDebt, computeSleeveTarget, planAfterPoke } from './lib/target.js';
 import { usdcFromDecimal, usdcToDecimal } from './lib/units.js';
-import { parseRunnerArgs, stopFilePresent, appendLog, loadAccountFromEnv, checkGasFloor, envPaths } from './lib/runner.js';
+import {
+  parseRunnerArgs, stopFilePresent, appendLog, loadAccountFromEnv, checkGasFloor, envPaths,
+  assertExpectedSigner, withSignerLock, sendAndWait, gasFloorFor,
+} from './lib/runner.js';
 import { readSentinelV1 } from './lib/sentinelV1.js';
 
 const HELP = `agent3b-runner — interim Agent 3B rebalancer (Base Sepolia v1)
   default: dry-run (eth_call / estimateGas only)
   --live     send setTargetDebt (requires VERIYIELD_AGENT_KEY_FILE)
+  --dry-run  simulate only (error if combined with --live)
   --loop     keep running
   --help
-Env: VERIYIELD_AGENT_KEY_FILE, VERIYIELD_AGENT_STOP_FILE, VERIYIELD_AGENT_LOG_FILE
+Env: VERIYIELD_AGENT_KEY_FILE, VERIYIELD_AGENT_STOP_FILE, VERIYIELD_AGENT_LOG_FILE,
+     VERIYIELD_STATE_DIR, VERIYIELD_SIGNER_LOCK
 `;
 
 async function readStrategyState(client, cfg, strategy) {
@@ -102,11 +107,20 @@ async function runOnce({ cfg, client, live, account, paths }) {
     agent: 'rebalancer3b',
     live,
     sentinelTier: sentinel.result.tier,
+    sentinelNotApplicable: sentinel.notApplicable ?? [],
     signer,
     isAllocator,
     pokeCanAllocate: preview[1],
     decisions,
   };
+
+  if (account) {
+    const gas = await checkGasFloor(client, account.address, gasFloorFor(cfg, 'rebalancer3b'));
+    if (!gas.ok) {
+      summary.gasWarning = 'LOW_GAS';
+      appendLog(paths.logFile, { type: 'LOW_GAS', agent: 'rebalancer3b', balance: gas.balance.toString(), floor: gas.floor.toString(), live });
+    }
+  }
   appendLog(paths.logFile, summary);
 
   if (!live) {
@@ -124,15 +138,14 @@ async function runOnce({ cfg, client, live, account, paths }) {
     return summary;
   }
 
-  if (!account) throw new Error(' --live requires VERIYIELD_AGENT_KEY_FILE');
-  if (!isAllocator) {
-    const ev = { type: 'SKIP', agent: 'rebalancer3b', code: 'NOT_ALLOCATOR', detail: 'allocators(signer) is false' };
+  if (!account) throw new Error('--live requires VERIYIELD_AGENT_KEY_FILE');
+  if (summary.gasWarning === 'LOW_GAS') {
+    const ev = { type: 'SKIP', agent: 'rebalancer3b', code: 'GAS_FLOOR', detail: 'native balance below gas floor' };
     appendLog(paths.logFile, ev);
     return ev;
   }
-  const gas = await checkGasFloor(client, account.address, cfg.runner.gasFloorWei);
-  if (!gas.ok) {
-    const ev = { type: 'SKIP', agent: 'rebalancer3b', code: 'GAS_FLOOR', detail: 'native balance below gas floor' };
+  if (!isAllocator) {
+    const ev = { type: 'SKIP', agent: 'rebalancer3b', code: 'NOT_ALLOCATOR', detail: 'allocators(signer) is false' };
     appendLog(paths.logFile, ev);
     return ev;
   }
@@ -140,14 +153,27 @@ async function runOnce({ cfg, client, live, account, paths }) {
   const sent = [];
   for (const d of decisions) {
     if (d.action !== 'setTargetDebt') continue;
-    const hash = await wallet.writeContract({
-      address: cfg.guard,
-      abi: guardAbi,
-      functionName: 'setTargetDebt',
-      args: [d.strategy, BigInt(d.targetDebt), BigInt(d.maxLossBps)],
-    });
-    sent.push({ strategy: d.strategy, txHash: hash, targetDebt: usdcToDecimal(BigInt(d.targetDebt)) });
-    appendLog(paths.logFile, { type: 'SET_TARGET_DEBT', agent: 'rebalancer3b', chainId: cfg.chainId, txHash: hash, strategy: d.strategy });
+    if (stopFilePresent(paths.stopFile)) {
+      appendLog(paths.logFile, { type: 'STOP', agent: 'rebalancer3b', detail: 'stop file present before send' });
+      break;
+    }
+    const receipt = await withSignerLock(paths.lockFile, () => sendAndWait({
+      publicClient: client,
+      wallet,
+      account,
+      stopFile: paths.stopFile,
+      logFile: paths.logFile,
+      agent: 'rebalancer3b',
+      chainId: cfg.chainId,
+      type: 'SET_TARGET_DEBT',
+      request: {
+        address: cfg.guard,
+        abi: guardAbi,
+        functionName: 'setTargetDebt',
+        args: [d.strategy, BigInt(d.targetDebt), BigInt(d.maxLossBps)],
+      },
+    }));
+    sent.push({ strategy: d.strategy, txHash: receipt.hash, blockNumber: receipt.receipt.blockNumber?.toString?.() ?? null, status: receipt.status, targetDebt: usdcToDecimal(BigInt(d.targetDebt)) });
   }
   return { ...summary, sent };
 }
@@ -159,9 +185,10 @@ export async function main(argv = process.argv.slice(2)) {
     return 0;
   }
   const cfg = loadAgentConfig();
-  const paths = envPaths(process.env, cfg.runner);
+  const paths = envPaths(process.env, cfg.runner, 'rebalancer3b');
   const client = publicClientFor(cfg.rpcUrls);
   const account = args.live ? loadAccountFromEnv(process.env, paths.keyFileEnv) : (process.env[paths.keyFileEnv] ? loadAccountFromEnv(process.env, paths.keyFileEnv) : null);
+  if (account) assertExpectedSigner(account, cfg.activity?.rebalancerSigner, 'rebalancer signer');
   const tick = async () => {
     const result = await runOnce({ cfg, client, live: args.live, account, paths });
     process.stdout.write(JSON.stringify(result, (_, v) => (typeof v === 'bigint' ? v.toString() : v)) + '\n');

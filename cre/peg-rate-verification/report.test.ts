@@ -131,7 +131,8 @@ describe("checkSequencer", () => {
 
   it("fails closed on an empty round, a far-future startedAt, or bad input", () => {
     expect(checkSequencer(0n, 0n, now, grace).reason).toBe("invalid-round");
-    expect(checkSequencer(0n, now + 120n, now, grace).reason).toBe("invalid-round");
+    expect(checkSequencer(0n, now + 60n, now, grace).reason).toBe("grace-period");
+    expect(checkSequencer(0n, now + 121n, now, grace).reason).toBe("invalid-round");
     expect(checkSequencer(undefined, now, now, grace).status).toBe("fail");
     expect(checkSequencer(0n, now - 7200n, now, -1).status).toBe("fail");
   });

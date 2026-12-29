@@ -41,10 +41,18 @@ The Sepolia 0.05% pool is initialized with no usable liquidity. Agent 4 holds wh
 | (default) | dry-run: simulate only |
 | `--live` | sign and send |
 | `VERIYIELD_AGENT_KEY_FILE` | path to a file containing the hex key. The key is never logged. `--private-key` is refused. |
-| `VERIYIELD_AGENT_STOP_FILE` | if this path exists, the runner halts |
-| `VERIYIELD_AGENT_LOG_FILE` | JSON-lines action log |
-| `VERIYIELD_AGENT4_STATE_FILE` | Agent 4 bar closes, peak equity, last decided bar |
-| gas floor | `runner.gasFloorWei` (default 0.002 ETH). Below the floor the runner skips sends. |
+| `VERIYIELD_STATE_DIR` | persistent dir, default `$HOME/.veriyield-testnet` |
+| `VERIYIELD_AGENT_STOP_FILE` | override. Defaults: `$HOME/.veriyield-testnet/agent3b.stop` and `agent4.stop` |
+| `VERIYIELD_AGENT_LOG_FILE` | JSON-lines action log. Defaults: `agent3b.jsonl` / `agent4.jsonl` in the state dir |
+| `VERIYIELD_AGENT4_STATE_FILE` | Agent 4 closes, NAV peak, HALT flag. Default `$HOME/.veriyield-testnet/agent4-state.json` |
+| `VERIYIELD_SIGNER_LOCK` | exclusive lock shared with the keeper poke. Default `$HOME/.veriyield-testnet/signer.lock` |
+| gas floor | 3B default `0.0003` ETH, Agent 4 default `0.001` ETH. Dry-run logs `LOW_GAS` as a warning. Live skips the send. |
+
+Unknown flags are errors. `--live` and `--dry-run` together are an error. The loaded key must match the configured signer. Each send waits for a receipt with status 1, uses the pending nonce, rechecks the stop file immediately before sending, and holds the signer lock. The keeper poke script must take the same lock:
+
+```bash
+flock -x "$HOME/.veriyield-testnet/signer.lock" node --experimental-strip-types scripts/agents/agent3b-runner.mjs --live
+```
 
 ## Agent 3B (`scripts/agents/agent3b-runner.mjs`)
 
@@ -52,14 +60,15 @@ Reads the vault, guard, Aave strategy, optional trading sleeve, USDC/USD, and `e
 
 Run it **after** the poke job. If `TestnetKeeper.preview().canAllocate` is true, 3B skips so the two allocators do not fight.
 
+Cadence: every 15 minutes at `:07`, `:22`, `:37`, and `:52`, after the poke job.
+
 ```bash
 # dry-run
 node --experimental-strip-types scripts/agents/agent3b-runner.mjs
 
-# live (approval required)
+# live (approval required). Same lock as the poke.
 VERIYIELD_AGENT_KEY_FILE=/path/to/keyfile \
-VERIYIELD_AGENT_STOP_FILE=/tmp/veriyield-3b.stop \
-VERIYIELD_AGENT_LOG_FILE=/tmp/veriyield-3b.jsonl \
+flock -x "$HOME/.veriyield-testnet/signer.lock" \
 node --experimental-strip-types scripts/agents/agent3b-runner.mjs --live
 ```
 
@@ -71,10 +80,11 @@ If `tradingStrategy` is null, the runner logs `TRADING_NOT_CONFIGURED` and exits
 
 Calls: `executeTrade(intentId, tokenIn, tokenOut, amountIn, minAmountOut, poolFee, deadline)` or `flattenToUSDC`. Limits come from `getPositionState()` and `limits()`.
 
-Hard stop: if marked equity falls 5% below its peak, the runner halts buys, flattens to USDC, writes the stop file, and logs a `HALT` event.
+Hard stop: drawdown is measured on flow-adjusted equity (NAV per unit), so a withdrawal is not a loss and a deposit does not hide one. If that index falls 5% below its peak, the runner sets a persistent HALT (no new buys) and retries `flattenToUSDC` on every run. It writes the stop file only after the position is flat. Each failed flatten logs `FLATTEN_FAILED` with the reason. Dry-run never writes the stop file and never persists state. A `--live` run refuses to trade when the state file is missing unless `--init-state` is passed.
 
 ```bash
 node --experimental-strip-types scripts/agents/agent4-runner.mjs
+node --experimental-strip-types scripts/agents/agent4-runner.mjs --init-state
 ```
 
 ## Daily report
@@ -83,9 +93,9 @@ node --experimental-strip-types scripts/agents/agent4-runner.mjs
 node --experimental-strip-types scripts/agents/daily-report.mjs
 ```
 
-Equity = USDC + WETH at Chainlink ETH/USD (USDC at USDC/USD), net of `setTargetDebt` funding flows and gas in USDC. The report includes daily and since-start PnL, max drawdown, mark price, feed address, round time and age.
+Equity = USDC + WETH at Chainlink ETH/USD (USDC at USDC/USD). Since-start PnL is `equity_end - equity_start - net_inflows - gas`, with funding in positive and withdrawals negative. `equity_start` is 0 before the first funding, so holding the initial 300 USDC reports 0, not -300. Daily PnL uses the equity at the last block at or before UTC midnight, not the since-start baseline.
 
-Shadow mainnet re-prices each testnet fill with QuoterV2 on Base mainnet at the **current** block for the same size and direction. That is a liquidity approximation, not a historical archive quote. Testnet-only gains that the shadow does not reproduce are labeled `testnet artifact`. The Aave-hold benchmark marks the same principal by the Aave USDC liquidity index when that read is available.
+Shadow mainnet re-prices each testnet fill with QuoterV2 on Base mainnet at the **current** block for the same size and direction. That is a liquidity approximation, not a historical archive quote. Testnet-only gains that the shadow does not reproduce are labeled `testnet artifact`. The Aave-hold benchmark reads `getReserveData(USDC).liquidityIndex` on the configured pool at period start and end. On testnet, if that index is unreadable, it uses the v1 Aave strategy `totalAssets / currentDebt` growth instead.
 
 ## `/api/agent-activity`
 

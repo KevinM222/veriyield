@@ -339,10 +339,13 @@ export function evaluateSentinel(s: SentinelSnapshot, p: SentinelPolicy): Sentin
   const q = s.sequencer.round;
   metrics.sequencerTestnetBypass = s.sequencer.testnetBypass;
   if (q) {
+    // Chainlink L2 sequencer docs: answer 0 is up, startedAt > 0, grace uses now - startedAt.
+    // `now` is the pinned read-block timestamp. A startedAt up to 120s ahead of that
+    // timestamp is clock skew between reads, not an invalid round.
+    const skew = 120n;
     const bad =
       q.startedAt === 0n ? "startedAt is 0"
-      : q.updatedAt === 0n || q.updatedAt > now ? "updatedAt " + q.updatedAt + " is zero or after the read block"
-      : now < q.startedAt ? "startedAt is after the read block"
+      : q.startedAt > now + skew ? "startedAt is after the read block"
       : null;
     if (q.answer !== 0n) {
       alert({ code: "SEQUENCER_DOWN", tier: "CRITICAL", message: "L2 sequencer uptime feed reports DOWN (answer " + q.answer + "); the hook blocks deposits and prices may be stale" });
@@ -353,7 +356,7 @@ export function evaluateSentinel(s: SentinelSnapshot, p: SentinelPolicy): Sentin
       want("pauseDeposits", [], "SEQUENCER_INVALID", "CRITICAL");
       if (debt != null) want("lowerMaxDebt", [strategyAddr, debt], "SEQUENCER_INVALID", "CRITICAL");
     } else {
-      const up = Number(now - q.startedAt);
+      const up = q.startedAt > now ? 0 : Number(now - q.startedAt);
       metrics.sequencerUpSeconds = up;
       if (up <= p.sequencerGraceSeconds) {
         alert({ code: "SEQUENCER_GRACE", tier: "WARNING", message: "L2 sequencer came back " + up + "s ago, inside the " + p.sequencerGraceSeconds + "s grace period; the hook blocks deposits until it ends", value: String(up), threshold: String(p.sequencerGraceSeconds) });

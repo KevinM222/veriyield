@@ -228,6 +228,30 @@ describe('GET /api/agent-activity handler (mocked v1 chain)', () => {
     expect(j.agents.trading4.lastActions).toEqual([]);
   });
 
+  it('includes keeper actions in top-level entries and stays fresh when logs succeed', async () => {
+    const transport = mockTransport();
+    const j = await body(await activityGet(URL_BASE, { transport, now: () => NOW, state: fresh(), cfg }));
+    expect(j.partial).toBe(false);
+    expect(j.stale).toBe(false);
+    expect(j.entries.some((e) => e.agentId === 'agent-2-keeper')).toBe(true);
+    expect(j.agents.keeper.partial).toBe(false);
+    expect(j.agents.rebalancer3b.errors).toEqual([]);
+  });
+
+  it('marks the response partial when a log read fails', async () => {
+    const transport = mockTransport();
+    const orig = transport.getLogs;
+    transport.getLogs = async (args) => {
+      if (String(args.address).toLowerCase() === cfg.guard.toLowerCase()) throw new Error('logs down');
+      return orig(args);
+    };
+    const j = await body(await activityGet(URL_BASE, { transport, now: () => NOW, state: fresh(), cfg }));
+    expect(j.partial).toBe(true);
+    expect(j.stale).toBe(true);
+    expect(j.agents.rebalancer3b.partial).toBe(true);
+    expect(j.agents.rebalancer3b.errors.length).toBeGreaterThan(0);
+  });
+
   it('applies source filters: guardrail and agent_firm are valid and empty', async () => {
     const transport = mockTransport();
     const opts = { transport, now: () => NOW, state: fresh(), cfg };

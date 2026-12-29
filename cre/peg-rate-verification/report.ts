@@ -119,8 +119,9 @@ export function checkSequencer(answer: unknown, startedAt: unknown, nowSeconds: 
   if (ans !== SEQUENCER_UP) {
     return { status: "fail" as const, up: false, reason: "sequencer-down" as const, secondsSinceUp: null };
   }
-  // startedAt of 0 means the feed has no valid round yet; a future startedAt is not trusted either.
-  if (started === 0n || started > now + 60n) {
+  // Chainlink L2 docs: answer 0 is up and startedAt must be > 0. Grace uses now - startedAt.
+  // Allow 120s of skew so a wall-clock `now` slightly behind the chain does not fail a live check.
+  if (started === 0n || started > now + 120n) {
     return { status: "fail" as const, up: true, reason: "invalid-round" as const, secondsSinceUp: null };
   }
   const since = started > now ? 0n : now - started;

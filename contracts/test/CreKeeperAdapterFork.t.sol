@@ -119,23 +119,20 @@ contract CreKeeperAdapterForkTest is CreForwarderFixture {
         console2.log("head poke gas", directStart - gasleft());
         console2.log("head poke reported", headReported);
         console2.log("head poke allocated", headAllocated);
-        // Head state moves with the live keeper's 12h report pace. Match preview
-        // instead of requiring TOO_SOON, which is no longer true at the tip.
-        // A report can change idle, the epoch budget, or the cooldown, so
-        // preview.canAllocate is not required to survive poke() after canReport.
+        // poke() reports first, and a report can change idle, epoch room, or cooldown.
+        // Compare the allocated flag with preview() after that report, not with the
+        // pre-report preview. When no report runs, allocated must match the head preview.
         assertEq(headReported, head.canReport);
-        // A report re-books strategy assets, which can change idle, the epoch
-        // budget, or the cooldown. preview.canAllocate before poke() is therefore
-        // not required to match poke()'s allocated flag after canReport.
-        if (head.canReport && head.canAllocate && !headAllocated) {
-            console2.log("allocate skipped after report");
+        assertTrue(vm.revertToState(snap));
+        if (head.canReport) {
+            live.report();
             TestnetKeeper.Preview memory afterReport = live.preview();
-            assertFalse(afterReport.canAllocate, "allocate failed while preview still allowed it");
-        } else if (!head.canReport) {
+            assertEq(headAllocated, afterReport.canAllocate, "allocate must match preview after the report");
+            assertTrue(vm.revertToState(snap));
+        } else {
             assertEq(headAllocated, head.canAllocate);
         }
         assertTrue(headReported || headAllocated);
-        assertTrue(vm.revertToState(snap));
 
         uint256 heavySnap = vm.snapshotState();
         vm.warp(block.timestamp + 12 hours);

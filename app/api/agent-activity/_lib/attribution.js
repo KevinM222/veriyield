@@ -59,6 +59,18 @@ export function deriveAgentStatus({ paused, authorized, lastActionAtSec, nowSec,
   return STATUS.idle;
 }
 
+export function dedupeActions(actions) {
+  const seen = new Set();
+  const out = [];
+  for (const a of actions ?? []) {
+    const key = String(a.txHash ?? '') + ':' + String(a.type ?? '');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(a);
+  }
+  return out;
+}
+
 export function latestActionTimeSec(actions) {
   let latest = null;
   for (const a of actions ?? []) {

@@ -10,6 +10,7 @@
   "keeper": "0x50fbcf3d2BF63C923b8f710A82AA919714B06513",
   "reporter": "0x57be0545518ea564dee1e359719e7541fd701c3a",
   "asset": "0xba50Cd2A20f6DA35D788639E581bca8d0B5d4D5f",
+  "aavePool": "0x8bab6d1b75f19e9ed9fce8b9bd338844ff79ae27",
   "hook": "0x0f7e0f9725e1c7f30def1b30a55a39385dce1b33",
   "guardianModule": "0x1f4ca4499d382624f80c6cbb8670f9ceee1b8b1c",
   "sequencerFeed": "0xe7b4754bb19d213437795bf3b6586d6d7d4f5989",
@@ -61,10 +62,13 @@
     "initialSleeveUsdc": "300.000000"
   },
   "runner": {
-    "gasFloorWei": "2000000000000000",
+    "agent3bGasFloorWei": "300000000000000",
+    "agent4GasFloorWei": "1000000000000000",
     "keyFileEnv": "VERIYIELD_AGENT_KEY_FILE",
     "stopFileEnv": "VERIYIELD_AGENT_STOP_FILE",
-    "logFileEnv": "VERIYIELD_AGENT_LOG_FILE"
+    "logFileEnv": "VERIYIELD_AGENT_LOG_FILE",
+    "stateDirEnv": "VERIYIELD_STATE_DIR",
+    "lockFileEnv": "VERIYIELD_SIGNER_LOCK"
   },
   "sentinel": {
     "chainId": 84532,

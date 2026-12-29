@@ -2,8 +2,13 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { computeTargetDebt, computeSleeveTarget, sentinelBlocks, planAfterPoke } from '../scripts/agents/lib/target.js';
 import { quoteWithinOracle, gateBothDirections, oracleOut } from '../scripts/agents/lib/slippage.js';
-import { hardDrawdownStop, markEquityUsdc, updatePeak, drawdownBps } from '../scripts/agents/lib/drawdown.js';
+import { hardDrawdownStop, markEquityUsdc, updatePeak, drawdownBps, applyFlowsToUnits, navPerUnit } from '../scripts/agents/lib/drawdown.js';
 import { computePnl, equityUsdc, gasToUsdc, maxDrawdownFromPeak, netFlows } from '../scripts/agents/lib/pnl.js';
+import { isLegacyMissingFunction } from '../scripts/agents/lib/chain.js';
+import { assertExpectedSigner, envPaths, gasFloorFor, withSignerLock } from '../scripts/agents/lib/runner.js';
+import { loadAgentConfig } from '../scripts/agents/lib/loadConfig.js';
+import { dedupeActions } from '../app/api/agent-activity/_lib/attribution.js';
+import { existsSync, readFileSync } from 'node:fs';
 import { shadowFill, shadowEquityFromFills, labelTestnetArtifact, aaveHoldBenchmark, SHADOW_APPROXIMATION } from '../scripts/agents/lib/shadow.js';
 import { smaTrendDecision, lastClosedBarStart } from '../scripts/agents/lib/smaTrend.js';
 import { decideTrading } from '../scripts/agents/lib/decide4.js';
@@ -139,7 +144,7 @@ describe('PnL math', () => {
     assert.equal(netFlows(flows).net, 250n * U);
     const gas = gasToUsdc(10n ** 15n, 2000n * 10n ** 8n, 10n ** 8n); // 0.001 ETH * 2000 = 2 USDC
     assert.equal(gas, 2n * U);
-    const pnl = computePnl({ equityNow: 260n * U, startEquity: 300n * U, flows: [{ direction: 'in', amount: 0n }], gasUsdc: gas, dayStartEquity: 270n * U });
+    const pnl = computePnl({ equityNow: 260n * U, startEquity: 300n * U, flows: [{ direction: 'in', amount: 0n }], gasUsdc: gas, dayStartEquity: 270n * U, dayGasUsdc: gas });
     assert.equal(pnl.sinceStart, 260n * U - 300n * U - 2n * U);
     assert.equal(pnl.daily, 260n * U - 270n * U - 2n * U);
     const dd = maxDrawdownFromPeak([300n * U, 330n * U, 297n * U]);
@@ -185,6 +190,8 @@ describe('SMA baseline and runner flags', () => {
     assert.equal(parseRunnerArgs([]).live, false);
     assert.equal(parseRunnerArgs(['--live']).live, true);
     assert.throws(() => parseRunnerArgs(['--private-key', '0xabc']), /refusing/);
+    assert.throws(() => parseRunnerArgs(['--wat']), /unknown flag/);
+    assert.throws(() => parseRunnerArgs(['--live', '--dry-run']), /only one/);
   });
   it('honors a stop file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'vy-stop-'));
@@ -195,5 +202,89 @@ describe('SMA baseline and runner flags', () => {
   });
   it('4h bar start is aligned', () => {
     assert.equal(lastClosedBarStart(14_400 * 10 + 10, 14_400), 14_400 * 9);
+  });
+});
+
+describe('review fixes', () => {
+  it('does not double-count initial funding', () => {
+    const pnl = computePnl({
+      equityNow: 300n * U,
+      startEquity: 0n,
+      flows: [{ direction: 'in', amount: 300n * U }],
+      gasUsdc: 0n,
+    });
+    assert.equal(pnl.sinceStart, 0n);
+  });
+  it('daily PnL uses start-of-day equity, not the since-start baseline', () => {
+    const pnl = computePnl({
+      equityNow: 310n * U,
+      startEquity: 0n,
+      flows: [{ direction: 'in', amount: 300n * U }],
+      dayStartEquity: 305n * U,
+      dayFlows: [],
+      dayGasUsdc: 0n,
+    });
+    assert.equal(pnl.sinceStart, 10n * U);
+    assert.equal(pnl.daily, 5n * U);
+  });
+  it('a withdrawal does not look like a drawdown on the NAV index', () => {
+    const before = 300n * U;
+    const units = before;
+    const afterFlow = applyFlowsToUnits({ equityBefore: before, units, flows: [{ direction: 'out', amount: 50n * U }] });
+    const nav = navPerUnit(250n * U, afterFlow.units);
+    assert.equal(drawdownBps(navPerUnit(before, units), nav), 0n);
+    const deposited = applyFlowsToUnits({ equityBefore: 250n * U, units: afterFlow.units, flows: [{ direction: 'in', amount: 50n * U }] });
+    const navAfterLoss = navPerUnit(270n * U, deposited.units);
+    assert.ok(drawdownBps(navPerUnit(before, units), navAfterLoss) > 0n);
+  });
+  it('clamps maxLossBps to 0 on increases and 10 on decreases', () => {
+    const up = computeTargetDebt(baseSnap(), { targetDebtBps: 8000, decreaseMaxLossBps: 50, increaseMaxLossBps: 7 });
+    assert.equal(up.maxLossBps, 0n);
+    const down = computeTargetDebt(baseSnap({ strategy: { currentDebt: 40_000n * U, estimatedAssets: 40_000n * U } }), { targetDebtBps: 1000, decreaseMaxLossBps: 50 });
+    assert.equal(down.action, 'setTargetDebt');
+    assert.ok(down.maxLossBps <= 10n);
+  });
+  it('treats an empty legacy revert as not applicable and a reasoned revert as an error', () => {
+    assert.equal(isLegacyMissingFunction(new Error('The contract function "isShutdown" returned no data ("0x").')), true);
+    assert.equal(isLegacyMissingFunction(new Error('execution reverted: paused')), false);
+  });
+  it('defaults stop, log, state and lock paths under the state dir', () => {
+    const paths = envPaths({ HOME: '/tmp/vy-home' }, {}, 'trading4');
+    assert.equal(paths.stopFile, '/tmp/vy-home/.veriyield-testnet/agent4.stop');
+    assert.equal(paths.stateFile, '/tmp/vy-home/.veriyield-testnet/agent4-state.json');
+    assert.equal(paths.lockFile, '/tmp/vy-home/.veriyield-testnet/signer.lock');
+    const cfg = loadAgentConfig();
+    assert.equal(gasFloorFor(cfg, 'rebalancer3b'), '300000000000000');
+    assert.equal(gasFloorFor(cfg, 'trading4'), '1000000000000000');
+  });
+  it('refuses a key whose address is not the expected signer', () => {
+    assert.throws(() => assertExpectedSigner({ address: '0x1111111111111111111111111111111111111111' }, '0x2222222222222222222222222222222222222222'), /does not match/);
+  });
+  it('serializes sends on the signer lock', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vy-lock-'));
+    const lock = join(dir, 'signer.lock');
+    const order = [];
+    const first = withSignerLock(lock, async () => { order.push('a-start'); await new Promise((r) => setTimeout(r, 80)); order.push('a-end'); });
+    await new Promise((r) => setTimeout(r, 20));
+    const second = withSignerLock(lock, async () => { order.push('b'); });
+    await Promise.all([first, second]);
+    assert.deepEqual(order, ['a-start', 'a-end', 'b']);
+  });
+  it('dedupes actions by tx hash and type', () => {
+    const hash = '0xabc';
+    const out = dedupeActions([
+      { txHash: hash, type: 'setTargetDebt' },
+      { txHash: hash, type: 'setTargetDebt' },
+      { txHash: hash, type: 'poke.allocate' },
+    ]);
+    assert.equal(out.length, 2);
+  });
+  it('dry-run agent 4 source does not write the stop file before flatten succeeds', () => {
+    const src = readFileSync(new URL('../scripts/agents/agent4-runner.mjs', import.meta.url), 'utf8');
+    assert.match(src, /FLATTEN_FAILED/);
+    assert.match(src, /STATE_MISSING/);
+    assert.match(src, /persist: args\.live/);
+    assert.equal(src.includes("writeStopFile(paths.stopFile, 'HALT hard drawdown')"), false);
+    assert.equal(existsSync('/tmp/should-not-exist-vy'), false);
   });
 });
