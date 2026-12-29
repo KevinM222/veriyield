@@ -68,25 +68,63 @@ export function parseBaseConstants(solText) {
   return out;
 }
 
+const ALLOCATOR_PIN_KEYS = ["capAbs", "capBps", "epochMoveBps", "cooldown", "minIdleBps"];
+
 /**
- * The Sepolia config must agree with the launch numbers in BaseConstants.sol wherever both state one
- * (peg band, feed heartbeat + margin, allocator-guard limits, seed). Only numbers are compared; addresses
- * come from the Sepolia manifest instead because BaseConstants holds Base mainnet addresses.
+ * Strict security pin: a testnet config's allocatorExpected must equal that deployment's own
+ * expected limits. Those limits are the live on-chain values, not the BaseConstants mainnet defaults.
+ */
+export function testnetAllocatorPinGate(label, expected, deploymentLimits) {
+  const bad = [];
+  for (const key of ALLOCATOR_PIN_KEYS) {
+    if (deploymentLimits?.[key] === undefined) bad.push(`${label}.${key}: deployment limit missing`);
+    else if (expected?.[key] === undefined || BigInt(expected[key]) !== BigInt(deploymentLimits[key])) {
+      bad.push(`${label}.${key} (config ${expected?.[key] ?? "missing"}, deployment ${deploymentLimits[key]})`);
+    }
+  }
+  return bad.length
+    ? { ok: false, detail: `allocator pin drift: ${bad.join("; ")}` }
+    : { ok: true, detail: `${label} matches the testnet deployment pin (capBps ${deploymentLimits.capBps}, minIdleBps ${deploymentLimits.minIdleBps}, capAbs ${deploymentLimits.capAbs})` };
+}
+
+/**
+ * Mainnet / default launch numbers from BaseConstants.sol. Writer defaults must follow those
+ * constants. Testnet allocatorExpected pins are checked separately and are not compared here.
+ */
+export function mainnetDefaultsGate(solText, writerConfig) {
+  const k = parseBaseConstants(solText);
+  const reb = writerConfig?.rebalancer ?? {};
+  const pairs = [
+    ["AAVE_CAP_ABS", k.AAVE_CAP_ABS, k.AAVE_CAP_ABS],
+    ["AAVE_CAP_BPS", k.AAVE_CAP_BPS, k.AAVE_CAP_BPS],
+    ["MIN_IDLE_BPS", k.MIN_IDLE_BPS, k.MIN_IDLE_BPS],
+    ["MIN_IDLE", k.MIN_IDLE, k.MIN_IDLE],
+    ["writer.targetDebtBps", reb.targetDebtBps, k.AAVE_CAP_BPS],
+    ["writer.idleBufferBps", reb.idleBufferBps, k.MIN_IDLE_BPS],
+  ];
+  const bad = [];
+  for (const [name, got, want] of pairs) {
+    if (want === undefined) bad.push(`${name}: BaseConstants value not found`);
+    else if (got === undefined || BigInt(got) !== want) bad.push(`${name} (got ${got ?? "missing"}, BaseConstants ${want})`);
+  }
+  return bad.length
+    ? { ok: false, detail: `mainnet default drift: ${bad.join("; ")}` }
+    : { ok: true, detail: `writer defaults match BaseConstants.sol (capBps ${k.AAVE_CAP_BPS}, minIdleBps ${k.MIN_IDLE_BPS}, capAbs ${k.AAVE_CAP_ABS}, minIdle ${k.MIN_IDLE})` };
+}
+
+/**
+ * The Sepolia config must agree with the shared launch numbers in BaseConstants.sol
+ * (peg band, feed heartbeat + margin, seed). Allocator-guard pins are deployment-specific
+ * and are checked by testnetAllocatorPinGate, not against the mainnet defaults.
  */
 export function baseConstantsGate(sepoliaConfig, solText) {
   const k = parseBaseConstants(solText);
   const s = sepoliaConfig.sepolia;
-  const g = s.governance?.allocatorExpected ?? {};
   const pairs = [
     ["pegMin", Math.round(s.pegMin * 1e8), k.DEPEG_MIN],
     ["pegMax", Math.round(s.pegMax * 1e8), k.DEPEG_MAX],
     ["feedHeartbeatSeconds", s.feedHeartbeatSeconds, k.PRICE_HEARTBEAT],
     ["stalenessMarginSeconds", s.stalenessMarginSeconds, k.STALENESS_MARGIN],
-    ["allocatorExpected.capAbs", g.capAbs, k.AAVE_CAP_ABS],
-    ["allocatorExpected.capBps", g.capBps, k.AAVE_CAP_BPS],
-    ["allocatorExpected.epochMoveBps", g.epochMoveBps, k.EPOCH_MOVE_BPS],
-    ["allocatorExpected.cooldown", g.cooldown, k.COOLDOWN],
-    ["allocatorExpected.minIdleBps", g.minIdleBps, k.MIN_IDLE_BPS],
     ["flow.seedSharesMin", s.flow?.seedSharesMin, k.SEED],
   ];
   const bad = [];

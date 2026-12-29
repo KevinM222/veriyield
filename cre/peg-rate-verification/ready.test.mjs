@@ -7,12 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEPLOYABLE_TARGETS, DEPLOY_OPT_IN_ENV, deployOptInGate, forbiddenCommandScan } from "../scripts/lib/gates.mjs";
-import { DEPLOY_TARGET, WORKFLOW_NAME, WORKFLOW_PATH, accessGate, baseConstantsGate, deployArgs, loginGate, parseBaseConstants, parseWhoami, pauseArgs, readBudgetGate, simulationRunGate, verifyCommands } from "../scripts/lib/ready.mjs";
+import { DEPLOY_TARGET, WORKFLOW_NAME, WORKFLOW_PATH, accessGate, baseConstantsGate, deployArgs, loginGate, mainnetDefaultsGate, parseBaseConstants, parseWhoami, pauseArgs, readBudgetGate, simulationRunGate, testnetAllocatorPinGate, verifyCommands } from "../scripts/lib/ready.mjs";
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 const sepoliaCfg = JSON.parse(read("./config.sepolia.json"));
 const sepoliaReport = JSON.parse(read("./fixtures/real-sepolia.json"));
 const baseConstants = read("../../contracts/src/libraries/BaseConstants.sol");
+const testnetLimits = JSON.parse(read("./testnet-allocator-limits.json"));
+const writerCfg = JSON.parse(read("../veriyield-writer/config.sepolia.json"));
 const goLiveDoc = read("../../docs/cre-go-live.md");
 
 // What `cre whoami` v1.42.0 prints (captured 5 Dec 2026), with the access line varied.
@@ -73,17 +75,35 @@ describe("BaseConstants parsing and drift", () => {
     expect(k.STALENESS_MARGIN).toBe(3600n);
     expect(k.STALENESS).toBe(90000n);
   });
-  it("the committed Sepolia config matches BaseConstants.sol", () => {
+  it("the committed Sepolia config matches the shared BaseConstants numbers", () => {
     expect(baseConstantsGate(sepoliaCfg, baseConstants)).toMatchObject({ ok: true });
+  });
+  it("the testnet allocator pins match the live deployment limits, not the mainnet defaults", () => {
+    expect(testnetAllocatorPinGate("sepolia", sepoliaCfg.sepolia.governance.allocatorExpected, testnetLimits)).toMatchObject({ ok: true });
+    expect(testnetLimits.capBps).toBe(8000);
+    expect(testnetLimits.minIdleBps).toBe(2000);
+    expect(testnetLimits.capAbs).toBe(40_000_000_000);
+  });
+  it("a pin that differs from the deployment limits fails", () => {
+    const bad = { ...testnetLimits, capBps: 1 };
+    const r = testnetAllocatorPinGate("sepolia", bad, testnetLimits);
+    expect(r.ok).toBe(false);
+    expect(r.detail).toContain("capBps");
+  });
+  it("writer defaults match the BaseConstants mainnet limits", () => {
+    const k = parseBaseConstants(baseConstants);
+    expect(k.AAVE_CAP_BPS).toBe(10000n);
+    expect(k.MIN_IDLE_BPS).toBe(0n);
+    expect(k.MIN_IDLE).toBe(0n);
+    expect(k.AAVE_CAP_ABS).toBe(50_000_000_000n);
+    expect(mainnetDefaultsGate(baseConstants, writerCfg)).toMatchObject({ ok: true });
   });
   it("names every drifted number", () => {
     const bad = structuredClone(sepoliaCfg);
     bad.sepolia.feedHeartbeatSeconds = 3600;
-    bad.sepolia.governance.allocatorExpected.capBps = 1;
     const r = baseConstantsGate(bad, baseConstants);
     expect(r.ok).toBe(false);
     expect(r.detail).toContain("feedHeartbeatSeconds");
-    expect(r.detail).toContain("allocatorExpected.capBps");
   });
   it("fails when BaseConstants no longer states a value", () => {
     expect(baseConstantsGate(sepoliaCfg, baseConstants.replace("PRICE_HEARTBEAT", "PRICE_HB")).ok).toBe(false);
