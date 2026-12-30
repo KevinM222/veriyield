@@ -7,6 +7,15 @@ import test from 'node:test';
 const require = createRequire(new URL('../scripts/squads/package.json', import.meta.url));
 const DEVNET_GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
 
+test('devnet rehearsal stays a dry run without a key', () => {
+  const result = run('scripts/solana-vault-devnet-rehearsal.mjs', [], { SOLANA_CLUSTER: 'devnet' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /"dryRun": true/);
+  const send = run('scripts/solana-vault-devnet-rehearsal.mjs', ['--send'], { SOLANA_CLUSTER: 'devnet' });
+  assert.notEqual(send.status, 0);
+  assert.match(send.stderr, /SOLANA_DEVNET_KEYPAIR/);
+});
+
 function run(script, args, env) {
   return spawnSync(process.execPath, [script, ...args], {
     encoding: 'utf8',

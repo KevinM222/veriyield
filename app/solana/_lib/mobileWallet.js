@@ -115,7 +115,8 @@ export function buildBrowseLink(walletKey, pageHref) {
   }
   const target = new URL(current.href);
   target.searchParams.set(WALLET_MARKER_PARAM, walletKey);
-  return pin.browseUrl(target.href, current.origin);
+  // ref is the page the wallet should return to, including the path.
+  return pin.browseUrl(target.href, `${current.origin}${current.pathname}${current.search}${current.hash}`);
 }
 
 export function findPinnedWallet(wallets, walletKey) {

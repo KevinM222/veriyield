@@ -674,11 +674,13 @@ test('a Kamino mark drop and recovery cannot lift the cap above live TVL', { tim
     await vaultDeposit(ctx, user, 20_000_000n);
     await vaultSetKeeper(ctx, ctx.keeper.address);
     await vaultKeeperRebalance(ctx, REBALANCE_INVEST, 4_000_000n);
+    warpClock(ctx.svm, 24 * 3600);
     const original = readKaminoBorrowed(ctx.svm);
     const liveBefore = readLiveAssets(ctx.svm, ctx.pdas);
     const preDropCap = (liveBefore * 2500n) / 10_000n;
     shiftKaminoMark(ctx.svm, 'down');
-    warpClock(ctx.svm, 3600);
+    // A one-unit deposit realizes the new mark without spending the window.
+    await vaultDeposit(ctx, user, 1n);
     const liveDown = readLiveAssets(ctx.svm, ctx.pdas);
     const postDropCap = (liveDown * 2500n) / 10_000n;
     assert.ok(postDropCap < preDropCap, `drop did not lower TVL: ${liveBefore} -> ${liveDown}`);
@@ -691,6 +693,7 @@ test('a Kamino mark drop and recovery cannot lift the cap above live TVL', { tim
         return true;
       },
     );
+    await vaultKeeperRebalance(ctx, REBALANCE_INVEST, postDropCap);
     writeKaminoBorrowed(ctx.svm, original);
     warpClock(ctx.svm, 3600);
     const liveUp = readLiveAssets(ctx.svm, ctx.pdas);
@@ -757,6 +760,21 @@ test('a mark-down exit that still holds cTokens keeps accounted assets aligned',
     const accounted = readAccountedAssets(ctx.svm, ctx.pdas.vault);
     assert.ok(accounted > 0n, `accounted ${accounted}`);
     assert.ok(accounted <= live, `accounted ${accounted} live ${live}`);
+  });
+});
+
+test('a donation while only dead shares exist stays partly in the vault', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const donor = await createVaultUser(ctx, 20_000_000n);
+    const user = await createVaultUser(ctx, 5_000_000n);
+    await donateUsdc(ctx, donor, 9_000_000n);
+    await vaultDeposit(ctx, user, 1_000_000n);
+    const shares = tokenAmount(ctx.svm, user.shareAta);
+    const before = tokenAmount(ctx.svm, user.ata);
+    await vaultRedeem(ctx, user, shares, 1n);
+    const received = tokenAmount(ctx.svm, user.ata) - before;
+    assert.ok(received < 10_000_000n, `first depositor took the whole donation: ${received}`);
+    assert.ok(tokenAmount(ctx.svm, ctx.pdas.vaultUsdc) > 0n, 'dead-share residual left the vault');
   });
 });
 
