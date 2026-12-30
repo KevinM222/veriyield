@@ -94,3 +94,23 @@ pub mod veriyield_vault {
         instructions::keeper_rebalance(ctx, direction, amount)
     }
 }
+
+#[cfg(test)]
+mod pin_tests {
+    use super::*;
+
+    #[test]
+    fn default_build_keeps_mainnet_pins() {
+        #[cfg(not(feature = "devnet"))]
+        {
+            assert_eq!(
+                constants::USDC_MINT,
+                pubkey!("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v")
+            );
+            assert_eq!(
+                constants::KLEND_PROGRAM_ID,
+                pubkey!("KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD")
+            );
+        }
+    }
+}

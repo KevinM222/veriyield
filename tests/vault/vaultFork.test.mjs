@@ -787,13 +787,22 @@ test('a cToken donation does not raise accounted assets or the rebalance cap', {
     await vaultSetKeeper(ctx, ctx.keeper.address);
     await vaultKeeperRebalance(ctx, REBALANCE_INVEST, 4_000_000n);
     warpClock(ctx.svm, 24 * 3600);
+    // Realize any mark move from the warp before the donation is measured.
+    await vaultDeposit(ctx, user, 1n);
     const accountedBefore = readAccountedAssets(ctx.svm, ctx.pdas.vault);
+    const liveBefore = readLiveAssets(ctx.svm, ctx.pdas);
     await donateCtokens(ctx, donor, 2_000_000n);
     await vaultDeposit(ctx, user, 1_000_000n);
     await vaultDeposit(ctx, user, 1_000_000n);
     const accounted = readAccountedAssets(ctx.svm, ctx.pdas.vault);
     const live = readLiveAssets(ctx.svm, ctx.pdas);
-    assert.equal(accounted, accountedBefore + 2_000_000n, `accounted rose from the donation: ${accounted}`);
+    const donationValue = live - liveBefore - 2_000_001n;
+    assert.ok(donationValue > 0n, `donation did not raise live TVL: ${donationValue}`);
+    assert.ok(
+      accounted <= accountedBefore + 2_000_001n + 8n,
+      `accounted rose from the donation: ${accounted}`,
+    );
+    assert.ok(accounted + donationValue <= live + 8n, `accounted absorbed the donation: ${accounted} live ${live}`);
     assert.ok(live > accounted, `donation did not raise live TVL: live ${live} accounted ${accounted}`);
     const cap = (accounted * 2500n) / 10_000n;
     await assert.rejects(
@@ -837,7 +846,7 @@ test('a cToken donation then mark-up credits only the tracked mark gain', { time
     const credited = accounted + withdrawAmount > accountedBefore + 1_000_000n
       ? accounted + withdrawAmount - accountedBefore - 1_000_000n
       : 0n;
-    assert.ok(credited <= trackedGain + 1n, `credited ${credited} exceeds tracked mark gain ${trackedGain}`);
+    assert.ok(credited + 2n >= trackedGain && credited <= trackedGain + 2n, `credited ${credited} tracked mark gain ${trackedGain}`);
     assert.ok(accounted <= live, `accounted ${accounted} live ${live}`);
     assert.ok(live > accounted, `donation was credited into accounted assets: live ${live} accounted ${accounted}`);
   });

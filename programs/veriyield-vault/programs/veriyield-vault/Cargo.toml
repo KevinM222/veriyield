@@ -15,6 +15,8 @@ name = "veriyield_vault"
 default = []
 # LiteSVM tests only. Release and verifiable builds leave this off.
 insecure-test-admin = []
+# Devnet pins come from the setup config. Mainnet stays the default.
+devnet = []
 cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []

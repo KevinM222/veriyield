@@ -31,6 +31,10 @@ fi
 echo "anchor ${anchor_version} rust ${rust_version} host platform-tools ${platform_tools}"
 echo "anchor build --verifiable compiles inside the Anchor Docker image. That image pins its own platform-tools, which this script cannot read from the host. Compare the verifiable artifact hash, not a host cargo-build-sbf hash."
 
+if [[ "${VAULT_DEVNET:-}" == "1" || "${VAULT_TEST_ADMIN:-}" == "1" ]]; then
+  echo "verifiable build refuses the devnet feature and the test admin hatch" >&2
+  exit 1
+fi
 anchor build --verifiable
 test -f target/deploy/veriyield_vault.so
 test -f target/verifiable/veriyield_vault.so
