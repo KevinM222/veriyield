@@ -26,7 +26,11 @@
         "feeds": true,
         "yearn": false,
         "notes": "Live testnet stack. Aave, Uniswap, and Chainlink feeds are present. Yearn V3.1.1 is not used on testnet."
-      }
+      },
+      "rpcUrls": [
+        "https://sepolia.base.org",
+        "https://base-sepolia.publicnode.com"
+      ]
     },
     {
       "chainId": 84532,
@@ -52,7 +56,11 @@
         "feeds": true,
         "yearn": false,
         "notes": "Live testnet stack. Aave, Uniswap, and Chainlink feeds are present. Yearn V3.1.1 is not used on testnet."
-      }
+      },
+      "rpcUrls": [
+        "https://sepolia.base.org",
+        "https://base-sepolia.publicnode.com"
+      ]
     },
     {
       "chainId": 1,
@@ -78,7 +86,11 @@
         "feeds": true,
         "yearn": true,
         "notes": "Aave v3 USDC, Uniswap v3, Chainlink USDC/USD and ETH/USD, and Yearn V3.1.1 are present. Vault is not deployed yet."
-      }
+      },
+      "rpcUrls": [
+        "https://ethereum.publicnode.com",
+        "https://eth.llamarpc.com"
+      ]
     },
     {
       "chainId": 8453,
@@ -104,7 +116,11 @@
         "feeds": true,
         "yearn": true,
         "notes": "Aave v3 USDC, Uniswap v3, Chainlink USDC/USD and ETH/USD, and Yearn V3.1.1 are present. Vault is not deployed yet."
-      }
+      },
+      "rpcUrls": [
+        "https://mainnet.base.org",
+        "https://base.publicnode.com"
+      ]
     },
     {
       "chainId": 42161,
@@ -130,7 +146,11 @@
         "feeds": true,
         "yearn": true,
         "notes": "Aave v3 USDC, Uniswap v3, Chainlink USDC/USD and ETH/USD, and Yearn V3.1.1 are present. Vault is not deployed yet."
-      }
+      },
+      "rpcUrls": [
+        "https://arb1.arbitrum.io/rpc",
+        "https://arbitrum-one.publicnode.com"
+      ]
     },
     {
       "chainId": 10,
@@ -156,7 +176,11 @@
         "feeds": true,
         "yearn": false,
         "notes": "Yearn V3.1.1 is missing. Launch is pending Kevin's decision."
-      }
+      },
+      "rpcUrls": [
+        "https://mainnet.optimism.io",
+        "https://optimism.publicnode.com"
+      ]
     },
     {
       "chainId": 137,
@@ -182,7 +206,11 @@
         "feeds": true,
         "yearn": false,
         "notes": "Yearn V3.1.1 is missing. Launch is pending Kevin's decision."
-      }
+      },
+      "rpcUrls": [
+        "https://polygon-bor.publicnode.com",
+        "https://polygon-rpc.com"
+      ]
     },
     {
       "chainId": 43114,
@@ -208,7 +236,11 @@
         "feeds": true,
         "yearn": true,
         "notes": "Aave v3 USDC, Uniswap v3, Chainlink USDC/USD and ETH/USD, and Yearn V3.1.1 are present. Vault is not deployed yet."
-      }
+      },
+      "rpcUrls": [
+        "https://avalanche-c-chain-rpc.publicnode.com",
+        "https://api.avax.network/ext/bc/C/rpc"
+      ]
     },
     {
       "chainId": 421614,
@@ -234,7 +266,11 @@
         "feeds": true,
         "yearn": false,
         "notes": "Aave, Uniswap, and Chainlink feeds are present. Yearn V3.1.1 is not used on testnet. Vault is not deployed yet."
-      }
+      },
+      "rpcUrls": [
+        "https://sepolia-rollup.arbitrum.io/rpc",
+        "https://arbitrum-sepolia.publicnode.com"
+      ]
     },
     {
       "chainId": 11155420,
@@ -260,7 +296,11 @@
         "feeds": true,
         "yearn": false,
         "notes": "Aave, Uniswap, and Chainlink feeds are present. Yearn V3.1.1 is not used on testnet. Vault is not deployed yet."
-      }
+      },
+      "rpcUrls": [
+        "https://sepolia.optimism.io",
+        "https://optimism-sepolia.publicnode.com"
+      ]
     },
     {
       "chainId": 11155111,
@@ -286,7 +326,11 @@
         "feeds": true,
         "yearn": false,
         "notes": "Aave USDC supply cap is full, so allocation reverts. Uniswap and Chainlink feeds are present. Yearn V3.1.1 is not used on testnet."
-      }
+      },
+      "rpcUrls": [
+        "https://ethereum-sepolia.publicnode.com",
+        "https://rpc.sepolia.org"
+      ]
     },
     {
       "chainId": 43113,
@@ -312,7 +356,11 @@
         "feeds": true,
         "yearn": false,
         "notes": "No Uniswap, so trading is fork-only. Aave and Chainlink feeds are present. Yearn V3.1.1 is not used on testnet."
-      }
+      },
+      "rpcUrls": [
+        "https://avalanche-fuji-c-chain-rpc.publicnode.com",
+        "https://api.avax-test.network/ext/bc/C/rpc"
+      ]
     },
     {
       "chainId": 80002,
@@ -338,7 +386,11 @@
         "feeds": true,
         "yearn": false,
         "notes": "No Aave or Uniswap. Chainlink USDC/USD and ETH/USD are present. Yearn V3.1.1 is not used on testnet."
-      }
+      },
+      "rpcUrls": [
+        "https://polygon-amoy-bor-rpc.publicnode.com",
+        "https://rpc-amoy.polygon.technology"
+      ]
     },
     {
       "chainId": "solana",
@@ -356,14 +408,14 @@
       "usdc": "",
       "manifestPath": "",
       "forkOnly": false,
-      "note": "Reserved for the Solana bot. This branch does not fill svm rows.",
+      "note": "PLACEHOLDER for the Solana bot. This branch does not fill svm rows.",
       "coverage": {
         "mode": "fork-only",
         "aave": false,
         "uniswap": false,
         "feeds": false,
         "yearn": false,
-        "notes": "Reserved for the Solana bot. This branch does not fill svm rows."
+        "notes": "PLACEHOLDER for the Solana bot. This branch does not fill svm rows."
       }
     }
   ]

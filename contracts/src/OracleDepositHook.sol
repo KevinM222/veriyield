@@ -91,9 +91,9 @@ contract OracleDepositHook {
     }
 
     function _config() internal view returns (ChainConfig.Config memory cfg) {
-        if (block.chainid == ChainConfig.LOCAL_CHAIN_ID || !ChainConfig.known(block.chainid)) {
-            return ChainConfig.base();
-        }
+        // Local harnesses etch the Base tokens. Any other unknown chain reverts.
+        if (block.chainid == ChainConfig.LOCAL_CHAIN_ID) return ChainConfig.base();
+        if (!ChainConfig.known(block.chainid)) revert ChainConfig.UnknownChain(block.chainid);
         return ChainConfig.forChain(block.chainid);
     }
 

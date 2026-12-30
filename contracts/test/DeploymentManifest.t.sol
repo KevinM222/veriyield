@@ -14,8 +14,15 @@ contract DeploymentManifestTest is Test {
         for (uint256 i; i < 14; ++i) {
             string memory prefix = string.concat(".chains[", vm.toString(i), "]");
             _assertCoverageAt(index, prefix, string.concat("index[", vm.toString(i), "]"));
+            if (keccak256(bytes(index.readString(string.concat(prefix, ".type")))) == keccak256("evm")) {
+                assertGt(index.readStringArray(string.concat(prefix, ".rpcUrls")).length, 0);
+            }
             string memory manifestPath = index.readString(string.concat(prefix, ".manifestPath"));
             if (bytes(manifestPath).length == 0) continue;
+            assertTrue(
+                keccak256(bytes(manifestPath)) != keccak256("deployments/base-sepolia.v1.json"),
+                "index must not point at the gitignored v1 snapshot"
+            );
             string memory path = string.concat("./", manifestPath);
             string memory manifest = vm.readFile(path);
             _assertCoverage(manifest, path);

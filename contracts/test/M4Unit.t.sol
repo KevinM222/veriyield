@@ -9,6 +9,7 @@ import {VeriYieldTimelock} from "../src/VeriYieldTimelock.sol";
 import {GuardianModule} from "../src/GuardianModule.sol";
 import {OracleDepositHook} from "../src/OracleDepositHook.sol";
 import {TestnetSequencerBypass} from "../src/testnet/TestnetSequencerBypass.sol";
+import {ChainConfig} from "../src/libraries/ChainConfig.sol";
 
 contract MockSafe {
     uint256 internal immutable _threshold;
@@ -92,6 +93,14 @@ contract M4UnitTest is Test {
         assertTrue(testnet.TESTNET_PROFILE());
         assertEq(address(testnet.sequencerFeed()), address(bypass));
         assertTrue(testnet.launchUnpaused());
+    }
+
+    function test_unknownChainRevertsInsteadOfBaseFallback() public {
+        vm.chainId(8454);
+        vm.expectRevert(abi.encodeWithSelector(ChainConfig.UnknownChain.selector, uint256(8454)));
+        new OracleDepositHook(
+            address(0xB0B1), address(0xB0B2), address(0xB0B3), address(0), address(0), 0, false, false
+        );
     }
 
     function test_testnetProfileRejectsAFeedThatIsNotTheBypass() public {

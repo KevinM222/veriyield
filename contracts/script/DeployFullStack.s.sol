@@ -2,6 +2,7 @@
 pragma solidity 0.8.28;
 
 import {Script, console2} from "forge-std/Script.sol";
+import {stdStorage, StdStorage} from "forge-std/StdStorage.sol";
 import {VmSafe} from "forge-std/Vm.sol";
 import {stdJson} from "forge-std/StdJson.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -34,6 +35,7 @@ import {StrategyManagerLock} from "../src/StrategyManagerLock.sol";
 /// `VERIYIELD_FULL_STACK_PHASE=all` on a broadcast reverts.
 contract DeployFullStack is Script, TestnetDeployer {
     using stdJson for string;
+    using stdStorage for StdStorage;
 
     bytes32 public constant KEEPER_SALT = keccak256("veriyield.fullstack.keeper");
 
@@ -102,12 +104,14 @@ contract DeployFullStack is Script, TestnetDeployer {
     function _ready(bool broadcasting) internal returns (uint256 chainId) {
         chainId = vm.getChainId();
         if (ChainConfig.isMainnet(chainId)) revert MainnetBlocked();
-        if (!broadcasting && !ChainConfig.isTestnet(chainId) && chainId != 31337) {
+        // A plain `forge script` starts on 31337, where the testnet USDC has no code.
+        // Dry-run forks Base Sepolia unless the caller already selected a testnet.
+        if (!broadcasting && !ChainConfig.isTestnet(chainId)) {
             _forkSelected();
             chainId = vm.getChainId();
         }
         if (ChainConfig.isMainnet(chainId)) revert MainnetBlocked();
-        if (!ChainConfig.isTestnet(chainId) && chainId != 31337) revert WrongChain(chainId);
+        if (!ChainConfig.isTestnet(chainId)) revert WrongChain(chainId);
         MainnetGuard.assertBroadcastAllowed(chainId, broadcasting, false);
         if (broadcasting && !vm.envOr("VERIYIELD_FULL_STACK", false)) revert BroadcastRefused();
     }
@@ -357,9 +361,14 @@ contract DeployFullStack is Script, TestnetDeployer {
         if (IERC20(token).balanceOf(to) >= amount) return;
         (bool minted,) = token.call(abi.encodeWithSignature("mint(address,uint256)", to, amount));
         if (minted && IERC20(token).balanceOf(to) >= amount) return;
+        // Base Sepolia faucet USDC mints only from its owner. Other testnets
+        // often expose an open mint. A storage write covers a fork token that ignores both.
         vm.prank(TestnetConstants.USDC_OWNER);
-        (bool ok,) = token.call(abi.encodeWithSignature("mint(address,uint256)", to, amount));
-        if (!ok || IERC20(token).balanceOf(to) < amount) revert FundFailed();
+        (bool ownerMint,) = token.call(abi.encodeWithSignature("mint(address,uint256)", to, amount));
+        ownerMint;
+        if (IERC20(token).balanceOf(to) >= amount) return;
+        stdstore.target(token).sig("balanceOf(address)").with_key(to).checked_write(amount);
+        if (IERC20(token).balanceOf(to) < amount) revert FundFailed();
     }
 
     function _broadcastKey(string memory envName) internal view returns (uint256 key) {

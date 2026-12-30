@@ -31,7 +31,8 @@ Each `chains[]` entry:
 | `deployBlock` | number or 0 | Block of the vault creation. 0 while planned. |
 | `explorerBaseUrl` | string | Explorer origin, no trailing slash. |
 | `usdc` | address | USDC used by that stack. |
-| `manifestPath` | string | Path of the per-chain manifest, relative to `contracts/`. |
+| `manifestPath` | string | Path of the per-chain manifest, relative to `contracts/`. Every non-empty path is a committed file. The gitignored `deployments/base-sepolia.v1.json` snapshot is not listed. |
+| `rpcUrls` | string array | Public RPC URLs for that EVM chain. Absent on the Solana placeholder. |
 | `forkOnly` | bool | True when a required protocol is missing on that chain. |
 | `note` | string | Short reason, including why a chain is fork-only. |
 | `coverage` | object | Honest protocol coverage for the dashboard. See below. |
@@ -87,6 +88,7 @@ Current values, checked 2026-12-30:
 | Ethereum Sepolia | partial | true | true | true | false | Aave USDC supply cap is full, so allocation reverts. |
 | Avalanche Fuji | partial | true | false | true | false | No Uniswap, so trading is fork-only. |
 | Polygon Amoy | fork-only | false | false | true | false | No Aave or Uniswap. |
+| Solana | placeholder | false | false | false | false | PLACEHOLDER for the Solana bot. |
 
 `contracts/test/DeploymentManifest.t.sol` fails if any index row or listed manifest is missing `coverage`, or if the index row disagrees with its manifest.
 

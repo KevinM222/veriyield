@@ -73,21 +73,19 @@ contract FeeMintSepolia is Script {
         TestnetFeeFactory factory = new TestnetFeeFactory();
         TokenizedStrategy impl = new TokenizedStrategy(address(factory));
         FeeMintRunner runner = new FeeMintRunner(address(0), ownerSafe);
-        TestnetFeeStrategy lender = new TestnetFeeStrategy(address(impl), address(runner), address(this));
+        TestnetFeeStrategy lender = new TestnetFeeStrategy(address(impl), address(runner), address(runner));
         strategy = address(lender);
         runner.bind(strategy);
 
+        runner.configure(BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS);
         IStrategyControl control = IStrategyControl(strategy);
-        control.setPerformanceFee(BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS);
-        control.setPerformanceFeeRecipient(ownerSafe);
-        control.setProfitMaxUnlockTime(0);
 
         uint256 depositAmount = 100e6;
         uint256 profitDonation = 10e6;
         _fund(broadcasting, address(runner), depositAmount + profitDonation);
         runner.depositAndDonate(depositAmount, profitDonation);
         uint256 before = IStrategyShares(strategy).balanceOf(ownerSafe);
-        (uint256 reportedProfit, uint256 reportedLoss) = IStrategyShares(strategy).report();
+        (uint256 reportedProfit, uint256 reportedLoss) = runner.report();
         uint256 mintedShares = IStrategyShares(strategy).balanceOf(ownerSafe) - before;
         profit = reportedProfit;
         minted = mintedShares;
@@ -148,10 +146,21 @@ contract FeeMintRunner {
         strategy = strategy_;
     }
 
+    function configure(uint16 feeBps) external {
+        IStrategyControl control = IStrategyControl(strategy);
+        control.setPerformanceFee(feeBps);
+        control.setPerformanceFeeRecipient(ownerSafe);
+        control.setProfitMaxUnlockTime(0);
+    }
+
     function depositAndDonate(uint256 depositAmount, uint256 profitDonation) external {
         IERC20 usdc = IERC20(TestnetConstants.USDC);
         usdc.approve(strategy, depositAmount);
         IFeeVaultStrategy(strategy).deposit(depositAmount, address(this));
         usdc.transfer(strategy, profitDonation);
+    }
+
+    function report() external returns (uint256 profit, uint256 loss) {
+        return IStrategyShares(strategy).report();
     }
 }
