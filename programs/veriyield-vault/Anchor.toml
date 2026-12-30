@@ -1,0 +1,19 @@
+[toolchain]
+anchor_version = "1.2.2"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+veriyield_vault = "Hg8sRWsUU5BsY2S3BJ3AwzwkesysVYjZTY6vR12QNQUL"
+
+[provider]
+cluster = "localnet"
+wallet = "keys/program-keypair.json"
+
+[scripts]
+test = "cargo test"
+
+[workspace]
+members = ["programs/veriyield-vault"]

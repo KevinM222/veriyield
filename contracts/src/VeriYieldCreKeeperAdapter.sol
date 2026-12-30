@@ -5,7 +5,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 
 import {IReceiver} from "./interfaces/IReceiver.sol";
-import {BaseConstants} from "./libraries/BaseConstants.sol";
+import {ChainConfig} from "./libraries/ChainConfig.sol";
 import {TestnetConstants} from "./testnet/TestnetConstants.sol";
 
 interface IKeeperPoke {
@@ -126,7 +126,7 @@ contract VeriYieldCreKeeperAdapter is ReentrancyGuard, IReceiver {
     }
 
     constructor(Init memory init, address[] memory forwarders) {
-        if (block.chainid == BaseConstants.CHAIN_ID) revert MainnetBlocked();
+        if (ChainConfig.isMainnet(block.chainid)) revert MainnetBlocked();
         if (block.chainid != TestnetConstants.CHAIN_ID && block.chainid != LOCAL) {
             revert WrongDeploymentChain(block.chainid);
         }
@@ -200,7 +200,7 @@ contract VeriYieldCreKeeperAdapter is ReentrancyGuard, IReceiver {
     /// returns, so the forwarder does not retry stale work. A second delivery
     /// of that nonce is {StaleNonce} and does not call `poke`.
     function onReport(bytes calldata metadata, bytes calldata report) external nonReentrant {
-        if (block.chainid == BaseConstants.CHAIN_ID) revert MainnetBlocked();
+        if (ChainConfig.isMainnet(block.chainid)) revert MainnetBlocked();
         if (!isForwarder[msg.sender]) revert NotForwarder();
         if (metadata.length != 64) {
             emit ReportRejected(bytes32(0), 0, 0, BadMetadata.selector);

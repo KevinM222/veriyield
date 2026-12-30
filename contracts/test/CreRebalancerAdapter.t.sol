@@ -325,9 +325,24 @@ contract CreRebalancerAdapterTest is Test {
         vm.expectRevert(VeriYieldCreRebalancerAdapter.SimForwarder.selector);
         new VeriYieldCreRebalancerAdapter(init, fw);
 
-        vm.chainId(BaseConstants.CHAIN_ID);
-        vm.expectRevert(VeriYieldCreRebalancerAdapter.MainnetBlocked.selector);
-        new VeriYieldCreRebalancerAdapter(_init(), fw);
+        uint256[6] memory mains = [uint256(1), 8453, 42161, 10, 137, 43114];
+        for (uint256 i; i < mains.length; ++i) {
+            vm.chainId(mains[i]);
+            vm.expectRevert(VeriYieldCreRebalancerAdapter.MainnetBlocked.selector);
+            new VeriYieldCreRebalancerAdapter(_init(), fw);
+        }
+        vm.chainId(31337);
+    }
+
+    function test_onReportRevertsOnEveryMainnetChainId() public {
+        uint256[6] memory mains = [uint256(1), 8453, 42161, 10, 137, 43114];
+        for (uint256 i; i < mains.length; ++i) {
+            vm.chainId(mains[i]);
+            vm.prank(forwarder);
+            vm.expectRevert(VeriYieldCreRebalancerAdapter.MainnetBlocked.selector);
+            adapter.onReport(_meta(), _report(5, 1, abi.encode(address(strategy), uint256(0), uint256(0))));
+        }
+        vm.chainId(31337);
     }
 
     function test_constructorRejectsEmptyForwarders() public {

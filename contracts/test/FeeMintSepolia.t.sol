@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
-import {FeeMintSepolia} from "../script/FeeMintSepolia.s.sol";
+import {FeeMintSepolia, FeeMintRunner} from "../script/FeeMintSepolia.s.sol";
 import {IStrategyControl} from "../src/interfaces/IStrategyControl.sol";
 
 interface IFeeShares {
@@ -25,6 +25,14 @@ contract FeeMintSepoliaGuardTest is Test {
         FeeMintSepolia script = new FeeMintSepolia();
         vm.expectRevert(FeeMintSepolia.BroadcastRefused.selector);
         script.runAs(true);
+    }
+
+    function test_strangerCannotConfigureTheFeeRunner() public {
+        FeeMintRunner runner = new FeeMintRunner(address(0), address(0xBEEF));
+        assertEq(runner.owner(), address(this));
+        vm.prank(address(0xBAD));
+        vm.expectRevert(FeeMintRunner.NotOwner.selector);
+        runner.configure(0);
     }
 }
 

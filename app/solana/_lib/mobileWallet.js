@@ -42,7 +42,7 @@ export function isMobileUserAgent(userAgent, maxTouchPoints = 0) {
 function injectedWalletPresent(scope) {
   if (!scope) return false;
   try {
-    if (scope.phantom?.solana || scope.solflare || scope.backpack) return true;
+    if (scope.phantom?.solana?.isPhantom || scope.phantom?.solana || scope.solflare || scope.backpack) return true;
     const legacy = scope.solana;
     if (legacy && (legacy.isPhantom || legacy.isSolflare || legacy.isBackpack)) return true;
   } catch {
@@ -113,9 +113,15 @@ export function buildBrowseLink(walletKey, pageHref) {
   } catch {
     return null;
   }
+  if (current.protocol !== 'http:' && current.protocol !== 'https:') return null;
+  // The wallet returns to this origin. A foreign page URL must not become the browse target.
+  if (typeof window !== 'undefined' && window.location?.origin && current.origin !== window.location.origin) {
+    return null;
+  }
   const target = new URL(current.href);
   target.searchParams.set(WALLET_MARKER_PARAM, walletKey);
-  return pin.browseUrl(target.href, current.origin);
+  // ref is the page the wallet should return to, including the path.
+  return pin.browseUrl(target.href, `${current.origin}${current.pathname}${current.search}${current.hash}`);
 }
 
 export function findPinnedWallet(wallets, walletKey) {

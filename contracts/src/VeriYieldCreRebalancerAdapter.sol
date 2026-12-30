@@ -8,6 +8,7 @@ import {IAggregatorV3} from "./interfaces/IChainlink.sol";
 import {IReceiver} from "./interfaces/IReceiver.sol";
 import {IYearnVault} from "./interfaces/IYearnVault.sol";
 import {BaseConstants} from "./libraries/BaseConstants.sol";
+import {ChainConfig} from "./libraries/ChainConfig.sol";
 import {TestnetConstants} from "./testnet/TestnetConstants.sol";
 
 interface IRebalancerGuard {
@@ -192,7 +193,7 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
     }
 
     constructor(Init memory init, address[] memory forwarders) {
-        if (block.chainid == BaseConstants.CHAIN_ID) revert MainnetBlocked();
+        if (ChainConfig.isMainnet(block.chainid)) revert MainnetBlocked();
         if (block.chainid != TestnetConstants.CHAIN_ID && block.chainid != LOCAL) {
             revert WrongDeploymentChain(block.chainid);
         }
@@ -266,7 +267,7 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
     /// A discard returns without reverting. {NotForwarder}, {UnknownAction}, {BadPayload},
     /// and {InsufficientGas} revert. A guard revert is a discard: {lastNonce} stays put.
     function onReport(bytes calldata metadata, bytes calldata report) external nonReentrant {
-        if (block.chainid == BaseConstants.CHAIN_ID) revert MainnetBlocked();
+        if (ChainConfig.isMainnet(block.chainid)) revert MainnetBlocked();
         if (!isForwarder[msg.sender]) revert NotForwarder();
         if (metadata.length != 64) {
             emit ReportRejected(bytes32(0), 0, 0, BadMetadata.selector);

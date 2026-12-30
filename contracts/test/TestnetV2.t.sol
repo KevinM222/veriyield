@@ -159,9 +159,13 @@ contract TestnetV2ForkTest is Test, TestnetDeployer {
     }
 
     function test_constructorsRevertOnMainnet() public {
+        uint256[6] memory mains = [uint256(1), 8453, 42161, 10, 137, 43114];
+        for (uint256 i; i < mains.length; ++i) {
+            vm.chainId(mains[i]);
+            vm.expectRevert(TestnetVault.Closed.selector);
+            new TestnetVault(TestnetConstants.USDC, address(this), FACTORY_MARKER);
+        }
         vm.chainId(BaseConstants.CHAIN_ID);
-        vm.expectRevert(TestnetVault.Closed.selector);
-        new TestnetVault(TestnetConstants.USDC, address(this), FACTORY_MARKER);
         vm.expectRevert(TestnetDirectAaveStrategy.WrongAsset.selector);
         new TestnetDirectAaveStrategy(
             address(this), TestnetConstants.USDC, TestnetConstants.AAVE_POOL, TestnetConstants.AUSDC, address(1)

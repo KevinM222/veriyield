@@ -170,6 +170,22 @@ contract TradingStrategyTest is Test {
         _fund(100_000e6);
     }
 
+    function test_constructorRefusesZeroWeth() public {
+        VeriYieldBoundedTradingStrategy.Init memory init = VeriYieldBoundedTradingStrategy.Init({
+            vault: address(this),
+            usdc: address(usdc),
+            weth: address(0),
+            router: address(router),
+            ethUsdFeed: address(ethFeed),
+            usdcUsdFeed: address(usdcFeed),
+            guardianModule: address(guard),
+            timelock: timelock,
+            trader: trader
+        });
+        vm.expectRevert(VeriYieldBoundedTradingStrategy.BadParams.selector);
+        new VeriYieldBoundedTradingStrategy(init, _loose());
+    }
+
     function test_replayAndUnknownTokenAndUnknownRouter() public {
         bytes32 id = keccak256("one");
         _buy(id, 1_000e6);

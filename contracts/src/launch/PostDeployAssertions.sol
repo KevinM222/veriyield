@@ -8,6 +8,7 @@ import {SafeThreshold} from "../libraries/SafeThreshold.sol";
 import {IYearnVault} from "../interfaces/IYearnVault.sol";
 import {IStrategyControl} from "../interfaces/IStrategyControl.sol";
 import {BaseConstants} from "../libraries/BaseConstants.sol";
+import {ChainConfig} from "../libraries/ChainConfig.sol";
 import {VaultRoles} from "../libraries/VaultRoles.sol";
 import {OracleDepositHook} from "../OracleDepositHook.sol";
 import {GuardianModule} from "../GuardianModule.sol";
@@ -53,9 +54,10 @@ contract PostDeployAssertions {
 
     function _assertVault(System memory s) internal view {
         IYearnVault vault = IYearnVault(s.vault);
-        _eq(vault.FACTORY(), BaseConstants.VAULT_FACTORY, "factory");
+        ChainConfig.Config memory chain = ChainConfig.current();
+        _eq(vault.FACTORY(), chain.vaultFactory, "factory");
         if (keccak256(bytes(vault.apiVersion())) != keccak256("3.1.1")) revert AssertionFailed("api");
-        _eq(vault.asset(), BaseConstants.USDC, "asset");
+        _eq(vault.asset(), chain.usdc, "asset");
         if (keccak256(bytes(vault.name())) != keccak256(bytes(BaseConstants.VAULT_NAME))) {
             revert AssertionFailed("name");
         }
@@ -86,7 +88,7 @@ contract PostDeployAssertions {
 
     function _assertStrategy(System memory s) internal view {
         IStrategyControl strategy = IStrategyControl(s.strategy);
-        _eq(strategy.asset(), BaseConstants.USDC, "strategy asset");
+        _eq(strategy.asset(), ChainConfig.current().usdc, "strategy asset");
         _eq(strategy.management(), s.lock, "management");
         _eq(strategy.pendingManagement(), address(0), "pending management");
         _eq(strategy.keeper(), s.reporter, "keeper");
@@ -134,8 +136,12 @@ contract PostDeployAssertions {
         _eq(hook.TIMELOCK(), s.timelock48, "hook tl");
         _eq(hook.cap(), BaseConstants.DEPOSIT_CAP, "cap");
         if (hook.launchUnpaused()) revert AssertionFailed("hook should start paused");
-        _eq(address(hook.priceFeed()), BaseConstants.USDC_USD_FEED, "price feed");
-        _eq(address(hook.sequencerFeed()), BaseConstants.SEQUENCER_FEED, "sequencer");
+        ChainConfig.Config memory chain = ChainConfig.current();
+        _eq(address(hook.priceFeed()), chain.usdcUsdFeed, "price feed");
+        if (chain.sequencerMode == ChainConfig.SEQUENCER_REAL) {
+            _eq(address(hook.sequencerFeed()), chain.sequencerFeed, "sequencer");
+        }
+        if (hook.SEQUENCER_MODE() != chain.sequencerMode) revert AssertionFailed("sequencer mode");
         if (hook.TESTNET_PROFILE()) revert AssertionFailed("testnet profile on mainnet launch");
 
         VeriYieldRoleManager rm = VeriYieldRoleManager(s.roleManager);

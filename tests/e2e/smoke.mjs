@@ -1277,6 +1277,24 @@ test('a Chainlink round older than 25 hours is marked stale', { timeout: 60000 }
   }
 });
 
+test('Solana vault shows not deployed yet on desktop and iPhone', { timeout: 60000 }, async () => {
+  const session = await openSession();
+  try {
+    await goto(session.page, '/solana');
+    await expectText(session.page, 'USDC vault');
+    await expectText(session.page, 'Not deployed yet');
+    await expectText(session.page, 'Preview waits until the vault is deployed.');
+    await session.page.setViewport({ width: 390, height: 844 });
+    await goto(session.page, '/solana');
+    await expectText(session.page, 'Not deployed yet');
+    const overflow = await session.page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    if (overflow) throw new Error('Solana vault view overflowed the iPhone viewport');
+    await assertNeverSigned(session);
+  } finally {
+    await session.close();
+  }
+});
+
 test('Solana shows Coming soon on disabled deposit and withdraw', { timeout: 60000 }, async () => {
   const session = await openSession();
   try {

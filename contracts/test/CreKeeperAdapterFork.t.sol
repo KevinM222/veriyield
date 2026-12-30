@@ -119,9 +119,11 @@ contract CreKeeperAdapterForkTest is CreForwarderFixture {
         console2.log("head poke gas", directStart - gasleft());
         console2.log("head poke reported", headReported);
         console2.log("head poke allocated", headAllocated);
-        // poke() reports first, and a report can change idle, epoch room, or cooldown.
-        // Compare the allocated flag with preview() after that report, not with the
-        // pre-report preview. When no report runs, allocated must match the head preview.
+        // Head state moves with the live keeper's 12h report pace. Match preview
+        // instead of requiring TOO_SOON, which is no longer true at the tip.
+        // poke() reports first, and a report can change idle, the epoch budget, or the cooldown.
+        // Replay that report and compare poke()'s allocated flag with preview() afterwards.
+        // When no report runs, allocated must match the head preview.
         assertEq(headReported, head.canReport);
         assertTrue(vm.revertToState(snap));
         if (head.canReport) {

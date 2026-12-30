@@ -18,6 +18,10 @@ export const GLOSSARY = {
   messageVersion: 'Message version: the transaction format.',
   lastValidBlockHeight: 'Last valid block height: after this, the preview expires.',
   scopeOracle: 'Scope oracle: the price feed Kamino uses for this token.',
+  vaultAssets: 'Idle USDC plus USDC supplied to Kamino.',
+  vaultIdle: 'USDC sitting in the vault, not yet supplied to Kamino.',
+  sharePrice: 'USDC value of one vault share.',
+  depositCap: 'Maximum USDC the vault will accept.',
 };
 
 export function glossaryText(key) {

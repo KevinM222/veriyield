@@ -9,6 +9,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {IYearnVault, IYearnVaultFactory} from "../interfaces/IYearnVault.sol";
 import {IStrategyControl} from "../interfaces/IStrategyControl.sol";
 import {BaseConstants} from "../libraries/BaseConstants.sol";
+import {ChainConfig} from "../libraries/ChainConfig.sol";
 import {VaultRoles} from "../libraries/VaultRoles.sol";
 import {GuardianModule} from "../GuardianModule.sol";
 import {AllocatorGuard} from "../AllocatorGuard.sol";
@@ -96,7 +97,7 @@ contract VeriYieldLaunch {
         if (config.minIdleBps > BaseConstants.BPS || config.minIdle > BaseConstants.DEPOSIT_CAP) revert IdleOutOfRange();
         // Mainnet profile. A 60 second delay cannot pass, including on chain 8453.
         MainnetReadiness.requireProfileDelays(true, block.chainid, config.timelock48Delay, config.timelock72Delay);
-        if (IERC20(BaseConstants.USDC).balanceOf(address(this)) < BaseConstants.SEED) revert SeedMissing();
+        if (IERC20(ChainConfig.current().usdc).balanceOf(address(this)) < BaseConstants.SEED) revert SeedMissing();
 
         ownerSafe = ownerSafe_;
         guardian = guardian_;
@@ -134,9 +135,11 @@ contract VeriYieldLaunch {
     }
 
     function _deploySystem(Config memory config) internal returns (Deployed memory d) {
-        d.vault = IYearnVaultFactory(BaseConstants.VAULT_FACTORY)
+        ChainConfig.Config memory chain = ChainConfig.current();
+        if (chain.vaultFactory == address(0) || chain.vaultFactory.code.length == 0) revert BadActors();
+        d.vault = IYearnVaultFactory(chain.vaultFactory)
             .deploy_new_vault(
-                BaseConstants.USDC,
+                chain.usdc,
                 BaseConstants.VAULT_NAME,
                 BaseConstants.VAULT_SYMBOL,
                 address(this),
@@ -264,7 +267,7 @@ contract VeriYieldLaunch {
             | VaultRoles.MINIMUM_IDLE_MANAGER | VaultRoles.QUEUE_MANAGER;
         yearn.set_role(address(this), temp);
         yearn.set_deposit_limit(type(uint256).max, false);
-        IERC20(BaseConstants.USDC).forceApprove(vault_, BaseConstants.SEED);
+        IERC20(ChainConfig.current().usdc).forceApprove(vault_, BaseConstants.SEED);
         uint256 seeded = yearn.deposit(BaseConstants.SEED, BaseConstants.BURN);
         if (seeded != BaseConstants.SEED) revert SeedMissing();
         yearn.set_deposit_hook(hook_, false);

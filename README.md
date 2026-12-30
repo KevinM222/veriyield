@@ -37,5 +37,6 @@ Deployed via Vercel from GitHub.
 
 ## Next
 - Vault source is in `contracts/` and is tested on a Base fork only. No live deploy yet.
+- Solana USDC vault program is in `programs/veriyield-vault`. Build with `npm run build:vault` and test with `npm run test:vault`. No live deploy yet.
 - Real Chainlink for Agents skills integration
 - Live data feeds

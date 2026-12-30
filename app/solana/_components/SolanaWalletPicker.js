@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useConnect } from '@wallet-standard/react';
 import { SOLANA_MAINNET_CHAIN } from '../_lib/tokens';
 import {
@@ -116,13 +117,13 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
+  const dialog = (
+    <div className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-black/70 px-4 pb-4 pt-[max(1rem,env(safe-area-inset-top))]" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="solana-wallet-title"
-        className="w-full max-w-md rounded-2xl border border-cyan/40 bg-gray-900/90 p-6 shadow-2xl"
+        className="my-4 w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border border-cyan/40 bg-gray-900/90 p-6 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="mb-4 flex items-start justify-between gap-3">
@@ -180,7 +181,6 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
                 <a
                   key={row.pin.key}
                   href={href}
-                  target="_self"
                   className={undiscoveredRowClass}
                 >
                   <span>{row.pin.label}</span>
@@ -206,6 +206,8 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
       </div>
     </div>
   );
+  if (typeof document === 'undefined') return dialog;
+  return createPortal(dialog, document.body);
 }
 
 const autoConnectAttempts = new Map();

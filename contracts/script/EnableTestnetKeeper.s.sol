@@ -9,6 +9,7 @@ import {TimelockController} from "@openzeppelin/contracts/governance/TimelockCon
 import {AllocatorGuard} from "../src/AllocatorGuard.sol";
 import {GuardianModule} from "../src/GuardianModule.sol";
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
+import {ChainConfig} from "../src/libraries/ChainConfig.sol";
 import {SepoliaManifest} from "../src/testnet/SepoliaManifest.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 import {TestnetKeeper} from "../src/testnet/TestnetKeeper.sol";
@@ -94,13 +95,13 @@ contract EnableTestnetKeeper is Script {
     {
         broadcasting = _broadcasting();
         uint256 chainId = vm.getChainId();
-        if (chainId == BaseConstants.CHAIN_ID) revert MainnetBlocked();
+        if (ChainConfig.isMainnet(chainId)) revert MainnetBlocked();
         if (!broadcasting && chainId != TestnetConstants.CHAIN_ID) {
             vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")));
         }
         chainId = vm.getChainId();
-        if (chainId == BaseConstants.CHAIN_ID) revert MainnetBlocked();
-        if (broadcasting && chainId != TestnetConstants.CHAIN_ID) revert WrongChain(chainId);
+        if (ChainConfig.isMainnet(chainId)) revert MainnetBlocked();
+        if (broadcasting && !ChainConfig.isTestnet(chainId)) revert WrongChain(chainId);
         if (broadcasting && !broadcastAllowed()) revert BroadcastRefused();
         live = targets();
         proposer = GuardianModule(live.guardianModule).OWNER_SAFE();
@@ -127,7 +128,7 @@ contract EnableTestnetKeeper is Script {
 
         if (which == keccak256("execute") || which == keccak256("revoke-execute")) {
             keeper = _keeperOrEnv(keeperIn);
-            bytes memory data = revoke ? revokeCalldata(keeper) : allocatorCalldata(keeper);
+            bytes memory data = revoke ? revokeCalldata(keeper) : grantCalldata(live.allocatorGuard, keeper);
             bytes32 salt = revoke ? REVOKE_SALT : SALT;
             executeStep(broadcasting, proposer, live, keeper, data, salt, !revoke);
             return keeper;
@@ -156,7 +157,7 @@ contract EnableTestnetKeeper is Script {
             }
             keeper = deployKeeper(broadcasting, live);
         }
-        bytes memory grant = allocatorCalldata(keeper);
+        bytes memory grant = grantCalldata(live.allocatorGuard, keeper);
         scheduleStep(broadcasting, proposer, live, keeper, grant, SALT);
         console2.log("keeper", keeper);
         console2.log("delay", TimelockController(payable(live.timelock72)).getMinDelay());
@@ -181,11 +182,19 @@ contract EnableTestnetKeeper is Script {
     }
 
     function allocatorCalldata(address keeper) public pure returns (bytes memory) {
+        return abi.encodeCall(AllocatorGuard.proposeAllocator, (keeper));
+    }
+
+    /// @dev Live v1/v2 guards still add with one-key `setAllocator`. Fresh guards
+    /// revert `TwoKeyRequired` and need `proposeAllocator` plus `confirmAllocator`.
+    function grantCalldata(address guard, address keeper) public view returns (bytes memory) {
+        (bool ok,) = guard.staticcall(abi.encodeWithSignature("pendingAllocatorAdds(address)", keeper));
+        if (ok) return abi.encodeCall(AllocatorGuard.proposeAllocator, (keeper));
         return abi.encodeCall(AllocatorGuard.setAllocator, (keeper, true));
     }
 
-    function operationId(address timelock, address guard, address keeper) public pure returns (bytes32) {
-        return TimelockController(payable(timelock)).hashOperation(guard, 0, allocatorCalldata(keeper), bytes32(0), SALT);
+    function operationId(address timelock, address guard, address keeper) public view returns (bytes32) {
+        return TimelockController(payable(timelock)).hashOperation(guard, 0, grantCalldata(guard, keeper), bytes32(0), SALT);
     }
 
     function deployKeeper(bool broadcasting, VerifyLiveSepolia.Manifest memory live) public returns (address keeper) {
@@ -218,6 +227,7 @@ contract EnableTestnetKeeper is Script {
         live.reporter = json.readAddress(".reporter");
         live.allocatorGuard = json.readAddress(".allocatorGuard");
         live.guardianModule = json.readAddress(".guardianModule");
+        live.guardian = json.readAddressOr(".guardian", address(0));
         live.timelock72 = json.readAddress(".timelock72");
         live.allocator = json.readAddressOr(".allocator", address(0));
     }
@@ -285,7 +295,15 @@ contract EnableTestnetKeeper is Script {
         else vm.prank(proposer);
         tl.execute(live.allocatorGuard, 0, data, bytes32(0), salt);
         if (broadcasting) vm.stopBroadcast();
-        if (guard.allocators(keeper) != wantAllocator) revert DelayPending(readyAt);
+        if (wantAllocator && !guard.allocators(keeper)) {
+            // Two-key add: the timelock proposed, the guardian confirms.
+            // Live v1/v2 guards grant on execute and skip this branch.
+            if (!broadcasting && live.guardian != address(0)) {
+                vm.prank(live.guardian);
+                guard.confirmAllocator(keeper);
+            }
+        }
+        if (!broadcasting && guard.allocators(keeper) != wantAllocator) revert DelayPending(readyAt);
         console2.log(wantAllocator ? "allocator granted" : "allocator cleared", keeper);
     }
 
@@ -402,14 +420,20 @@ contract EnableTestnetKeeper is Script {
     }
 
     function _asGrant(bytes memory payload) internal pure returns (bool grant, address who) {
-        if (payload.length < 68) return (false, address(0));
-        bytes4 want = AllocatorGuard.setAllocator.selector;
-        if (payload[0] != want[0] || payload[1] != want[1] || payload[2] != want[2] || payload[3] != want[3]) {
-            return (false, address(0));
-        }
+        if (payload.length < 36) return (false, address(0));
+        bytes4 propose = AllocatorGuard.proposeAllocator.selector;
+        bytes4 set = AllocatorGuard.setAllocator.selector;
+        bool isPropose = payload[0] == propose[0] && payload[1] == propose[1] && payload[2] == propose[2] && payload[3] == propose[3];
+        bool isSet = payload[0] == set[0] && payload[1] == set[1] && payload[2] == set[2] && payload[3] == set[3];
+        if (!isPropose && !isSet) return (false, address(0));
         bytes memory args = new bytes(payload.length - 4);
         for (uint256 i = 0; i < args.length; i++) args[i] = payload[i + 4];
-        (who, grant) = abi.decode(args, (address, bool));
+        if (isPropose) {
+            who = abi.decode(args, (address));
+            grant = who != address(0);
+        } else {
+            (who, grant) = abi.decode(args, (address, bool));
+        }
     }
 
     function _revertPending(address keeper) internal {

@@ -28,7 +28,15 @@ export const PHANTOM_INSTALL_URL = 'https://phantom.com/download';
 export const SOLFLARE_INSTALL_URL = 'https://solflare.com/download';
 
 export function walletBrowseUrl(origin, path, pageUrl, ref) {
+  // The page URL and ref are encoded once. A raw URL in the path makes Phantom
+  // open its home screen instead of the requesting page.
   return `${origin}${path}${encodeURIComponent(pageUrl)}?ref=${encodeURIComponent(ref)}`;
+}
+
+export function isPhantomBrowseUrl(href) {
+  return typeof href === 'string'
+    && href.startsWith(`${PHANTOM_UL_ORIGIN}${PHANTOM_BROWSE_PATH}`)
+    && !href.includes('/download');
 }
 
 export function phantomBrowseUrl(pageUrl, ref) {

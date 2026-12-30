@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
 import {IYearnVault} from "../interfaces/IYearnVault.sol";
+import {ChainConfig} from "../libraries/ChainConfig.sol";
 
 interface ITestnetStrategy {
     function deposit(uint256 assets, address receiver) external returns (uint256);
@@ -62,7 +63,7 @@ contract TestnetVault is ERC20 {
 
     constructor(address asset_, address roleManager_, address factory_) ERC20("VeriYield USDC Testnet", "vyUSDC-test") {
         if (asset_ == address(0) || roleManager_ == address(0) || factory_ == address(0)) revert BadAmount();
-        if (block.chainid == 8453) revert Closed();
+        if (ChainConfig.isMainnet(block.chainid)) revert Closed();
         asset = asset_;
         roleManager = roleManager_;
         factory = factory_;

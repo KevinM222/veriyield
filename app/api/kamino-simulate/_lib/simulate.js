@@ -187,8 +187,9 @@ export async function simulateKaminoAction(input, urls) {
   }
 }
 
-async function simulateKaminoActionOnce(input, urls) {
-  const deadline = Date.now() + SIMULATE_DEADLINE_MS;
+// Same build path the preview route uses. Tests execute the returned
+// instructions on a local fork; this function never signs or sends.
+export async function prepareKaminoPreview(input, urls, deadline = Date.now() + SIMULATE_DEADLINE_MS) {
   const rpc = await pickRpc(urls, deadline);
   if (!rpc) return { ok: false, status: 503, error: 'unavailable' };
 
@@ -240,13 +241,51 @@ async function simulateKaminoActionOnce(input, urls) {
   }
 
   const instructions = klend.KaminoAction.actionToIxs(action);
+  const labels = [
+    ...(action.setupIxsLabels || []),
+    ...(action.lendingIxsLabels || []),
+    ...(action.cleanupIxsLabels || []),
+  ];
+  return {
+    ok: true,
+    rpc,
+    market,
+    reserve,
+    mint,
+    token,
+    rawAmount,
+    owner,
+    action,
+    instructions,
+    labels,
+    luts: action.luts,
+    currentLedgerInstant,
+  };
+}
+
+async function simulateKaminoActionOnce(input, urls) {
+  const deadline = Date.now() + SIMULATE_DEADLINE_MS;
+  const prepared = await prepareKaminoPreview(input, urls, deadline);
+  if (!prepared.ok) return prepared;
+
+  const {
+    rpc,
+    market,
+    reserve,
+    mint,
+    token,
+    owner,
+    instructions,
+    labels,
+    luts,
+  } = prepared;
   let compiled;
   try {
     compiled = await compilePreviewTx(
       rpc,
       owner.address,
       instructions,
-      action.luts,
+      luts,
       simulationResourceLimits(0),
       deadline,
     );
@@ -276,7 +315,7 @@ async function simulateKaminoActionOnce(input, urls) {
 
   if (value.err == null && suggested) {
     try {
-      compiled = await compilePreviewTx(rpc, owner.address, instructions, action.luts, {
+      compiled = await compilePreviewTx(rpc, owner.address, instructions, luts, {
         computeUnitLimit: suggested,
         microLamportsPerComputeUnit: priorityFee?.microLamportsPerComputeUnit,
       }, deadline);
@@ -298,11 +337,7 @@ async function simulateKaminoActionOnce(input, urls) {
     scopeStatus = null;
   }
 
-  const instructionLabels = [
-    ...(action.setupIxsLabels || []),
-    ...(action.lendingIxsLabels || []),
-    ...(action.cleanupIxsLabels || []),
-  ];
+  const instructionLabels = labels;
   const success = value.err == null;
   const review = buildPreSignReview({
     action: input.action,

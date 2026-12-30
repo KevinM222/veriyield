@@ -1,0 +1,350 @@
+{
+  "address": "Hg8sRWsUU5BsY2S3BJ3AwzwkesysVYjZTY6vR12QNQUL",
+  "instructions": [
+    {
+      "name": "deposit",
+      "discriminator": [
+        242,
+        35,
+        198,
+        137,
+        82,
+        225,
+        242,
+        182
+      ],
+      "accounts": [
+        {
+          "name": "user",
+          "signer": true,
+          "writable": false
+        },
+        {
+          "name": "vault",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "vault_authority",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "share_mint",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "vault_usdc",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "vault_ctoken",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "user_usdc",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "user_shares",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "klend_program",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "reserve",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "lending_market",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "lending_market_authority",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "liquidity_mint",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "liquidity_supply",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "collateral_mint",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "scope_prices",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "instructions_sysvar",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "token_program",
+          "signer": false,
+          "writable": false
+        }
+      ],
+      "args": [
+        {
+          "name": "assets",
+          "type": "u64"
+        },
+        {
+          "name": "min_shares_out",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "redeem",
+      "discriminator": [
+        184,
+        12,
+        86,
+        149,
+        70,
+        196,
+        97,
+        225
+      ],
+      "accounts": [
+        {
+          "name": "user",
+          "signer": true,
+          "writable": false
+        },
+        {
+          "name": "vault",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "vault_authority",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "share_mint",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "vault_usdc",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "vault_ctoken",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "user_usdc",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "user_shares",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "klend_program",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "reserve",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "lending_market",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "lending_market_authority",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "liquidity_mint",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "liquidity_supply",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "collateral_mint",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "scope_prices",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "instructions_sysvar",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "token_program",
+          "signer": false,
+          "writable": false
+        }
+      ],
+      "args": [
+        {
+          "name": "shares",
+          "type": "u64"
+        },
+        {
+          "name": "min_assets_out",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "withdraw",
+      "discriminator": [
+        183,
+        18,
+        70,
+        156,
+        148,
+        109,
+        161,
+        34
+      ],
+      "accounts": [
+        {
+          "name": "user",
+          "signer": true,
+          "writable": false
+        },
+        {
+          "name": "vault",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "vault_authority",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "share_mint",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "vault_usdc",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "vault_ctoken",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "user_usdc",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "user_shares",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "klend_program",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "reserve",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "lending_market",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "lending_market_authority",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "liquidity_mint",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "liquidity_supply",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "collateral_mint",
+          "signer": false,
+          "writable": true
+        },
+        {
+          "name": "scope_prices",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "instructions_sysvar",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "name": "token_program",
+          "signer": false,
+          "writable": false
+        }
+      ],
+      "args": [
+        {
+          "name": "assets",
+          "type": "u64"
+        },
+        {
+          "name": "max_shares_in",
+          "type": "u64"
+        }
+      ]
+    }
+  ]
+}
