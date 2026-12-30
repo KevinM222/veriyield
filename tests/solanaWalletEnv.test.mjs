@@ -198,6 +198,22 @@ test('browse URL encoding survives reserved characters in the current page', () 
   assert.equal(decoded.ref, 'https://preview.example.test/solana?next=/solana?foo=1&bar=2#frag');
 });
 
+test('browse links reject non-http pages and foreign origins', () => {
+  assert.equal(buildBrowseLink('phantom', 'javascript:alert(1)'), null);
+  assert.equal(buildBrowseLink('phantom', 'data:text/html,hi'), null);
+  assert.equal(buildBrowseLink('solflare', 'ftp://app.example.test/solana'), null);
+  const previous = globalThis.window;
+  globalThis.window = { location: { origin: 'https://app.example.test' } };
+  try {
+    assert.equal(buildBrowseLink('phantom', 'https://evil.example/solana'), null);
+    const href = buildBrowseLink('phantom', 'https://app.example.test/solana');
+    assert.equal(isPhantomBrowseUrl(href), true);
+  } finally {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
+});
+
 test('Phantom browse links stay on the universal-link path and never the download page', () => {
   const href = buildBrowseLink('phantom', 'https://app.example.test/solana');
   assert.equal(isPhantomBrowseUrl(href), true);

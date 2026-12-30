@@ -37,6 +37,7 @@ import {
   fundEphemeralWallet,
   installForkFetch,
   loadForkSvm,
+  setTokenAmount,
   startForkRpc,
   tokenAmount,
 } from './kaminoFork.mjs';
@@ -591,6 +592,18 @@ export async function donateUsdc(ctx, user, amount) {
       amount,
     }),
   ]);
+}
+
+// Credit the vault cToken account from outside deposit, withdraw, and
+// rebalance. The app's Kamino deposit locks collateral in an obligation, so
+// the fork writes the donated balance onto the vault account directly.
+export async function donateCtokens(ctx, _user, ctokenAmount) {
+  if (ctokenAmount <= 0n) throw new Error('cToken donation must be positive');
+  const before = tokenAmount(ctx.svm, ctx.pdas.vaultCtoken);
+  setTokenAmount(ctx.svm, ctx.pdas.vaultCtoken, before + ctokenAmount);
+  const after = tokenAmount(ctx.svm, ctx.pdas.vaultCtoken);
+  if (after !== before + ctokenAmount) throw new Error('cToken donation did not land');
+  return ctokenAmount;
 }
 
 const RESERVE_BORROWED_SF_OFFSET = 232;
