@@ -161,6 +161,32 @@ A v2 broadcast does not write `deployments/base-sepolia.json`. `script/WriteSepo
 
 The named TL72 role OR is **7303**. The granted mask is **3207** (7303 without `DEBT_PURCHASER`). The printed total **7431** is 7303 with `MAX_DEBT` removed and `DEPOSIT_LIMIT` added. Do not grant 7431. `VerifyKeeperAndV2` and `./script/verify-keeper-v2.sh` revert unless the live vault's timelock 72 roles equal 3207.
 
+## Multichain full-stack phases
+
+`script/DeployFullStack.s.sol` dry-runs by default. A dry-run uses `VERIYIELD_FULL_STACK_PHASE=all`: it deploys, schedules the keeper grant, warps the testnet delay, executes as the owner, enables two-key shutdown as the owner, and confirms the keeper as the guardian. Nothing is broadcast.
+
+A broadcast cannot warp and cannot send a call from a key other than the broadcaster. `VERIYIELD_FULL_STACK_PHASE=all` with `--broadcast` reverts. Broadcast only when `VERIYIELD_FULL_STACK=true`, and only on a testnet chain id. Mainnet chain ids revert. The live Base Sepolia file is never written. The script writes `deployments/<name>.candidate.json`.
+
+| Phase | Key | What it sends | Refuses when |
+| --- | --- | --- | --- |
+| `deploy` | deployer, `VERIYIELD_TESTNET_PRIVATE_KEY` | Deploys the stack, fee strategy, and keeper. Writes the candidate. | Owner, guardian, or allocator is unset. |
+| `schedule` | owner, `VERIYIELD_OWNER_PRIVATE_KEY` | Timelock 72 schedules the keeper grant, `add_strategy` for the fee strategy, and its max debt. | The broadcast key is not the candidate owner. |
+| `post-delay` | owner, `VERIYIELD_OWNER_PRIVATE_KEY` | Executes those scheduled calls and `enableTwoKeyShutdown`. | A call is not scheduled, or the delay has not passed. |
+| `confirm` | guardian, `VERIYIELD_GUARDIAN_PRIVATE_KEY` | `confirmAllocator(keeper)`. | The broadcast key is not the candidate guardian. |
+
+Wait until the candidate `readyAt` before `post-delay`. Do not send `enableTwoKeyShutdown` or the timelock execute from the deployer key.
+
+```bash
+# Dry-run, all steps, no broadcast.
+forge script script/DeployFullStack.s.sol --tc DeployFullStack -vv
+
+# Broadcast phases. Each uses its own key. Not yet run.
+VERIYIELD_FULL_STACK=true VERIYIELD_FULL_STACK_PHASE=deploy forge script script/DeployFullStack.s.sol --tc DeployFullStack --broadcast
+VERIYIELD_FULL_STACK=true VERIYIELD_FULL_STACK_PHASE=schedule forge script script/DeployFullStack.s.sol --tc DeployFullStack --broadcast
+VERIYIELD_FULL_STACK=true VERIYIELD_FULL_STACK_PHASE=post-delay forge script script/DeployFullStack.s.sol --tc DeployFullStack --broadcast
+VERIYIELD_FULL_STACK=true VERIYIELD_FULL_STACK_PHASE=confirm forge script script/DeployFullStack.s.sol --tc DeployFullStack --broadcast
+```
+
 ## First keeper run and v2 run (NOT YET RUN)
 
 The ordered commands for the keeper, the v2 redeploy, the manifest switch, and the rollback are in [GO_AHEAD.md](GO_AHEAD.md). Each block there is marked NOT YET RUN. Nothing in that file has been broadcast. A switch prints the old-to-new manifest diff before it writes, and it writes only when `VERIYIELD_WRITE_MANIFEST=true`.

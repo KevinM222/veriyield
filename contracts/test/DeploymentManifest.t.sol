@@ -4,54 +4,32 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {stdJson} from "forge-std/StdJson.sol";
 
-/// @notice Every index row and every per-chain manifest carries a coverage object.
+/// @notice Every index row and every listed manifestPath carries coverage.
+/// A missing listed file fails the test. Gitignored snapshots are not read.
 contract DeploymentManifestTest is Test {
     using stdJson for string;
 
-    string[] internal _manifests;
-
-    function setUp() public {
-        _manifests.push("./deployments/ethereum.json");
-        _manifests.push("./deployments/base.json");
-        _manifests.push("./deployments/arbitrum.json");
-        _manifests.push("./deployments/optimism.json");
-        _manifests.push("./deployments/polygon.json");
-        _manifests.push("./deployments/avalanche.json");
-        _manifests.push("./deployments/base-sepolia.json");
-        _manifests.push("./deployments/base-sepolia.v1.json");
-        _manifests.push("./deployments/base-sepolia.v2.json");
-        _manifests.push("./deployments/base-sepolia.next.json");
-        _manifests.push("./deployments/arbitrum-sepolia.json");
-        _manifests.push("./deployments/optimism-sepolia.json");
-        _manifests.push("./deployments/ethereum-sepolia.json");
-        _manifests.push("./deployments/avalanche-fuji.json");
-        _manifests.push("./deployments/polygon-amoy.json");
-    }
-
-    function test_everyManifestHasCoverage() public view {
-        for (uint256 i; i < _manifests.length; ++i) {
-            _assertCoverage(vm.readFile(_manifests[i]), _manifests[i]);
-        }
-    }
-
-    function test_everyIndexEntryHasCoverage() public view {
+    function test_everyIndexManifestPathExistsAndHasCoverage() public view {
         string memory index = vm.readFile("./deployments/index.json");
         for (uint256 i; i < 14; ++i) {
             string memory prefix = string.concat(".chains[", vm.toString(i), "]");
             _assertCoverageAt(index, prefix, string.concat("index[", vm.toString(i), "]"));
             string memory manifestPath = index.readString(string.concat(prefix, ".manifestPath"));
             if (bytes(manifestPath).length == 0) continue;
-            string memory manifest = vm.readFile(string.concat("./", manifestPath));
-            assertEq(
-                index.readString(string.concat(prefix, ".coverage.mode")),
-                manifest.readString(".coverage.mode"),
-                manifestPath
-            );
-            assertEq(index.readBool(string.concat(prefix, ".coverage.aave")), manifest.readBool(".coverage.aave"));
-            assertEq(index.readBool(string.concat(prefix, ".coverage.uniswap")), manifest.readBool(".coverage.uniswap"));
-            assertEq(index.readBool(string.concat(prefix, ".coverage.feeds")), manifest.readBool(".coverage.feeds"));
-            assertEq(index.readBool(string.concat(prefix, ".coverage.yearn")), manifest.readBool(".coverage.yearn"));
+            string memory path = string.concat("./", manifestPath);
+            string memory manifest = vm.readFile(path);
+            _assertCoverage(manifest, path);
+            assertEq(index.readString(string.concat(prefix, ".coverage.mode")), manifest.readString(".coverage.mode"), path);
+            assertEq(index.readBool(string.concat(prefix, ".coverage.aave")), manifest.readBool(".coverage.aave"), path);
+            assertEq(index.readBool(string.concat(prefix, ".coverage.uniswap")), manifest.readBool(".coverage.uniswap"), path);
+            assertEq(index.readBool(string.concat(prefix, ".coverage.feeds")), manifest.readBool(".coverage.feeds"), path);
+            assertEq(index.readBool(string.concat(prefix, ".coverage.yearn")), manifest.readBool(".coverage.yearn"), path);
         }
+    }
+
+    function test_committedCandidateManifestHasCoverage() public view {
+        string memory path = "./deployments/base-sepolia.next.json";
+        _assertCoverage(vm.readFile(path), path);
     }
 
     function test_requiredCoverageValues() public view {
@@ -92,10 +70,7 @@ contract DeploymentManifestTest is Test {
 
     function _assertCoverageAt(string memory json, string memory prefix, string memory label) internal pure {
         string memory mode = json.readString(string.concat(prefix, ".coverage.mode"));
-        assertTrue(
-            _eq(mode, "live") || _eq(mode, "partial") || _eq(mode, "fork-only"),
-            string.concat(label, " mode")
-        );
+        assertTrue(_eq(mode, "live") || _eq(mode, "partial") || _eq(mode, "fork-only"), string.concat(label, " mode"));
         json.readBool(string.concat(prefix, ".coverage.aave"));
         json.readBool(string.concat(prefix, ".coverage.uniswap"));
         json.readBool(string.concat(prefix, ".coverage.feeds"));
