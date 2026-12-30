@@ -23,5 +23,13 @@
   "deployBlock": 0,
   "explorerBaseUrl": "https://sepolia.arbiscan.io",
   "forkOnly": false,
-  "note": "Planned Arbitrum Sepolia. Testnet sequencer feed is filled after the live check."
+  "note": "Planned Arbitrum Sepolia. Testnet sequencer feed is filled after the live check.",
+  "coverage": {
+    "mode": "live",
+    "aave": true,
+    "uniswap": true,
+    "feeds": true,
+    "yearn": false,
+    "notes": "Aave, Uniswap, and Chainlink feeds are present. Yearn V3.1.1 is not used on testnet. Vault is not deployed yet."
+  }
 }

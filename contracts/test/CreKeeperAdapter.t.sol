@@ -348,13 +348,27 @@ contract CreKeeperAdapterTest is Test {
         vm.expectRevert(VeriYieldCreKeeperAdapter.MainnetBlocked.selector);
         new VeriYieldCreKeeperAdapter(_init(address(keeper), address(module)), fw);
 
-        vm.chainId(1);
-        vm.expectRevert(abi.encodeWithSelector(VeriYieldCreKeeperAdapter.WrongDeploymentChain.selector, uint256(1)));
-        new VeriYieldCreKeeperAdapter(_init(address(keeper), address(module)), fw);
+        uint256[6] memory mains = [uint256(1), 8453, 42161, 10, 137, 43114];
+        for (uint256 i; i < mains.length; ++i) {
+            vm.chainId(mains[i]);
+            vm.expectRevert(VeriYieldCreKeeperAdapter.MainnetBlocked.selector);
+            new VeriYieldCreKeeperAdapter(_init(address(keeper), address(module)), fw);
+        }
 
         vm.chainId(31337);
         vm.expectRevert(VeriYieldCreKeeperAdapter.BadParams.selector);
         new VeriYieldCreKeeperAdapter(_init(address(0xBEEF), address(module)), fw);
+    }
+
+    function test_onReportRevertsOnEveryMainnetChainId() public {
+        uint256[6] memory mains = [uint256(1), 8453, 42161, 10, 137, 43114];
+        for (uint256 i; i < mains.length; ++i) {
+            vm.chainId(mains[i]);
+            vm.prank(forwarder);
+            vm.expectRevert(VeriYieldCreKeeperAdapter.MainnetBlocked.selector);
+            adapter.onReport(_meta(), _report(4, 1, ""));
+        }
+        vm.chainId(31337);
     }
 
     function test_constructorRejectsEachBadWorkflowInput() public {

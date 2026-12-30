@@ -23,5 +23,13 @@
   "deployBlock": 0,
   "explorerBaseUrl": "https://arbiscan.io",
   "forkOnly": false,
-  "note": "Planned Arbitrum mainnet."
+  "note": "Planned Arbitrum mainnet.",
+  "coverage": {
+    "mode": "live",
+    "aave": true,
+    "uniswap": true,
+    "feeds": true,
+    "yearn": true,
+    "notes": "Aave v3 USDC, Uniswap v3, Chainlink USDC/USD and ETH/USD, and Yearn V3.1.1 are present. Vault is not deployed yet."
+  }
 }

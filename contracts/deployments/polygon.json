@@ -23,5 +23,13 @@
   "deployBlock": 0,
   "explorerBaseUrl": "https://polygonscan.com",
   "forkOnly": false,
-  "note": "Yearn V3.1.1 factory has no code on Polygon mainnet."
+  "note": "Yearn V3.1.1 factory has no code on Polygon mainnet.",
+  "coverage": {
+    "mode": "partial",
+    "aave": true,
+    "uniswap": true,
+    "feeds": true,
+    "yearn": false,
+    "notes": "Yearn V3.1.1 is missing. Launch is pending Kevin's decision."
+  }
 }

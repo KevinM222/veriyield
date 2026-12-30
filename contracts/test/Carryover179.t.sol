@@ -8,6 +8,7 @@ import {IStrategyControl} from "../src/interfaces/IStrategyControl.sol";
 import {GuardianModule} from "../src/GuardianModule.sol";
 import {ThresholdSafe} from "./mocks/ThresholdSafe.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {VeriYieldAaveV3Lender} from "../src/VeriYieldAaveV3Lender.sol";
 
 /// @notice Carryover from PR #179: expired recipient replacement, and
 /// emergencyWithdraw when the requested amount exceeds the Aave balance.
@@ -34,7 +35,7 @@ contract Carryover179Test is SystemTest {
         assertEq(IStrategyControl(strategyAddr).performanceFeeRecipient(), address(second));
     }
 
-    function test_emergencyWithdrawAboveAaveBalancePullsWhatIsThere() public {
+    function test_emergencyWithdrawAboveAaveBalanceRevertsShortfall() public {
         unpause();
         deposit(alice, 1_000e6);
         allocate(200e6);
@@ -43,7 +44,10 @@ contract Carryover179Test is SystemTest {
         assertGt(supplied, 0);
 
         vm.prank(guardian);
-        vm.expectRevert();
+        GuardianModule(gmAddr).shutdownStrategy(strategyAddr);
+
+        vm.prank(guardian);
+        vm.expectRevert(abi.encodeWithSelector(VeriYieldAaveV3Lender.Shortfall.selector, supplied + 1_000e6, supplied));
         GuardianModule(gmAddr).emergencyWithdraw(strategyAddr, supplied + 1_000e6);
         assertEq(IERC20(BaseConstants.AUSDC).balanceOf(strategyAddr), supplied);
     }

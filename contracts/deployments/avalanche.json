@@ -23,5 +23,13 @@
   "deployBlock": 0,
   "explorerBaseUrl": "https://snowscan.xyz",
   "forkOnly": false,
-  "note": "Planned Avalanche mainnet. Trading uses WETH.e priced by ETH/USD."
+  "note": "Planned Avalanche mainnet. Trading uses WETH.e priced by ETH/USD.",
+  "coverage": {
+    "mode": "live",
+    "aave": true,
+    "uniswap": true,
+    "feeds": true,
+    "yearn": true,
+    "notes": "Aave v3 USDC, Uniswap v3, Chainlink USDC/USD and ETH/USD, and Yearn V3.1.1 are present. Vault is not deployed yet."
+  }
 }

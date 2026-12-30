@@ -58,13 +58,13 @@ contract DeployFullStack is Script, TestnetDeployer {
             uint256 key = _broadcastKey();
             payer = vm.addr(key);
             vm.startBroadcast(key);
-            system = _deployAndEnable(payer, owner, guardian, allocator, proposer2, cfg);
+            system = _deployAndEnable(payer, owner, guardian, allocator, proposer2, cfg, true);
             vm.stopBroadcast();
         } else {
             payer = makeAddr("fullstack-deployer");
             _mint(cfg.usdc, payer, 100e6);
             vm.startPrank(payer);
-            system = _deployAndEnable(payer, owner, guardian, allocator, proposer2, cfg);
+            system = _deployAndEnable(payer, owner, guardian, allocator, proposer2, cfg, false);
             vm.stopPrank();
         }
         _writeCandidate(cfg, system);
@@ -76,12 +76,13 @@ contract DeployFullStack is Script, TestnetDeployer {
         address guardian,
         address allocator,
         address proposer2,
-        ChainConfig.Config memory cfg
+        ChainConfig.Config memory cfg,
+        bool broadcasting
     ) internal returns (TestnetDeployment memory system) {
         FreshConfig memory fresh;
         system = _deploy(payer, owner, guardian, allocator, 10e6, proposer2, fresh);
         address fee = _deployFee(payer, owner, system);
-        _enableKeeper(payer, owner, guardian, system, fee);
+        _enableKeeper(payer, owner, guardian, system, fee, broadcasting);
         cfg;
     }
 
@@ -106,21 +107,32 @@ contract DeployFullStack is Script, TestnetDeployer {
         address owner,
         address guardian,
         TestnetDeployment memory system,
-        address fee
+        address fee,
+        bool broadcasting
     ) internal {
         TestnetKeeper keeper = new TestnetKeeper(system.vault, fee, system.reporter, system.allocatorGuard);
         TimelockController tl = TimelockController(payable(system.timelock72));
         bytes memory propose = abi.encodeCall(AllocatorGuard.proposeAllocator, (address(keeper)));
         bytes32 salt = keccak256("veriyield.fullstack.keeper");
         tl.schedule(system.allocatorGuard, 0, propose, bytes32(0), salt, tl.getMinDelay());
-        vm.warp(block.timestamp + tl.getMinDelay());
+        // Simulation can skip the delay and impersonate owner/guardian.
+        // A broadcast must wait for the real delay and must not warp or prank.
+        if (!broadcasting) {
+            vm.warp(block.timestamp + tl.getMinDelay());
+        }
         tl.execute(system.allocatorGuard, 0, propose, bytes32(0), salt);
-        vm.stopPrank();
-        vm.prank(owner);
+        if (!broadcasting) {
+            vm.stopPrank();
+            vm.prank(owner);
+        }
         GuardianModule(system.guardianModule).enableTwoKeyShutdown();
-        vm.prank(guardian);
+        if (!broadcasting) {
+            vm.prank(guardian);
+        }
         AllocatorGuard(system.allocatorGuard).confirmAllocator(address(keeper));
-        vm.startPrank(payer);
+        if (!broadcasting) {
+            vm.startPrank(payer);
+        }
         console2.log("vault", system.vault);
         console2.log("keeper", address(keeper));
         console2.log("hook", system.hook);

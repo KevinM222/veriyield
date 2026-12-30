@@ -15,7 +15,7 @@
   "creForwarder": "0x76c9cf548b4179F8901cda1f8623568b58215E62",
   "ccipChainSelector": 14767482510784806043,
   "swapRouter02": "",
-  "weth": "0xd00ae08403B9bbb9124bB305C09058E32C39A48c",
+  "weth": "",
   "vault": "",
   "guard": "",
   "strategy": "",
@@ -23,5 +23,13 @@
   "deployBlock": 0,
   "explorerBaseUrl": "https://testnet.snowscan.xyz",
   "forkOnly": true,
-  "note": "Fork-only for trading: Uniswap v3 SwapRouter02 has no code. Aave v3 USDC is present. Wrapped token listed is WAVAX."
+  "note": "Fork-only for trading: Uniswap v3 SwapRouter02 has no code. Aave v3 USDC is present. weth is empty because WAVAX is not WETH and is not priced by ETH/USD.",
+  "coverage": {
+    "mode": "partial",
+    "aave": true,
+    "uniswap": false,
+    "feeds": true,
+    "yearn": false,
+    "notes": "No Uniswap, so trading is fork-only. Aave and Chainlink feeds are present. Yearn V3.1.1 is not used on testnet."
+  }
 }

@@ -15,7 +15,7 @@
   "creForwarder": "0x76c9cf548b4179F8901cda1f8623568b58215E62",
   "ccipChainSelector": 16281711391670634445,
   "swapRouter02": "",
-  "weth": "0x360ad4f9a9A8EFe9A8DCB5f461c4Cc1047E1Dcf9",
+  "weth": "",
   "vault": "",
   "guard": "",
   "strategy": "",
@@ -23,5 +23,13 @@
   "deployBlock": 0,
   "explorerBaseUrl": "https://amoy.polygonscan.com",
   "forkOnly": true,
-  "note": "Fork-only: Aave v3 and Uniswap v3 have no code. Wrapped token listed is WPOL."
+  "note": "Fork-only: Aave v3 and Uniswap v3 have no code. weth is empty because WPOL is not WETH and is not priced by ETH/USD.",
+  "coverage": {
+    "mode": "fork-only",
+    "aave": false,
+    "uniswap": false,
+    "feeds": true,
+    "yearn": false,
+    "notes": "No Aave or Uniswap. Chainlink USDC/USD and ETH/USD are present. Yearn V3.1.1 is not used on testnet."
+  }
 }

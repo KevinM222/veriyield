@@ -23,5 +23,13 @@
   "deployBlock": 0,
   "explorerBaseUrl": "https://sepolia.etherscan.io",
   "forkOnly": false,
-  "note": "Planned Ethereum Sepolia."
+  "note": "Planned Ethereum Sepolia.",
+  "coverage": {
+    "mode": "partial",
+    "aave": true,
+    "uniswap": true,
+    "feeds": true,
+    "yearn": false,
+    "notes": "Aave USDC supply cap is full, so allocation reverts. Uniswap and Chainlink feeds are present. Yearn V3.1.1 is not used on testnet."
+  }
 }

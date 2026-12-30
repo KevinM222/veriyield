@@ -12,6 +12,9 @@ import {TokenizedStrategy} from "@tokenized-strategy/TokenizedStrategy.sol";
 import {ThresholdSafe} from "./mocks/ThresholdSafe.sol";
 import {IStrategyControl} from "../src/interfaces/IStrategyControl.sol";
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
+import {ChainConfig} from "../src/libraries/ChainConfig.sol";
+import {StrategyManagerLock} from "../src/StrategyManagerLock.sol";
+import {GuardianModule} from "../src/GuardianModule.sol";
 
 interface IFeeShares {
     function balanceOf(address account) external view returns (uint256);
@@ -80,5 +83,56 @@ contract TestnetFeeVaultTest is Test {
         strategy.deposit(1, address(this));
         vm.expectRevert(TestnetFeeStrategy.OnlyVault.selector);
         strategy.withdraw(1, address(this), address(this));
+    }
+
+    function test_constructorRevertsMainnetBlockedOnEveryMainnet() public {
+        uint256[6] memory mains = [uint256(1), 8453, 42161, 10, 137, 43114];
+        for (uint256 i; i < mains.length; ++i) {
+            vm.chainId(mains[i]);
+            vm.expectRevert(TestnetFeeStrategy.MainnetBlocked.selector);
+            new TestnetFeeStrategy(address(1), address(2), address(3));
+        }
+        assertTrue(ChainConfig.isMainnet(1));
+    }
+
+    function test_managementFollowsAcceptManagement() public {
+        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")));
+        address actor = makeAddr("actor");
+        TestnetVault vault = new TestnetVault(TestnetConstants.USDC, actor, address(0xFACADE));
+        TestnetFeeFactory factory = new TestnetFeeFactory();
+        TokenizedStrategy impl = new TokenizedStrategy(address(factory));
+        TestnetFeeStrategy strategy = new TestnetFeeStrategy(address(impl), address(vault), actor);
+        assertEq(strategy.management(), actor);
+
+        GuardianModule module = new GuardianModule(actor, makeAddr("guardian"), address(vault), actor, actor, actor, true, false);
+        StrategyManagerLock lock = new StrategyManagerLock(actor, actor, address(module));
+        vm.prank(actor);
+        IStrategyControl(address(strategy)).setPendingManagement(address(lock));
+        vm.prank(actor);
+        lock.commitStrategy(address(strategy));
+        vm.prank(actor);
+        lock.acceptManagement();
+        assertEq(strategy.management(), address(lock));
+        assertEq(IStrategyControl(address(strategy)).management(), address(lock));
+    }
+
+    function test_strangerCannotCallFourArgWithdrawOrRedeem() public {
+        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")));
+        address vault = makeAddr("vault");
+        TestnetFeeFactory factory = new TestnetFeeFactory();
+        TokenizedStrategy impl = new TokenizedStrategy(address(factory));
+        TestnetFeeStrategy strategy = new TestnetFeeStrategy(address(impl), vault, address(this));
+
+        (bool withdrawOk, bytes memory withdrawErr) = address(strategy).call(
+            abi.encodeWithSignature("withdraw(uint256,address,address,uint256)", 1, address(this), address(this), 0)
+        );
+        assertFalse(withdrawOk);
+        assertEq(bytes4(withdrawErr), TestnetFeeStrategy.OnlyVault.selector);
+
+        (bool redeemOk, bytes memory redeemErr) = address(strategy).call(
+            abi.encodeWithSignature("redeem(uint256,address,address,uint256)", 1, address(this), address(this), 0)
+        );
+        assertFalse(redeemOk);
+        assertEq(bytes4(redeemErr), TestnetFeeStrategy.OnlyVault.selector);
     }
 }

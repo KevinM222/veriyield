@@ -139,7 +139,7 @@ On 2026-12-30 a 2 USDC `supply` to the Ethereum Sepolia Aave v3 pool reverted wi
 
 **Status:** Documented and tested.
 
-`VeriYieldAaveV3Lender._freeFunds` treats `uint256.max` as "all". A finite amount above the aUSDC balance reverts `Shortfall`. The guardian call does not pull a partial amount in that case. `TestnetDirectAaveStrategy.emergencyWithdraw` caps the request at the aUSDC balance and pulls that amount. Evidence: `contracts/test/Carryover179.t.sol`.
+`VeriYieldAaveV3Lender._freeFunds` treats `uint256.max` as "all". A finite amount above the aUSDC balance reverts `Shortfall`. The guardian call does not pull a partial amount in that case. `TestnetDirectAaveStrategy.emergencyWithdraw` caps the request at the aUSDC balance and pulls that amount. Evidence: `test_emergencyWithdrawAboveAaveBalanceRevertsShortfall` in `contracts/test/Carryover179.t.sol`. The strategy is shut down first so the call reaches `Shortfall`.
 
 ## Carry-2. Expired fee-recipient proposal can be replaced
 

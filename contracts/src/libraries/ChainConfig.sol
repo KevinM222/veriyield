@@ -256,7 +256,8 @@ library ChainConfig {
         cfg.sequencerMode = SEQUENCER_NONE;
         cfg.creForwarder = 0x76c9cf548b4179F8901cda1f8623568b58215E62;
         cfg.ccipChainSelector = 14_767_482_510_784_806_043;
-        cfg.weth = 0xd00ae08403B9bbb9124bB305C09058E32C39A48c;
+        // WAVAX is not WETH and is not priced by ETH/USD.
+        cfg.weth = address(0);
         cfg.forkOnly = true;
     }
 
@@ -269,7 +270,8 @@ library ChainConfig {
         cfg.sequencerMode = SEQUENCER_NONE;
         cfg.creForwarder = 0x76c9cf548b4179F8901cda1f8623568b58215E62;
         cfg.ccipChainSelector = 16_281_711_391_670_634_445;
-        cfg.weth = 0x360ad4f9a9A8EFe9A8DCB5f461c4Cc1047E1Dcf9;
+        // WPOL is not WETH and is not priced by ETH/USD.
+        cfg.weth = address(0);
         cfg.forkOnly = true;
     }
 

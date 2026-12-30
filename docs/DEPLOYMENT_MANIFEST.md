@@ -34,6 +34,7 @@ Each `chains[]` entry:
 | `manifestPath` | string | Path of the per-chain manifest, relative to `contracts/`. |
 | `forkOnly` | bool | True when a required protocol is missing on that chain. |
 | `note` | string | Short reason, including why a chain is fork-only. |
+| `coverage` | object | Honest protocol coverage for the dashboard. See below. |
 
 CRE reads `chainId`, `vault`, `guard`, `strategy`, `keeper`, `usdc`, and `manifestPath`. Extra keys on a per-chain file are ignored.
 
@@ -50,6 +51,44 @@ Required keys on an EVM manifest:
 - `swapRouter02`, `weth`
 - `vault`, `guard`, `strategy`, `keeper`
 - `explorerBaseUrl`, `forkOnly`
+- `coverage`
+
+## `coverage`
+
+Every `index.json` chain row and every per-chain manifest carries:
+
+```json
+"coverage": {
+  "mode": "live",
+  "aave": true,
+  "uniswap": true,
+  "feeds": true,
+  "yearn": true,
+  "notes": "..."
+}
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `mode` | `live`, `partial`, or `fork-only` | `live` means the protocols that stack needs are present. `partial` means some paths can run and some cannot. `fork-only` means a required protocol is missing, so the path is fork-only. |
+| `aave` | bool | Aave v3 USDC pool and aUSDC have code. |
+| `uniswap` | bool | Uniswap v3 `SwapRouter02` has code. |
+| `feeds` | bool | Chainlink USDC/USD and ETH/USD have code. |
+| `yearn` | bool | Yearn V3.1.1 factory has code. Testnet stacks do not use Yearn, so this is false on every testnet. |
+| `notes` | string | Why a flag is false, or why `mode` is not `live`. |
+
+Current values, checked 2026-12-30:
+
+| Chain | mode | aave | uniswap | feeds | yearn | notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Ethereum, Base, Arbitrum, Avalanche | live | true | true | true | true | Protocols present. Vault not deployed yet. |
+| Optimism, Polygon | partial | true | true | true | false | Yearn V3.1.1 is missing. Launch is pending Kevin's decision. |
+| Base Sepolia, Arbitrum Sepolia, OP Sepolia | live | true | true | true | false | Testnet stack. Yearn is not used. |
+| Ethereum Sepolia | partial | true | true | true | false | Aave USDC supply cap is full, so allocation reverts. |
+| Avalanche Fuji | partial | true | false | true | false | No Uniswap, so trading is fork-only. |
+| Polygon Amoy | fork-only | false | false | true | false | No Aave or Uniswap. |
+
+`contracts/test/DeploymentManifest.t.sol` fails if any index row or listed manifest is missing `coverage`, or if the index row disagrees with its manifest.
 
 Base Sepolia keeps the existing live file shape so the current app keeps working. The index points at that path for the live v1 row.
 

@@ -23,7 +23,6 @@ contract TestnetFeeStrategy {
     IERC20 public immutable asset;
     IAaveV3Pool public immutable lendingPool;
     IERC20 public immutable aToken;
-    address public immutable management;
 
     error BadConfig();
     error OnlySelf();
@@ -40,7 +39,6 @@ contract TestnetFeeStrategy {
         if (cfg.aavePool == address(0) || cfg.aUsdc == address(0) || cfg.usdc == address(0)) revert BadConfig();
         implementation = implementation_;
         vault = vault_;
-        management = management_;
         asset = IERC20(cfg.usdc);
         lendingPool = IAaveV3Pool(cfg.aavePool);
         aToken = IERC20(cfg.aUsdc);
@@ -164,6 +162,28 @@ contract TestnetFeeStrategy {
         return asset.balanceOf(address(this)) + aToken.balanceOf(address(this));
     }
 
+    /// @notice Current TokenizedStrategy management. Reads the implementation
+    /// storage slot so this stays correct after `acceptManagement`.
+    function management() external view returns (address current) {
+        bytes32 slot = bytes32(uint256(BASE_STRATEGY_STORAGE) + MANAGEMENT_SLOT_OFFSET);
+        bytes32 word;
+        assembly {
+            word := sload(slot)
+        }
+        // `lastReport` is uint96 in the low bits. `management` is the next address.
+        current = address(uint160(uint256(word) >> 96));
+    }
+
+    /// @notice Current TokenizedStrategy pending management.
+    function pendingManagement() external view returns (address pending) {
+        bytes32 slot = bytes32(uint256(BASE_STRATEGY_STORAGE) + PENDING_MANAGEMENT_SLOT_OFFSET);
+        bytes32 word;
+        assembly {
+            word := sload(slot)
+        }
+        pending = address(uint160(uint256(word)));
+    }
+
     fallback() external {
         // TokenizedStrategy deposit/withdraw stay vault-only. Other management
         // calls go through the fallback to the implementation.
@@ -173,7 +193,7 @@ contract TestnetFeeStrategy {
         }
         if (
             sel == IERC4626.deposit.selector || sel == IERC4626.mint.selector || sel == IERC4626.withdraw.selector
-                || sel == IERC4626.redeem.selector
+                || sel == IERC4626.redeem.selector || sel == WITHDRAW_MAX_LOSS || sel == REDEEM_MAX_LOSS
         ) {
             if (msg.sender != vault) revert OnlyVault();
         }
@@ -193,6 +213,12 @@ contract TestnetFeeStrategy {
     }
 
     bytes4 private constant SET_RECIPIENT = bytes4(keccak256("setPerformanceFeeRecipient(address)"));
+    bytes4 private constant WITHDRAW_MAX_LOSS = bytes4(keccak256("withdraw(uint256,address,address,uint256)"));
+    bytes4 private constant REDEEM_MAX_LOSS = bytes4(keccak256("redeem(uint256,address,address,uint256)"));
+    bytes32 private constant BASE_STRATEGY_STORAGE = bytes32(uint256(keccak256("yearn.base.strategy.storage")) - 1);
+    /// @dev Slot offset of the packed `lastReport`/`management` word in TokenizedStrategy.
+    uint256 private constant MANAGEMENT_SLOT_OFFSET = 10;
+    uint256 private constant PENDING_MANAGEMENT_SLOT_OFFSET = 11;
 }
 
 interface IERC4626 {

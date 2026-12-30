@@ -19,10 +19,12 @@ import {IYearnVault} from "../src/interfaces/IYearnVault.sol";
 contract MultichainForkTest is Test, TestnetDeployer {
     function test_arbitrumSepoliaStack() public {
         _stack(vm.envOr("ARBITRUM_SEPOLIA_RPC_URL", string("https://sepolia-rollup.arbitrum.io/rpc")), 421614, true);
+        _assertCcip(0x2a9C5afB0d0e4BAb2BCdaE109EC4b0c4Be15a165, ChainConfig.ethereumSepolia().ccipChainSelector);
     }
 
     function test_optimismSepoliaStack() public {
         _stack(vm.envOr("OPTIMISM_SEPOLIA_RPC_URL", string("https://sepolia.optimism.io")), 11155420, true);
+        _assertCcip(0x114A20A10b43D4115e5aeef7345a1A71d2a60C57, ChainConfig.ethereumSepolia().ccipChainSelector);
     }
 
     function test_ethereumSepoliaStack() public {
@@ -63,12 +65,15 @@ contract MultichainForkTest is Test, TestnetDeployer {
         VeriYieldBoundedTradingStrategy(d.tradingStrategy).getPositionState();
         uint256 shares = vault.balanceOf(address(this));
         vault.redeem(shares, address(this), address(this), 10);
+        _assertCcip(0x0BF3dE8c5D3e8A2B34D2BEeB17ABfCeBaf363A59, ChainConfig.baseSepolia().ccipChainSelector);
     }
 
     function test_fujiAaveStackTradingMissing() public {
         _stack(vm.envOr("FUJI_RPC_URL", string("https://avalanche-fuji-c-chain-rpc.publicnode.com")), 43113, false);
         assertEq(ChainConfig.fuji().swapRouter02, address(0));
         assertEq(ChainConfig.fuji().swapRouter02.code.length, 0);
+        assertEq(ChainConfig.fuji().weth, address(0));
+        _assertCcip(0xF694E193200268f9a4868e4Aa017A0118C9a8177, ChainConfig.ethereumSepolia().ccipChainSelector);
     }
 
     function test_amoyIsForkOnlyMissingAaveAndUniswap() public {
@@ -85,6 +90,8 @@ contract MultichainForkTest is Test, TestnetDeployer {
         );
         assertEq(hook.SEQUENCER_MODE(), ChainConfig.SEQUENCER_NONE);
         assertEq(address(hook.priceFeed()), cfg.usdcUsdFeed);
+        assertEq(cfg.weth, address(0));
+        _assertCcip(0x9C32fCB86BF0f4a1A8921a9Fe46de3198bb884B2, ChainConfig.ethereumSepolia().ccipChainSelector);
     }
 
     function test_ethereumMainnetAaveAndOracle() public {
@@ -213,6 +220,13 @@ contract MultichainForkTest is Test, TestnetDeployer {
         } catch {
             return (0, false);
         }
+    }
+
+    function _assertCcip(address router, uint64 peerSelector) internal view {
+        assertGt(router.code.length, 0);
+        (bool ok, bytes memory data) = router.staticcall(abi.encodeWithSignature("isChainSupported(uint64)", peerSelector));
+        assertTrue(ok);
+        assertTrue(abi.decode(data, (bool)));
     }
 
     function _fund(address token, address to, uint256 amount) internal {

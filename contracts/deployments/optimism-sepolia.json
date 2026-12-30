@@ -23,5 +23,13 @@
   "deployBlock": 0,
   "explorerBaseUrl": "https://sepolia-optimism.etherscan.io",
   "forkOnly": false,
-  "note": "Planned OP Sepolia."
+  "note": "Planned OP Sepolia.",
+  "coverage": {
+    "mode": "live",
+    "aave": true,
+    "uniswap": true,
+    "feeds": true,
+    "yearn": false,
+    "notes": "Aave, Uniswap, and Chainlink feeds are present. Yearn V3.1.1 is not used on testnet. Vault is not deployed yet."
+  }
 }
