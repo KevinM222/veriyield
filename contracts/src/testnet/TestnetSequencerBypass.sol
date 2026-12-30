@@ -3,18 +3,21 @@ pragma solidity 0.8.28;
 
 /// @title TestnetSequencerBypass
 /// @notice Stand-in for a Chainlink L2 sequencer uptime feed.
-/// Base Sepolia has no official sequencer feed (the Base mainnet feed address
-/// has no code there). This contract answers "sequencer up" with a fresh
-/// `updatedAt`. It reverts on chain id 8453 so it cannot be deployed on Base
-/// mainnet or a mainnet fork. The mainnet deposit hook never reads it: that
-/// profile pins `BaseConstants.SEQUENCER_FEED`.
+/// Base, Arbitrum, and Optimism Sepolia have no official sequencer feed (the
+/// mainnet feed address has no code there). This contract answers "sequencer
+/// up" with a fresh `updatedAt`. It reverts on every EVM mainnet chain id so
+/// it cannot be deployed on a mainnet or a mainnet fork. The mainnet deposit
+/// hook never reads it: that profile pins the chain's sequencer feed.
 contract TestnetSequencerBypass {
     error MainnetBlocked(uint256 chainId);
 
     uint256 public constant BASE_MAINNET = 8453;
 
     constructor() {
-        if (block.chainid == BASE_MAINNET) revert MainnetBlocked(block.chainid);
+        if (
+            block.chainid == 1 || block.chainid == 8453 || block.chainid == 42161 || block.chainid == 10
+                || block.chainid == 137 || block.chainid == 43114
+        ) revert MainnetBlocked(block.chainid);
     }
 
     function isTestnetSequencerBypass() external pure returns (bool) {

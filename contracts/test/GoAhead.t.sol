@@ -168,7 +168,7 @@ contract EnableKeeperForkTest is Test {
         vm.prank(proposer);
         TestnetKeeper created = new TestnetKeeper(live.vault, live.strategy, live.reporter, live.allocatorGuard);
         script.scheduleStep(
-            false, proposer, live, address(created), script.allocatorCalldata(address(created)), script.SALT()
+            false, proposer, live, address(created), script.grantCalldata(live.allocatorGuard, address(created)), script.SALT()
         );
         vm.expectRevert(abi.encodeWithSelector(EnableTestnetKeeper.KeeperGrantPending.selector, address(created)));
         script.runWith("schedule", address(0));
@@ -180,7 +180,7 @@ contract EnableKeeperForkTest is Test {
         address proposer = GuardianModule(live.guardianModule).OWNER_SAFE();
         vm.prank(proposer);
         TestnetKeeper created = new TestnetKeeper(live.vault, live.strategy, live.reporter, live.allocatorGuard);
-        bytes memory grant = script.allocatorCalldata(address(created));
+        bytes memory grant = script.grantCalldata(live.allocatorGuard, address(created));
         script.scheduleStep(false, proposer, live, address(created), grant, script.SALT());
         script.warpAndExecute(proposer, live, address(created), grant, script.SALT(), true);
         assertTrue(AllocatorGuard(live.allocatorGuard).allocators(address(created)));

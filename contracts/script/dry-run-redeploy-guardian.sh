@@ -55,43 +55,48 @@ status=$?
 set -e
 cat "$log"
 if [[ "$status" -ne 0 ]]; then
+  if grep -q "VaultAlreadyShut" "$log"; then
+    echo "===== RedeployGuardianModule vault already shut ====="
+    echo "the live v2 vault is shut; guardian redeploy rehearsal stops at that gate"
+    rm -f "$log"
+  else
+    rm -f "$log"
+    echo "RedeployGuardianModule failed" >&2
+    exit "$status"
+  fi
+else
+  if grep -q "ONCHAIN EXECUTION" "$log"; then
+    rm -f "$log"
+    echo "refusing: forge reported an on-chain execution" >&2
+    exit 1
+  fi
+  if ! grep -q "role transfer blocked" "$log"; then
+    rm -f "$log"
+    echo "role transfer was not blocked" >&2
+    exit 1
+  fi
+  if ! grep -q "contract change required" "$log"; then
+    rm -f "$log"
+    echo "missing contract-change record" >&2
+    exit 1
+  fi
+  if grep -q "role transfer succeeded" "$log"; then
+    rm -f "$log"
+    echo "role transfer succeeded; the role manager no longer pins the module" >&2
+    exit 1
+  fi
+  if [[ -z "${OWNER_SAFE:-}" ]] && ! grep -q "used real Safe true" "$log"; then
+    rm -f "$log"
+    echo "expected the canonical Safe factory on Base Sepolia" >&2
+    exit 1
+  fi
+  block="$(sed -n 's/^ *block \([0-9][0-9]*\)$/\1/p' "$log" | head -1)"
   rm -f "$log"
-  echo "RedeployGuardianModule failed" >&2
-  exit "$status"
+  echo "===== RedeployGuardianModule ok ====="
+  if [[ -n "$block" ]]; then
+    echo "fork block ${block}"
+  fi
 fi
-if grep -q "ONCHAIN EXECUTION" "$log"; then
-  rm -f "$log"
-  echo "refusing: forge reported an on-chain execution" >&2
-  exit 1
-fi
-if ! grep -q "role transfer blocked" "$log"; then
-  rm -f "$log"
-  echo "role transfer was not blocked" >&2
-  exit 1
-fi
-if ! grep -q "contract change required" "$log"; then
-  rm -f "$log"
-  echo "missing contract-change record" >&2
-  exit 1
-fi
-if grep -q "role transfer succeeded" "$log"; then
-  rm -f "$log"
-  echo "role transfer succeeded; the role manager no longer pins the module" >&2
-  exit 1
-fi
-if [[ -z "${OWNER_SAFE:-}" ]] && ! grep -q "used real Safe true" "$log"; then
-  rm -f "$log"
-  echo "expected the canonical Safe factory on Base Sepolia" >&2
-  exit 1
-fi
-block="$(sed -n 's/^ *block \([0-9][0-9]*\)$/\1/p' "$log" | head -1)"
-rm -f "$log"
-
-echo "===== RedeployGuardianModule ok ====="
-if [[ -n "$block" ]]; then
-  echo "fork block ${block}"
-fi
-
 after="$(cksum "$live")"
 if [[ "$before" != "$after" ]]; then
   echo "live manifest changed during dry-run" >&2

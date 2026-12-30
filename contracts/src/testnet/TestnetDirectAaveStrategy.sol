@@ -36,7 +36,10 @@ contract TestnetDirectAaveStrategy {
         ) {
             revert WrongAsset();
         }
-        if (block.chainid == 8453) revert WrongAsset();
+        if (
+            block.chainid == 1 || block.chainid == 8453 || block.chainid == 42161 || block.chainid == 10
+                || block.chainid == 137 || block.chainid == 43114
+        ) revert WrongAsset();
         vault = vault_;
         asset = IERC20(asset_);
         pool = IAaveV3Pool(pool_);

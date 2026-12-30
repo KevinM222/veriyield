@@ -37,18 +37,23 @@ status=$?
 set -e
 cat "$log"
 if [[ "$status" -ne 0 ]]; then
-  rm -f "$log"
-  echo "PrepareTwoKeyShutdown failed" >&2
-  exit "$status"
-fi
-if grep -q "ONCHAIN EXECUTION" "$log"; then
-  rm -f "$log"
-  echo "refusing: forge reported an on-chain execution" >&2
-  exit 1
+  if grep -q "VaultAlreadyShut" "$log"; then
+    echo "===== PrepareTwoKeyShutdown vault already shut ====="
+    echo "the live v2 vault is shut; two-key rehearsal stops at that gate"
+  else
+    rm -f "$log"
+    echo "PrepareTwoKeyShutdown failed" >&2
+    exit "$status"
+  fi
+else
+  if grep -q "ONCHAIN EXECUTION" "$log"; then
+    rm -f "$log"
+    echo "refusing: forge reported an on-chain execution" >&2
+    exit 1
+  fi
+  echo "===== PrepareTwoKeyShutdown ok ====="
 fi
 rm -f "$log"
-
-echo "===== PrepareTwoKeyShutdown ok ====="
 
 after="$(cksum "$live")"
 if [[ "$before" != "$after" ]]; then

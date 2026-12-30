@@ -3,6 +3,7 @@ pragma solidity 0.8.28;
 
 import {BaseConstants} from "../libraries/BaseConstants.sol";
 import {TestnetConstants} from "../testnet/TestnetConstants.sol";
+import {ChainConfig} from "../libraries/ChainConfig.sol";
 
 /// @notice Pure classification of the mainnet-readiness gates.
 /// `script/check-mainnet-readiness.sh` applies the same rules with cast.
@@ -26,21 +27,21 @@ library MainnetReadiness {
     error UnknownChain(uint256 chainId);
 
     function requireKnownChain(uint256 chainId) internal pure {
-        if (chainId != BaseConstants.CHAIN_ID && chainId != TestnetConstants.CHAIN_ID) revert UnknownChain(chainId);
+        if (!ChainConfig.known(chainId) && chainId != ChainConfig.LOCAL_CHAIN_ID) revert UnknownChain(chainId);
     }
 
     /// @dev Above the launch cap fails mainnet. The same reading is info on testnet.
     function capStatus(uint256 chainId, uint256 cap) internal pure returns (Status) {
         requireKnownChain(chainId);
         if (cap <= LAUNCH_CAP) return Status.Pass;
-        return chainId == BaseConstants.CHAIN_ID ? Status.Fail : Status.Info;
+        return ChainConfig.isMainnet(chainId) ? Status.Fail : Status.Info;
     }
 
     /// @dev `minimum` is 48 hours or 72 hours. Shorter fails mainnet and is info on testnet.
     function delayStatus(uint256 chainId, uint256 actual, uint256 minimum) internal pure returns (Status) {
         requireKnownChain(chainId);
         if (actual >= minimum) return Status.Pass;
-        return chainId == BaseConstants.CHAIN_ID ? Status.Fail : Status.Info;
+        return ChainConfig.isMainnet(chainId) ? Status.Fail : Status.Info;
     }
 
     /// @notice Mainnet profile gate. Reverts when either delay is under its floor.
@@ -57,7 +58,7 @@ library MainnetReadiness {
         internal
         pure
     {
-        if (mainnetProfile || chainId == BaseConstants.CHAIN_ID) requireMainnetDelays(delay48, delay72);
+        if (mainnetProfile || ChainConfig.isMainnet(chainId)) requireMainnetDelays(delay48, delay72);
     }
 
     /// @dev A Safe or any other contract has code. An EOA does not.

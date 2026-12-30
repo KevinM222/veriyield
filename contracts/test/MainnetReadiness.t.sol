@@ -120,14 +120,19 @@ contract MainnetReadinessTest is Test {
     function test_unknownChainReverts() public {
         MainnetReadinessHarness harness = new MainnetReadinessHarness();
 
-        vm.expectRevert(abi.encodeWithSelector(MainnetReadiness.UnknownChain.selector, uint256(1)));
-        harness.capStatus(1, 0);
+        vm.expectRevert(abi.encodeWithSelector(MainnetReadiness.UnknownChain.selector, uint256(8454)));
+        harness.capStatus(8454, 0);
 
-        vm.expectRevert(abi.encodeWithSelector(MainnetReadiness.UnknownChain.selector, uint256(31337)));
-        harness.delayStatus(31337, 60, MainnetReadiness.DELAY_48);
+        vm.expectRevert(abi.encodeWithSelector(MainnetReadiness.UnknownChain.selector, uint256(999)));
+        harness.delayStatus(999, 60, MainnetReadiness.DELAY_48);
 
         vm.expectRevert(abi.encodeWithSelector(MainnetReadiness.UnknownChain.selector, uint256(8454)));
         harness.failsProcess(8454, MainnetReadiness.Status.Fail);
+
+        // Ethereum mainnet is a known chain. A cap above the launch cap fails there.
+        assertEq(uint256(MainnetReadiness.capStatus(1, MainnetReadiness.LAUNCH_CAP + 1)), uint256(MainnetReadiness.Status.Fail));
+        // Local Anvil is accepted so unit tests can classify delays.
+        assertEq(uint256(MainnetReadiness.delayStatus(31337, 60, MainnetReadiness.DELAY_48)), uint256(MainnetReadiness.Status.Info));
     }
 
     function test_scriptCarriesTheSameThresholds() public view {

@@ -28,7 +28,11 @@ contract TestnetKeeperGuardTest is Test {
 
     function test_rejectsOtherChainsAndRefusesCustody() public {
         vm.chainId(1);
-        vm.expectRevert(abi.encodeWithSelector(TestnetKeeper.WrongChain.selector, uint256(1)));
+        vm.expectRevert(TestnetKeeper.MainnetBlocked.selector);
+        new TestnetKeeper(address(1), address(1), address(1), address(1));
+
+        vm.chainId(999);
+        vm.expectRevert(abi.encodeWithSelector(TestnetKeeper.WrongChain.selector, uint256(999)));
         new TestnetKeeper(address(1), address(1), address(1), address(1));
 
         vm.chainId(31337);

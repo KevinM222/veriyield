@@ -41,6 +41,13 @@ jobs:
           CRE_REBALANCER_WORKFLOW_NAME: ci-dry-run-rebalancer
           CRE_REBALANCER_WORKFLOW_OWNER: "0x2222222222222222222222222222222222222222"
         run: bash script/dry-run-go-ahead.sh
+      - name: Dry-run fee mint and full stack (no broadcast)
+        working-directory: contracts
+        env:
+          BASE_SEPOLIA_RPC_URL: https://sepolia.base.org
+        run: |
+          bash script/dry-run-fee-mint.sh
+          bash script/dry-run-full-stack.sh
       # No-fork anvil. RPC env is cleared so this does not fork Base. Chain id must be 31337.
       - name: Local migrator rehearsal
         working-directory: contracts

@@ -24,5 +24,13 @@
   "v1Keeper": "0x50fbcf3d2BF63C923b8f710A82AA919714B06513",
   "deployer": "0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5",
   "owner": "0x4b7a2251F58d5f0472c144e6b4DdF6365000AbD2",
-  "note": "candidate Base Sepolia v2 broadcast; v2 keeper is not set. v1Keeper is the v1-only keeper and is not a v2 allocator. Not the live dashboard file."
+  "note": "candidate Base Sepolia v2 broadcast; v2 keeper is not set. v1Keeper is the v1-only keeper and is not a v2 allocator. Not the live dashboard file.",
+  "coverage": {
+    "mode": "live",
+    "aave": true,
+    "uniswap": true,
+    "feeds": true,
+    "yearn": false,
+    "notes": "Live testnet stack. Aave, Uniswap, and Chainlink feeds are present. Yearn V3.1.1 is not used on testnet."
+  }
 }

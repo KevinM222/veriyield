@@ -20,6 +20,10 @@ interface IStrategyShares {
     function report() external returns (uint256 profit, uint256 loss);
 }
 
+interface IFeeVaultStrategy {
+    function deposit(uint256 assets, address receiver) external returns (uint256);
+}
+
 /// @notice Deploy a fee-capable testnet strategy on Base Sepolia, set 8%,
 /// trigger a profit report, and assert fee shares minted to a threshold-2 Safe.
 ///
@@ -68,21 +72,20 @@ contract FeeMintSepolia is Script {
         ownerSafe = address(new ThresholdSafe(2));
         TestnetFeeFactory factory = new TestnetFeeFactory();
         TokenizedStrategy impl = new TokenizedStrategy(address(factory));
-        TestnetFeeStrategy lender = new TestnetFeeStrategy(address(impl));
+        FeeMintRunner runner = new FeeMintRunner(address(0), ownerSafe);
+        TestnetFeeStrategy lender = new TestnetFeeStrategy(address(impl), address(runner), address(runner));
         strategy = address(lender);
+        runner.bind(strategy);
 
+        runner.configure(BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS);
         IStrategyControl control = IStrategyControl(strategy);
-        control.setPerformanceFee(BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS);
-        control.setPerformanceFeeRecipient(ownerSafe);
-        control.setProfitMaxUnlockTime(0);
 
         uint256 depositAmount = 100e6;
         uint256 profitDonation = 10e6;
-        FeeMintRunner runner = new FeeMintRunner(strategy, ownerSafe);
         _fund(broadcasting, address(runner), depositAmount + profitDonation);
         runner.depositAndDonate(depositAmount, profitDonation);
         uint256 before = IStrategyShares(strategy).balanceOf(ownerSafe);
-        (uint256 reportedProfit, uint256 reportedLoss) = IStrategyShares(strategy).report();
+        (uint256 reportedProfit, uint256 reportedLoss) = runner.report();
         uint256 mintedShares = IStrategyShares(strategy).balanceOf(ownerSafe) - before;
         profit = reportedProfit;
         minted = mintedShares;
@@ -129,19 +132,45 @@ contract FeeMintSepolia is Script {
 }
 
 /// @dev Holds the depositor address so the script contract does not use `address(this)` as a receiver.
+/// This contract is the strategy management, so only the deployer may call it.
 contract FeeMintRunner {
-    address public immutable strategy;
+    address public strategy;
     address public immutable ownerSafe;
+    address public immutable owner;
+
+    error NotOwner();
+
+    modifier onlyOwner() {
+        if (msg.sender != owner) revert NotOwner();
+        _;
+    }
 
     constructor(address strategy_, address ownerSafe_) {
+        owner = msg.sender;
         strategy = strategy_;
         ownerSafe = ownerSafe_;
     }
 
-    function depositAndDonate(uint256 depositAmount, uint256 profitDonation) external {
+    function bind(address strategy_) external onlyOwner {
+        if (strategy != address(0)) revert();
+        strategy = strategy_;
+    }
+
+    function configure(uint16 feeBps) external onlyOwner {
+        IStrategyControl control = IStrategyControl(strategy);
+        control.setPerformanceFee(feeBps);
+        control.setPerformanceFeeRecipient(ownerSafe);
+        control.setProfitMaxUnlockTime(0);
+    }
+
+    function depositAndDonate(uint256 depositAmount, uint256 profitDonation) external onlyOwner {
         IERC20 usdc = IERC20(TestnetConstants.USDC);
         usdc.approve(strategy, depositAmount);
-        IStrategyShares(strategy).deposit(depositAmount, address(this));
+        IFeeVaultStrategy(strategy).deposit(depositAmount, address(this));
         usdc.transfer(strategy, profitDonation);
+    }
+
+    function report() external onlyOwner returns (uint256 profit, uint256 loss) {
+        return IStrategyShares(strategy).report();
     }
 }

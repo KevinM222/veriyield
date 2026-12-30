@@ -128,6 +128,10 @@ contract CreKeeperAdapterForkTest is CreForwarderFixture {
             console2.log("allocate skipped after report");
             TestnetKeeper.Preview memory afterReport = live.preview();
             assertFalse(afterReport.canAllocate, "allocate failed while preview still allowed it");
+        } else if (head.canReport && headAllocated) {
+            // A report can free epoch room or idle, so poke may allocate even
+            // when the preview taken before the report said it could not.
+            console2.log("allocate followed the report");
         } else {
             assertEq(headAllocated, head.canAllocate);
         }

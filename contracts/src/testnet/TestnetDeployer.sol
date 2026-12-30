@@ -12,6 +12,7 @@ import {Reporter} from "../Reporter.sol";
 import {AllocatorGuard} from "../AllocatorGuard.sol";
 import {VeriYieldRoleManager} from "../VeriYieldRoleManager.sol";
 import {BaseConstants} from "../libraries/BaseConstants.sol";
+import {ChainConfig} from "../libraries/ChainConfig.sol";
 import {TestnetConstants} from "./TestnetConstants.sol";
 import {TestnetSequencerBypass} from "./TestnetSequencerBypass.sol";
 import {TestnetVault} from "./TestnetVault.sol";
@@ -119,8 +120,10 @@ abstract contract TestnetDeployer {
         address proposer2_,
         FreshConfig memory fresh
     ) internal returns (TestnetDeployment memory d) {
-        if (block.chainid == BaseConstants.CHAIN_ID) revert MainnetBlocked();
-        if (block.chainid != TestnetConstants.CHAIN_ID && block.chainid != 31337) revert WrongChain(block.chainid);
+        if (ChainConfig.isMainnet(block.chainid)) revert MainnetBlocked();
+        if (!ChainConfig.isTestnet(block.chainid) && block.chainid != 31337) revert WrongChain(block.chainid);
+        ChainConfig.Config memory chain = block.chainid == 31337 ? ChainConfig.baseSepolia() : ChainConfig.forChain(block.chainid);
+        if (chain.forkOnly && chain.aavePool == address(0)) revert WrongChain(block.chainid);
         if (ownerSafe_ == address(0) || guardian_ == address(0) || allocator_ == address(0)) revert BadActors();
         if (ownerSafe_ == guardian_ || ownerSafe_ == allocator_ || guardian_ == allocator_) revert BadActors();
         if (
@@ -138,17 +141,17 @@ abstract contract TestnetDeployer {
             fresh.trader != address(0)
                 && (fresh.trader == actor || fresh.trader == ownerSafe_ || fresh.trader == guardian_ || fresh.trader == allocator_)
         ) revert BadActors();
-        if (seed_ == 0 || IERC20(TestnetConstants.USDC).balanceOf(actor) < seed_) revert SeedMissing();
+        if (seed_ == 0 || IERC20(chain.usdc).balanceOf(actor) < seed_) revert SeedMissing();
 
         d.deployer = actor;
         d.ownerSafe = ownerSafe_;
         d.guardian = guardian_;
         d.allocator = allocator_;
         d.proposer2 = proposer2_;
-        d.priceFeed = TestnetConstants.USDC_USD_FEED;
+        d.priceFeed = chain.usdcUsdFeed;
 
         (d.timelock48, d.timelock72) = _timelocks(ownerSafe_, actor, proposer2_, fresh.proposer3);
-        d.vault = address(new TestnetVault(TestnetConstants.USDC, actor, FACTORY_MARKER));
+        d.vault = address(new TestnetVault(chain.usdc, actor, FACTORY_MARKER));
         d.guardianModule = _guardian(ownerSafe_, guardian_, d.vault, d.timelock48, d.timelock72, actor);
         _grantCanceller(d.timelock48, d.guardianModule, actor);
         _grantCanceller(d.timelock72, d.guardianModule, actor);
@@ -170,14 +173,12 @@ abstract contract TestnetDeployer {
         GuardianModule(d.guardianModule).close();
 
         d.strategy = address(
-            new TestnetDirectAaveStrategy(
-                d.vault, TestnetConstants.USDC, TestnetConstants.AAVE_POOL, TestnetConstants.AUSDC, d.guardianModule
-            )
+            new TestnetDirectAaveStrategy(d.vault, chain.usdc, chain.aavePool, chain.aUsdc, d.guardianModule)
         );
         d.reporter = address(new Reporter(d.vault));
         d.allocatorGuard = address(new AllocatorGuard(d.vault, d.guardianModule, d.timelock72, allocator_, d.strategy));
         if (fresh.trader != address(0)) {
-            d.tradingStrategy = _trading(d, fresh);
+            d.tradingStrategy = _trading(d, fresh, chain);
             AllocatorGuard(d.allocatorGuard)
                 .bootstrapStrategy(d.tradingStrategy, fresh.tradingCapAbs, fresh.tradingCapBps, fresh.tradingMaxLossBps);
         }
@@ -190,7 +191,7 @@ abstract contract TestnetDeployer {
                 d.guardianModule,
                 d.allocatorGuard,
                 d.reporter,
-                TestnetConstants.USDC,
+                chain.usdc,
                 FACTORY_MARKER
             )
         );
@@ -268,7 +269,7 @@ abstract contract TestnetDeployer {
     }
 
     function _seedAndHandOff(TestnetDeployment memory d, uint256 seed_) internal {
-        IERC20(TestnetConstants.USDC).forceApprove(d.vault, seed_);
+        IERC20(TestnetVault(d.vault).asset()).forceApprove(d.vault, seed_);
         TestnetVault(d.vault).deposit(seed_, BaseConstants.BURN);
         TestnetVault(d.vault).set_deposit_hook(d.hook, false);
         TestnetVault(d.vault).add_strategy(d.strategy, true);
@@ -286,14 +287,17 @@ abstract contract TestnetDeployer {
         VeriYieldRoleManager(d.roleManager).close();
     }
 
-    function _trading(TestnetDeployment memory d, FreshConfig memory fresh) internal returns (address) {
+    function _trading(TestnetDeployment memory d, FreshConfig memory fresh, ChainConfig.Config memory chain)
+        internal
+        returns (address)
+    {
         VeriYieldBoundedTradingStrategy.Init memory init = VeriYieldBoundedTradingStrategy.Init({
             vault: d.vault,
-            usdc: TestnetConstants.USDC,
-            weth: TestnetConstants.WETH,
-            router: TestnetConstants.SWAP_ROUTER_02,
-            ethUsdFeed: TestnetConstants.ETH_USD_FEED,
-            usdcUsdFeed: TestnetConstants.USDC_USD_FEED,
+            usdc: chain.usdc,
+            weth: chain.weth,
+            router: chain.swapRouter02,
+            ethUsdFeed: chain.ethUsdFeed,
+            usdcUsdFeed: chain.usdcUsdFeed,
             guardianModule: d.guardianModule,
             timelock: d.timelock72,
             trader: fresh.trader

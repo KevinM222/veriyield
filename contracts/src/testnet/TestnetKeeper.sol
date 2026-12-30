@@ -2,10 +2,15 @@
 pragma solidity 0.8.28;
 
 import {BaseConstants} from "../libraries/BaseConstants.sol";
+import {ChainConfig} from "../libraries/ChainConfig.sol";
 import {AllocatorGuard} from "../AllocatorGuard.sol";
 import {Reporter} from "../Reporter.sol";
 import {TestnetVault} from "./TestnetVault.sol";
 import {TestnetDirectAaveStrategy} from "./TestnetDirectAaveStrategy.sol";
+
+interface IKeeperStrategy {
+    function estimatedAssets() external view returns (uint256);
+}
 
 /// @title TestnetKeeper
 /// @notice Permissionless caller for the live Base Sepolia vault.
@@ -39,7 +44,7 @@ contract TestnetKeeper {
     }
 
     TestnetVault public immutable vault;
-    TestnetDirectAaveStrategy public immutable strategy;
+    IKeeperStrategy public immutable strategy;
     Reporter public immutable reporter;
     AllocatorGuard public immutable guard;
 
@@ -64,13 +69,13 @@ contract TestnetKeeper {
     }
 
     constructor(address vault_, address strategy_, address reporter_, address guard_) {
-        if (block.chainid == BASE_MAINNET) revert MainnetBlocked();
-        if (block.chainid != BASE_SEPOLIA && block.chainid != LOCAL) revert WrongChain(block.chainid);
+        if (ChainConfig.isMainnet(block.chainid)) revert MainnetBlocked();
+        if (!ChainConfig.isTestnet(block.chainid) && block.chainid != LOCAL) revert WrongChain(block.chainid);
         if (vault_ == address(0) || strategy_ == address(0) || reporter_ == address(0) || guard_ == address(0)) {
             revert BadParams();
         }
         vault = TestnetVault(vault_);
-        strategy = TestnetDirectAaveStrategy(strategy_);
+        strategy = IKeeperStrategy(strategy_);
         reporter = Reporter(reporter_);
         guard = AllocatorGuard(guard_);
     }
@@ -266,6 +271,6 @@ contract TestnetKeeper {
     }
 
     function _notMainnet() internal view {
-        if (block.chainid == BASE_MAINNET) revert MainnetBlocked();
+        if (ChainConfig.isMainnet(block.chainid)) revert MainnetBlocked();
     }
 }
