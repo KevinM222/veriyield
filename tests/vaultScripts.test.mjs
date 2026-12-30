@@ -7,13 +7,40 @@ import test from 'node:test';
 const require = createRequire(new URL('../scripts/squads/package.json', import.meta.url));
 const DEVNET_GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
 
-test('devnet rehearsal stays a dry run without a key', () => {
-  const result = run('scripts/solana-vault-devnet-rehearsal.mjs', [], { SOLANA_CLUSTER: 'devnet' });
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /"dryRun": true/);
-  const send = run('scripts/solana-vault-devnet-rehearsal.mjs', ['--send'], { SOLANA_CLUSTER: 'devnet' });
-  assert.notEqual(send.status, 0);
-  assert.match(send.stderr, /SOLANA_DEVNET_KEYPAIR/);
+test('devnet rehearsal refuses a missing key and stays a dry run', async () => {
+  const missing = run('scripts/solana-vault-devnet-rehearsal.mjs', [], { SOLANA_CLUSTER: 'devnet' });
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /SOLANA_DEVNET_KEYPAIR/);
+
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'vault-rehearsal-'));
+  const keyPath = join(dir, 'devnet-key.json');
+  writeFileSync(keyPath, '[]');
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: DEVNET_GENESIS }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    const dry = await runAsync('scripts/solana-vault-devnet-rehearsal.mjs', [], {
+      SOLANA_CLUSTER: 'devnet',
+      SOLANA_DEVNET_KEYPAIR: keyPath,
+      SOLANA_RPC_URL: `http://127.0.0.1:${port}`,
+    });
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.match(dry.stdout, /"dryRun": true/);
+    const wrong = await runAsync('scripts/solana-vault-devnet-rehearsal.mjs', [], {
+      SOLANA_CLUSTER: 'mainnet-beta',
+      SOLANA_DEVNET_KEYPAIR: keyPath,
+      SOLANA_RPC_URL: `http://127.0.0.1:${port}`,
+    });
+    assert.notEqual(wrong.status, 0);
+  } finally {
+    server.close();
+  }
 });
 
 function run(script, args, env) {

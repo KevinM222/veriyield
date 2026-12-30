@@ -7,6 +7,19 @@ import { existsSync } from 'node:fs';
 const SEND = process.argv.includes('--send');
 const KEY_PATH = process.env.SOLANA_DEVNET_KEYPAIR || '';
 const CLUSTER = process.env.SOLANA_CLUSTER || '';
+const RPC = process.env.SOLANA_RPC_URL || '';
+const DEVNET_GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
+
+async function genesisHash(rpc) {
+  const response = await fetch(rpc, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getGenesisHash' }),
+  });
+  const body = await response.json();
+  if (!body?.result) throw new Error('genesis hash unavailable');
+  return body.result;
+}
 
 function plan() {
   return [
@@ -19,22 +32,34 @@ function plan() {
   ];
 }
 
-function main() {
+async function main() {
+  if (CLUSTER !== 'devnet') {
+    throw new Error('rehearsal requires SOLANA_CLUSTER=devnet');
+  }
+  if (!KEY_PATH || !existsSync(KEY_PATH)) {
+    throw new Error('rehearsal requires an existing SOLANA_DEVNET_KEYPAIR file');
+  }
+  if (!RPC) {
+    throw new Error('rehearsal requires SOLANA_RPC_URL for the genesis check');
+  }
+  const genesis = await genesisHash(RPC);
+  if (genesis !== DEVNET_GENESIS) {
+    throw new Error('RPC genesis hash is not devnet');
+  }
+
   console.log(JSON.stringify({
     dryRun: !SEND,
-    cluster: CLUSTER || null,
-    keyPresent: Boolean(KEY_PATH && existsSync(KEY_PATH)),
+    cluster: CLUSTER,
+    genesis,
+    keyPresent: true,
     steps: plan(),
   }, null, 2));
 
   if (!SEND) return;
-  if (CLUSTER !== 'devnet') {
-    throw new Error('rehearsal send requires SOLANA_CLUSTER=devnet');
-  }
-  if (!KEY_PATH || !existsSync(KEY_PATH)) {
-    throw new Error('rehearsal send requires an existing SOLANA_DEVNET_KEYPAIR file');
-  }
   throw new Error('rehearsal send is not enabled in this script');
 }
 
-main();
+main().catch((error) => {
+  console.error(error.message || error);
+  process.exit(1);
+});

@@ -162,6 +162,29 @@ test('iPhone Safari offers Open in Phantom and Solflare browse links for the cur
     if (!solflare.href.includes('/ul/v1/browse/')) {
       throw new Error(`Solflare browse href was ${solflare.href}`);
     }
+    if (!phantom.href.startsWith('https://phantom.com/ul/browse/') || phantom.href.includes('/download')) {
+      throw new Error(`Phantom browse href was ${phantom.href}`);
+    }
+    const tag = await session.page.$eval('a[href^="https://phantom.com/ul/browse/"]', (node) => node.tagName);
+    if (tag !== 'A') throw new Error(`Phantom browse control was ${tag}`);
+    await session.page.setRequestInterception(true);
+    const tapped = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Phantom browse tap did not navigate')), 10000);
+      session.page.on('request', (request) => {
+        if (!request.url().startsWith('https://phantom.com/ul/browse/')) {
+          request.continue();
+          return;
+        }
+        clearTimeout(timer);
+        request.abort();
+        resolve(request.url());
+      });
+    });
+    await session.page.click('a[href^="https://phantom.com/ul/browse/"]');
+    const navigated = await tapped;
+    if (!navigated.includes(encodeURIComponent('/solana'))) {
+      throw new Error(`Phantom tap opened ${navigated}`);
+    }
   } finally {
     await session.close();
   }

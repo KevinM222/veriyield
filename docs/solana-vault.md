@@ -43,7 +43,7 @@ Pause, keeper removal, and lowering the deposit cap stay immediate.
 
 Keeper and admin calls share one window:
 
-- At most 25% of `min(window TVL snapshot, live total assets)` per window. The snapshot is taken when the window opens, before a later deposit or donation can raise it
+- At most 25% of `min(window snapshot, accounted assets, live real TVL)` per window. The snapshot is taken when the window opens, before a later deposit or donation can raise it
 - 1 hour cooldown between successful rebalances
 - Per-call maximum set by the admin
 - Invest must leave `min_idle_buffer` USDC idle

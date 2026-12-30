@@ -42,7 +42,7 @@ export function isMobileUserAgent(userAgent, maxTouchPoints = 0) {
 function injectedWalletPresent(scope) {
   if (!scope) return false;
   try {
-    if (scope.phantom?.solana || scope.solflare || scope.backpack) return true;
+    if (scope.phantom?.solana?.isPhantom || scope.phantom?.solana || scope.solflare || scope.backpack) return true;
     const legacy = scope.solana;
     if (legacy && (legacy.isPhantom || legacy.isSolflare || legacy.isBackpack)) return true;
   } catch {

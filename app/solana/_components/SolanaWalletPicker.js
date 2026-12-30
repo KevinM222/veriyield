@@ -181,7 +181,6 @@ export function SolanaWalletPicker({ wallets, onConnected, onClose }) {
                 <a
                   key={row.pin.key}
                   href={href}
-                  target="_self"
                   className={undiscoveredRowClass}
                 >
                   <span>{row.pin.label}</span>
