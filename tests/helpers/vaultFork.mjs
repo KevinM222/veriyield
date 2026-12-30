@@ -595,14 +595,18 @@ const RESERVE_BORROWED_SF_OFFSET = 232;
 
 export function readKaminoBorrowed(svm) {
   const data = Buffer.from(svm.getAccount(address(USDC_RESERVE)).data);
-  return data.readBigUInt64LE(RESERVE_BORROWED_SF_OFFSET);
+  const low = data.readBigUInt64LE(RESERVE_BORROWED_SF_OFFSET);
+  const high = data.readBigUInt64LE(RESERVE_BORROWED_SF_OFFSET + 8);
+  return low + (high << 64n);
 }
 
 export function writeKaminoBorrowed(svm, borrowed) {
   const reserve = address(USDC_RESERVE);
   const encoded = svm.getAccount(reserve);
   const data = Buffer.from(encoded.data);
-  data.writeBigUInt64LE(borrowed, RESERVE_BORROWED_SF_OFFSET);
+  const mask = (1n << 64n) - 1n;
+  data.writeBigUInt64LE(borrowed & mask, RESERVE_BORROWED_SF_OFFSET);
+  data.writeBigUInt64LE(borrowed >> 64n, RESERVE_BORROWED_SF_OFFSET + 8);
   svm.setAccount({
     address: reserve,
     data,

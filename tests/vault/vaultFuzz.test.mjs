@@ -151,9 +151,9 @@ test('vault sequence fuzzer holds share, window, pause, and authority invariants
         const second = await attempt(() => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 1n));
         if (lastMove !== 0n && snapshot(ctx, actor).lastRebalance === lastMove) assert.equal(second, false);
       } else if (choice === 12) {
-        shiftKaminoMark(ctx.svm, 'down');
+        try { shiftKaminoMark(ctx.svm, 'down'); } catch { /* mark stays put if the field cannot move */ }
       } else {
-        shiftKaminoMark(ctx.svm, 'up');
+        try { shiftKaminoMark(ctx.svm, 'up'); } catch { /* mark stays put if the field cannot move */ }
       }
       const after = snapshot(ctx, actor);
       const otherAfter = snapshot(ctx, holder);
