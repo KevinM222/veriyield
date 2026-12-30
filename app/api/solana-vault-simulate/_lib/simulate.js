@@ -60,8 +60,9 @@ export async function simulateVaultAction(input, urls) {
     if (view.paused) blocked = 'Vault is paused';
     else if (shareSupply === 1000n && input.raw < 1_000_000n) blocked = 'First deposit is below the minimum';
     else if (totalAssets + input.raw > BigInt(view.depositCap)) blocked = 'Deposit would exceed the cap';
-    // Pricing always uses real assets and the live share supply, including dead shares.
-    expected = convertToShares(input.raw, totalAssets, shareSupply);
+    // Inception prices against zero assets so a donation cannot mint zero shares.
+    const pricedAssets = shareSupply === 1000n ? 0n : totalAssets;
+    expected = convertToShares(input.raw, pricedAssets, shareSupply);
     bound = applySlippageDown(expected);
   } else if (input.action === 'withdraw') {
     expected = convertToSharesUp(input.raw, totalAssets, shareSupply);

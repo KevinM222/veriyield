@@ -10,6 +10,7 @@ import {
   createVaultUser,
   donateUsdc,
   readAccountedAssets,
+  readLiveAssets,
   setupVaultFork,
   shiftKaminoMark,
   tokenAmount,
@@ -44,13 +45,15 @@ function snapshot(ctx, user) {
   const ctokens = tokenAmount(ctx.svm, ctx.pdas.vaultCtoken);
   const supply = mintSupply(ctx.svm, ctx.pdas.shareMint);
   const shares = tokenAmount(ctx.svm, user.shareAta);
-  const assets = idle + ctokens;
+  const live = readLiveAssets(ctx.svm, ctx.pdas);
+  const assets = live;
   return {
     idle,
     ctokens,
     supply,
     shares,
     assets,
+    live,
     accounted: readAccountedAssets(ctx.svm, ctx.pdas.vault),
     value: shares === 0n || supply === 0n ? 0n : convertToAssets(shares, assets, supply),
     price: supply === 0n ? 0n : convertToAssets(1_000_000_000n, assets, supply),
@@ -62,7 +65,7 @@ function snapshot(ctx, user) {
 
 function assertInvariants(before, after, otherBefore, otherAfter, actorMoved) {
   if (after.assets === 0n) assert.ok(after.supply <= 1_000n);
-  assert.ok(after.accounted <= after.assets + 1n || after.accounted <= after.idle + after.ctokens * 2n, 'accounted assets exceed real assets');
+  assert.ok(after.accounted <= after.live, `accounted ${after.accounted} exceeds live ${after.live}`);
   if (after.supply > 0n) {
     const proRata = convertToAssets(after.shares, after.assets, after.supply);
     assert.ok(proRata <= after.assets);
@@ -97,6 +100,13 @@ test('vault sequence fuzzer holds share, window, pause, and authority invariants
       return seed;
     };
     let lastMove = 0n;
+    let dirty = false;
+    await vaultDeposit(ctx, user, 20_000_000n);
+    await vaultWithdraw(ctx, user, 5_000_000n);
+    const plain = snapshot(ctx, user);
+    assert.equal(plain.accounted, plain.live);
+    books.get(user.shareAta).deposited = 20_000_000n;
+    books.get(user.shareAta).withdrawn = 5_000_000n;
     for (let i = 0; i < ITERATIONS; i += 1) {
       const actor = next() % 2 === 0 ? user : other;
       const holder = actor === user ? other : user;
@@ -105,9 +115,11 @@ test('vault sequence fuzzer holds share, window, pause, and authority invariants
       const choice = next() % 14;
       const amount = BigInt((next() % 500_000) + 1_000_000);
       let actorMoved = false;
+      let plain = false;
       if (choice === 0) {
         actorMoved = await attempt(() => vaultDeposit(ctx, actor, amount));
         if (actorMoved) books.get(actor.shareAta).deposited += amount;
+        plain = actorMoved;
       } else if (choice === 1) {
         const paused = before.paused;
         const usdcBefore = tokenAmount(ctx.svm, actor.ata);
@@ -115,6 +127,7 @@ test('vault sequence fuzzer holds share, window, pause, and authority invariants
         if (paused && before.shares > 0n && before.idle > amount) assert.equal(ok, true);
         if (ok) books.get(actor.shareAta).withdrawn += tokenAmount(ctx.svm, actor.ata) - usdcBefore;
         actorMoved = ok;
+        plain = ok;
       } else if (choice === 2) {
         const usdcBefore = tokenAmount(ctx.svm, actor.ata);
         actorMoved = await attempt(() => vaultRedeem(ctx, actor, amount));
@@ -142,6 +155,7 @@ test('vault sequence fuzzer holds share, window, pause, and authority invariants
       } else if (choice === 8) {
         const donation = amount > 1_000_000n ? 1_000_000n : amount;
         await attempt(() => donateUsdc(ctx, actor, donation));
+        dirty = true;
       } else if (choice === 9) {
         warpClock(ctx.svm, Number(next() % 4000) + 1);
       } else if (choice === 10) {
@@ -151,13 +165,14 @@ test('vault sequence fuzzer holds share, window, pause, and authority invariants
         const second = await attempt(() => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 1n));
         if (lastMove !== 0n && snapshot(ctx, actor).lastRebalance === lastMove) assert.equal(second, false);
       } else if (choice === 12) {
-        try { shiftKaminoMark(ctx.svm, 'down'); } catch { /* mark stays put if the field cannot move */ }
+        try { shiftKaminoMark(ctx.svm, 'down'); dirty = true; } catch { /* mark stays put if the field cannot move */ }
       } else {
-        try { shiftKaminoMark(ctx.svm, 'up'); } catch { /* mark stays put if the field cannot move */ }
+        try { shiftKaminoMark(ctx.svm, 'up'); dirty = true; } catch { /* mark stays put if the field cannot move */ }
       }
       const after = snapshot(ctx, actor);
       const otherAfter = snapshot(ctx, holder);
       assertInvariants(before, after, otherBefore, otherAfter, actorMoved);
+      if (plain && !dirty) assert.equal(after.accounted, after.live);
       const book = books.get(actor.shareAta);
       let net = 0n;
       for (const entry of books.values()) net += entry.deposited - entry.withdrawn;

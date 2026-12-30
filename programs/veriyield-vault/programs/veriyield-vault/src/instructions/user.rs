@@ -154,8 +154,10 @@ pub fn deposit(ctx: Context<UserVault>, assets: u64, min_shares_out: u64) -> Res
     if shares_before == DEAD_SHARES {
         require!(assets >= MIN_FIRST_DEPOSIT, VaultError::FirstDepositTooSmall);
     }
-    // Price against real assets and the live share supply, including dead shares.
-    let shares = convert_to_shares(assets, assets_before, shares_before)?;
+    // At inception only dead shares exist, so donated idle USDC is ignored.
+    // Later deposits price against real assets and the live share supply.
+    let priced_assets = if shares_before == DEAD_SHARES { 0 } else { assets_before };
+    let shares = convert_to_shares(assets, priced_assets, shares_before)?;
     require!(shares > 0, VaultError::ZeroShares);
     require!(shares >= min_shares_out, VaultError::SlippageExceeded);
 
@@ -363,11 +365,14 @@ fn payout(
     )?;
 
     let kamino_value = ctoken_value(&reserve, ctx.accounts.vault_ctoken.amount)?;
+    // Realize against the pre-withdraw value so the payout is not clamped away
+    // and then subtracted again.
+    let before_withdraw = remaining.saturating_add(assets);
     realize_kamino(
         &mut ctx.accounts.vault,
         ctx.accounts.vault_ctoken.amount,
         kamino_value,
-        remaining,
+        before_withdraw,
     )?;
     ctx.accounts.vault.accounted_assets = ctx.accounts.vault.accounted_assets.saturating_sub(assets);
     clamp_accounted(&mut ctx.accounts.vault, remaining);

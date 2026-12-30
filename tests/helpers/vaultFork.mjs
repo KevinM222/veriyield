@@ -22,6 +22,8 @@ import {
   getTransferInstruction,
   TOKEN_PROGRAM_ADDRESS,
 } from '@solana-program/token';
+import { Reserve } from '@kamino-finance/klend-sdk';
+import { ctokensToLiquidity } from '../../app/solana/_lib/vaultMath.js';
 import { prepareKaminoPreview, resetSimulateCache } from '../../app/api/kamino-simulate/_lib/simulate.js';
 import { resetKaminoMarketCache } from '../../app/api/kamino-market.js';
 import { KLEND_PROGRAM_ID, SCOPE_PROGRAM_ID } from '../../app/solana/_lib/kaminoSimulateInput.js';
@@ -628,6 +630,21 @@ export function shiftKaminoMark(svm, direction) {
 
 export function readAccountedAssets(svm, vault) {
   return Buffer.from(svm.getAccount(address(vault)).data).readBigUInt64LE(318);
+}
+
+export function readLiveAssets(svm, pdas) {
+  const idle = tokenAmount(svm, pdas.vaultUsdc);
+  const ctokens = tokenAmount(svm, pdas.vaultCtoken);
+  if (ctokens === 0n) return idle;
+  const reserve = Reserve.decode(Buffer.from(svm.getAccount(address(USDC_RESERVE)).data));
+  const available = BigInt(reserve.liquidity.totalAvailableAmount.toString());
+  const borrowed = BigInt(reserve.liquidity.borrowedAmountSf.toString()) >> 60n;
+  const protocol = BigInt(reserve.liquidity.accumulatedProtocolFeesSf.toString()) >> 60n;
+  const referrer = BigInt(reserve.liquidity.accumulatedReferrerFeesSf.toString()) >> 60n;
+  const pending = BigInt(reserve.liquidity.pendingReferrerFeesSf.toString()) >> 60n;
+  const total = available + borrowed - protocol - referrer - pending;
+  const supply = BigInt(reserve.collateral.mintTotalSupply.toString());
+  return idle + ctokensToLiquidity(ctokens, total < 0n ? 0n : total, supply);
 }
 
 export function warpClock(svm, seconds) {
