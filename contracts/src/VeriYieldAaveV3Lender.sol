@@ -6,14 +6,16 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {BaseConstants} from "./libraries/BaseConstants.sol";
+import {ChainConfig} from "./libraries/ChainConfig.sol";
 import {IAaveV3Pool} from "./interfaces/IAaveV3Pool.sol";
 
 /// @title VeriYieldAaveV3Lender
-/// @notice Supplies USDC to Aave v3 on Base. Share accounting is Yearn's
-/// deployed TokenizedStrategy v3.1.1 (delegatecall). This contract does not
-/// copy the pinned `tokenized-aave-v3` reward auction: those paths need
-/// management setters, and StrategyManagerLock deliberately has none.
-/// Supply yield still accrues in aUSDC. Incentive rewards are left unclaimed.
+/// @notice Supplies USDC to Aave v3. Share accounting is Yearn's deployed
+/// TokenizedStrategy v3.1.1 (delegatecall). Pool, USDC, and aUSDC come from
+/// {ChainConfig} for this chain, so the same bytecode deploys everywhere.
+/// This contract does not copy the pinned `tokenized-aave-v3` reward auction:
+/// those paths need management setters, and StrategyManagerLock deliberately
+/// has none. Supply yield still accrues in aUSDC. Incentive rewards are left unclaimed.
 contract VeriYieldAaveV3Lender is BaseStrategy {
     using SafeERC20 for IERC20;
 
@@ -31,14 +33,23 @@ contract VeriYieldAaveV3Lender is BaseStrategy {
     /// @notice Aave returned less USDC than `_freeFunds` asked for.
     error Shortfall(uint256 requested, uint256 received);
 
-    constructor(address vault_) BaseStrategy(BaseConstants.USDC, BaseConstants.STRATEGY_NAME) {
+    constructor(address vault_) BaseStrategy(_usdc(), BaseConstants.STRATEGY_NAME) {
         if (vault_ == address(0)) revert OnlyVault();
         vault = vault_;
-        lendingPool = IAaveV3Pool(BaseConstants.AAVE_POOL);
-        aToken = IERC20(BaseConstants.AUSDC);
+        ChainConfig.Config memory cfg = _cfg();
+        lendingPool = IAaveV3Pool(cfg.aavePool);
+        aToken = IERC20(cfg.aUsdc);
 
         address listed = _aTokenFromPool();
         if (listed != address(aToken)) revert WrongAToken(listed);
+    }
+
+    function _cfg() internal view returns (ChainConfig.Config memory) {
+        return ChainConfig.current();
+    }
+
+    function _usdc() private view returns (address) {
+        return ChainConfig.current().usdc;
     }
 
     /// @notice Live aToken value plus idle, after any reserve deficit. Used by the
@@ -50,7 +61,7 @@ contract VeriYieldAaveV3Lender is BaseStrategy {
     /// @inheritdoc BaseStrategy
     function availableDepositLimit(address receiver) public view override returns (uint256) {
         if (receiver != vault) return 0;
-        try lendingPool.getConfiguration(BaseConstants.USDC) returns (IAaveV3Pool.ReserveConfigurationMap memory cfg) {
+        try lendingPool.getConfiguration(address(asset)) returns (IAaveV3Pool.ReserveConfigurationMap memory cfg) {
             if (_flag(cfg.data, PAUSED_BIT) || _flag(cfg.data, FROZEN_BIT)) return 0;
             uint256 cap = _supplyCap(cfg.data);
             if (cap == 0) return type(uint256).max;
@@ -132,13 +143,13 @@ contract VeriYieldAaveV3Lender is BaseStrategy {
     }
 
     function _liquidUnderlying() internal view returns (uint256 liquid) {
-        try lendingPool.getConfiguration(BaseConstants.USDC) returns (IAaveV3Pool.ReserveConfigurationMap memory cfg) {
+        try lendingPool.getConfiguration(address(asset)) returns (IAaveV3Pool.ReserveConfigurationMap memory cfg) {
             if (_flag(cfg.data, PAUSED_BIT)) return 0;
         } catch {
             return 0;
         }
         uint256 cash = asset.balanceOf(address(aToken));
-        try lendingPool.getVirtualUnderlyingBalance(BaseConstants.USDC) returns (uint128 virtualBalance) {
+        try lendingPool.getVirtualUnderlyingBalance(address(asset)) returns (uint128 virtualBalance) {
             liquid = uint256(virtualBalance);
             if (cash < liquid) liquid = cash;
         } catch {
@@ -149,18 +160,19 @@ contract VeriYieldAaveV3Lender is BaseStrategy {
     /// @dev aTokenAddress is the first address word of getReserveData(address).
     function _aTokenFromPool() internal view returns (address listed) {
         (bool ok, bytes memory data) =
-            BaseConstants.AAVE_POOL.staticcall(abi.encodeWithSignature("getReserveData(address)", BaseConstants.USDC));
+            address(lendingPool).staticcall(abi.encodeWithSignature("getReserveData(address)", address(asset)));
         if (!ok || data.length < 32 * 9) return address(0);
         // configuration, 5x uint128 packed into 3 words, timestamp/id, then aToken.
         // Layout differs across Aave versions, so scan the first addresses and
         // accept the pinned aUSDC if it appears. Constructor still requires a match.
         uint256 words = data.length / 32;
+        address want = address(aToken);
         for (uint256 i = 0; i < words && i < 16; ++i) {
             bytes32 word;
             assembly {
                 word := mload(add(add(data, 32), mul(i, 32)))
             }
-            if (address(uint160(uint256(word))) == BaseConstants.AUSDC) return BaseConstants.AUSDC;
+            if (address(uint160(uint256(word))) == want) return want;
         }
         return address(0);
     }

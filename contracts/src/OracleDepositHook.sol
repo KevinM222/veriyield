@@ -4,14 +4,16 @@ pragma solidity 0.8.28;
 import {IYearnVault} from "./interfaces/IYearnVault.sol";
 import {IAggregatorV3} from "./interfaces/IChainlink.sol";
 import {BaseConstants} from "./libraries/BaseConstants.sol";
+import {ChainConfig} from "./libraries/ChainConfig.sol";
 
 /// @title OracleDepositHook
 /// @notice Vault deposit hook. Caps deposits and shuts them off when USDC/USD
-/// or the Base sequencer feed is unhealthy. `available_deposit_limit` and
-/// `post_deposit` never revert and never touch withdrawals. The pause, cap,
-/// and unpause functions revert when the caller is not allowed. Oracle
-/// thresholds are constants: loosening them means replacing the hook through
-/// TL48, not a setter.
+/// is unhealthy. On Base, Arbitrum, and Optimism the L2 sequencer feed is
+/// checked too. Ethereum, Polygon, and Avalanche skip that check and keep the
+/// staleness window. `available_deposit_limit` and `post_deposit` never revert
+/// and never touch withdrawals. The pause, cap, and unpause functions revert
+/// when the caller is not allowed. Oracle thresholds are immutables: loosening
+/// them means replacing the hook through TL48, not a setter.
 contract OracleDepositHook {
     address public immutable VAULT;
     address public immutable GUARDIAN_MODULE;
@@ -19,7 +21,11 @@ contract OracleDepositHook {
 
     IAggregatorV3 public immutable priceFeed;
     IAggregatorV3 public immutable sequencerFeed;
-    /// @dev True only for the Base Sepolia profile. The constructor reverts on chain 8453.
+    /// @dev {ChainConfig.SEQUENCER_REAL} or {ChainConfig.SEQUENCER_NONE}.
+    uint8 public immutable SEQUENCER_MODE;
+    /// @dev Seconds after which a USDC/USD round is stale.
+    uint256 public immutable USDC_STALENESS;
+    /// @dev True only for a testnet profile. The constructor reverts on a mainnet chain id.
     bool public immutable TESTNET_PROFILE;
 
     uint256 public cap;
@@ -42,9 +48,9 @@ contract OracleDepositHook {
     error PauseBudget();
     error TestnetOnMainnet();
 
-    /// @param priceFeed_ Ignored unless `testnetProfile_` is true. Mainnet pins the Base feed.
-    /// @param sequencerFeed_ Ignored unless `testnetProfile_` is true. Must be a
-    /// {TestnetSequencerBypass}. Mainnet pins `BaseConstants.SEQUENCER_FEED`.
+    /// @param priceFeed_ Ignored unless `testnetProfile_` is true. Mainnet pins the chain feed.
+    /// @param sequencerFeed_ Ignored unless `testnetProfile_` is true. REAL testnet
+    /// mode requires a {TestnetSequencerBypass}. NONE ignores this address.
     constructor(
         address vault_,
         address guardianModule_,
@@ -62,20 +68,33 @@ contract OracleDepositHook {
         GUARDIAN_MODULE = guardianModule_;
         TIMELOCK = timelock_;
         TESTNET_PROFILE = testnetProfile_;
+        ChainConfig.Config memory cfg = _config();
+        SEQUENCER_MODE = cfg.sequencerMode;
+        USDC_STALENESS = cfg.usdcUsdStaleness;
         if (testnetProfile_) {
-            if (block.chainid == BaseConstants.CHAIN_ID) revert TestnetOnMainnet();
-            if (priceFeed_ == address(0) || sequencerFeed_ == address(0)) revert NotTimelock();
-            (bool ok, bytes memory data) =
-                sequencerFeed_.staticcall(abi.encodeWithSignature("isTestnetSequencerBypass()"));
-            if (!ok || data.length < 32 || !abi.decode(data, (bool))) revert NotTimelock();
+            if (ChainConfig.isMainnet(block.chainid)) revert TestnetOnMainnet();
+            if (priceFeed_ == address(0)) revert NotTimelock();
+            if (cfg.sequencerMode == ChainConfig.SEQUENCER_REAL) {
+                if (sequencerFeed_ == address(0)) revert NotTimelock();
+                (bool ok, bytes memory data) =
+                    sequencerFeed_.staticcall(abi.encodeWithSignature("isTestnetSequencerBypass()"));
+                if (!ok || data.length < 32 || !abi.decode(data, (bool))) revert NotTimelock();
+            }
             priceFeed = IAggregatorV3(priceFeed_);
             sequencerFeed = IAggregatorV3(sequencerFeed_);
             launchUnpaused = startUnpaused_;
         } else {
-            priceFeed = IAggregatorV3(BaseConstants.USDC_USD_FEED);
-            sequencerFeed = IAggregatorV3(BaseConstants.SEQUENCER_FEED);
+            priceFeed = IAggregatorV3(cfg.usdcUsdFeed);
+            sequencerFeed = IAggregatorV3(cfg.sequencerFeed);
         }
         cap = initialCap_ == 0 ? BaseConstants.DEPOSIT_CAP : initialCap_;
+    }
+
+    function _config() internal view returns (ChainConfig.Config memory cfg) {
+        if (block.chainid == ChainConfig.LOCAL_CHAIN_ID || !ChainConfig.known(block.chainid)) {
+            return ChainConfig.base();
+        }
+        return ChainConfig.forChain(block.chainid);
     }
 
     /// @notice Yearn calls this before every deposit. Any failed check returns 0.
@@ -151,7 +170,7 @@ contract OracleDepositHook {
             uint80 roundId, int256 answer, uint256, uint256 updatedAt, uint80 answeredInRound
         ) {
             if (answer <= 0 || updatedAt == 0 || updatedAt > block.timestamp) return false;
-            if (block.timestamp - updatedAt > BaseConstants.STALENESS) return false;
+            if (block.timestamp - updatedAt > USDC_STALENESS) return false;
             if (answeredInRound < roundId) return false;
             uint256 price = uint256(answer);
             return price >= BaseConstants.DEPEG_MIN && price <= BaseConstants.DEPEG_MAX;
@@ -161,6 +180,7 @@ contract OracleDepositHook {
     }
 
     function _sequencerOk() internal view returns (bool) {
+        if (SEQUENCER_MODE == ChainConfig.SEQUENCER_NONE) return true;
         try sequencerFeed.latestRoundData() returns (
             uint80, int256 answer, uint256 startedAt, uint256 updatedAt, uint80
         ) {

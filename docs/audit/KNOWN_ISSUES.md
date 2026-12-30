@@ -117,6 +117,36 @@ If Aave `withdraw` returned 0 instead of reverting, the old strategy treated tha
 
 `VeriYieldAaveV3Lender._freeFunds` now measures the USDC balance before and after the Aave withdraw and reverts `Shortfall` unless the balance rose by the requested amount. A 0 return cannot burn shares through this strategy. Integrators must still pass an explicit `maxLoss` and must not call the 3-arg `redeem`. Evidence: `contracts/test/ZeroRedeem.t.sol`.
 
+## Chain-1. Amoy and Fuji are fork-only
+
+**Status:** Documented. No fake protocol.
+
+On 2026-12-30, Polygon Amoy had USDC and Chainlink USDC/USD and ETH/USD, and had no Aave v3 pool and no Uniswap v3 router. Avalanche Fuji had Aave v3 USDC and the Chainlink feeds, and had no Uniswap v3 router. Those chains are marked `forkOnly` in `contracts/deployments/`. Fork tests assert the missing code. They do not deploy a stand-in pool or router.
+
+## Chain-3. Ethereum Sepolia Aave USDC supply cap
+
+**Status:** Documented. No fake liquidity.
+
+On 2026-12-30 a 2 USDC `supply` to the Ethereum Sepolia Aave v3 pool reverted with Aave error 51, the supply cap. The pool and aUSDC have code. Fork tests deploy the stack and deposit into the vault, then assert that allocating to Aave reverts. They do not mock a successful supply.
+
+## Chain-2. Yearn V3.1.1 is missing on Optimism and Polygon mainnet
+
+**Status:** Documented.
+
+`eth_getCode` on 2026-12-30 found Yearn VaultFactory `0x311de24e48C360B9A7765E7aB7eCDBABCd27B134` on Ethereum, Base, Arbitrum, and Avalanche. Optimism and Polygon had V3.1.0 and not V3.1.1. `VeriYieldLaunch` reverts when that factory has no code. Aave, the oracle hook, and the trading strategy can still be forked on those two chains.
+
+## Carry-1. `emergencyWithdraw` above the Aave balance
+
+**Status:** Documented and tested.
+
+`VeriYieldAaveV3Lender._freeFunds` treats `uint256.max` as "all". A finite amount above the aUSDC balance reverts `Shortfall`. The guardian call does not pull a partial amount in that case. `TestnetDirectAaveStrategy.emergencyWithdraw` caps the request at the aUSDC balance and pulls that amount. Evidence: `contracts/test/Carryover179.t.sol`.
+
+## Carry-2. Expired fee-recipient proposal can be replaced
+
+**Status:** Tested.
+
+An expired recipient proposal is replaced by a new round. The recipient still changes only after both keys approve the new round. Evidence: `test_expiredRecipientProposalCanBeReplaced`.
+
 ## Other open items already recorded
 
 - Live v2 `OWNER_SAFE` is still the temporary Security EOA. A Safe owner needs a fresh module (this redeploy) because `OWNER_SAFE` is immutable and the role manager pins the live module.

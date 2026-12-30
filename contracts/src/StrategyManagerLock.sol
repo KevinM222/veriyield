@@ -5,6 +5,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 
 import {IStrategyControl} from "./interfaces/IStrategyControl.sol";
 import {BaseConstants} from "./libraries/BaseConstants.sol";
+import {ChainConfig} from "./libraries/ChainConfig.sol";
 import {SafeThreshold} from "./libraries/SafeThreshold.sol";
 
 /// @title StrategyManagerLock
@@ -16,6 +17,8 @@ contract StrategyManagerLock is ReentrancyGuard {
     address public immutable OWNER;
     address public immutable DEPLOYER;
     address public immutable GUARDIAN_MODULE;
+    /// @dev USDC this lock accepts as the strategy asset. Set at construction.
+    address public immutable USDC;
 
     /// @notice Hard cap. TokenizedStrategy itself allows 5_000 bps.
     uint16 public constant MAX_PERFORMANCE_FEE_BPS = BaseConstants.MAX_PERFORMANCE_FEE_BPS;
@@ -78,6 +81,7 @@ contract StrategyManagerLock is ReentrancyGuard {
         OWNER = owner_;
         DEPLOYER = deployer_;
         GUARDIAN_MODULE = guardianModule_;
+        USDC = ChainConfig.current().usdc;
     }
 
     modifier onlyOwner() {
@@ -89,7 +93,7 @@ contract StrategyManagerLock is ReentrancyGuard {
         if (msg.sender != DEPLOYER) revert NotDeployer();
         if (closed || strategy != address(0)) revert AlreadyClosed();
         if (strategy_ == address(0)) revert BadStrategy();
-        if (IStrategyControl(strategy_).asset() != BaseConstants.USDC) revert BadStrategy();
+        if (IStrategyControl(strategy_).asset() != USDC) revert BadStrategy();
         if (IStrategyControl(strategy_).pendingManagement() != address(this)) revert BadStrategy();
         strategy = strategy_;
     }

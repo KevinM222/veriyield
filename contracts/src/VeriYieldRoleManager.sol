@@ -5,6 +5,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 
 import {IYearnVault} from "./interfaces/IYearnVault.sol";
 import {BaseConstants} from "./libraries/BaseConstants.sol";
+import {ChainConfig} from "./libraries/ChainConfig.sol";
 import {VaultRoles} from "./libraries/VaultRoles.sol";
 
 /// @title VeriYieldRoleManager
@@ -58,8 +59,9 @@ contract VeriYieldRoleManager is ReentrancyGuard {
         GUARDIAN_MODULE = guardianModule_;
         ALLOCATOR_GUARD = allocatorGuard_;
         REPORTER = reporter_;
-        EXPECTED_ASSET = expectedAsset_ == address(0) ? BaseConstants.USDC : expectedAsset_;
-        EXPECTED_FACTORY = expectedFactory_ == address(0) ? BaseConstants.VAULT_FACTORY : expectedFactory_;
+        ChainConfig.Config memory chain = ChainConfig.current();
+        EXPECTED_ASSET = expectedAsset_ == address(0) ? chain.usdc : expectedAsset_;
+        EXPECTED_FACTORY = expectedFactory_ == address(0) ? chain.vaultFactory : expectedFactory_;
     }
 
     modifier onlyOwner() {

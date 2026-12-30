@@ -31,6 +31,8 @@ Solidity under `contracts/src/`, including interfaces and libraries:
 - `lens/VaultLens.sol`
 - `lens/VaultEdgeLens.sol`
 - `libraries/BaseConstants.sol`
+- `libraries/ChainConfig.sol`
+- `libraries/SafeThreshold.sol`
 - `libraries/CreSimGuard.sol`
 - `libraries/VaultRoles.sol`
 - `interfaces/*.sol`
@@ -55,6 +57,8 @@ Yearn VaultV3 and TokenizedStrategy v3.1.1 are in scope as deployed dependencies
 - OpenZeppelin and forge-std (upstream)
 - Live key management, Safe owner operations, and any broadcast
 - Base mainnet launch itself (still blocked)
+- Live broadcasts on any chain
+- Solana / `svm` manifests, which the Solana bot fills in
 
 ## Commit note
 

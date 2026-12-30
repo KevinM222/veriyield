@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0
+pragma solidity 0.8.28;
+
+import {Test} from "forge-std/Test.sol";
+
+import {ChainConfig} from "../src/libraries/ChainConfig.sol";
+import {BaseConstants} from "../src/libraries/BaseConstants.sol";
+
+interface IFeed {
+    function description() external view returns (string memory);
+    function latestRoundData() external view returns (uint80, int256, uint256, uint256, uint80);
+}
+
+interface IToken {
+    function symbol() external view returns (string memory);
+    function decimals() external view returns (uint8);
+}
+
+interface IAToken {
+    function UNDERLYING_ASSET_ADDRESS() external view returns (address);
+}
+
+/// @notice ChainConfig values match BaseConstants on Base, and every listed
+/// address has code plus the expected view on a fork when the RPC is up.
+contract ChainConfigTest is Test {
+    function test_baseMainnetMatchesBaseConstants() public pure {
+        ChainConfig.Config memory cfg = ChainConfig.base();
+        assertEq(cfg.chainId, BaseConstants.CHAIN_ID);
+        assertEq(cfg.usdc, BaseConstants.USDC);
+        assertEq(cfg.aavePool, BaseConstants.AAVE_POOL);
+        assertEq(cfg.aUsdc, BaseConstants.AUSDC);
+        assertEq(cfg.usdcUsdFeed, BaseConstants.USDC_USD_FEED);
+        assertEq(cfg.ethUsdFeed, BaseConstants.ETH_USD_FEED);
+        assertEq(cfg.sequencerFeed, BaseConstants.SEQUENCER_FEED);
+        assertEq(cfg.swapRouter02, BaseConstants.SWAP_ROUTER_02);
+        assertEq(cfg.weth, BaseConstants.WETH);
+        assertEq(cfg.vaultFactory, BaseConstants.VAULT_FACTORY);
+        assertEq(cfg.sequencerMode, ChainConfig.SEQUENCER_REAL);
+        assertEq(cfg.timelock48Delay, 172_800);
+        assertEq(cfg.timelock72Delay, 259_200);
+    }
+
+    function test_sequencerModes() public pure {
+        assertEq(ChainConfig.base().sequencerMode, ChainConfig.SEQUENCER_REAL);
+        assertEq(ChainConfig.arbitrum().sequencerMode, ChainConfig.SEQUENCER_REAL);
+        assertEq(ChainConfig.optimism().sequencerMode, ChainConfig.SEQUENCER_REAL);
+        assertEq(ChainConfig.ethereum().sequencerMode, ChainConfig.SEQUENCER_NONE);
+        assertEq(ChainConfig.polygon().sequencerMode, ChainConfig.SEQUENCER_NONE);
+        assertEq(ChainConfig.avalanche().sequencerMode, ChainConfig.SEQUENCER_NONE);
+        assertEq(ChainConfig.amoy().sequencerMode, ChainConfig.SEQUENCER_NONE);
+        assertEq(ChainConfig.fuji().sequencerMode, ChainConfig.SEQUENCER_NONE);
+    }
+
+    function test_amoyAndFujiAreForkOnly() public pure {
+        assertTrue(ChainConfig.amoy().forkOnly);
+        assertEq(ChainConfig.amoy().aavePool, address(0));
+        assertEq(ChainConfig.amoy().swapRouter02, address(0));
+        assertTrue(ChainConfig.fuji().forkOnly);
+        assertTrue(ChainConfig.fuji().aavePool != address(0));
+        assertEq(ChainConfig.fuji().swapRouter02, address(0));
+    }
+
+    function test_unknownChainReverts() public {
+        vm.expectRevert(abi.encodeWithSelector(ChainConfig.UnknownChain.selector, uint256(8454)));
+        this.externalForChain(8454);
+    }
+
+    function externalForChain(uint256 chainId) external pure returns (ChainConfig.Config memory) {
+        return ChainConfig.forChain(chainId);
+    }
+
+    function test_baseMainnetAddressesHaveCodeAndViews() public {
+        vm.createSelectFork(vm.envOr("BASE_RPC_URL", string("https://base.publicnode.com")));
+        _assertLive(ChainConfig.base());
+    }
+
+    function test_ethereumMainnetAddressesHaveCodeAndViews() public {
+        vm.createSelectFork(vm.envOr("ETH_RPC_URL", string("https://ethereum.publicnode.com")));
+        _assertLive(ChainConfig.ethereum());
+    }
+
+    function test_arbitrumMainnetAddressesHaveCodeAndViews() public {
+        vm.createSelectFork(vm.envOr("ARBITRUM_RPC_URL", string("https://arb1.arbitrum.io/rpc")));
+        _assertLive(ChainConfig.arbitrum());
+    }
+
+    function test_optimismMainnetAddressesHaveCodeAndViews() public {
+        vm.createSelectFork(vm.envOr("OPTIMISM_RPC_URL", string("https://mainnet.optimism.io")));
+        _assertLive(ChainConfig.optimism());
+    }
+
+    function test_polygonMainnetAddressesHaveCodeAndViews() public {
+        vm.createSelectFork(vm.envOr("POLYGON_RPC_URL", string("https://polygon-bor.publicnode.com")));
+        _assertLive(ChainConfig.polygon());
+    }
+
+    function test_avalancheMainnetAddressesHaveCodeAndViews() public {
+        vm.createSelectFork(vm.envOr("AVALANCHE_RPC_URL", string("https://avalanche-c-chain-rpc.publicnode.com")));
+        _assertLive(ChainConfig.avalanche());
+    }
+
+    function _assertLive(ChainConfig.Config memory cfg) internal view {
+        assertEq(block.chainid, cfg.chainId);
+        assertGt(cfg.usdc.code.length, 0);
+        assertEq(IToken(cfg.usdc).decimals(), 6);
+        assertGt(cfg.aavePool.code.length, 0);
+        assertGt(cfg.aUsdc.code.length, 0);
+        assertEq(IAToken(cfg.aUsdc).UNDERLYING_ASSET_ADDRESS(), cfg.usdc);
+        assertGt(cfg.usdcUsdFeed.code.length, 0);
+        assertEq(IFeed(cfg.usdcUsdFeed).description(), "USDC / USD");
+        assertGt(cfg.ethUsdFeed.code.length, 0);
+        assertEq(IFeed(cfg.ethUsdFeed).description(), "ETH / USD");
+        assertGt(cfg.swapRouter02.code.length, 0);
+        assertGt(cfg.weth.code.length, 0);
+        assertGt(cfg.creForwarder.code.length, 0);
+        if (cfg.sequencerMode == ChainConfig.SEQUENCER_REAL) {
+            assertGt(cfg.sequencerFeed.code.length, 0);
+        } else {
+            assertEq(cfg.sequencerFeed, address(0));
+        }
+        (, int256 answer,, uint256 updatedAt,) = IFeed(cfg.usdcUsdFeed).latestRoundData();
+        assertGt(answer, 0);
+        assertGt(updatedAt, 0);
+    }
+}

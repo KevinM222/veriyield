@@ -20,6 +20,10 @@ interface IStrategyShares {
     function report() external returns (uint256 profit, uint256 loss);
 }
 
+interface IFeeVaultStrategy {
+    function deposit(uint256 assets, address receiver) external returns (uint256);
+}
+
 /// @notice Deploy a fee-capable testnet strategy on Base Sepolia, set 8%,
 /// trigger a profit report, and assert fee shares minted to a threshold-2 Safe.
 ///
@@ -68,8 +72,10 @@ contract FeeMintSepolia is Script {
         ownerSafe = address(new ThresholdSafe(2));
         TestnetFeeFactory factory = new TestnetFeeFactory();
         TokenizedStrategy impl = new TokenizedStrategy(address(factory));
-        TestnetFeeStrategy lender = new TestnetFeeStrategy(address(impl));
+        FeeMintRunner runner = new FeeMintRunner(address(0), ownerSafe);
+        TestnetFeeStrategy lender = new TestnetFeeStrategy(address(impl), address(runner), address(this));
         strategy = address(lender);
+        runner.bind(strategy);
 
         IStrategyControl control = IStrategyControl(strategy);
         control.setPerformanceFee(BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS);
@@ -78,7 +84,6 @@ contract FeeMintSepolia is Script {
 
         uint256 depositAmount = 100e6;
         uint256 profitDonation = 10e6;
-        FeeMintRunner runner = new FeeMintRunner(strategy, ownerSafe);
         _fund(broadcasting, address(runner), depositAmount + profitDonation);
         runner.depositAndDonate(depositAmount, profitDonation);
         uint256 before = IStrategyShares(strategy).balanceOf(ownerSafe);
@@ -130,7 +135,7 @@ contract FeeMintSepolia is Script {
 
 /// @dev Holds the depositor address so the script contract does not use `address(this)` as a receiver.
 contract FeeMintRunner {
-    address public immutable strategy;
+    address public strategy;
     address public immutable ownerSafe;
 
     constructor(address strategy_, address ownerSafe_) {
@@ -138,10 +143,15 @@ contract FeeMintRunner {
         ownerSafe = ownerSafe_;
     }
 
+    function bind(address strategy_) external {
+        if (strategy != address(0)) revert();
+        strategy = strategy_;
+    }
+
     function depositAndDonate(uint256 depositAmount, uint256 profitDonation) external {
         IERC20 usdc = IERC20(TestnetConstants.USDC);
         usdc.approve(strategy, depositAmount);
-        IStrategyShares(strategy).deposit(depositAmount, address(this));
+        IFeeVaultStrategy(strategy).deposit(depositAmount, address(this));
         usdc.transfer(strategy, profitDonation);
     }
 }

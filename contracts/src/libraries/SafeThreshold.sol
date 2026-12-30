@@ -19,6 +19,9 @@ library SafeThreshold {
             size := returndatasize()
             if and(success, gt(size, 31)) { value := mload(ptr) }
         }
+        // The copy is capped at 32 bytes so a huge returndata cannot grief the
+        // caller. That cap does not prove the callee returned a full word.
+        // A shorter return leaves `value` unset, so the length check stays.
         if (!success || size < 32) return (false, 0);
         return (true, value);
     }
