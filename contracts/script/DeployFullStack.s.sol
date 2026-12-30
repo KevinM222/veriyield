@@ -27,7 +27,8 @@ import {StrategyManagerLock} from "../src/StrategyManagerLock.sol";
 /// @notice Parameterized testnet full-stack deploy. Dry-run by default.
 /// Broadcast is allowed only on a testnet chain id and only when
 /// `VERIYIELD_FULL_STACK=true`. Mainnet chain ids always revert.
-/// Writes `deployments/<name>.candidate.json` and never the live Base Sepolia file.
+/// Writes `deployments/<name>.candidate.json` and never a live manifest.
+/// `VERIYIELD_MANIFEST` must end in `.candidate.json` and must not be a path listed in `index.json`.
 ///
 /// Simulation runs every step, including the timelock delay, in one process.
 /// A broadcast cannot warp and cannot impersonate another key, so it is split:
@@ -48,6 +49,7 @@ contract DeployFullStack is Script, TestnetDeployer {
     error WrongSigner(address expected, address actual);
     error CandidateRequired();
     error NotReady();
+    error BadCandidatePath(string path);
 
     string internal manifestOverride;
 
@@ -83,6 +85,7 @@ contract DeployFullStack is Script, TestnetDeployer {
         bool broadcasting =
             vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) || vm.isContext(VmSafe.ForgeContext.ScriptResume);
         uint256 chainId = _ready(broadcasting);
+        _requireCandidatePath(_candidatePath());
         if (broadcasting && keccak256(bytes(phase)) == keccak256("all")) revert SplitBroadcast();
         ChainConfig.Config memory cfg = chainId == 31337 ? ChainConfig.baseSepolia() : ChainConfig.forChain(chainId);
         bytes32 which = keccak256(bytes(phase));
@@ -324,6 +327,35 @@ contract DeployFullStack is Script, TestnetDeployer {
             return "./deployments/base-sepolia.candidate.json";
         }
         return string.concat("./deployments/", name, ".candidate.json");
+    }
+
+    /// @dev Candidate writes stay on `*.candidate.json`. A live index path is refused
+    /// even if someone names it with a `./` prefix.
+    function _requireCandidatePath(string memory path) internal view {
+        if (!_endsWith(path, ".candidate.json")) revert BadCandidatePath(path);
+        string memory index = vm.readFile("./deployments/index.json");
+        for (uint256 i; i < 14; ++i) {
+            string memory listed = index.readString(string.concat(".chains[", vm.toString(i), "].manifestPath"));
+            if (bytes(listed).length == 0) continue;
+            if (_samePath(path, listed)) revert BadCandidatePath(path);
+        }
+    }
+
+    function _samePath(string memory a, string memory b) internal pure returns (bool) {
+        if (keccak256(bytes(a)) == keccak256(bytes(b))) return true;
+        if (keccak256(bytes(a)) == keccak256(bytes(string.concat("./", b)))) return true;
+        if (keccak256(bytes(b)) == keccak256(bytes(string.concat("./", a)))) return true;
+        return false;
+    }
+
+    function _endsWith(string memory value, string memory suffix) internal pure returns (bool) {
+        bytes memory v = bytes(value);
+        bytes memory s = bytes(suffix);
+        if (v.length < s.length) return false;
+        for (uint256 i; i < s.length; ++i) {
+            if (v[v.length - s.length + i] != s[i]) return false;
+        }
+        return true;
     }
 
     function _readCandidate() internal view returns (Candidate memory c) {

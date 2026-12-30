@@ -176,6 +176,8 @@ A broadcast cannot warp and cannot send a call from a key other than the broadca
 
 Wait until the candidate `readyAt` before `post-delay`. Do not send `enableTwoKeyShutdown` or the timelock execute from the deployer key.
 
+`schedule` and `post-delay` require the broadcaster to be the candidate owner. A Safe owner cannot sign those phases with this script. The call fails closed. Before mainnet, those two phases get Safe-transaction builders, such as Safe tx JSON or calldata output, so the Safe signs them.
+
 ```bash
 # Dry-run, all steps, no broadcast.
 forge script script/DeployFullStack.s.sol --tc DeployFullStack -vv

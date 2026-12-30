@@ -54,4 +54,22 @@ contract DeployFullStackTest is Test {
         assertTrue(GuardianModule(json.readAddress(".guardianModule")).twoKeyShutdown());
         vm.removeFile(candidate);
     }
+
+    function test_candidatePathRefusesLiveManifestsAndNonCandidateNames() public {
+        DeployFullStack script = new DeployFullStack();
+        vm.expectRevert(
+            abi.encodeWithSelector(DeployFullStack.BadCandidatePath.selector, "./deployments/base-sepolia.json")
+        );
+        script.runPhaseTo("deploy", "./deployments/base-sepolia.json");
+
+        vm.expectRevert(
+            abi.encodeWithSelector(DeployFullStack.BadCandidatePath.selector, "deployments/ethereum.json")
+        );
+        script.runPhaseTo("deploy", "deployments/ethereum.json");
+
+        vm.expectRevert(
+            abi.encodeWithSelector(DeployFullStack.BadCandidatePath.selector, "./deployments/fullstack-live.json")
+        );
+        script.runPhaseTo("deploy", "./deployments/fullstack-live.json");
+    }
 }

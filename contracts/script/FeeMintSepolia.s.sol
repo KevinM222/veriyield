@@ -132,35 +132,45 @@ contract FeeMintSepolia is Script {
 }
 
 /// @dev Holds the depositor address so the script contract does not use `address(this)` as a receiver.
+/// This contract is the strategy management, so only the deployer may call it.
 contract FeeMintRunner {
     address public strategy;
     address public immutable ownerSafe;
+    address public immutable owner;
+
+    error NotOwner();
+
+    modifier onlyOwner() {
+        if (msg.sender != owner) revert NotOwner();
+        _;
+    }
 
     constructor(address strategy_, address ownerSafe_) {
+        owner = msg.sender;
         strategy = strategy_;
         ownerSafe = ownerSafe_;
     }
 
-    function bind(address strategy_) external {
+    function bind(address strategy_) external onlyOwner {
         if (strategy != address(0)) revert();
         strategy = strategy_;
     }
 
-    function configure(uint16 feeBps) external {
+    function configure(uint16 feeBps) external onlyOwner {
         IStrategyControl control = IStrategyControl(strategy);
         control.setPerformanceFee(feeBps);
         control.setPerformanceFeeRecipient(ownerSafe);
         control.setProfitMaxUnlockTime(0);
     }
 
-    function depositAndDonate(uint256 depositAmount, uint256 profitDonation) external {
+    function depositAndDonate(uint256 depositAmount, uint256 profitDonation) external onlyOwner {
         IERC20 usdc = IERC20(TestnetConstants.USDC);
         usdc.approve(strategy, depositAmount);
         IFeeVaultStrategy(strategy).deposit(depositAmount, address(this));
         usdc.transfer(strategy, profitDonation);
     }
 
-    function report() external returns (uint256 profit, uint256 loss) {
+    function report() external onlyOwner returns (uint256 profit, uint256 loss) {
         return IStrategyShares(strategy).report();
     }
 }

@@ -147,6 +147,12 @@ On 2026-12-30 a 2 USDC `supply` to the Ethereum Sepolia Aave v3 pool reverted wi
 
 An expired recipient proposal is replaced by a new round. The recipient still changes only after both keys approve the new round. Evidence: `test_expiredRecipientProposalCanBeReplaced`.
 
+## Deploy-1. Full-stack schedule and post-delay need the owner key
+
+**Status:** Documented. Fails closed. No code change in this note.
+
+`DeployFullStack` phases `schedule` and `post-delay` require the broadcaster to be the candidate owner. A Safe owner cannot sign those phases with the current script. The broadcast reverts instead of sending the calls from another key. Before mainnet, those phases get Safe-transaction builders, such as Safe tx JSON or calldata output, so the Safe signs them. See `contracts/TESTNET_RUNBOOK.md`.
+
 ## Other open items already recorded
 
 - Live v2 `OWNER_SAFE` is still the temporary Security EOA. A Safe owner needs a fresh module (this redeploy) because `OWNER_SAFE` is immutable and the role manager pins the live module.
