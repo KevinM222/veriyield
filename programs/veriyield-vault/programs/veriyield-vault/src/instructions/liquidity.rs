@@ -259,11 +259,13 @@ pub fn rebalance(
     accounts.vault_ctoken.reload()?;
     let reserve = load_reserve_view(&accounts.kamino.reserve)?;
     let kamino_value = ctoken_value(&reserve, accounts.vault_ctoken.amount)?;
+    let tracked_value = ctoken_value(&reserve, accounts.vault.last_ctoken_amount)?;
     let real_assets = crate::math::total_assets(accounts.vault_usdc.amount, kamino_value)?;
     crate::instructions::user::realize_kamino(
         &mut accounts.vault,
         accounts.vault_ctoken.amount,
         kamino_value,
+        tracked_value,
         real_assets,
     )?;
     let assets = accounts.vault.accounted_assets.min(real_assets);

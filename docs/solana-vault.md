@@ -145,8 +145,14 @@ npm run test:vault-fuzz
 4. Devnet rehearsal
 5. Internal security review
 
+## Devnet pins
+
+The default program pins mainnet Kamino, USDC, and Scope. A devnet build uses the `devnet` cargo feature. The klend and Farms program ids are the official cluster ids. The Scope program id is the devnet program observed on chain, because the mainnet Scope program is absent there. Our rehearsal does not use a public Kamino devnet market. The setup script creates our own test USDC mint, klend market, USDC reserve, and Scope prices account, then writes those addresses to `programs/veriyield-vault/devnet-pins.json`. The devnet build reads that file and refuses mainnet mint, market, reserve, or Scope pins. The release and verifiable builds refuse the devnet feature.
+
+`npm run vault:devnet-setup` prints the plan and a rent estimate. It stays a dry run, checks the key path exists, and does not read the key.
+
 ## Known limitations
 
-- One pinned Kamino reserve. This binary uses mainnet Kamino, USDC, and Scope addresses, so it cannot rehearse against devnet Kamino.
+- One pinned Kamino reserve. The default binary uses mainnet pins. A devnet build reads market, reserve, mint, and Scope prices from the setup config, because the rehearsal uses our own devnet mint and market rather than a public Kamino devnet market.
 - No vault fees.
 - The local program id is not the deploy id.

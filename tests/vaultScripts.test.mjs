@@ -215,3 +215,65 @@ test('upgrade transfer refuses a Squad time lock under 72 hours', async () => {
     assert.match(refused.stderr, /72 hours/);
   });
 });
+
+test('devnet setup refuses mainnet, a wrong genesis, and a missing key', async () => {
+  const missing = run('scripts/solana-vault-devnet-setup.mjs', [], { SOLANA_CLUSTER: 'devnet' });
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /SOLANA_DEVNET_KEYPAIR/);
+
+  const mainnet = run('scripts/solana-vault-devnet-setup.mjs', [], { SOLANA_CLUSTER: 'mainnet-beta' });
+  assert.notEqual(mainnet.status, 0);
+  assert.match(mainnet.stderr, /SOLANA_CLUSTER=devnet/);
+
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'vault-devnet-setup-'));
+  const keyPath = join(dir, 'devnet-key.json');
+  writeFileSync(keyPath, '[]');
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '11111111111111111111111111111111' }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    const wrong = await runAsync('scripts/solana-vault-devnet-setup.mjs', [], {
+      SOLANA_CLUSTER: 'devnet',
+      SOLANA_DEVNET_KEYPAIR: keyPath,
+      SOLANA_RPC_URL: `http://127.0.0.1:${port}`,
+    });
+    assert.notEqual(wrong.status, 0);
+    assert.match(wrong.stderr, /genesis hash is not devnet/);
+  } finally {
+    server.close();
+  }
+
+  const okServer = createServer((request, response) => {
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: DEVNET_GENESIS }));
+  });
+  await new Promise((resolve) => okServer.listen(0, '127.0.0.1', resolve));
+  const okPort = okServer.address().port;
+  try {
+    const dry = await runAsync('scripts/solana-vault-devnet-setup.mjs', ['--send'], {
+      SOLANA_CLUSTER: 'devnet',
+      SOLANA_DEVNET_KEYPAIR: keyPath,
+      SOLANA_RPC_URL: `http://127.0.0.1:${okPort}`,
+    });
+    assert.notEqual(dry.status, 0);
+    assert.match(dry.stdout, /"dryRun": false/);
+    assert.match(dry.stdout, /fiveSolEnough/);
+    assert.match(dry.stderr, /send is not enabled/);
+    const plan = await runAsync('scripts/solana-vault-devnet-setup.mjs', [], {
+      SOLANA_CLUSTER: 'devnet',
+      SOLANA_DEVNET_KEYPAIR: keyPath,
+      SOLANA_RPC_URL: `http://127.0.0.1:${okPort}`,
+    });
+    assert.equal(plan.status, 0, plan.stderr);
+    assert.match(plan.stdout, /"dryRun": true/);
+    assert.match(plan.stdout, /"pinsWritten": false/);
+  } finally {
+    okServer.close();
+  }
+});

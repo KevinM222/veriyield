@@ -136,10 +136,12 @@ pub fn deposit(ctx: Context<UserVault>, assets: u64, min_shares_out: u64) -> Res
     let (assets_before, shares_before) = ctx.accounts.refresh_and_total_assets()?;
     let reserve = load_reserve_view(&ctx.accounts.reserve.to_account_info())?;
     let kamino_value = ctoken_value(&reserve, ctx.accounts.vault_ctoken.amount)?;
+    let tracked_value = ctoken_value(&reserve, ctx.accounts.vault.last_ctoken_amount)?;
     realize_kamino(
         &mut ctx.accounts.vault,
         ctx.accounts.vault_ctoken.amount,
         kamino_value,
+        tracked_value,
         assets_before,
     )?;
     let projected = assets_before
@@ -290,24 +292,31 @@ pub(crate) fn realize_kamino(
     vault: &mut Vault,
     ctoken_amount: u64,
     kamino_value: u64,
+    tracked_kamino_value: u64,
     real_assets: u64,
 ) -> Result<()> {
-    if ctoken_amount == vault.last_ctoken_amount {
-        if kamino_value > vault.last_kamino_value {
-            let gain = kamino_value - vault.last_kamino_value;
+    // A larger balance is an outside donation. Credit only the mark move on
+    // the cTokens that were already tracked. The donated tokens themselves
+    // are not yield. A smaller outside balance credits nothing.
+    let observed = if ctoken_amount == vault.last_ctoken_amount {
+        Some(kamino_value)
+    } else if ctoken_amount > vault.last_ctoken_amount && vault.last_ctoken_amount > 0 {
+        Some(tracked_kamino_value)
+    } else {
+        None
+    };
+    if let Some(current) = observed {
+        if current > vault.last_kamino_value {
+            let gain = current - vault.last_kamino_value;
             vault.accounted_assets = vault
                 .accounted_assets
                 .checked_add(gain)
                 .ok_or(VaultError::MathOverflow)?;
-        } else if kamino_value < vault.last_kamino_value {
-            let loss = vault.last_kamino_value - kamino_value;
+        } else if current < vault.last_kamino_value {
+            let loss = vault.last_kamino_value - current;
             vault.accounted_assets = vault.accounted_assets.saturating_sub(loss);
         }
     }
-    // A balance change outside deposit, withdraw, or rebalance is not a mark
-    // move. Store the current amount and value together and credit nothing.
-    // When the balance still matches, the gain or loss above was already
-    // applied, and both fields move to the current observation.
     vault.last_kamino_value = kamino_value;
     vault.last_ctoken_amount = ctoken_amount;
     clamp_accounted(vault, real_assets);
@@ -340,11 +349,13 @@ fn payout(
     ctx.accounts.vault_ctoken.reload()?;
     let reserve = load_reserve_view(&ctx.accounts.reserve.to_account_info())?;
     let kamino_before = ctoken_value(&reserve, ctx.accounts.vault_ctoken.amount)?;
+    let tracked_before = ctoken_value(&reserve, ctx.accounts.vault.last_ctoken_amount)?;
     let real_before = total_assets(ctx.accounts.vault_usdc.amount, kamino_before)?;
     realize_kamino(
         &mut ctx.accounts.vault,
         ctx.accounts.vault_ctoken.amount,
         kamino_before,
+        tracked_before,
         real_before,
     )?;
     ensure_idle(ctx, assets)?;

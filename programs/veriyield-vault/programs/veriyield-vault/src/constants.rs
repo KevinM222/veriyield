@@ -24,20 +24,33 @@ pub const DEFAULT_MIN_IDLE_BUFFER: u64 = 1_000_000;
 pub const VIRTUAL_SHARES: u64 = 1_000;
 pub const VIRTUAL_ASSETS: u64 = 1;
 
-/// Pinned Kamino Lend main-market USDC reserve. Later PRs may add more
-/// reserves behind the same account-validation helper.
+/// Pinned Kamino Lend accounts. Mainnet is the default. The devnet feature
+/// loads market, reserve, mint, and Scope prices from the setup config.
+#[cfg(not(feature = "devnet"))]
 pub const KLEND_PROGRAM_ID: Pubkey = pubkey!("KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD");
+#[cfg(not(feature = "devnet"))]
 pub const KAMINO_MAIN_MARKET: Pubkey = pubkey!("7u3HeHxYDLhnCoErrtycNokbQYbWGzLs6JSDqGAv5PfF");
+#[cfg(not(feature = "devnet"))]
 pub const KAMINO_USDC_RESERVE: Pubkey = pubkey!("D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59");
+#[cfg(not(feature = "devnet"))]
 pub const USDC_MINT: Pubkey = pubkey!("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+#[cfg(not(feature = "devnet"))]
 pub const SCOPE_PROGRAM_ID: Pubkey = pubkey!("HFn8GnPADiny6XqUoWE8uRPPxb29ikn4yTuPa9MF2fWJ");
+#[cfg(not(feature = "devnet"))]
 pub const SCOPE_PRICES: Pubkey = pubkey!("3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH");
 /// Live main-market USDC reserve accounts. This reserve predates the current
 /// klend-interface PDA seeds, so the vault pins the addresses stored on the
 /// reserve and still checks the lending-market authority PDA.
+#[cfg(not(feature = "devnet"))]
 pub const KAMINO_MARKET_AUTHORITY: Pubkey = pubkey!("9DrvZvyWh1HuAoZxvYWMvkf2XCzryCpGgHqrMjyDWpmo");
+#[cfg(not(feature = "devnet"))]
 pub const USDC_LIQUIDITY_SUPPLY: Pubkey = pubkey!("Bgq7trRgVMeq33yt235zM2onQ4bRDBsY5EWiTetF4qw6");
+#[cfg(not(feature = "devnet"))]
 pub const USDC_COLLATERAL_MINT: Pubkey = pubkey!("B8V6WVjPxW1UGwVDfxH2d2r8SyT4cqn7dQRK6XneVa7D");
+#[cfg(not(feature = "devnet"))]
+pub const FARMS_PROGRAM_ID: Pubkey = pubkey!("FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr");
+#[cfg(feature = "devnet")]
+include!(concat!(env!("OUT_DIR"), "/devnet_pins.rs"));
 
 /// Kamino scaled-fraction bit width (`_sf` fields).
 pub const FRACTION_BITS: u32 = 60;

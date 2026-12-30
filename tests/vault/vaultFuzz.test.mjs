@@ -37,6 +37,17 @@ function vaultU64(svm, vault, offset) {
   return Buffer.from(svm.getAccount(address(vault)).data).readBigUInt64LE(offset);
 }
 
+function trackedMarkDelta(ctx) {
+  const lastAmount = vaultU64(ctx.svm, ctx.pdas.vault, 334);
+  const lastValue = vaultU64(ctx.svm, ctx.pdas.vault, 326);
+  const currentAmount = tokenAmount(ctx.svm, ctx.pdas.vaultCtoken);
+  if (lastAmount === 0n || currentAmount < lastAmount) return 0n;
+  const idle = tokenAmount(ctx.svm, ctx.pdas.vaultUsdc);
+  const kamino = readLiveAssets(ctx.svm, ctx.pdas) - idle;
+  const trackedNow = currentAmount === 0n ? 0n : (kamino * lastAmount) / currentAmount;
+  return trackedNow - lastValue;
+}
+
 function vaultI64(svm, vault, offset) {
   return Buffer.from(svm.getAccount(address(vault)).data).readBigInt64LE(offset);
 }
@@ -117,25 +128,38 @@ test('vault sequence fuzzer holds share, window, pause, and authority invariants
       const amount = BigInt((next() % 500_000) + 1_000_000);
       let actorMoved = false;
       let plain = false;
+      let paid = 0n;
+      let realized = false;
+      const markDelta = trackedMarkDelta(ctx);
       if (choice === 0) {
         actorMoved = await attempt(() => vaultDeposit(ctx, actor, amount));
         if (actorMoved) books.get(actor.shareAta).deposited += amount;
         plain = actorMoved;
+        realized = actorMoved;
       } else if (choice === 1) {
         const paused = before.paused;
         const usdcBefore = tokenAmount(ctx.svm, actor.ata);
         const ok = await attempt(() => vaultWithdraw(ctx, actor, amount));
         if (!dirty && paused && before.shares > 0n && before.idle > amount) assert.equal(ok, true);
-        if (ok) books.get(actor.shareAta).withdrawn += tokenAmount(ctx.svm, actor.ata) - usdcBefore;
+        if (ok) {
+          paid = tokenAmount(ctx.svm, actor.ata) - usdcBefore;
+          books.get(actor.shareAta).withdrawn += paid;
+        }
         actorMoved = ok;
         plain = ok;
+        realized = ok;
       } else if (choice === 2) {
         const usdcBefore = tokenAmount(ctx.svm, actor.ata);
         actorMoved = await attempt(() => vaultRedeem(ctx, actor, amount));
-        if (actorMoved) books.get(actor.shareAta).withdrawn += tokenAmount(ctx.svm, actor.ata) - usdcBefore;
+        if (actorMoved) {
+          paid = tokenAmount(ctx.svm, actor.ata) - usdcBefore;
+          books.get(actor.shareAta).withdrawn += paid;
+        }
+        realized = actorMoved;
       } else if (choice === 3) {
         warpClock(ctx.svm, 3600);
         const ok = await attempt(() => vaultKeeperRebalance(ctx, REBALANCE_INVEST, amount));
+        realized = ok;
         if (ok) {
           const afterMove = snapshot(ctx, actor);
           assert.ok(afterMove.windowMoved <= (afterMove.assets * 2500n) / 10_000n + amount);
@@ -144,7 +168,7 @@ test('vault sequence fuzzer holds share, window, pause, and authority invariants
         }
       } else if (choice === 4) {
         warpClock(ctx.svm, 3600);
-        await attempt(() => vaultKeeperRebalance(ctx, REBALANCE_DIVEST, amount));
+        realized = await attempt(() => vaultKeeperRebalance(ctx, REBALANCE_DIVEST, amount));
       } else if (choice === 5) {
         await attempt(() => vaultPause(ctx));
       } else if (choice === 6) {
@@ -181,6 +205,21 @@ test('vault sequence fuzzer holds share, window, pause, and authority invariants
       const after = snapshot(ctx, actor);
       const otherAfter = snapshot(ctx, holder);
       assertInvariants(before, after, otherBefore, otherAfter, actorMoved);
+      const depositDelta = choice === 0 && actorMoved ? amount : 0n;
+      if (!realized) {
+        assert.equal(after.accounted, before.accounted, 'accounted changed without a vault instruction');
+      } else {
+        const slack = 1024n;
+        let expected = before.accounted + depositDelta;
+        if (markDelta >= 0n) expected += markDelta;
+        else expected = expected > -markDelta ? expected + markDelta : 0n;
+        expected = expected > paid ? expected - paid : 0n;
+        if (expected > after.live) expected = after.live;
+        assert.ok(
+          after.accounted <= expected + slack && after.accounted + slack >= expected,
+          `accounted ${after.accounted} != expected ${expected} from deposit ${depositDelta} withdraw ${paid} tracked mark ${markDelta}`,
+        );
+      }
       if (plain && !dirty) assert.equal(after.accounted, after.live);
       const book = books.get(actor.shareAta);
       let net = 0n;
