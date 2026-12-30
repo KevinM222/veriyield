@@ -17,6 +17,7 @@ import {
   PHANTOM_UL_ORIGIN,
   SOLFLARE_BROWSE_PATH,
   SOLFLARE_UL_ORIGIN,
+  isPhantomBrowseUrl,
 } from '../app/solana/_lib/walletDeeplinks.js';
 
 const IPHONE_SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
@@ -176,14 +177,14 @@ test('browse links round-trip the current page including path, query, and hash',
   const solflareTarget = decodeBrowseTarget(solflare, SOLFLARE_UL_ORIGIN, SOLFLARE_BROWSE_PATH);
   assert.equal(phantomTarget.pageUrl, 'https://app.example.test/solana/positions?tab=lend&x=1&wallet=phantom#row');
   assert.equal(solflareTarget.pageUrl, 'https://app.example.test/solana/positions?tab=lend&x=1&wallet=solflare#row');
-  assert.equal(phantomTarget.ref, 'https://app.example.test');
-  assert.equal(solflareTarget.ref, 'https://app.example.test');
+  assert.equal(phantomTarget.ref, 'https://app.example.test/solana/positions?tab=lend&x=1#row');
+  assert.equal(solflareTarget.ref, 'https://app.example.test/solana/positions?tab=lend&x=1#row');
   assert.equal(phantom.includes('wallet%3Dphantom') || phantom.includes(encodeURIComponent('wallet=phantom')), true);
 
   const local = buildBrowseLink('phantom', 'http://localhost:3000/solana');
   const localTarget = decodeBrowseTarget(local, PHANTOM_UL_ORIGIN, PHANTOM_BROWSE_PATH);
   assert.equal(localTarget.pageUrl, 'http://localhost:3000/solana?wallet=phantom');
-  assert.equal(localTarget.ref, 'http://localhost:3000');
+  assert.equal(localTarget.ref, 'http://localhost:3000/solana');
 });
 
 test('browse URL encoding survives reserved characters in the current page', () => {
@@ -194,7 +195,16 @@ test('browse URL encoding survives reserved characters in the current page', () 
   assert.equal(roundTrip.origin, 'https://preview.example.test');
   assert.equal(roundTrip.pathname, '/solana');
   assert.equal(roundTrip.searchParams.get('wallet'), 'phantom');
-  assert.equal(decoded.ref, 'https://preview.example.test');
+  assert.equal(decoded.ref, 'https://preview.example.test/solana?next=/solana?foo=1&bar=2#frag');
+});
+
+test('Phantom browse links stay on the universal-link path and never the download page', () => {
+  const href = buildBrowseLink('phantom', 'https://app.example.test/solana');
+  assert.equal(isPhantomBrowseUrl(href), true);
+  assert.equal(href.includes('/download'), false);
+  assert.equal(isPhantomBrowseUrl('https://phantom.com/download'), false);
+  const rows = arrangeWalletRows([], { isMobile: true, inWalletBrowser: false, deferMissing: false });
+  assert.deepEqual(rows.map((row) => row.kind), ['browse', 'browse']);
 });
 
 test('wallet deeplink hosts live only in the constants module', () => {

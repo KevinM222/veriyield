@@ -145,11 +145,45 @@ test('iPhone Safari offers Open in Phantom and Solflare browse links for the cur
     if (phantomTarget.pageUrl !== expected.href) {
       throw new Error(`Phantom browse target ${phantomTarget.pageUrl} != ${expected.href}`);
     }
-    if (phantomTarget.ref !== current.origin) {
-      throw new Error(`Phantom browse ref ${phantomTarget.ref} != ${current.origin}`);
+    const expectedRef = `${current.origin}${current.pathname}${current.search}${current.hash}`;
+    if (phantomTarget.ref !== expectedRef) {
+      throw new Error(`Phantom browse ref ${phantomTarget.ref} != ${expectedRef}`);
+    }
+    if (phantom.href.includes('phantom.com/download') || phantom.href.includes('/download')) {
+      throw new Error(`Phantom browse link pointed at an install page: ${phantom.href}`);
+    }
+    const titleBox = await session.page.$eval('#solana-wallet-title', (node) => {
+      const box = node.getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, height: box.height };
+    });
+    if (titleBox.top < 0 || titleBox.height < 1) {
+      throw new Error(`wallet picker title clipped: ${JSON.stringify(titleBox)}`);
     }
     if (!solflare.href.includes('/ul/v1/browse/')) {
       throw new Error(`Solflare browse href was ${solflare.href}`);
+    }
+    if (!phantom.href.startsWith('https://phantom.com/ul/browse/') || phantom.href.includes('/download')) {
+      throw new Error(`Phantom browse href was ${phantom.href}`);
+    }
+    const tag = await session.page.$eval('a[href^="https://phantom.com/ul/browse/"]', (node) => node.tagName);
+    if (tag !== 'A') throw new Error(`Phantom browse control was ${tag}`);
+    await session.page.setRequestInterception(true);
+    const tapped = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Phantom browse tap did not navigate')), 10000);
+      session.page.on('request', (request) => {
+        if (!request.url().startsWith('https://phantom.com/ul/browse/')) {
+          request.continue();
+          return;
+        }
+        clearTimeout(timer);
+        request.abort();
+        resolve(request.url());
+      });
+    });
+    await session.page.click('a[href^="https://phantom.com/ul/browse/"]');
+    const navigated = await tapped;
+    if (!navigated.includes(encodeURIComponent('/solana'))) {
+      throw new Error(`Phantom tap opened ${navigated}`);
     }
   } finally {
     await session.close();
@@ -196,6 +230,8 @@ test('Android Chrome keeps Use Installed Wallet and still offers browse links', 
     if (!snap.text.includes('Use Installed Wallet')) {
       throw new Error(`Android Chrome picker was ${snap.text}`);
     }
+    const titleBox = await session.page.$eval('#solana-wallet-title', (node) => node.getBoundingClientRect().top);
+    if (titleBox < 0) throw new Error(`Android wallet picker title clipped at ${titleBox}`);
     if (!snap.text.includes('Open in Phantom') || !snap.text.includes('Open in Solflare')) {
       throw new Error(`Android Chrome missing browse links: ${snap.text}`);
     }

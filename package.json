@@ -19,6 +19,7 @@
     "build:vault:verifiable": "bash programs/veriyield-vault/scripts/verifiable-build.sh",
     "squads:setup": "node scripts/squads-setup.mjs",
     "vault:transfer-authority": "node scripts/transfer-upgrade-authority.mjs",
+    "vault:devnet-rehearsal": "node scripts/solana-vault-devnet-rehearsal.mjs",
     "test:vault": "bash programs/veriyield-vault/scripts/test.sh",
     "test:vault-fuzz": "bash programs/veriyield-vault/scripts/fuzz.sh",
     "test:vault-app": "VAULT_TEST_ADMIN=1 bash programs/veriyield-vault/scripts/build.sh && node --import ./tests/esm-loader.mjs --test tests/vaultIx.test.mjs tests/vault/vaultSimulate.test.mjs tests/vaultRead.test.mjs tests/vaultPreviewParse.test.mjs tests/vaultScripts.test.mjs && bash programs/veriyield-vault/scripts/build.sh",

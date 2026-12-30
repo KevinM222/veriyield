@@ -314,12 +314,12 @@ pub fn rebalance(
     let reserve = load_reserve_view(&accounts.kamino.reserve)?;
     let kamino_after = ctoken_value(&reserve, accounts.vault_ctoken.amount)?;
     let real_after = crate::math::total_assets(accounts.vault_usdc.amount, kamino_after)?;
-    crate::instructions::user::realize_kamino(
+    crate::instructions::user::sync_kamino_position(
         &mut accounts.vault,
         accounts.vault_ctoken.amount,
         kamino_after,
-        real_after,
-    )?;
+    );
+    crate::instructions::user::clamp_accounted(&mut accounts.vault, real_after);
 
     accounts.vault.window_start_ts = next.start_ts;
     accounts.vault.window_moved = next.moved;

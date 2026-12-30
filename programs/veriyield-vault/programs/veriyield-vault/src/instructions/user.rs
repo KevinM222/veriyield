@@ -304,10 +304,19 @@ pub(crate) fn realize_kamino(
             vault.accounted_assets = vault.accounted_assets.saturating_sub(loss);
         }
     }
+    if ctoken_amount == vault.last_ctoken_amount {
+        vault.last_kamino_value = kamino_value;
+    }
     vault.last_ctoken_amount = ctoken_amount;
-    vault.last_kamino_value = kamino_value;
     clamp_accounted(vault, real_assets);
     Ok(())
+}
+
+/// Record the post-CPI cToken position after the mark was realized on the
+/// previous balance. A later instruction can then see a mark move again.
+pub(crate) fn sync_kamino_position(vault: &mut Vault, ctoken_amount: u64, kamino_value: u64) {
+    vault.last_ctoken_amount = ctoken_amount;
+    vault.last_kamino_value = kamino_value;
 }
 
 fn payout(
@@ -323,6 +332,19 @@ fn payout(
         ctx.accounts.user_usdc.owner == ctx.accounts.user.key(),
         VaultError::InvalidWithdrawDestination
     );
+    // Realize the mark while the cToken balance still matches the last
+    // observation. A liquidity redeem in ensure_idle changes that balance.
+    ctx.accounts.vault_usdc.reload()?;
+    ctx.accounts.vault_ctoken.reload()?;
+    let reserve = load_reserve_view(&ctx.accounts.reserve.to_account_info())?;
+    let kamino_before = ctoken_value(&reserve, ctx.accounts.vault_ctoken.amount)?;
+    let real_before = total_assets(ctx.accounts.vault_usdc.amount, kamino_before)?;
+    realize_kamino(
+        &mut ctx.accounts.vault,
+        ctx.accounts.vault_ctoken.amount,
+        kamino_before,
+        real_before,
+    )?;
     ensure_idle(ctx, assets)?;
 
     token::burn(
@@ -365,15 +387,11 @@ fn payout(
     )?;
 
     let kamino_value = ctoken_value(&reserve, ctx.accounts.vault_ctoken.amount)?;
-    // Realize against the pre-withdraw value so the payout is not clamped away
-    // and then subtracted again.
-    let before_withdraw = remaining.saturating_add(assets);
-    realize_kamino(
+    sync_kamino_position(
         &mut ctx.accounts.vault,
         ctx.accounts.vault_ctoken.amount,
         kamino_value,
-        before_withdraw,
-    )?;
+    );
     ctx.accounts.vault.accounted_assets = ctx.accounts.vault.accounted_assets.saturating_sub(assets);
     clamp_accounted(&mut ctx.accounts.vault, remaining);
     let accounted_after = ctx.accounts.vault.accounted_assets;
