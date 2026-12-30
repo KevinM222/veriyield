@@ -95,6 +95,8 @@ pub fn apply_window(
     }
 
     let next_moved = next.moved.checked_add(amount).ok_or(VaultError::MathOverflow)?;
+    // Caller passes min(accounted assets, live real TVL). The snapshot is
+    // the other cap input, so the base is min(snapshot, accounted, live TVL).
     let cap_base = next.tvl_snapshot.min(total_assets);
     let cap = window_cap(cap_base)?;
     if next_moved > cap {

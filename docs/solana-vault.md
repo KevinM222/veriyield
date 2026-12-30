@@ -8,7 +8,7 @@ The program lives in `programs/veriyield-vault`. It is not deployed. The checked
 
 | Instruction | Who | Notes |
 | --- | --- | --- |
-| `initialize_vault` | upgrade authority | Requires the program upgrade authority as signer. `admin` should be the Admin Squad vault PDA. Pins USDC mint, Kamino market and reserve, sets guardian and deposit cap |
+| `initialize_vault` | upgrade authority | Requires the program upgrade authority as signer. `admin_multisig` must be Squads-owned, and `admin` must be its vault PDA. Pins USDC mint, Kamino market and reserve, sets guardian and deposit cap |
 | `init_vault_ctoken` | admin | Creates the vault cToken account for the pinned reserve |
 | `deposit` | user | USDC in, shares out, `min_shares_out` |
 | `withdraw` | user | Exact assets out, `max_shares_in` |
@@ -91,7 +91,7 @@ Install the isolated Squads dependencies with `npm install --prefix scripts/squa
 
 `SOLANA_CLUSTER` must be `mainnet-beta` or `devnet`, and the RPC genesis hash must match. Members must be distinct. Setup sends only when both `--send` and `SQUADS_ALLOW_SEND=1` are set, and only then reads keypair paths from `SQUADS_CREATOR_KEYPAIR` and `SQUADS_CREATE_KEYPAIR`. Do not commit those files.
 
-`initialize_vault` must run while the deployer still holds the program upgrade authority, and before that authority moves to the Upgrade Squad. The `admin` account must be the Admin Squad vault PDA for index 0, derived from `admin_multisig` and the Squads v4 program. Initialize also mints 1,000 dead shares to the vault authority so a later donation cannot round a 1 USDC first deposit to zero shares. The rebalance window is sized from accounted assets: deposits minus withdrawals, plus realized Kamino value. A donation does not raise that cap.
+`initialize_vault` must run while the deployer still holds the program upgrade authority, and before that authority moves to the Upgrade Squad. `admin_multisig` must be owned by the Squads v4 program, and `admin` must be that multisig's vault PDA for index 0. `set_admin` applies the same check to the new admin. Initialize mints 1,000 dead shares to the vault authority. Share pricing uses real assets, the virtual offset, and those dead shares. A 1 USDC first deposit into an empty vault mints about 2 shares, because supply starts at 1,000 dead shares and the virtual offset adds another 1,000. Dead shares keep supply nonzero. They do not absorb a donation by themselves: a donation still raises the share price for whoever holds shares, including the dead shares. The rebalance window is sized from accounted assets: deposits minus withdrawals, plus realized Kamino mark moves. A donation does not raise that cap. A Kamino mark drop writes accounted assets down, and a later recovery is counted once.
 
 LiteSVM tests build with `VAULT_TEST_ADMIN=1`, which enables the `insecure-test-admin` feature. Release and verifiable builds leave that feature off.
 
@@ -105,7 +105,7 @@ Squads execute path for a matured admin proposal: the current admin, which shoul
 npm run build:vault:verifiable
 ```
 
-That runs `anchor build --verifiable` and needs Docker. The script requires Anchor 1.2.2, Rust 1.89.0, and Solana platform-tools v1.54. `Anchor.toml` pins Anchor 1.2.2. `rust-toolchain.toml` pins Rust 1.89.0. `platform-tools-version` pins platform-tools v1.54.
+That runs `anchor build --verifiable` and needs Docker. The script requires Anchor 1.2.2, Rust 1.89.0, and host Solana platform-tools v1.54. `Anchor.toml` pins Anchor 1.2.2. `rust-toolchain.toml` pins Rust 1.89.0. `platform-tools-version` records host platform-tools v1.54. The verifiable compile runs inside the Anchor Docker image, which carries its own platform-tools. This repo cannot read that image's platform-tools version from the host check. Use the verifiable artifact hash for comparison.
 
 Compare hashes as follows:
 

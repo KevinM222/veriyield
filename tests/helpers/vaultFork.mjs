@@ -268,7 +268,7 @@ export async function setupVaultFork({ depositCap = 50_000_000_000n, initialize 
 
   const keeper = await generateKeyPairSigner();
   svm.airdrop(keeper.address, lamports(1_000_000_000n));
-  const setupCtx = { svm, admin, pdas };
+  const setupCtx = { svm, admin, guardian, pdas };
   await vaultProposeConfig(setupCtx, ACTION_SET_REBALANCE_LIMITS, SYSTEM_PROGRAM, 50_000_000_000n, 1_000_000n);
   warpClock(svm, CONFIG_DELAY_SECS);
   await vaultExecuteConfig(setupCtx, ACTION_SET_REBALANCE_LIMITS);
@@ -516,6 +516,7 @@ export async function vaultExecuteConfig(ctx, action, signer = ctx.admin) {
       admin: signer.address,
       vault: ctx.pdas.vault,
       proposal,
+      admin_multisig: ctx.guardian.address,
     }, Buffer.from([action])),
   ]);
 }
@@ -588,6 +589,41 @@ export async function donateUsdc(ctx, user, amount) {
       amount,
     }),
   ]);
+}
+
+const RESERVE_BORROWED_SF_OFFSET = 232;
+
+export function readKaminoBorrowed(svm) {
+  const data = Buffer.from(svm.getAccount(address(USDC_RESERVE)).data);
+  return data.readBigUInt64LE(RESERVE_BORROWED_SF_OFFSET);
+}
+
+export function writeKaminoBorrowed(svm, borrowed) {
+  const reserve = address(USDC_RESERVE);
+  const encoded = svm.getAccount(reserve);
+  const data = Buffer.from(encoded.data);
+  data.writeBigUInt64LE(borrowed, RESERVE_BORROWED_SF_OFFSET);
+  svm.setAccount({
+    address: reserve,
+    data,
+    executable: false,
+    lamports: encoded.lamports,
+    programAddress: encoded.programAddress,
+    space: data.length,
+  });
+}
+
+export function shiftKaminoMark(svm, direction) {
+  const borrowed = readKaminoBorrowed(svm);
+  const delta = borrowed / 20n + 1n;
+  const next = direction === 'down'
+    ? (borrowed > delta ? borrowed - delta : 1n)
+    : borrowed + delta;
+  writeKaminoBorrowed(svm, next);
+}
+
+export function readAccountedAssets(svm, vault) {
+  return Buffer.from(svm.getAccount(address(vault)).data).readBigUInt64LE(318);
 }
 
 export function warpClock(svm, seconds) {

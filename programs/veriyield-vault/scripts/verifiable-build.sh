@@ -25,10 +25,11 @@ if [[ "$rust_version" != "1.89.0" ]]; then
 fi
 platform_tools="$(cargo-build-sbf --version | sed -n 's/.*platform-tools v\([0-9.]*\).*/\1/p')"
 if [[ "$platform_tools" != "1.54" ]]; then
-  echo "solana platform-tools v1.54 is required, found ${platform_tools:-unknown}" >&2
+  echo "host solana platform-tools v1.54 is required, found ${platform_tools:-unknown}" >&2
   exit 1
 fi
-echo "anchor ${anchor_version} rust ${rust_version} platform-tools ${platform_tools}"
+echo "anchor ${anchor_version} rust ${rust_version} host platform-tools ${platform_tools}"
+echo "anchor build --verifiable compiles inside the Anchor Docker image. That image pins its own platform-tools, which this script cannot read from the host. Compare the verifiable artifact hash, not a host cargo-build-sbf hash."
 
 anchor build --verifiable
 test -f target/deploy/veriyield_vault.so

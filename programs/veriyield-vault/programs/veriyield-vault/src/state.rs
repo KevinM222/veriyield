@@ -46,9 +46,13 @@ pub struct Vault {
     /// value are included.
     pub last_observed_tvl: u64,
     /// User deposits minus withdrawals, plus realized Kamino yield.
+    /// Used only to size the rebalance cap. Never used to price shares.
     pub accounted_assets: u64,
-    /// Last observed Kamino cToken value, used to realize yield.
+    /// Last observed Kamino cToken value, used to realize yield and loss.
     pub last_kamino_value: u64,
+    /// Vault cToken balance at the last observation. A balance change is an
+    /// invest, divest, or liquidity redeem, not a mark move.
+    pub last_ctoken_amount: u64,
 }
 
 #[account]

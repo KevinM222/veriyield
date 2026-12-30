@@ -16,7 +16,11 @@ import {
   customErrorCode,
   donateUsdc,
   drainReserveLiquidity,
+  readAccountedAssets,
+  readKaminoBorrowed,
   readWindowMoved,
+  shiftKaminoMark,
+  writeKaminoBorrowed,
   setupVaultFork,
   tokenAmount,
   vaultCancelConfig,
@@ -623,6 +627,80 @@ test('a large donation cannot zero a one USDC first deposit', { timeout: 180_000
     await donateUsdc(ctx, donor, 1_000_000_000n);
     await vaultDeposit(ctx, user, 1_000_000n);
     assert.ok(tokenAmount(ctx.svm, user.shareAta) > 0n);
+  });
+});
+
+test('accounted assets reaching zero cannot dilute a remaining holder', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const a = await createVaultUser(ctx, 5_000_000n);
+    const donor = await createVaultUser(ctx, 200_000_000n);
+    const b = await createVaultUser(ctx, 5_000_000n);
+    const c = await createVaultUser(ctx, 5_000_000n);
+    await vaultDeposit(ctx, a, 1_000_000n);
+    await donateUsdc(ctx, donor, 100_000_000n);
+    await vaultDeposit(ctx, b, 1_000_000n);
+    const aShares = tokenAmount(ctx.svm, a.shareAta);
+    await vaultRedeem(ctx, a, aShares, 1n);
+    await vaultDeposit(ctx, c, 1_000_000n);
+    const bShares = tokenAmount(ctx.svm, b.shareAta);
+    const cShares = tokenAmount(ctx.svm, c.shareAta);
+    const bBefore = tokenAmount(ctx.svm, b.ata);
+    const cBefore = tokenAmount(ctx.svm, c.ata);
+    await vaultRedeem(ctx, b, bShares, 1n);
+    await vaultRedeem(ctx, c, cShares, 1n);
+    const bOut = tokenAmount(ctx.svm, b.ata) - bBefore;
+    const cOut = tokenAmount(ctx.svm, c.ata) - cBefore;
+    assert.ok(bOut >= 900_000n, `B recovered ${bOut}`);
+    assert.ok(cOut <= 1_000_000n, `C withdrew ${cOut}`);
+  });
+});
+
+test('a Kamino mark drop and recovery cannot lift the cap above live TVL', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 40_000_000n);
+    await vaultDeposit(ctx, user, 20_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await vaultKeeperRebalance(ctx, REBALANCE_INVEST, 4_000_000n);
+    const original = readKaminoBorrowed(ctx.svm);
+    shiftKaminoMark(ctx.svm, 'down');
+    warpClock(ctx.svm, 3600);
+    await assert.rejects(
+      () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 10_000_000n),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.RebalanceCapExceeded);
+        return true;
+      },
+    );
+    writeKaminoBorrowed(ctx.svm, original);
+    warpClock(ctx.svm, 3600);
+    await assert.rejects(
+      () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 10_000_000n),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.RebalanceCapExceeded);
+        return true;
+      },
+    );
+  });
+});
+
+test('divest and redeem rounding cannot lift the cap above live TVL', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 40_000_000n);
+    await vaultDeposit(ctx, user, 20_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await vaultKeeperRebalance(ctx, REBALANCE_INVEST, 4_000_000n);
+    warpClock(ctx.svm, 3600);
+    await vaultKeeperRebalance(ctx, REBALANCE_DIVEST, 1_000_000n);
+    const shares = tokenAmount(ctx.svm, user.shareAta);
+    await vaultRedeem(ctx, user, shares / 4n, 1n);
+    warpClock(ctx.svm, 3600);
+    await assert.rejects(
+      () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, 10_000_000n),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.RebalanceCapExceeded);
+        return true;
+      },
+    );
   });
 });
 

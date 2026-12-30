@@ -131,6 +131,11 @@ pub fn initialize_vault(
     );
     #[cfg(not(feature = "insecure-test-admin"))]
     {
+        require_keys_eq!(
+            *ctx.accounts.admin_multisig.owner,
+            SQUADS_PROGRAM_ID,
+            VaultError::InvalidAdmin
+        );
         let (expected, _) = Pubkey::find_program_address(
             &[
                 b"multisig",
@@ -186,6 +191,7 @@ pub fn initialize_vault(
     vault.last_observed_tvl = 0;
     vault.accounted_assets = 0;
     vault.last_kamino_value = 0;
+    vault.last_ctoken_amount = 0;
     let mint_key = ctx.accounts.usdc_mint.key();
     let seeds: &[&[u8]] = &[
         AUTHORITY_SEED,

@@ -259,8 +259,14 @@ pub fn rebalance(
     accounts.vault_ctoken.reload()?;
     let reserve = load_reserve_view(&accounts.kamino.reserve)?;
     let kamino_value = ctoken_value(&reserve, accounts.vault_ctoken.amount)?;
-    crate::instructions::user::realize_kamino(&mut accounts.vault, kamino_value)?;
-    let assets = accounts.vault.accounted_assets;
+    let real_assets = crate::math::total_assets(accounts.vault_usdc.amount, kamino_value)?;
+    crate::instructions::user::realize_kamino(
+        &mut accounts.vault,
+        accounts.vault_ctoken.amount,
+        kamino_value,
+        real_assets,
+    )?;
+    let assets = accounts.vault.accounted_assets.min(real_assets);
 
     let now = Clock::get()?.unix_timestamp;
     let next = apply_window(
@@ -303,9 +309,17 @@ pub fn rebalance(
         }
     }
 
+    accounts.vault_usdc.reload()?;
     accounts.vault_ctoken.reload()?;
     let reserve = load_reserve_view(&accounts.kamino.reserve)?;
-    accounts.vault.last_kamino_value = ctoken_value(&reserve, accounts.vault_ctoken.amount)?;
+    let kamino_after = ctoken_value(&reserve, accounts.vault_ctoken.amount)?;
+    let real_after = crate::math::total_assets(accounts.vault_usdc.amount, kamino_after)?;
+    crate::instructions::user::realize_kamino(
+        &mut accounts.vault,
+        accounts.vault_ctoken.amount,
+        kamino_after,
+        real_after,
+    )?;
 
     accounts.vault.window_start_ts = next.start_ts;
     accounts.vault.window_moved = next.moved;
