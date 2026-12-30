@@ -159,10 +159,13 @@ test('vault sequence fuzzer holds share, window, pause, and authority invariants
       const otherAfter = snapshot(ctx, holder);
       assertInvariants(before, after, otherBefore, otherAfter, actorMoved);
       const book = books.get(actor.shareAta);
-      const extra = after.assets > book.deposited ? after.assets : 0n;
+      let net = 0n;
+      for (const entry of books.values()) net += entry.deposited - entry.withdrawn;
+      const surplus = after.assets > net ? after.assets - net : 0n;
+      const proRata = after.supply === 0n ? 0n : (surplus * after.shares) / after.supply;
       assert.ok(
-        book.withdrawn + after.value <= book.deposited + extra + 2n,
-        'withdrawn value exceeded deposit plus vault assets',
+        book.withdrawn + after.value <= book.deposited + proRata + 2n,
+        'withdrawn value exceeded deposit plus pro-rata yield and donations',
       );
     }
   } finally {
