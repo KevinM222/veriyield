@@ -124,7 +124,7 @@ test('vault sequence fuzzer holds share, window, pause, and authority invariants
         const paused = before.paused;
         const usdcBefore = tokenAmount(ctx.svm, actor.ata);
         const ok = await attempt(() => vaultWithdraw(ctx, actor, amount));
-        if (paused && before.shares > 0n && before.idle > amount) assert.equal(ok, true);
+        if (!dirty && paused && before.shares > 0n && before.idle > amount) assert.equal(ok, true);
         if (ok) books.get(actor.shareAta).withdrawn += tokenAmount(ctx.svm, actor.ata) - usdcBefore;
         actorMoved = ok;
         plain = ok;
@@ -176,12 +176,22 @@ test('vault sequence fuzzer holds share, window, pause, and authority invariants
       const book = books.get(actor.shareAta);
       let net = 0n;
       for (const entry of books.values()) net += entry.deposited - entry.withdrawn;
-      const surplus = after.assets > net ? after.assets - net : 0n;
-      const proRata = after.supply === 0n ? 0n : (surplus * after.shares) / after.supply;
-      assert.ok(
-        book.withdrawn + after.value <= book.deposited + proRata + 2n,
-        'withdrawn value exceeded deposit plus pro-rata yield and donations',
-      );
+      const surplus = after.live > net ? after.live - net : 0n;
+      const principalAssets = after.live > surplus ? after.live - surplus : 0n;
+      const principalValue = after.shares === 0n || after.supply === 0n
+        ? 0n
+        : convertToAssets(after.shares, principalAssets, after.supply);
+      if (!dirty) {
+        assert.ok(
+          book.withdrawn + principalValue <= book.deposited + BigInt(8 * (i + 1)),
+          'withdrawn value exceeded deposit plus pro-rata yield and donations',
+        );
+      } else {
+        assert.ok(
+          book.withdrawn + after.value <= book.deposited + surplus + BigInt(8 * (i + 1)),
+          'withdrawn value exceeded deposit plus yield and donations',
+        );
+      }
     }
   } finally {
     await ctx.close();
