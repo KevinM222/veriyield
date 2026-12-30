@@ -57,6 +57,9 @@ pub fn observe_tvl(now: i64, mut state: WindowState, tvl_before: u64, tvl_after:
     if window_expired(now, state)? {
         state.start_ts = now;
         state.moved = 0;
+        // Snapshot the last observed accounted assets. A deposit that opens a
+        // new window must not size the cap from the deposit itself. The first
+        // observation has no prior accounted assets, so it uses the deposit.
         state.tvl_snapshot = if state.last_observed_tvl > 0 {
             state.last_observed_tvl
         } else {
@@ -92,6 +95,8 @@ pub fn apply_window(
     }
 
     let next_moved = next.moved.checked_add(amount).ok_or(VaultError::MathOverflow)?;
+    // Caller passes min(accounted assets, live real TVL). The snapshot is
+    // the other cap input, so the base is min(snapshot, accounted, live TVL).
     let cap_base = next.tvl_snapshot.min(total_assets);
     let cap = window_cap(cap_base)?;
     if next_moved > cap {

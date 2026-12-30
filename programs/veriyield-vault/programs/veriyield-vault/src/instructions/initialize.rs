@@ -1,5 +1,5 @@
 use anchor_lang::prelude::*;
-use anchor_spl::token::{Mint, Token, TokenAccount};
+use anchor_spl::token::{self, Mint, MintTo, Token, TokenAccount};
 
 use crate::constants::*;
 use crate::errors::VaultError;
@@ -39,8 +39,11 @@ pub struct InitializeVault<'info> {
     #[account(mut)]
     pub upgrade_authority: Signer<'info>,
 
-    /// CHECK: stored as vault admin. May be the Squads vault PDA.
+    /// CHECK: stored as vault admin. Must be the Squads v4 vault PDA unless the test feature is on.
     pub admin: UncheckedAccount<'info>,
+
+    /// CHECK: Squads multisig whose vault PDA must equal `admin`.
+    pub admin_multisig: UncheckedAccount<'info>,
 
     /// CHECK: stored as the guardian; later PRs may require a Squads member.
     pub guardian: UncheckedAccount<'info>,
@@ -93,6 +96,17 @@ pub struct InitializeVault<'info> {
     )]
     pub vault_usdc: Account<'info, TokenAccount>,
 
+    #[account(
+        init,
+        payer = upgrade_authority,
+        seeds = [DEAD_SHARES_SEED, usdc_mint.key().as_ref()],
+        bump,
+        token::mint = share_mint,
+        token::authority = vault_authority,
+        token::token_program = token_program
+    )]
+    pub dead_shares: Account<'info, TokenAccount>,
+
     pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
     pub rent: Sysvar<'info, Rent>,
@@ -115,6 +129,24 @@ pub fn initialize_vault(
         ctx.accounts.admin.key() != Pubkey::default(),
         VaultError::InvalidAdmin
     );
+    #[cfg(not(feature = "insecure-test-admin"))]
+    {
+        require_keys_eq!(
+            *ctx.accounts.admin_multisig.owner,
+            SQUADS_PROGRAM_ID,
+            VaultError::InvalidAdmin
+        );
+        let (expected, _) = Pubkey::find_program_address(
+            &[
+                b"multisig",
+                ctx.accounts.admin_multisig.key().as_ref(),
+                b"vault",
+                &[0u8],
+            ],
+            &SQUADS_PROGRAM_ID,
+        );
+        require_keys_eq!(ctx.accounts.admin.key(), expected, VaultError::InvalidAdmin);
+    }
     require!(
         ctx.accounts.guardian.key() != Pubkey::default(),
         VaultError::InvalidGuardian
@@ -157,6 +189,27 @@ pub fn initialize_vault(
     vault.deposit_delay_secs = DEPOSIT_DELAY_SECS;
     vault.window_tvl_snapshot = 0;
     vault.last_observed_tvl = 0;
+    vault.accounted_assets = 0;
+    vault.last_kamino_value = 0;
+    vault.last_ctoken_amount = 0;
+    let mint_key = ctx.accounts.usdc_mint.key();
+    let seeds: &[&[u8]] = &[
+        AUTHORITY_SEED,
+        mint_key.as_ref(),
+        &[vault.authority_bump],
+    ];
+    token::mint_to(
+        CpiContext::new_with_signer(
+            ctx.accounts.token_program.key(),
+            MintTo {
+                mint: ctx.accounts.share_mint.to_account_info(),
+                to: ctx.accounts.dead_shares.to_account_info(),
+                authority: ctx.accounts.vault_authority.to_account_info(),
+            },
+            &[seeds],
+        ),
+        DEAD_SHARES,
+    )?;
     emit!(crate::events::InitializeEvent {
         vault: vault.key(),
         admin: vault.admin,

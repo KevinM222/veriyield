@@ -64,3 +64,8 @@ pub const ACTION_SET_ADMIN: u8 = 5;
 pub const SCOPE_MAX_AGE_SECS: i64 = 180;
 
 pub const BPF_LOADER_UPGRADEABLE: Pubkey = pubkey!("BPFLoaderUpgradeab1e11111111111111111111111");
+/// Squads v4 program. Vault PDAs are derived from this program.
+pub const SQUADS_PROGRAM_ID: Pubkey = pubkey!("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf");
+/// Dead shares minted at initialize so share supply is never zero.
+pub const DEAD_SHARES: u64 = 1_000;
+pub const DEAD_SHARES_SEED: &[u8] = b"dead-shares";

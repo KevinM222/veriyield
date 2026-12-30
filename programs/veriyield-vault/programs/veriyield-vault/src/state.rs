@@ -41,8 +41,18 @@ pub struct Vault {
     pub deposit_delay_secs: i64,
     /// TVL snapshotted when the current rebalance window opened.
     pub window_tvl_snapshot: u64,
-    /// TVL observed at the end of the last vault instruction.
+    /// Accounted assets observed at the end of the last vault instruction.
+    /// Donations are excluded. Deposits, withdrawals, and realized Kamino
+    /// value are included.
     pub last_observed_tvl: u64,
+    /// User deposits minus withdrawals, plus realized Kamino yield.
+    /// Used only to size the rebalance cap. Never used to price shares.
+    pub accounted_assets: u64,
+    /// Last observed Kamino cToken value, used to realize yield and loss.
+    pub last_kamino_value: u64,
+    /// Vault cToken balance at the last observation. A balance change is an
+    /// invest, divest, or liquidity redeem, not a mark move.
+    pub last_ctoken_amount: u64,
 }
 
 #[account]

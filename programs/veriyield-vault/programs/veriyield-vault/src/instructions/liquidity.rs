@@ -8,7 +8,6 @@ use crate::kamino::{
     ctoken_value, ctokens_needed_for_liquidity, deposit_idle_cpi, load_reserve_view, redeem_ctokens_cpi,
     refresh_reserve_cpi, validate_kamino_accounts, KaminoAccounts,
 };
-use crate::math::total_assets;
 use crate::rebalance::{apply_window, invest_leaves_buffer, WindowState};
 use crate::state::Vault;
 
@@ -236,7 +235,7 @@ fn kamino_from<'info>(
 /// Shared rebalance path for the keeper, the admin fallback, `invest_idle`,
 /// `divest`, and a future CRE receiver. `amount` is USDC for both directions.
 pub fn rebalance(
-    accounts: RebalanceAccounts<'_, '_>,
+    mut accounts: RebalanceAccounts<'_, '_>,
     caller: Pubkey,
     direction: RebalanceDirection,
     amount: u64,
@@ -259,10 +258,15 @@ pub fn rebalance(
     accounts.vault_usdc.reload()?;
     accounts.vault_ctoken.reload()?;
     let reserve = load_reserve_view(&accounts.kamino.reserve)?;
-    let assets = total_assets(
-        accounts.vault_usdc.amount,
-        ctoken_value(&reserve, accounts.vault_ctoken.amount)?,
+    let kamino_value = ctoken_value(&reserve, accounts.vault_ctoken.amount)?;
+    let real_assets = crate::math::total_assets(accounts.vault_usdc.amount, kamino_value)?;
+    crate::instructions::user::realize_kamino(
+        &mut accounts.vault,
+        accounts.vault_ctoken.amount,
+        kamino_value,
+        real_assets,
     )?;
+    let assets = accounts.vault.accounted_assets.min(real_assets);
 
     let now = Clock::get()?.unix_timestamp;
     let next = apply_window(
@@ -304,6 +308,18 @@ pub fn rebalance(
             redeem_ctokens_cpi(&accounts.kamino, ctokens, &[seeds])?;
         }
     }
+
+    accounts.vault_usdc.reload()?;
+    accounts.vault_ctoken.reload()?;
+    let reserve = load_reserve_view(&accounts.kamino.reserve)?;
+    let kamino_after = ctoken_value(&reserve, accounts.vault_ctoken.amount)?;
+    let real_after = crate::math::total_assets(accounts.vault_usdc.amount, kamino_after)?;
+    crate::instructions::user::realize_kamino(
+        &mut accounts.vault,
+        accounts.vault_ctoken.amount,
+        kamino_after,
+        real_after,
+    )?;
 
     accounts.vault.window_start_ts = next.start_ts;
     accounts.vault.window_moved = next.moved;

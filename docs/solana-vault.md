@@ -8,7 +8,7 @@ The program lives in `programs/veriyield-vault`. It is not deployed. The checked
 
 | Instruction | Who | Notes |
 | --- | --- | --- |
-| `initialize_vault` | upgrade authority | Requires the program upgrade authority as signer. `admin` should be the Admin Squad vault PDA. Pins USDC mint, Kamino market and reserve, sets guardian and deposit cap |
+| `initialize_vault` | upgrade authority | Requires the program upgrade authority as signer. `admin_multisig` must be Squads-owned, and `admin` must be its vault PDA. Pins USDC mint, Kamino market and reserve, sets guardian and deposit cap |
 | `init_vault_ctoken` | admin | Creates the vault cToken account for the pinned reserve |
 | `deposit` | user | USDC in, shares out, `min_shares_out` |
 | `withdraw` | user | Exact assets out, `max_shares_in` |
@@ -50,7 +50,7 @@ Keeper and admin calls share one window:
 - Invest is blocked while paused; divest is allowed while paused
 - Divest rejects with `InsufficientVaultAssets` when the cTokens needed for `amount` exceed the vault cToken balance. The window counts the requested amount only after that check passes.
 
-A new window cannot start until 24 hours after the previous window's last successful rebalance. Share mint decimals are 9, so 1 USDC is about 1 share at inception. The deposit cap is a TVL cap: yield and donations consume it. Direct cToken custody does not earn Kamino farm rewards. An exact `withdraw` near a full exit can fail on share rounding; `redeem` of the full share balance is the exit path. The vault view marks cTokens from the stored reserve and labels that mark unrefreshed.
+A new window cannot start until 24 hours after the previous window's last successful rebalance. Share mint decimals are 9, so 1 USDC mints about 2 shares at inception. The deposit cap is a TVL cap: yield and donations consume it. Direct cToken custody does not earn Kamino farm rewards. An exact `withdraw` near a full exit can fail on share rounding; `redeem` of the full share balance is the exit path. The vault view marks cTokens from the stored reserve and labels that mark unrefreshed.
 
 ## Internal rebalance function
 
@@ -91,7 +91,9 @@ Install the isolated Squads dependencies with `npm install --prefix scripts/squa
 
 `SOLANA_CLUSTER` must be `mainnet-beta` or `devnet`, and the RPC genesis hash must match. Members must be distinct. Setup sends only when both `--send` and `SQUADS_ALLOW_SEND=1` are set, and only then reads keypair paths from `SQUADS_CREATOR_KEYPAIR` and `SQUADS_CREATE_KEYPAIR`. Do not commit those files.
 
-`initialize_vault` must run while the deployer still holds the program upgrade authority, and before that authority moves to the Upgrade Squad. The `admin` account should be the Admin Squad vault PDA.
+`initialize_vault` must run while the deployer still holds the program upgrade authority, and before that authority moves to the Upgrade Squad. `admin_multisig` must be owned by the Squads v4 program, and `admin` must be that multisig's vault PDA for index 0. `set_admin` applies the same check to the new admin. Initialize mints 1,000 dead shares to the vault authority. Share pricing uses real assets, the virtual offset, and those dead shares. A 1 USDC first deposit into an empty vault mints about 2 shares, because supply starts at 1,000 dead shares and the virtual offset adds another 1,000. Dead shares keep supply nonzero. At inception, a first deposit is priced against zero assets, so a donation cannot mint zero shares. After that, pricing uses real assets. A later donation raises the share price for whoever holds shares, including the dead shares. The rebalance window is sized from accounted assets: deposits minus withdrawals, plus realized Kamino mark moves. A donation does not raise that cap. A Kamino mark drop writes accounted assets down, and a later recovery is counted once.
+
+LiteSVM tests build with `VAULT_TEST_ADMIN=1`, which enables the `insecure-test-admin` feature. Release and verifiable builds leave that feature off.
 
 `npm run vault:transfer-authority` derives the Upgrade Squad vault PDA from `SQUADS_MULTISIG` and refuses any other `SQUADS_VAULT`. It reads the multisig account and refuses a Squad whose time lock is under 72 hours. It checks `SOLANA_CLUSTER` against the RPC genesis hash, passes the skip-signer flag only after the PDA and time-lock checks, and reads the upgrade authority back after send. It refuses `--final`. It sends only with `--send` and `VAULT_ALLOW_SEND=1`.
 
@@ -103,12 +105,20 @@ Squads execute path for a matured admin proposal: the current admin, which shoul
 npm run build:vault:verifiable
 ```
 
-That runs `anchor build --verifiable` and needs Docker. After a reviewed commit is deployed, compare the on-chain executable hash with the hash from that commit:
+That runs `anchor build --verifiable` and needs Docker. The script requires Anchor 1.2.2, Rust 1.89.0, and host Solana platform-tools v1.54. `Anchor.toml` pins Anchor 1.2.2. `rust-toolchain.toml` pins Rust 1.89.0. `platform-tools-version` records host platform-tools v1.54. The verifiable compile runs inside the Anchor Docker image, which carries its own platform-tools. This repo cannot read that image's platform-tools version from the host check. Use the verifiable artifact hash for comparison.
+
+Compare hashes as follows:
+
+1. Build the reviewed commit with `npm run build:vault:verifiable`.
+2. Record `solana-verify get-executable-hash target/verifiable/veriyield_vault.so`.
+3. After deploy, read the on-chain hash and verify the repo commit:
 
 ```bash
 solana-verify get-program-hash --url "$SOLANA_RPC_URL" "$VAULT_PROGRAM_ID"
 solana-verify verify-from-repo --url "$SOLANA_RPC_URL" --program-id "$VAULT_PROGRAM_ID" "$REPO_URL" --commit-hash "$REVIEWED_COMMIT" --library-name veriyield_vault --mount-path programs/veriyield-vault
 ```
+
+The local executable hash, the on-chain hash, and the verified repo hash must match before the upgrade authority moves to Squads. The older comparison commands remain:
 
 The hashes must match before the upgrade authority moves to Squads.
 
@@ -138,6 +148,5 @@ npm run test:vault-fuzz
 ## Known limitations
 
 - One pinned Kamino reserve. This binary uses mainnet Kamino, USDC, and Scope addresses, so it cannot rehearse against devnet Kamino.
-- A large USDC donation into an empty vault can still make a later small first deposit mint zero shares. The first deposit must be at least 1 USDC, and a zero-share mint fails with `ZeroShares`.
 - No vault fees.
 - The local program id is not the deploy id.

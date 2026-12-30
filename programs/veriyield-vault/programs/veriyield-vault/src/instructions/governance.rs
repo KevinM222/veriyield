@@ -52,6 +52,9 @@ pub struct ExecuteConfig<'info> {
         has_one = vault @ VaultError::InvalidProposal
     )]
     pub proposal: Account<'info, ConfigProposal>,
+
+    /// CHECK: Squads multisig for a new admin. Checked only on set-admin.
+    pub admin_multisig: UncheckedAccount<'info>,
 }
 
 #[derive(Accounts)]
@@ -189,6 +192,24 @@ pub fn execute_config(ctx: Context<ExecuteConfig>, action: u8) -> Result<()> {
             });
         }
         ACTION_SET_ADMIN => {
+            #[cfg(not(feature = "insecure-test-admin"))]
+            {
+                require_keys_eq!(
+                    *ctx.accounts.admin_multisig.owner,
+                    SQUADS_PROGRAM_ID,
+                    VaultError::InvalidAdmin
+                );
+                let (expected, _) = Pubkey::find_program_address(
+                    &[
+                        b"multisig",
+                        ctx.accounts.admin_multisig.key().as_ref(),
+                        b"vault",
+                        &[0u8],
+                    ],
+                    &SQUADS_PROGRAM_ID,
+                );
+                require_keys_eq!(pubkey_value, expected, VaultError::InvalidAdmin);
+            }
             vault.admin = pubkey_value;
             emit!(ConfigEvent {
                 vault: vault.key(),

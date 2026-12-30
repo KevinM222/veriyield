@@ -71,7 +71,7 @@ pub enum VaultError {
     DepositCapNotLower,
     #[msg("Only the program upgrade authority may initialize the vault")]
     UnauthorizedInitializer,
-    #[msg("Admin cannot be the default pubkey")]
+    #[msg("Admin must be the Squads vault PDA")]
     InvalidAdmin,
     #[msg("Deposit would mint zero shares")]
     ZeroShares,

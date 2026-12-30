@@ -22,6 +22,8 @@ import {
   getTransferInstruction,
   TOKEN_PROGRAM_ADDRESS,
 } from '@solana-program/token';
+import { Reserve } from '@kamino-finance/klend-sdk';
+import { ctokensToLiquidity } from '../../app/solana/_lib/vaultMath.js';
 import { prepareKaminoPreview, resetSimulateCache } from '../../app/api/kamino-simulate/_lib/simulate.js';
 import { resetKaminoMarketCache } from '../../app/api/kamino-market.js';
 import { KLEND_PROGRAM_ID, SCOPE_PROGRAM_ID } from '../../app/solana/_lib/kaminoSimulateInput.js';
@@ -82,6 +84,7 @@ export async function deriveVaultAddresses() {
     shareMint: await pda([Buffer.from('share-mint'), mint]),
     vaultUsdc: await pda([Buffer.from('vault-usdc'), mint]),
     vaultCtoken: await pda([Buffer.from('vault-ctoken'), mint]),
+    deadShares: await pda([Buffer.from('dead-shares'), mint]),
   };
 }
 
@@ -232,6 +235,7 @@ export async function setupVaultFork({ depositCap = 50_000_000_000n, initialize 
     vaultIx('initialize_vault', {
       upgrade_authority: admin.address,
       admin: admin.address,
+      admin_multisig: guardian.address,
       guardian: guardian.address,
       program: VAULT_PROGRAM_ID,
       program_data: programDataAddress(svm, VAULT_PROGRAM_ID),
@@ -240,6 +244,7 @@ export async function setupVaultFork({ depositCap = 50_000_000_000n, initialize 
       vault_authority: pdas.authority,
       share_mint: pdas.shareMint,
       vault_usdc: pdas.vaultUsdc,
+      dead_shares: pdas.deadShares,
       token_program: TOKEN_PROGRAM_ADDRESS,
       system_program: SYSTEM_PROGRAM,
       rent: RENT_SYSVAR,
@@ -265,7 +270,7 @@ export async function setupVaultFork({ depositCap = 50_000_000_000n, initialize 
 
   const keeper = await generateKeyPairSigner();
   svm.airdrop(keeper.address, lamports(1_000_000_000n));
-  const setupCtx = { svm, admin, pdas };
+  const setupCtx = { svm, admin, guardian, pdas };
   await vaultProposeConfig(setupCtx, ACTION_SET_REBALANCE_LIMITS, SYSTEM_PROGRAM, 50_000_000_000n, 1_000_000n);
   warpClock(svm, CONFIG_DELAY_SECS);
   await vaultExecuteConfig(setupCtx, ACTION_SET_REBALANCE_LIMITS);
@@ -291,6 +296,7 @@ export async function initializeVault(ctx, upgradeAuthority = ctx.admin, admin =
     vaultIx('initialize_vault', {
       upgrade_authority: upgradeAuthority.address,
       admin: admin.address,
+      admin_multisig: ctx.guardian.address,
       guardian: ctx.guardian.address,
       program: VAULT_PROGRAM_ID,
       program_data: programDataAddress(ctx.svm, VAULT_PROGRAM_ID),
@@ -299,6 +305,7 @@ export async function initializeVault(ctx, upgradeAuthority = ctx.admin, admin =
       vault_authority: ctx.pdas.authority,
       share_mint: ctx.pdas.shareMint,
       vault_usdc: ctx.pdas.vaultUsdc,
+      dead_shares: ctx.pdas.deadShares,
       token_program: TOKEN_PROGRAM_ADDRESS,
       system_program: SYSTEM_PROGRAM,
       rent: RENT_SYSVAR,
@@ -511,6 +518,7 @@ export async function vaultExecuteConfig(ctx, action, signer = ctx.admin) {
       admin: signer.address,
       vault: ctx.pdas.vault,
       proposal,
+      admin_multisig: ctx.guardian.address,
     }, Buffer.from([action])),
   ]);
 }
@@ -583,6 +591,60 @@ export async function donateUsdc(ctx, user, amount) {
       amount,
     }),
   ]);
+}
+
+const RESERVE_BORROWED_SF_OFFSET = 232;
+
+export function readKaminoBorrowed(svm) {
+  const data = Buffer.from(svm.getAccount(address(USDC_RESERVE)).data);
+  const low = data.readBigUInt64LE(RESERVE_BORROWED_SF_OFFSET);
+  const high = data.readBigUInt64LE(RESERVE_BORROWED_SF_OFFSET + 8);
+  return low + (high << 64n);
+}
+
+export function writeKaminoBorrowed(svm, borrowed) {
+  const reserve = address(USDC_RESERVE);
+  const encoded = svm.getAccount(reserve);
+  const data = Buffer.from(encoded.data);
+  const mask = (1n << 64n) - 1n;
+  data.writeBigUInt64LE(borrowed & mask, RESERVE_BORROWED_SF_OFFSET);
+  data.writeBigUInt64LE(borrowed >> 64n, RESERVE_BORROWED_SF_OFFSET + 8);
+  svm.setAccount({
+    address: reserve,
+    data,
+    executable: false,
+    lamports: encoded.lamports,
+    programAddress: encoded.programAddress,
+    space: data.length,
+  });
+}
+
+export function shiftKaminoMark(svm, direction) {
+  const borrowed = readKaminoBorrowed(svm);
+  const delta = borrowed / 20n + 1n;
+  const next = direction === 'down'
+    ? (borrowed > delta ? borrowed - delta : 1n)
+    : borrowed + delta;
+  writeKaminoBorrowed(svm, next);
+}
+
+export function readAccountedAssets(svm, vault) {
+  return Buffer.from(svm.getAccount(address(vault)).data).readBigUInt64LE(318);
+}
+
+export function readLiveAssets(svm, pdas) {
+  const idle = tokenAmount(svm, pdas.vaultUsdc);
+  const ctokens = tokenAmount(svm, pdas.vaultCtoken);
+  if (ctokens === 0n) return idle;
+  const reserve = Reserve.decode(Buffer.from(svm.getAccount(address(USDC_RESERVE)).data));
+  const available = BigInt(reserve.liquidity.totalAvailableAmount.toString());
+  const borrowed = BigInt(reserve.liquidity.borrowedAmountSf.toString()) >> 60n;
+  const protocol = BigInt(reserve.liquidity.accumulatedProtocolFeesSf.toString()) >> 60n;
+  const referrer = BigInt(reserve.liquidity.accumulatedReferrerFeesSf.toString()) >> 60n;
+  const pending = BigInt(reserve.liquidity.pendingReferrerFeesSf.toString()) >> 60n;
+  const total = available + borrowed - protocol - referrer - pending;
+  const supply = BigInt(reserve.collateral.mintTotalSupply.toString());
+  return idle + ctokensToLiquidity(ctokens, total < 0n ? 0n : total, supply);
 }
 
 export function warpClock(svm, seconds) {
