@@ -8,6 +8,7 @@ import {
   REBALANCE_DIVEST,
   REBALANCE_INVEST,
   createVaultUser,
+  donateCtokens,
   donateUsdc,
   readAccountedAssets,
   readLiveAssets,
@@ -112,7 +113,7 @@ test('vault sequence fuzzer holds share, window, pause, and authority invariants
       const holder = actor === user ? other : user;
       const before = snapshot(ctx, actor);
       const otherBefore = snapshot(ctx, holder);
-      const choice = next() % 14;
+      const choice = next() % 15;
       const amount = BigInt((next() % 500_000) + 1_000_000);
       let actorMoved = false;
       let plain = false;
@@ -155,6 +156,14 @@ test('vault sequence fuzzer holds share, window, pause, and authority invariants
       } else if (choice === 8) {
         const donation = amount > 1_000_000n ? 1_000_000n : amount;
         await attempt(() => donateUsdc(ctx, actor, donation));
+        dirty = true;
+      } else if (choice === 14) {
+        const donation = amount > 1_000_000n ? 1_000_000n : amount;
+        const ctokensBefore = tokenAmount(ctx.svm, ctx.pdas.vaultCtoken);
+        await donateCtokens(ctx, actor, donation);
+        if (tokenAmount(ctx.svm, ctx.pdas.vaultCtoken) <= ctokensBefore) {
+          throw new Error('cToken donation did not increase the vault balance');
+        }
         dirty = true;
       } else if (choice === 9) {
         warpClock(ctx.svm, Number(next() % 4000) + 1);

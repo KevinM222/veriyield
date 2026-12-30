@@ -41,6 +41,23 @@ test('devnet rehearsal refuses a missing key and stays a dry run', async () => {
   } finally {
     server.close();
   }
+
+  const hung = createServer(() => {});
+  await new Promise((resolve) => hung.listen(0, '127.0.0.1', resolve));
+  const hungPort = hung.address().port;
+  try {
+    const timed = await runAsync('scripts/solana-vault-devnet-rehearsal.mjs', [], {
+      SOLANA_CLUSTER: 'devnet',
+      SOLANA_DEVNET_KEYPAIR: keyPath,
+      SOLANA_RPC_URL: `http://127.0.0.1:${hungPort}`,
+      SOLANA_GENESIS_TIMEOUT_MS: '300',
+    });
+    assert.notEqual(timed.status, 0);
+    assert.match(timed.stderr, /TimeoutError|aborted|timeout/i);
+  } finally {
+    hung.closeAllConnections?.();
+    hung.close();
+  }
 });
 
 function run(script, args, env) {

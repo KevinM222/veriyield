@@ -29,7 +29,7 @@ The guardian can pause immediately. Pause blocks deposits and invest. Withdrawal
 1. Pause when Scope is stale, Kamino accounts fail validation, or a rebalance error is unexplained.
 2. Record who paused and why.
 3. Unpause only through `propose_config` action unpause and the 48 hour delay.
-4. The guardian or admin can cancel a pending unpause.
+4. Only the admin can cancel a pending proposal, including unpause.
 5. Do not put the guardian behind the Upgrade Squad time lock.
 
 ## Withdrawal path

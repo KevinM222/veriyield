@@ -304,9 +304,11 @@ pub(crate) fn realize_kamino(
             vault.accounted_assets = vault.accounted_assets.saturating_sub(loss);
         }
     }
-    if ctoken_amount == vault.last_ctoken_amount {
-        vault.last_kamino_value = kamino_value;
-    }
+    // A balance change outside deposit, withdraw, or rebalance is not a mark
+    // move. Store the current amount and value together and credit nothing.
+    // When the balance still matches, the gain or loss above was already
+    // applied, and both fields move to the current observation.
+    vault.last_kamino_value = kamino_value;
     vault.last_ctoken_amount = ctoken_amount;
     clamp_accounted(vault, real_assets);
     Ok(())

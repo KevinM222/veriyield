@@ -113,6 +113,11 @@ export function buildBrowseLink(walletKey, pageHref) {
   } catch {
     return null;
   }
+  if (current.protocol !== 'http:' && current.protocol !== 'https:') return null;
+  // The wallet returns to this origin. A foreign page URL must not become the browse target.
+  if (typeof window !== 'undefined' && window.location?.origin && current.origin !== window.location.origin) {
+    return null;
+  }
   const target = new URL(current.href);
   target.searchParams.set(WALLET_MARKER_PARAM, walletKey);
   // ref is the page the wallet should return to, including the path.

@@ -14,6 +14,7 @@ import {
   VAULT_ERRORS,
   createVaultUser,
   customErrorCode,
+  donateCtokens,
   donateUsdc,
   drainReserveLiquidity,
   readAccountedAssets,
@@ -775,6 +776,86 @@ test('a donation while only dead shares exist stays partly in the vault', { time
     const received = tokenAmount(ctx.svm, user.ata) - before;
     assert.ok(received < 10_000_000n, `first depositor took the whole donation: ${received}`);
     assert.ok(tokenAmount(ctx.svm, ctx.pdas.vaultUsdc) > 0n, 'dead-share residual left the vault');
+  });
+});
+
+test('a cToken donation does not raise accounted assets or the rebalance cap', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 40_000_000n);
+    const donor = await createVaultUser(ctx, 5_000_000n);
+    await vaultDeposit(ctx, user, 20_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await vaultKeeperRebalance(ctx, REBALANCE_INVEST, 4_000_000n);
+    warpClock(ctx.svm, 24 * 3600);
+    const accountedBefore = readAccountedAssets(ctx.svm, ctx.pdas.vault);
+    await donateCtokens(ctx, donor, 2_000_000n);
+    await vaultDeposit(ctx, user, 1_000_000n);
+    await vaultDeposit(ctx, user, 1_000_000n);
+    const accounted = readAccountedAssets(ctx.svm, ctx.pdas.vault);
+    const live = readLiveAssets(ctx.svm, ctx.pdas);
+    assert.equal(accounted, accountedBefore + 2_000_000n, `accounted rose from the donation: ${accounted}`);
+    assert.ok(live > accounted, `donation did not raise live TVL: live ${live} accounted ${accounted}`);
+    const cap = (accounted * 2500n) / 10_000n;
+    await assert.rejects(
+      () => vaultKeeperRebalance(ctx, REBALANCE_INVEST, cap + 1n),
+      (error) => {
+        assert.equal(customErrorCode(error), VAULT_ERRORS.RebalanceCapExceeded);
+        return true;
+      },
+    );
+  });
+});
+
+test('a cToken donation then mark-up credits only the tracked mark gain', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 40_000_000n);
+    const donor = await createVaultUser(ctx, 5_000_000n);
+    await vaultDeposit(ctx, user, 20_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await vaultKeeperRebalance(ctx, REBALANCE_INVEST, 4_000_000n);
+    const trackedCtokens = tokenAmount(ctx.svm, ctx.pdas.vaultCtoken);
+    const trackedValue = readLiveAssets(ctx.svm, ctx.pdas) - tokenAmount(ctx.svm, ctx.pdas.vaultUsdc);
+    await donateCtokens(ctx, donor, 2_000_000n);
+    shiftKaminoMark(ctx.svm, 'up');
+    const trackedAfter = (() => {
+      const live = readLiveAssets(ctx.svm, ctx.pdas);
+      const allCtokens = tokenAmount(ctx.svm, ctx.pdas.vaultCtoken);
+      const kamino = live - tokenAmount(ctx.svm, ctx.pdas.vaultUsdc);
+      return allCtokens === 0n ? 0n : (kamino * trackedCtokens) / allCtokens;
+    })();
+    const trackedGain = trackedAfter > trackedValue ? trackedAfter - trackedValue : 0n;
+    const accountedBefore = readAccountedAssets(ctx.svm, ctx.pdas.vault);
+    const idle = tokenAmount(ctx.svm, ctx.pdas.vaultUsdc);
+    const withdrawAmount = idle + 500_000n;
+    await vaultWithdraw(ctx, user, withdrawAmount);
+    assert.ok(tokenAmount(ctx.svm, ctx.pdas.vaultCtoken) > 0n);
+    // Withdraw syncs the post-redeem position. A later deposit is the next
+    // realize, and it must not credit the donated cTokens.
+    await vaultDeposit(ctx, user, 1_000_000n);
+    const accounted = readAccountedAssets(ctx.svm, ctx.pdas.vault);
+    const live = readLiveAssets(ctx.svm, ctx.pdas);
+    const credited = accounted + withdrawAmount > accountedBefore + 1_000_000n
+      ? accounted + withdrawAmount - accountedBefore - 1_000_000n
+      : 0n;
+    assert.ok(credited <= trackedGain + 1n, `credited ${credited} exceeds tracked mark gain ${trackedGain}`);
+    assert.ok(accounted <= live, `accounted ${accounted} live ${live}`);
+    assert.ok(live > accounted, `donation was credited into accounted assets: live ${live} accounted ${accounted}`);
+  });
+});
+
+test('a mark-up then cToken-redeeming withdraw leaves no accounted gap', { timeout: 180_000 }, async () => {
+  await withVault(async (ctx) => {
+    const user = await createVaultUser(ctx, 40_000_000n);
+    await vaultDeposit(ctx, user, 20_000_000n);
+    await vaultSetKeeper(ctx, ctx.keeper.address);
+    await vaultKeeperRebalance(ctx, REBALANCE_INVEST, 4_000_000n);
+    shiftKaminoMark(ctx.svm, 'up');
+    const idle = tokenAmount(ctx.svm, ctx.pdas.vaultUsdc);
+    await vaultWithdraw(ctx, user, idle + 500_000n);
+    assert.ok(tokenAmount(ctx.svm, ctx.pdas.vaultCtoken) > 0n);
+    const live = readLiveAssets(ctx.svm, ctx.pdas);
+    const accounted = readAccountedAssets(ctx.svm, ctx.pdas.vault);
+    assert.equal(accounted, live, `accounted gap ${live - accounted}`);
   });
 });
 
