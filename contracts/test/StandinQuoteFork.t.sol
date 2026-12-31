@@ -42,8 +42,14 @@ contract StandinQuoteForkTest is Test {
     uint24 internal constant FEE = 500;
     uint256 internal constant AMOUNT_IN = 300e6;
 
+    // Pinned after the stand-in pool was liquid and inside 1% of ETH/USD.
+    // The live head drifts, so CI uses this block. STANDIN_QUOTE_LIVE=1 checks the head.
+    uint256 internal constant PINNED_BLOCK = 79_016_000;
+
     function setUp() public {
-        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")));
+        string memory rpc = vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org"));
+        if (vm.envOr("STANDIN_QUOTE_LIVE", false)) vm.createSelectFork(rpc);
+        else vm.createSelectFork(rpc, PINNED_BLOCK);
         assertEq(block.chainid, 84532);
     }
 

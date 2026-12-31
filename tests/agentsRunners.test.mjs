@@ -225,6 +225,65 @@ describe('chainlink bar backfill', () => {
     assert.notEqual(decision.code, 'BAR_ALREADY_DECIDED');
   });
 
+  it('proceeds when ETH is fresh and USDC/USD is 58k seconds old', async () => {
+    const cfg = loadStandinConfig();
+    const now = 1_800_000_000;
+    const phase = 1n << 64n;
+    const barSeconds = cfg.trading.barSeconds;
+    const lastStart = lastClosedBarStart(now, barSeconds);
+    const client = {
+      async getBlock() { return { number: 100n, timestamp: BigInt(now) }; },
+      async readContract({ functionName, args, address }) {
+        if (functionName === 'latestRoundData') {
+          const usdc = String(address).toLowerCase() === String(cfg.usdcUsdFeed).toLowerCase();
+          const updated = usdc ? now - 58_235 : now - 30;
+          const answer = usdc ? 1n : 2000n;
+          return [phase | 200n, answer * 100_000_000n, 0n, BigInt(updated), phase | 200n];
+        }
+        if (functionName === 'decimals') return 8;
+        if (functionName === 'description') return 'feed';
+        if (functionName === 'getRoundData') {
+          const id = Number(BigInt(args[0]) & ((1n << 64n) - 1n));
+          const updatedAt = lastStart + barSeconds - (200 - id) * 1_800;
+          return [BigInt(args[0]), BigInt(2000 + id) * 100_000_000n, 0n, BigInt(updatedAt), BigInt(args[0])];
+        }
+        if (functionName === 'getPositionState') return [0n, 0n, 0n, 600_000_000n, 0n, 0n, false];
+        if (functionName === 'limits') return [150_000_000n, 600_000_000n, 10_000n, 900n, 100n, 500n, 3600n, 90_000n];
+        throw new Error(functionName);
+      },
+      async simulateContract() { return { result: [10n ** 15n] }; },
+      async getLogs() { return []; },
+    };
+    const decision = await runOnce({
+      cfg,
+      client,
+      live: false,
+      account: null,
+      paths: { stopFile: '/tmp/no-agent4-stop-usdc', logFile: '/tmp/agent4-usdc-age.jsonl', lockFile: '/tmp/agent4-usdc.lock' },
+      statePath: null,
+      persist: false,
+    });
+    assert.notEqual(decision.code, 'READ_FAILED');
+    assert.equal(decision.bars, 18);
+  });
+
+  it('reads ETH and USDC stale limits from the trading strategy', async () => {
+    const cfg = loadStandinConfig();
+    const client = {
+      async readContract({ functionName }) {
+        if (functionName === 'limits') return [150_000_000n, 600_000_000n, 10_000n, 900n, 100n, 500n, 3600n, 90_000n];
+        throw new Error(functionName);
+      },
+    };
+    const limits = await client.readContract({ functionName: 'limits' });
+    assert.equal(limits[6], 3600n);
+    assert.equal(limits[7], 90_000n);
+    const src = readFileSync(new URL('../scripts/agents/agent4-runner.mjs', import.meta.url), 'utf8');
+    assert.match(src, /limits\[6\]/);
+    assert.match(src, /limits\[7\]/);
+    assert.equal(src.includes('ethStaleAfterSeconds'), false);
+  });
+
   it('halts and flattens on a drawdown breach even when bar reads keep failing', async () => {
     const cfg = loadStandinConfig();
     const now = 1_800_000_000;

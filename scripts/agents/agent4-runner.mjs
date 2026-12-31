@@ -189,8 +189,9 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
     appendLog(paths.logFile, { type: 'READ_FAILED', agent: 'trading4', detail });
     return { action: 'HOLD', code: 'READ_FAILED', detail, buy: false };
   }
-  const staleAfter = Number(cfg.standin?.ethStaleAfterSeconds ?? cfg.trading?.ethStaleAfterSeconds ?? 3600);
-  if (!(Number(ethUsd.answer) > 0) || !(Number(usdcUsd.answer) > 0) || now - Number(ethUsd.updatedAt) > staleAfter || now - Number(usdcUsd.updatedAt) > staleAfter) {
+  const ethStaleAfter = Number(limits[6]);
+  const usdcStaleAfter = Number(limits[7]);
+  if (!(Number(ethUsd.answer) > 0) || !(Number(usdcUsd.answer) > 0) || !Number.isFinite(ethStaleAfter) || !Number.isFinite(usdcStaleAfter) || now - Number(ethUsd.updatedAt) > ethStaleAfter || now - Number(usdcUsd.updatedAt) > usdcStaleAfter) {
     const detail = 'latest oracle price is stale or invalid';
     appendLog(paths.logFile, { type: 'READ_FAILED', agent: 'trading4', detail });
     return { action: 'HOLD', code: 'READ_FAILED', detail, buy: false };
@@ -309,6 +310,8 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
     if (state.barsIncomplete) {
       const ev = { action: 'HOLD', code: 'BARS_INCOMPLETE', detail: state.barsDetail ?? 'Chainlink bar history is incomplete', buy: false, equity: risk.equity?.toString?.() ?? null, peak: risk.peak?.toString?.() ?? null };
       appendLog(paths.logFile, { type: 'HOLD', agent: 'trading4', ...ev });
+      if (risk.peak != null) state.peakEquity = risk.peak.toString();
+      if (risk.equity != null) state.lastEquity = risk.equity.toString();
       if (persist) saveState(statePath, state);
       return ev;
     }
