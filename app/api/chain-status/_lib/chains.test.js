@@ -53,10 +53,7 @@ describe("chain-status registry and live verification", () => {
     expect(v1.abiVersion).toBe("legacy");
     expect(v1.explorer).toBe("https://sepolia.basescan.org");
     expect(v1.manifestPath).toBe("contracts/deployments/base-sepolia.json");
-    expect(v1.rpcUrls).toEqual([
-      "https://sepolia.base.org",
-      "https://base-sepolia.publicnode.com",
-    ]);
+    expect(v1).not.toHaveProperty("rpcUrls");
     expect(v1.displayStatus).toBe("live");
     expect(v1.label).toBe("Live");
     expect(v1.coverageBadge).toBeNull();
@@ -243,5 +240,14 @@ describe("chain-status registry and live verification", () => {
     const denied = methodNotAllowed();
     expect(denied.status).toBe(405);
     expect(denied.headers.get("allow")).toBe("GET, HEAD, OPTIONS");
+  });
+  it("omits RPC URLs from every chain in the public status response", async () => {
+    const payload = await buildChainStatusPayload({
+      ...indexFs(REAL_INDEX),
+      probeEvm: async () => ({ ok: true, reason: "verified" }),
+    });
+    expect(payload.chains.length).toBeGreaterThan(0);
+    for (const chain of payload.chains) expect(chain).not.toHaveProperty("rpcUrls");
+    expect(JSON.stringify(payload)).not.toContain("https://base-sepolia.publicnode.com");
   });
 });

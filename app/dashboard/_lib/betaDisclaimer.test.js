@@ -61,14 +61,24 @@ describe("beta disclaimer flag", () => {
 
   it("stores acknowledgement per wallet address", () => {
     const storage = memoryStorage();
-    expect(betaAckStorageKey(WALLET_A)).toBe(BETA_ACK_STORAGE_PREFIX + WALLET_A);
-    expect(readBetaAck(WALLET_A, storage)).toBe(false);
-    writeBetaAck(WALLET_A, storage, true);
-    expect(readBetaAck(WALLET_A, storage)).toBe(true);
-    expect(readBetaAck(WALLET_B, storage)).toBe(false);
-    writeBetaAck(WALLET_A.toUpperCase().replace("0X", "0x"), storage, true);
-    expect(readBetaAck(WALLET_A, storage)).toBe(true);
-    writeBetaAck(WALLET_A, storage, false);
-    expect(readBetaAck(WALLET_A, storage)).toBe(false);
+    expect(betaAckStorageKey(WALLET_A, 1)).toBe(BETA_ACK_STORAGE_PREFIX + WALLET_A + ":1");
+    expect(readBetaAck(WALLET_A, storage, 1)).toBe(false);
+    writeBetaAck(WALLET_A, storage, true, 1);
+    expect(readBetaAck(WALLET_A, storage, 1)).toBe(true);
+    expect(readBetaAck(WALLET_B, storage, 1)).toBe(false);
+    writeBetaAck(WALLET_A.toUpperCase().replace("0X", "0x"), storage, true, 1);
+    expect(readBetaAck(WALLET_A, storage, 1)).toBe(true);
+    writeBetaAck(WALLET_A, storage, false, 1);
+    expect(readBetaAck(WALLET_A, storage, 1)).toBe(false);
+  });
+
+  it("requires a separate acknowledgement for each chain and ignores legacy wallet-only acknowledgements", () => {
+    const storage = memoryStorage({ [BETA_ACK_STORAGE_PREFIX + WALLET_A.toLowerCase()]: "1" });
+    expect(readBetaAck(WALLET_A, storage, 1)).toBe(false);
+    writeBetaAck(WALLET_A, storage, true, 1);
+    expect(readBetaAck(WALLET_A, storage, 1)).toBe(true);
+    expect(readBetaAck(WALLET_A, storage, 8453)).toBe(false);
+    expect(betaAckStorageKey(WALLET_A, null)).toBeNull();
+    expect(writeBetaAck(WALLET_A, storage, true, null)).toBe(false);
   });
 });

@@ -89,7 +89,7 @@
   },
   "activity": {
     "logLookbackBlocks": 50000,
-    "logChunkBlocks": 9000,
+    "logChunkBlocks": 45000,
     "keeperSigner": "0x76360B6e54132e35F009BA5C9467221093b33f75",
     "rebalancerSigner": "0x76360B6e54132e35F009BA5C9467221093b33f75",
     "traderSigner": null,

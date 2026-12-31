@@ -341,7 +341,6 @@ export async function resolveChainEntry(entry, { probeEvm = probeEvmVault } = {}
     manifestPath: entry.manifestPath ?? null,
     coverage: entry.type === "svm" ? null : (entry.coverage ?? null),
     coverageBadge: entry.type === "svm" ? null : coverageBadgeFor(entry.coverage, entry.chainId),
-    rpcUrls: entry.rpcUrls ?? [],
   };
 
   // Solana rows are owned by the Solana bot. Check type before status so a

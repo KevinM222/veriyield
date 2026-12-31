@@ -63,6 +63,8 @@ export function deriveAgentStatus({
 }) {
   if (paused) return STATUS.paused;
   if (enabled === false || !authorized) return STATUS.off;
+  // An incomplete scan cannot establish that an older action is the latest one.
+  if (!scanComplete) return STATUS.unknown;
   if (lastActionAtSec != null) {
     const age = Number(nowSec) - Number(lastActionAtSec);
     if (age <= Number(liveWindowSeconds)) return STATUS.live;

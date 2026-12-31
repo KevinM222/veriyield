@@ -47,15 +47,16 @@ export function betaDisclaimerApplies({
   return true;
 }
 
-export function betaAckStorageKey(address) {
+export function betaAckStorageKey(address, chainId) {
   if (typeof address !== "string") return null;
   const normalized = address.trim().toLowerCase();
   if (!/^0x[0-9a-f]{40}$/.test(normalized)) return null;
-  return BETA_ACK_STORAGE_PREFIX + normalized;
+  if (chainId == null || !/^\d+$/.test(String(chainId)) || Number(chainId) <= 0) return null;
+  return BETA_ACK_STORAGE_PREFIX + normalized + ":" + String(Number(chainId));
 }
 
-export function readBetaAck(address, storage) {
-  const key = betaAckStorageKey(address);
+export function readBetaAck(address, storage, chainId) {
+  const key = betaAckStorageKey(address, chainId);
   if (!key || !storage) return false;
   try {
     return storage.getItem(key) === "1";
@@ -64,8 +65,8 @@ export function readBetaAck(address, storage) {
   }
 }
 
-export function writeBetaAck(address, storage, acknowledged) {
-  const key = betaAckStorageKey(address);
+export function writeBetaAck(address, storage, acknowledged, chainId) {
+  const key = betaAckStorageKey(address, chainId);
   if (!key || !storage) return false;
   try {
     if (acknowledged) storage.setItem(key, "1");

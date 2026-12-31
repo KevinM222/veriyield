@@ -25,17 +25,20 @@ export function useBetaDepositAck({ address, chainId, connected }) {
     connected: Boolean(connected && address),
     surface: "dashboard",
   });
-  const [acknowledged, setAcknowledged] = useState(false);
+  const [ack, setAckState] = useState({ address: null, chainId: null, value: false });
 
   useEffect(() => {
-    setAcknowledged(readBetaAck(address, browserStorage()));
-  }, [address]);
+    setAckState({ address, chainId, value: readBetaAck(address, browserStorage(), chainId) });
+  }, [address, chainId]);
 
   const setAck = (next) => {
     const value = Boolean(next);
-    writeBetaAck(address, browserStorage(), value);
-    setAcknowledged(value);
+    writeBetaAck(address, browserStorage(), value, chainId);
+    setAckState({ address, chainId, value });
   };
+
+  // Do not reuse the previous wallet or chain acknowledgement during the render before the effect runs.
+  const acknowledged = ack.address === address && ack.chainId === chainId && ack.value;
 
   return {
     applies,

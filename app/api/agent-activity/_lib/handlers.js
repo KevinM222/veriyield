@@ -6,7 +6,7 @@ import sepoliaV2Json from '../../../../cre/peg-rate-verification/config.sepolia-
 import { hydrateV2Profile, loadCandidateManifestFromDisk } from '../../../../cre/peg-rate-verification/loadV2Config';
 import { ACTIVITY_SCHEMA, parseActivityQuery } from '../../../../cre/peg-rate-verification/agentActivity';
 import { jsonResponse } from './http';
-import { collectV1Activity, buildV1ActivityResponse } from './v1Activity';
+import { collectV1Activity, buildV1ActivityResponse, requestDeadline, timedOutActivity } from './v1Activity';
 import { loadAgentsConfig } from './v1Config';
 
 export const RUNNER = Object.freeze({
@@ -18,7 +18,7 @@ export const RUNNER = Object.freeze({
 });
 
 export const TTL_MS = 60_000;
-export const RUN_TIMEOUT_MS = 20_000;
+export const RUN_TIMEOUT_MS = 15_000;
 export const STALE_GRACE_MS = 300_000;
 
 /** Kept for /api/agent-policy, which still snapshots the reviewed v2 CRE config. */
@@ -45,9 +45,12 @@ function withTimeout(promise, ms) {
   return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
 }
 
-async function compute({ transport, nowMs, cfg }) {
-  const run = await collectV1Activity({ cfg, transport, nowMs });
-  if (!run.reads.vault && !run.reads.keeper && !run.reads.guard) throw new Error('every read failed');
+class DeadlineError extends Error {}
+
+async function compute({ transport, nowMs, cfg, startedAt }) {
+  const run = await collectV1Activity({ cfg, transport, nowMs, startedAt });
+  if (!run.reads.vault && !run.reads.keeper && !run.reads.guard &&
+      !run.errors?.includes('SCAN_BUDGET')) throw new Error('every read failed');
   return run;
 }
 
@@ -56,7 +59,7 @@ async function compute({ transport, nowMs, cfg }) {
  * One in-memory copy for TTL_MS, one flight at a time, a timeout, and the last good answer
  * (marked stale) for a few minutes if a refresh fails.
  */
-export async function activityGet(url, { transport, now = Date.now, state = sharedState(), cfg = v1AgentsConfig(), timeoutMs = RUN_TIMEOUT_MS } = {}) {
+export async function activityGet(url, { transport, now = Date.now, state = sharedState(), cfg = v1AgentsConfig(), timeoutMs = null } = {}) {
   const parsed = parseActivityQuery(new URL(url).searchParams);
   if (!parsed.ok) return jsonResponse(400, { ok: false, schema: ACTIVITY_SCHEMA, error: 'bad_request', message: parsed.error });
   const nowMs = now();
@@ -64,15 +67,34 @@ export async function activityGet(url, { transport, now = Date.now, state = shar
   if (state.cache && state.cache.expires > nowMs) return respond(state.cache.run, false);
   try {
     if (!state.flight) {
-      state.flight = withTimeout(compute({ transport, nowMs, cfg }), timeoutMs).finally(() => {
+      const deadlineMs = timeoutMs ?? requestDeadline(cfg);
+      const runCfg = {
+        ...cfg,
+        activity: {
+          ...cfg.activity,
+          requestDeadlineMs: Math.max(0, Math.min(deadlineMs, requestDeadline(cfg)) - Math.min(150, Math.floor(deadlineMs / 10))),
+        },
+      };
+      state.flight = withTimeout(
+        compute({ transport, nowMs, cfg: runCfg, startedAt: Date.now() }),
+        deadlineMs,
+      ).catch((error) => {
+        if (error?.message === 'timeout') throw new DeadlineError('SCAN_BUDGET');
+        throw error;
+      }).finally(() => {
         state.flight = null;
       });
     }
     const run = await state.flight;
     state.cache = { expires: nowMs + TTL_MS, run };
     return respond(run, false);
-  } catch {
+  } catch (error) {
     if (state.cache && nowMs - state.cache.expires < STALE_GRACE_MS) return respond(state.cache.run, true);
+    if (error instanceof DeadlineError) {
+      const run = timedOutActivity({ cfg, nowMs });
+      state.cache = { expires: nowMs + TTL_MS, run };
+      return respond(run, false);
+    }
     return jsonResponse(503, { ok: false, schema: ACTIVITY_SCHEMA, error: 'unavailable', runner: RUNNER });
   }
 }
