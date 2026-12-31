@@ -29,31 +29,22 @@ import {BaseMainnetFork} from "./BaseMainnetFork.sol";
 /// @notice Optimism and Polygon forks deploy Yearn's published V3.1.1 bytecode
 /// under Yearn InitGov and run the mainnet launch path.
 contract YearnV311ForkTest is BaseMainnetFork {
+    /// @dev Recent blocks the public OP and Polygon RPCs served on 2026-12-31.
+    /// Pinning keeps CI on one cached block instead of a new head on every test.
+    uint256 internal constant OPTIMISM_PIN = 161_543_963;
+
     function test_optimismLaunchAfterYearnDeploy() public {
-        _launch(
-            vm.envOr("OPTIMISM_RPC_URL", string("https://mainnet.optimism.io")),
-            "https://optimism.publicnode.com",
-            10
-        );
+        require(_selectOptimism(), "optimism fork");
+        _launchReady(10);
     }
 
     function test_polygonLaunchAfterYearnDeploy() public {
-        _launch(
-            vm.envOr("POLYGON_RPC_URL", string("https://polygon-bor.publicnode.com")),
-            "https://polygon.drpc.org",
-            137
-        );
+        require(_selectPolygon(), "polygon fork");
+        _launchReady(137);
     }
 
     function test_runtimeMismatchRefusesLaunch() public {
-        require(
-            _selectChain(
-                vm.envOr("OPTIMISM_RPC_URL", string("https://mainnet.optimism.io")),
-                "https://optimism.publicnode.com",
-                10
-            ),
-            "optimism fork"
-        );
+        require(_selectOptimism(), "optimism fork");
         YearnReadyProbe probe = new YearnReadyProbe();
         vm.expectRevert(abi.encodeWithSelector(YearnV311.YearnMismatch.selector, "factory code"));
         probe.check();
@@ -82,14 +73,7 @@ contract YearnV311ForkTest is BaseMainnetFork {
     }
 
     function test_customProtocolFeeOnStrategyFailsPostDeploy() public {
-        require(
-            _selectChain(
-                vm.envOr("OPTIMISM_RPC_URL", string("https://mainnet.optimism.io")),
-                "https://optimism.publicnode.com",
-                10
-            ),
-            "optimism fork"
-        );
+        require(_selectOptimism(), "optimism fork");
         _deployAndMatch();
         MainnetReadiness.requireYearnReady();
         address safe = address(new ThresholdSafe(2));
@@ -133,20 +117,47 @@ contract YearnV311ForkTest is BaseMainnetFork {
     }
 
     function _readyOptimism() internal {
-        require(
-            _selectChain(
-                vm.envOr("OPTIMISM_RPC_URL", string("https://mainnet.optimism.io")),
-                "https://optimism.publicnode.com",
-                10
-            ),
-            "optimism fork"
-        );
+        require(_selectOptimism(), "optimism fork");
         _deployAndMatch();
         MainnetReadiness.requireYearnReady();
     }
 
-    function _launch(string memory rpc, string memory fallbackRpc, uint256 chainId) internal {
-        require(_selectChain(rpc, fallbackRpc, chainId), "fork");
+    /// @dev Pin a cached Optimism block. Prefer the env URL, then publicnode and
+    /// drpc, and keep `mainnet.optimism.io` last because it rate-limits CI.
+    function _selectOptimism() internal returns (bool) {
+        string[4] memory rpcs;
+        if (vm.envExists("OPTIMISM_RPC_URL")) rpcs[0] = vm.envString("OPTIMISM_RPC_URL");
+        rpcs[1] = "https://optimism.publicnode.com";
+        rpcs[2] = "https://optimism.drpc.org";
+        rpcs[3] = "https://mainnet.optimism.io";
+        return _selectRpcs(rpcs, 10, OPTIMISM_PIN);
+    }
+
+    /// @dev Polygon public RPCs reject archive reads of an older pin, so reuse the
+    /// head block cached by the first successful fork in this run.
+    function _selectPolygon() internal returns (bool) {
+        string[4] memory rpcs;
+        if (vm.envExists("POLYGON_RPC_URL")) rpcs[0] = vm.envString("POLYGON_RPC_URL");
+        rpcs[1] = "https://polygon.drpc.org";
+        rpcs[2] = "https://polygon-bor.publicnode.com";
+        uint256 cached = _cachedPin(137);
+        if (cached != 0 && _selectRpcs(rpcs, 137, cached)) return true;
+        if (!_selectRpcs(rpcs, 137, 0)) return false;
+        _cachePin(137, block.number);
+        return true;
+    }
+
+    function _cachedPin(uint256 chainId) internal view returns (uint256) {
+        string memory path = string.concat("./cache/fork-pin-", vm.toString(chainId));
+        if (!vm.exists(path)) return 0;
+        return vm.parseUint(vm.readFile(path));
+    }
+
+    function _cachePin(uint256 chainId, uint256 pin) internal {
+        vm.writeFile(string.concat("./cache/fork-pin-", vm.toString(chainId)), vm.toString(pin));
+    }
+
+    function _launchReady(uint256 chainId) internal {
         assertEq(block.chainid, chainId);
         _deployAndMatch();
         MainnetReadiness.requireYearnReady();

@@ -37,7 +37,7 @@ The guardian calls `zeroPerformanceFee()` on the lock. This cannot raise the fee
 
 ## Yearn protocol fee
 
-Yearn may take up to 50% of our performance fee. Launch requires the default `protocol_fee_config()` to return 0 bps. After launch, post-deploy checks and `contracts/script/check-yearn-health.sh` also read `protocol_fee_config(strategy)` and `use_custom_protocol_fee(strategy)` for our vault and strategy, and fail or alert on a custom flag or a non-zero effective fee. The health check also alerts if factory governance changes. The response to that alert is TL72-governed. This risk is accepted: Yearn InitGov, not Kevin's Safe, governs the factory. A loss report charges no fee. A recovery after a loss is charged, because there is no high-water mark.
+Yearn may take up to 50% of our performance fee. Launch requires the default `protocol_fee_config()` to return 0 bps. After launch, post-deploy checks and `contracts/script/check-yearn-health.sh` also read `protocol_fee_config(strategy)` and `use_custom_protocol_fee(strategy)` for our vault and strategy, and fail or alert on a custom flag or a non-zero effective fee. The health check also alerts if factory governance changes. At deploy, fill `vault` and `strategy` in the chain manifest so that check can read those addresses. Right after the Optimism or Polygon Yearn deploy, set `coverage.yearn` to true. The response to that alert is TL72-governed. This risk is accepted: Yearn InitGov, not Kevin's Safe, governs the factory. A loss report charges no fee. A recovery after a loss is charged, because there is no high-water mark.
 
 ## Testnet proof
 

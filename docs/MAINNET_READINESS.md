@@ -67,6 +67,15 @@ Mainnet uses the same variables with `VERIYIELD_RPC_URL` pointed at chain 8453 a
 
 The classification rules are `MainnetReadiness` in `contracts/src/launch/MainnetReadiness.sol`. `contracts/test/MainnetReadiness.t.sol` checks those rules and checks that `BaseConstants.DEPOSIT_CAP` is `50_000e6` and `TestnetConstants.DEPOSIT_CAP` is `1_000_000e6`. A cap above the launch cap, or a delay under 48h / 72h, fails on every EVM mainnet and is info on every listed testnet.
 
+## Launch checklist
+
+These steps run at deploy. They do not broadcast by themselves.
+
+- After each mainnet vault deploy, write that vault address and strategy address into the chain manifest and the matching `contracts/deployments/index.json` row. The health check reads those addresses for the per-vault and per-strategy protocol fee.
+- Right after the Optimism Yearn deploy, and before the Optimism vault launch, set `coverage.yearn` to `true` on `contracts/deployments/optimism.json` and on the Optimism row in `index.json`. Set `coverage.mode` to `live` when Aave, Uniswap, and the feeds are already true.
+- Right after the Polygon Yearn deploy, and before the Polygon vault launch, set `coverage.yearn` to `true` on `contracts/deployments/polygon.json` and on the Polygon row in `index.json`. Set `coverage.mode` to `live` when Aave, Uniswap, and the feeds are already true.
+- Until those Yearn flags are true, `check-yearn-health.sh` skips Optimism and Polygon when the factory has no code. After the flag is true, a missing factory is a failure.
+
 ## Post-launch audit
 
 After the six mainnet deploys, the internal audit runs on that deploy commit: invariants, fuzzing, known issues, and the Security and Functionality passes. The paid external audit starts only after that internal package is accepted. Gate contracts do not read an audit flag. A missing report does not change bytecode or block a read-only readiness check.

@@ -70,18 +70,50 @@ abstract contract BaseMainnetFork is Test {
         }
     }
 
-    /// @dev Select `chainId` from `primary`, then `fallbackRpc`. Each URL is retried once.
+    /// @dev Select `chainId` from `primary`, then `fallbackRpc`. Each URL is retried with backoff.
     function _selectChain(string memory primary, string memory fallbackRpc, uint256 chainId) internal returns (bool) {
-        string[2] memory rpcs = [primary, fallbackRpc];
-        for (uint256 attempt; attempt < 2; ++attempt) {
-            for (uint256 i; i < 2; ++i) {
+        string[4] memory rpcs;
+        rpcs[0] = primary;
+        rpcs[1] = fallbackRpc;
+        return _selectRpcs(rpcs, chainId, 0);
+    }
+
+    /// @dev Pin `pin` when an RPC can serve it, otherwise the head that RPC will serve.
+    /// Retries each URL with backoff so a 429 does not fail the suite on the first miss.
+    function _selectRpcs(string[4] memory rpcs, uint256 chainId, uint256 pin) internal returns (bool) {
+        if (pin != 0) {
+            for (uint256 attempt; attempt < 3; ++attempt) {
+                if (attempt != 0) vm.sleep(400 * attempt);
+                for (uint256 i; i < rpcs.length; ++i) {
+                    if (bytes(rpcs[i]).length == 0) continue;
+                    if (_forkChainAt(rpcs[i], chainId, pin)) return true;
+                }
+            }
+        }
+        for (uint256 attempt; attempt < 3; ++attempt) {
+            if (attempt != 0) vm.sleep(400 * attempt);
+            for (uint256 i; i < rpcs.length; ++i) {
                 if (bytes(rpcs[i]).length == 0) continue;
-                try vm.createSelectFork(rpcs[i]) returns (uint256) {
-                    if (block.chainid == chainId && block.number != 0) return true;
-                } catch {}
+                if (_forkChainHead(rpcs[i], chainId)) return true;
             }
         }
         return false;
+    }
+
+    function _forkChainAt(string memory rpc, uint256 chainId, uint256 pin) internal returns (bool) {
+        try vm.createSelectFork(rpc, pin) returns (uint256) {
+            return block.chainid == chainId && block.number == pin;
+        } catch {
+            return false;
+        }
+    }
+
+    function _forkChainHead(string memory rpc, uint256 chainId) internal returns (bool) {
+        try vm.createSelectFork(rpc) returns (uint256) {
+            return block.chainid == chainId && block.number != 0;
+        } catch {
+            return false;
+        }
     }
 
     /// @dev Base Sepolia at the head this RPC will serve. `BASE_SEPOLIA_RPC_URL`

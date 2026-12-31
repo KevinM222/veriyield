@@ -18,6 +18,7 @@ fs_permissions = [
     { access = "read", path = "./deployments" },
     { access = "read-write", path = "./deployments" },
     { access = "write", path = "./deployments" },
+    { access = "read-write", path = "./cache" },
 ]
 
 remappings = [

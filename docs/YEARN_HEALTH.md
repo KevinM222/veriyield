@@ -11,6 +11,6 @@ From `contracts/`:
 VERIYIELD_RPC_URL=https://mainnet.base.org ./script/check-yearn-health.sh
 ```
 
-A chain whose factory has no code is `SKIP` while its manifest still marks Yearn undeployed. Optimism and Polygon stay in that state until the published bytecode is deployed and the manifest marks them deployed. After that mark, a missing factory is `FAIL`. A live factory that fails a check exits non-zero.
+A chain whose factory has no code is `SKIP` while its manifest still marks Yearn undeployed. Optimism and Polygon stay in that state until the published bytecode is deployed. Right after that Yearn deploy, set `coverage.yearn` to `true` on the chain manifest and the index row. After that mark, a missing factory is `FAIL`. After the vault deploy, fill `vault` and `strategy` in the manifest so the health check can read the per-address protocol fee. A failed `use_custom_protocol_fee` or `protocol_fee_config` call fails the run. A live factory that fails a check exits non-zero.
 
 If the alert fires, the response is TL72-governed. The owner Safe schedules and executes through the 72 hour timelock. This protocol-fee risk is accepted. See Yearn-2 in [audit/KNOWN_ISSUES.md](audit/KNOWN_ISSUES.md).

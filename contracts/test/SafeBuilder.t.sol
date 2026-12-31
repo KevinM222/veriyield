@@ -69,9 +69,9 @@ contract SafeBuilderTest is Test {
             abi.encodeCall(TestnetVault.update_max_debt_for_strategy, (fee, BaseConstants.AAVE_CAP_ABS)),
             keccak256("veriyield.fullstack.fee-debt")
         );
-        assertEq(
-            abi.encodeCall(GuardianModule.enableTwoKeyShutdown, ()), abi.encodeWithSignature("enableTwoKeyShutdown()")
-        );
+        bytes memory built = new BuildFullStackSafe().enableTwoKeyCalldata();
+        bytes memory eoa = abi.encodeCall(GuardianModule.enableTwoKeyShutdown, ());
+        assertEq(built, eoa);
     }
 
     function _assertOneSchedule(address timelock, address target, bytes memory data, bytes32 salt) internal {

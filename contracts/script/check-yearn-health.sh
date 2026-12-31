@@ -58,9 +58,22 @@ check_target_fee() {
   if [[ -z "$target" || "$target" == "null" ]]; then
     return
   fi
-  custom="$(cast call "$FACTORY" "use_custom_protocol_fee(address)(bool)" "$target" --rpc-url "$rpc")"
-  fee="$(cast call "$FACTORY" "protocol_fee_config(address)(uint16,address)" "$target" --rpc-url "$rpc")"
+  if ! custom="$(cast call "$FACTORY" "use_custom_protocol_fee(address)(bool)" "$target" --rpc-url "$rpc")"; then
+    echo "FAIL $name $label use_custom_protocol_fee call failed $target"
+    fail=1
+    return
+  fi
+  if ! fee="$(cast call "$FACTORY" "protocol_fee_config(address)(uint16,address)" "$target" --rpc-url "$rpc")"; then
+    echo "FAIL $name $label protocol_fee_config call failed $target"
+    fail=1
+    return
+  fi
   bps="$(printf '%s\n' "$fee" | sed -n '1p' | awk '{print $1}')"
+  if [[ -z "$bps" ]]; then
+    echo "FAIL $name $label protocol_fee_config returned no fee $target"
+    fail=1
+    return
+  fi
   if [[ "$custom" == "true" ]]; then
     echo "ALERT $name $label custom protocol fee flag $target"
     fail=1

@@ -76,8 +76,13 @@ contract BuildFullStackSafe is Script {
                 keccak256("veriyield.fullstack.fee-debt")
             ),
             json.readAddress(".guardianModule"),
-            abi.encodeCall(GuardianModule.enableTwoKeyShutdown, ())
+            enableTwoKeyCalldata()
         );
+    }
+
+    /// @notice Calldata the post-delay Safe bundle sends to `enableTwoKeyShutdown`.
+    function enableTwoKeyCalldata() public pure returns (bytes memory) {
+        return abi.encodeCall(GuardianModule.enableTwoKeyShutdown, ());
     }
 
     function scheduleCalldata(address timelock, address target, bytes memory data, bytes32 salt)
