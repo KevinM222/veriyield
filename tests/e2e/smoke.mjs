@@ -111,6 +111,40 @@ async function openSession() {
       }).catch(() => {});
       return;
     }
+    if (request.method() === 'GET' && url.startsWith(BASE_URL) && new URL(url).pathname === '/api/agent-activity') {
+      const mode = scenario.agentActivityMode || 'simulation';
+      if (mode === 'error') {
+        request.respond({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: false, error: 'unavailable' }),
+        }).catch(() => {});
+        return;
+      }
+      request.respond({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(mode === 'live' ? liveAgentActivityFixture() : simulationAgentActivityFixture()),
+      }).catch(() => {});
+      return;
+    }
+    if (request.method() === 'GET' && url.startsWith(BASE_URL) && new URL(url).pathname === '/api/chain-status') {
+      const mode = scenario.chainStatusMode || 'fallback';
+      if (mode === 'error') {
+        request.respond({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: false, error: 'unavailable' }),
+        }).catch(() => {});
+        return;
+      }
+      request.respond({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(mode === 'index' ? indexChainStatusFixture() : fallbackChainStatusFixture()),
+      }).catch(() => {});
+      return;
+    }
     if (request.method() === 'OPTIONS' && !url.startsWith(BASE_URL)) {
       request.respond({
         status: 204,
@@ -1488,5 +1522,290 @@ test('Guardrails and vault fee copy follow the chain: 80%/20% today, 100%/0% aft
     await assertNeverSigned(after);
   } finally {
     await after.close();
+  }
+});
+
+
+const E2E_AGENT_TX = '0xe79792f50dcbe7b720b68de654fd7f0a12a63147efc83a99b20ee476d5432c09';
+
+function simulationAgentActivityFixture() {
+  const nowIso = new Date().toISOString();
+  return {
+    ok: true,
+    schema: 'veriyield.agent-activity/v1',
+    updatedAt: nowIso,
+    stale: false,
+    persisted: false,
+    notice: 'Current decisions computed at read time, not a persisted audit history.',
+    read: {
+      chainId: 84532,
+      vault: '0xf12bbafe6c26c402af2c056080bf2bd682e040d0',
+      sentinelTier: 'WATCH',
+    },
+    entries: [
+      {
+        agentId: 'agent-1-sentinel',
+        mode: 'simulation',
+        chainId: 84532,
+        txHash: null,
+        timestamp: Date.now(),
+        title: 'Sentinel risk tier WATCH',
+        decision: { code: 'TIER_WATCH', sent: false },
+      },
+      {
+        agentId: 'agent-2-keeper',
+        mode: 'simulation',
+        chainId: 84532,
+        txHash: null,
+        timestamp: Date.now(),
+        title: 'Keeper: reportStrategy not sent (TOO_SOON)',
+        decision: { code: 'TOO_SOON', sent: false },
+      },
+      {
+        agentId: 'agent-3b-rebalancer',
+        mode: 'simulation',
+        chainId: 84532,
+        txHash: null,
+        timestamp: Date.now(),
+        title: 'Rebalancer execute holds (NO_ALLOCATION_PROPOSAL)',
+        decision: { code: 'NO_ALLOCATION_PROPOSAL', sent: false },
+      },
+    ],
+  };
+}
+
+function liveAgentActivityFixture() {
+  const now = Date.now();
+  const ago = (ms) => new Date(now - ms).toISOString();
+  return {
+    ok: true,
+    schema: 'veriyield.agent-activity/v1',
+    updatedAt: ago(15_000),
+    stale: false,
+    persisted: true,
+    chainId: 84532,
+    vault: '0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2',
+    agents: [
+      {
+        agentId: 'agent-1-sentinel',
+        chainId: 84532,
+        status: 'live',
+        heartbeat: ago(60_000),
+        actions: [{ type: 'monitor_check', time: ago(60_000), chainId: 84532, txHash: null }],
+        limits: { maxDepegBps: 200, maxFeedAgeSeconds: 90000 },
+      },
+      {
+        agentId: 'agent-2-keeper',
+        chainId: 84532,
+        status: 'live',
+        heartbeat: ago(120_000),
+        actions: [{ type: 'poke (report + allocate)', time: ago(300_000), chainId: 84532, txHash: E2E_AGENT_TX }],
+        limits: { reportIntervalSeconds: 43200, epochMoveBps: 2500 },
+      },
+      {
+        agentId: 'agent-3b-rebalancer',
+        chainId: 84532,
+        status: 'paused',
+        heartbeat: ago(180_000),
+        actions: [{ type: 'setTargetDebt', time: ago(600_000), chainId: 84532, txHash: E2E_AGENT_TX }],
+        limits: { maxDeltaBps: 2500, minIdleBps: 0 },
+      },
+      {
+        agentId: 'agent-4-trading',
+        chainId: 84532,
+        status: 'live',
+        heartbeat: ago(45_000),
+        actions: [{ type: 'executeTrade', time: ago(240_000), chainId: 84532, txHash: E2E_AGENT_TX }],
+        limits: { maxTradeUsdc: 500, maxDrawdownPct: 3 },
+      },
+    ],
+    trading: {
+      pnl: {
+        daily: {
+          pnlUsdc: '14.25',
+          pnlPct: '0.48',
+          maxDrawdownPct: '0.35',
+          periodStart: ago(86_400_000),
+          periodEnd: ago(15_000),
+          markPrice: '1550.25',
+          markSource: {
+            feed: '0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1',
+            roundTime: ago(45_000),
+          },
+          markAge: 45,
+          shadowMainnetPnlUsdc: '13.80',
+          shadowMainnetPnlPct: '0.46',
+        },
+        sinceStart: {
+          pnlUsdc: '42.10',
+          pnlPct: '1.40',
+          maxDrawdownPct: '0.90',
+          periodStart: ago(4 * 86_400_000),
+          periodEnd: ago(15_000),
+          markPrice: '1550.25',
+          markSource: {
+            feed: '0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1',
+            roundTime: ago(45_000),
+          },
+          markAge: 45,
+          shadowMainnetPnlUsdc: '39.50',
+          shadowMainnetPnlPct: '1.32',
+        },
+      },
+    },
+  };
+}
+
+function fallbackChainStatusFixture() {
+  return {
+    ok: true,
+    schema: 'veriyield.chain-status/v1',
+    source: 'fallback-base-sepolia',
+    updatedAt: new Date().toISOString(),
+    stale: false,
+    chains: [
+      {
+        type: 'evm',
+        chainId: 84532,
+        name: 'Base Sepolia',
+        version: 'v1',
+        manifestStatus: 'deployed',
+        vault: '0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2',
+        explorer: 'https://sepolia.basescan.org',
+        displayStatus: 'live',
+        label: 'Live',
+        liveReadOk: true,
+      },
+    ],
+  };
+}
+
+function indexChainStatusFixture() {
+  return {
+    ok: true,
+    schema: 'veriyield.chain-status/v1',
+    source: 'index',
+    updatedAt: new Date().toISOString(),
+    stale: false,
+    chains: [
+      {
+        type: 'evm',
+        chainId: 84532,
+        name: 'Base Sepolia',
+        version: 'v1',
+        manifestStatus: 'deployed',
+        vault: '0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2',
+        explorer: 'https://sepolia.basescan.org',
+        displayStatus: 'live',
+        label: 'Live',
+        liveReadOk: true,
+      },
+      {
+        type: 'evm',
+        chainId: 421614,
+        name: 'Arbitrum Sepolia',
+        version: 'v2',
+        manifestStatus: 'planned',
+        vault: null,
+        explorer: 'https://sepolia.arbiscan.io',
+        displayStatus: 'coming_soon',
+        label: 'Coming soon',
+        liveReadOk: false,
+      },
+      {
+        type: 'evm',
+        chainId: 80002,
+        name: 'Polygon Amoy',
+        version: 'v1',
+        manifestStatus: 'retired',
+        vault: '0x6666666666666666666666666666666666666666',
+        explorer: 'https://amoy.polygonscan.com',
+        displayStatus: 'retired',
+        label: 'Retired',
+        liveReadOk: false,
+      },
+      {
+        type: 'svm',
+        chainId: 'solana-mainnet',
+        name: 'Solana',
+        version: 'kamino',
+        manifestStatus: 'deployed',
+        vault: null,
+        explorer: 'https://solscan.io',
+        displayStatus: 'solana_separate',
+        label: 'Solana dashboard',
+        liveReadOk: false,
+      },
+    ],
+  };
+}
+
+test('Agent status cards and Network Availability render honestly for simulation and live fixtures at 390x844', { timeout: 90000 }, async () => {
+  const sim = await openSession();
+  try {
+    await sim.page.setViewport({ width: 390, height: 844 });
+    await goto(sim.page, '/dashboard');
+    await expectText(sim.page, 'Simulation only');
+    const simBadges = await sim.page.$$eval('[data-testid^="agent-badge-"]', (nodes) => nodes.map((n) => n.textContent.trim()));
+    if (simBadges.length !== 4 || simBadges.some((b) => b !== 'Simulation only')) {
+      throw new Error('Simulation badges were not all Simulation only: ' + JSON.stringify(simBadges));
+    }
+    await expectText(sim.page, 'Network Availability');
+    const chainButtons = await sim.page.$$eval('[data-testid="chain-status-section"] button', (nodes) => nodes.length);
+    if (chainButtons !== 0) throw new Error('Chain status list rendered interactive buttons: ' + chainButtons);
+    const overflow = await sim.page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    if (overflow) throw new Error('Horizontal overflow in simulation view at 390x844');
+    await assertNeverSigned(sim);
+  } finally {
+    await sim.close();
+  }
+
+  const live = await openSession();
+  try {
+    live.scenario.agentActivityMode = 'live';
+    live.scenario.chainStatusMode = 'index';
+    await live.page.setViewport({ width: 390, height: 844 });
+    await goto(live.page, '/dashboard');
+    await expectText(live.page, 'Live (read-only)');
+    await expectText(live.page, '+$14.25');
+    await expectText(live.page, '+$42.10');
+    await expectText(live.page, 'Shadow mainnet (simulated)');
+    await expectText(live.page, 'Arbitrum Sepolia');
+    await expectText(live.page, 'Coming soon');
+    await expectText(live.page, 'Retired');
+    const txHref = await live.page.$eval('[data-testid="agent-card-keeper"] a', (a) => a.getAttribute('href'));
+    if (txHref !== `https://sepolia.basescan.org/tx/${E2E_AGENT_TX}`) {
+      throw new Error('Unexpected Keeper tx link: ' + txHref);
+    }
+    const overflow = await live.page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    if (overflow) throw new Error('Horizontal overflow in live view at 390x844');
+    await assertNeverSigned(live);
+  } finally {
+    await live.close();
+  }
+});
+
+
+test('Beta disclaimer follows the auto default: shown when disconnected, hidden on Base Sepolia', { timeout: 90000 }, async () => {
+  const disconnected = await openSession();
+  try {
+    await disconnected.page.setViewport({ width: 390, height: 844 });
+    await goto(disconnected.page, '/dashboard');
+    await expectText(disconnected.page, 'Beta: use at your own risk');
+    const overflow = await disconnected.page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    if (overflow) throw new Error('Horizontal overflow with beta banner at 390x844');
+    await assertNeverSigned(disconnected);
+  } finally {
+    await disconnected.close();
+  }
+
+  const sepolia = await openSepolia(() => {});
+  try {
+    await sepolia.page.waitForFunction(() => !document.querySelector('[data-testid="beta-disclaimer-banner"]'), { timeout: 15000 });
+    const ack = await sepolia.page.$('[data-testid="beta-deposit-ack"]');
+    if (ack) throw new Error('Testnet deposit showed the beta acknowledgement under auto');
+    await assertNeverSigned(sepolia);
+  } finally {
+    await sepolia.close();
   }
 });

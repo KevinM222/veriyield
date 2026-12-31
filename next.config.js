@@ -14,6 +14,7 @@ const nextConfig = {
     '/api/kamino-simulate': ['./node_modules/@orca-so/whirlpools-core/dist/nodejs/**/*'],
     '/api/solana-vault': ['./node_modules/@orca-so/whirlpools-core/dist/nodejs/**/*'],
     '/api/solana-vault-simulate': ['./node_modules/@orca-so/whirlpools-core/dist/nodejs/**/*'],
+    '/api/chain-status': ['./contracts/deployments/**/*'],
   },
   webpack: (config) => {
     config.resolve.fallback = {

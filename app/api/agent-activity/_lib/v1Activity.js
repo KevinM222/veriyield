@@ -24,13 +24,14 @@ async function cachedDayFlows(chain, cfg, nowSec, head) {
   const day = utcDayStart(nowSec);
   if (flowCache.day === day && flowCache.expires > nowMs && flowCache.flows) {
     if (flowCache.checkpoint != null && flowCache.checkpoint < head) {
-      const more = await vaultStrategyTransfers(chain, {
+      const more = await flowTransfers(chain, {
         asset: cfg.asset,
         vault: cfg.vault,
         strategy: cfg.tradingStrategy ?? cfg.aaveStrategy,
         fromBlock: flowCache.checkpoint + 1n,
         toBlock: head,
-      });
+      }, cfg);
+      if (chain._budgets?.some((b) => b.expired)) throw new Error('SCAN_BUDGET');
       flowCache.flows = [...flowCache.flows, ...more];
       flowCache.checkpoint = head;
     }
@@ -38,13 +39,14 @@ async function cachedDayFlows(chain, cfg, nowSec, head) {
   }
   const dayBlock = await blockAtOrBefore(chain, utcDayStart(nowSec));
   if (!dayBlock) throw new Error('day-start block unavailable');
-  const flows = await vaultStrategyTransfers(chain, {
+  const flows = await flowTransfers(chain, {
     asset: cfg.asset,
     vault: cfg.vault,
     strategy: cfg.tradingStrategy ?? cfg.aaveStrategy,
     fromBlock: dayBlock.number,
     toBlock: head,
-  });
+  }, cfg);
+  if (chain._budgets?.some((b) => b.expired)) throw new Error('SCAN_BUDGET');
   flowCache.day = day;
   flowCache.block = dayBlock;
   flowCache.flows = flows;
@@ -63,7 +65,7 @@ const KEEPER_ALLOC = parseAbi(['event Allocated(uint256 oldDebt, uint256 newDebt
 const TRADE_EVENT = parseAbi(['event TradeExecuted(bytes32 indexed intentId, address indexed tokenIn, address indexed tokenOut, uint256 amountIn, uint256 amountOut, uint256 oracleOut)'])[0];
 const FLAT_EVENT = parseAbi(['event PositionFlattened(bytes32 indexed intentId, address indexed tokenIn, uint256 amountIn, uint256 usdcOut)'])[0];
 
-function clientFrom(transport, cfg) {
+function clientFrom(transport, cfg, scope = []) {
   if (transport?.publicClient) return transport.publicClient;
   if (transport?.evmCall) {
     return {
@@ -80,17 +82,93 @@ function clientFrom(transport, cfg) {
       getTransaction: transport.getTransaction ?? (async () => null),
     };
   }
-  const urls = cfg.rpcUrls.map((u) => http(u, { timeout: 8_000 }));
+  const fetchFn = async (input, init = {}) => {
+    const signals = [...scope.map((b) => b.controller.signal), ...(init.signal ? [init.signal] : [])];
+    if (scope.some((b) => b.expired || b.controller.signal.aborted)) {
+      throw new DOMException('SCAN_BUDGET', 'AbortError');
+    }
+    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+    return globalThis.fetch(input, { ...init, ...(signal ? { signal } : {}) });
+  };
+  const urls = cfg.rpcUrls.map((u) => http(u, { timeout: 8_000, fetchFn }));
   const pc = createPublicClient({ chain: baseSepolia, transport: urls.length > 1 ? fallback(urls) : urls[0] });
+
+  // Publicnode serves archive logs over large ranges. Keep the primary RPC for state reads.
+  const designated =
+    cfg.logsRpcUrl ??
+    cfg.rpcUrls.find((u) => {
+      try { return new URL(u).hostname.endsWith('publicnode.com'); } catch { return false; }
+    }) ??
+    (cfg.rpcUrls.length > 1 ? cfg.rpcUrls[1] : cfg.rpcUrls[0]);
+  const logClient = createPublicClient({
+    chain: baseSepolia,
+    transport: http(designated, { timeout: 8_000, retryCount: 0, fetchFn }),
+    cacheTime: 0,
+  });
+  const logsWithBudgets = async (args, budgets = []) => {
+    for (let attempt = 0; ; attempt++) {
+      if (budgets.some((b) => b.expired)) throw new Error('SCAN_BUDGET');
+      try {
+        return await logClient.getLogs(args);
+      } catch (e) {
+        if (budgets.some((b) => b.expired)) throw new Error('SCAN_BUDGET');
+        if (isRateLimited(e)) {
+          if (attempt >= LOG_RATE_LIMIT_RETRIES) throw e;
+          await retryDelay(250 * (2 ** attempt), budgets);
+          continue;
+        }
+        // The primary node can still serve small recent log ranges.
+        const small = args.fromBlock != null && args.toBlock != null &&
+          typeof args.fromBlock === 'bigint' && typeof args.toBlock === 'bigint' &&
+          args.toBlock - args.fromBlock + 1n <= 200n;
+        if (small && designated !== cfg.rpcUrls[0]) {
+          const primary = createPublicClient({ chain: baseSepolia, transport: http(cfg.rpcUrls[0], { timeout: 8_000, retryCount: 0, fetchFn }) });
+          return primary.getLogs(args);
+        }
+        throw e;
+      }
+    }
+  };
   return {
     read: (address, abi, functionName, args, blockNumber) => pc.readContract({ address, abi, functionName, args, ...(blockNumber == null ? {} : { blockNumber }) }),
     getBlock: (args) => pc.getBlock(args ?? { blockTag: 'latest' }),
     getBlockNumber: () => pc.getBlockNumber(),
-    getLogs: (args) => pc.getLogs(args),
+    getLogs: (args) => logsWithBudgets(args),
+    _logsWithBudgets: logsWithBudgets,
     getTransactionReceipt: (args) => pc.getTransactionReceipt(args),
     getTransaction: (args) => pc.getTransaction(args),
+    _scoped: (budgets) => clientFrom(transport, cfg, budgets),
     _pc: pc,
   };
+}
+
+const LOG_RATE_LIMIT_RETRIES = 2;
+
+function isRateLimited(error) {
+  let e = error;
+  for (let i = 0; e && i < 8; i++, e = e.cause) {
+    if (Number(e.status) === 429 || Number(e.code) === 429 || Number(e.code) === -32005) return true;
+    const text = String(e.shortMessage ?? e.details ?? '') + ' ' + String(e.message ?? '').split('\n')[0];
+    if (/\b429\b|rate limit|too many requests/i.test(text)) return true;
+  }
+  return false;
+}
+
+function retryDelay(ms, budgets) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (budgets.some((b) => b.expired)) reject(new Error('SCAN_BUDGET'));
+      else resolve();
+    }, ms);
+    for (const b of budgets) {
+      b.promise.then(() => {
+        if (b.expired) {
+          clearTimeout(timer);
+          reject(new Error('SCAN_BUDGET'));
+        }
+      });
+    }
+  });
 }
 
 async function safe(fn) {
@@ -152,11 +230,611 @@ async function actionFromLog(chain, log, type, chainId) {
   };
 }
 
-export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, nowMs = Date.now() } = {}) {
-  const chain = clientFrom(transport, cfg);
+
+const REPORTER_LAST_REPORT_ABI = parseAbi(['function lastReport(address) view returns (uint256)']);
+const SCAN_BUDGET_MS = 9_000;
+const SCAN_CONCURRENCY = 3;
+export const REQUEST_DEADLINE_MS = 15_000;
+
+function actionScanCache() {
+  const root = globalThis;
+  if (!root.__veriyieldAgentActionScan) root.__veriyieldAgentActionScan = {};
+  return root.__veriyieldAgentActionScan;
+}
+
+function configFlag(cfg, names) {
+  for (const name of names) {
+    const parts = name.split('.');
+    let cur = cfg;
+    for (const part of parts) cur = cur?.[part];
+    if (typeof cur === 'boolean') return cur;
+  }
+  return null;
+}
+
+function createScanBudget(ms) {
+  let timer;
+  const controller = new AbortController();
+  const budget = {
+    expired: false,
+    controller,
+    promise: null,
+    stop: () => {
+      clearTimeout(timer);
+      if (!controller.signal.aborted) controller.abort();
+    },
+  };
+  budget.promise = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      budget.expired = true;
+      controller.abort();
+      resolve();
+    }, Math.max(0, ms));
+  });
+  return budget;
+}
+
+function budgetChain(chain, budget, { interrupt = false } = {}) {
+  const budgets = [...(chain._budgets ?? []), budget];
+  const base = chain._scoped ? chain._scoped(budgets) : chain;
+  const wrapped = { ...base, _budgets: budgets };
+  for (const name of ['read', 'getBlock', 'getBlockNumber', 'getLogs', 'getTransactionReceipt', 'getTransaction']) {
+    if (typeof base[name] !== 'function') continue;
+    wrapped[name] = (...args) => {
+      if (budgets.some((b) => b.expired)) return Promise.reject(new Error('SCAN_BUDGET'));
+      const result = name === 'getLogs' && base._logsWithBudgets
+        ? base._logsWithBudgets(args[0], budgets)
+        : base[name](...args);
+      if (!interrupt) return result;
+      return Promise.race([
+        result,
+        budget.promise.then(() => { throw new Error('SCAN_BUDGET'); }),
+      ]);
+    };
+  }
+  if (base._logsWithBudgets) wrapped._logsWithBudgets = (args, active) => base._logsWithBudgets(args, active);
+  return wrapped;
+}
+
+const PNL_MAX_CHUNKS = 200;
+const pnlCounters = new WeakMap();
+
+/** Apply one PnL chunk limit across the whole request, and bound each log range. */
+function flowClient(client, params, cfg) {
+  if (!client) return client;
+  const start = BigInt(params.fromBlock);
+  const end = BigInt(params.toBlock);
+  const size = BigInt(cfg.activity?.logChunkBlocks ?? 9_000);
+  const root = client._budgets?.[0] ?? client;
+  if (!pnlCounters.has(root)) pnlCounters.set(root, { chunks: 0 });
+  const counter = pnlCounters.get(root);
+  const configured = Number(cfg.activity?.pnlMaxChunks ?? PNL_MAX_CHUNKS);
+  const maxChunks = Number.isFinite(configured) && configured >= 0 ? Math.min(configured, PNL_MAX_CHUNKS) : PNL_MAX_CHUNKS;
+
+  if (end >= start) {
+    const needed = ((end - start) / size + 1n) * 2n;
+    if (needed + BigInt(counter.chunks) > BigInt(maxChunks)) throw new Error('PNL_CHUNK_CAP');
+  }
+
+  const pages = new Map();
+  async function queryPage(query, pageFrom, pageTo) {
+    const identity = [query.address, query.event?.name, query.args ?? null, String(pageFrom), String(pageTo)];
+    const key = JSON.stringify(identity);
+    if (!pages.has(key)) {
+      if (counter.chunks >= maxChunks) throw new Error('PNL_CHUNK_CAP');
+      counter.chunks += 1;
+      pages.set(key, Promise.resolve().then(() => client.getLogs({ ...query, fromBlock: pageFrom, toBlock: pageTo })));
+    }
+    return pages.get(key);
+  }
+
+  return {
+    ...client,
+    async getLogs(query) {
+      if (client._budgets?.some((b) => b.expired)) throw new Error('SCAN_BUDGET');
+      const from = BigInt(query.fromBlock);
+      const to = BigInt(query.toBlock);
+      const out = [];
+      // Larger configured ranges combine the helper's smaller default pages.
+      const grouped = Boolean(client._logsWithBudgets) && size > 9_000n && from >= start;
+      for (let cursor = from; cursor <= to;) {
+        let pageFrom = cursor;
+        let pageTo = cursor + size - 1n < to ? cursor + size - 1n : to;
+        if (grouped) {
+          pageFrom = start + ((cursor - start) / size) * size;
+          pageTo = pageFrom + size - 1n < end ? pageFrom + size - 1n : end;
+        }
+        const logs = await queryPage(query, pageFrom, pageTo);
+        for (const log of logs ?? []) {
+          if (log.blockNumber == null || (BigInt(log.blockNumber) >= from && BigInt(log.blockNumber) <= to)) out.push(log);
+        }
+        cursor = pageTo + 1n;
+      }
+      return out;
+    },
+  };
+}
+
+async function flowTransfers(client, params, cfg) {
+  const { vaultStrategyTransfers } = await import('../../../../scripts/agents/lib/logs.js');
+  return vaultStrategyTransfers(flowClient(client, params, cfg), params);
+}
+
+/** Estimate blocks from one observed block interval instead of repeated binary searches. */
+async function blockClock(chain, head, nowSec) {
+  const sampleBlocks = head > 9_000n ? 9_000n : head;
+  let secondsPerBlock = 0.2;
+  if (sampleBlocks > 0n) {
+    const sample = await chain.getBlock({ blockNumber: head - sampleBlocks });
+    const observed = (Number(nowSec) - Number(sample.timestamp)) / Number(sampleBlocks);
+    if (observed > 0) secondsPerBlock = observed;
+  }
+  return (timestamp) => {
+    const age = Math.max(0, Number(nowSec) - Number(timestamp));
+    const delta = BigInt(Math.round(age / secondsPerBlock));
+    return head > delta ? head - delta : 0n;
+  };
+}
+
+async function logsInRange(chain, query) {
+  try {
+    const logs = await chain.getLogs(query);
+    return { logs: logs ?? [], error: null };
+  } catch (e) {
+    return { logs: [], error: e instanceof Error ? e.message.split('\n')[0] : String(e) };
+  }
+}
+
+async function collectChunkActions(chain, specs, fromBlock, toBlock, cfg, match) {
+  const found = [];
+  const errors = [];
+  if (fromBlock > toBlock) return { actions: [], errors };
+  const sameAddress = specs.every((s) => String(s.address).toLowerCase() === String(specs[0].address).toLowerCase());
+  if (chain._pc && sameAddress && specs.length > 1) {
+    // One request for all events emitted by the same contract, through the existing RPC fallback.
+    const got = await logsInRange(chain, { address: specs[0].address, events: specs.map((s) => s.event), fromBlock, toBlock });
+    if (got.error) errors.push(got.error);
+    for (const log of got.logs) {
+      const spec = specs.find((s) => s.event.name === log.eventName);
+      if (spec) found.push({ log, type: spec.type });
+      else errors.push('unexpected log event ' + String(log.eventName ?? ''));
+    }
+  } else {
+    const results = await Promise.all(specs.map((spec) => logsInRange(chain, { address: spec.address, event: spec.event, fromBlock, toBlock })));
+    results.forEach((got, i) => {
+      if (got.error) errors.push(got.error);
+      for (const log of got.logs) found.push({ log, type: specs[i].type });
+    });
+  }
+  found.sort((a, b) => {
+    const diff = BigInt(b.log.blockNumber ?? 0) - BigInt(a.log.blockNumber ?? 0);
+    return diff > 0n ? 1 : diff < 0n ? -1 : 0;
+  });
+
+  // Read each transaction receipt and block once, even when one transaction emits several events.
+  const receipts = new Map();
+  const blocks = new Map();
+  const transactions = new Map();
+  const memo = (map, key, fn) => {
+    const k = String(key);
+    if (!map.has(k)) map.set(k, fn());
+    return map.get(k);
+  };
+  const cachedChain = {
+    ...chain,
+    getTransactionReceipt: (args) => memo(receipts, args.hash, () => chain.getTransactionReceipt(args)),
+    getBlock: (args) => memo(blocks, args.blockNumber, () => chain.getBlock(args)),
+    getTransaction: chain.getTransaction ? (args) => memo(transactions, args.hash, () => chain.getTransaction(args)) : undefined,
+  };
+  const actions = [];
+  for (const item of found) {
+    const action = await actionFromLog(cachedChain, item.log, item.type, cfg.chainId);
+    const readErrors = action.readErrors ?? [];
+    delete action.readErrors;
+    errors.push(...readErrors);
+    if (match(action)) actions.push(action);
+  }
+  return { actions: dedupeActions(actions), errors };
+}
+
+function makeLimiter(limit, budget) {
+  let active = 0;
+  const waiting = [];
+  return async (fn) => {
+    if (active >= limit) {
+      await new Promise((resolve) => waiting.push(resolve));
+    } else {
+      active += 1;
+    }
+    try {
+      if (budget.expired) throw new Error('SCAN_BUDGET');
+      return await fn();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active -= 1;
+    }
+  };
+}
+
+function rangeAround(center, chunk, head, windowStart) {
+  const half = chunk / 2n;
+  let from = center > half ? center - half : 0n;
+  let to = from + chunk - 1n;
+  if (to > head) {
+    to = head;
+    from = to >= chunk - 1n ? to - chunk + 1n : 0n;
+  }
+  if (from < windowStart) from = windowStart;
+  return { from, to };
+}
+
+async function scanLatestAction(chain, {
+  specs, match, cfg, head, windowStart, chunk, cacheKey,
+  hintBlock = null, budget, limit, progress, windowCutoff = null, nowSec = null,
+}) {
+  const cache = actionScanCache();
+  let cached = cache[cacheKey];
+  const withinWindow = (action) => {
+    if (windowCutoff == null || !action?.time) return true;
+    return Date.parse(action.time) / 1000 >= Number(windowCutoff);
+  };
+  if (cacheKey === 'keeper' && cached && !cached.empty) {
+    if (cached.block > head || !cached.action || !withinWindow(cached.action) ||
+        (cached.expiresAt != null && nowSec != null && Number(nowSec) > cached.expiresAt)) {
+      cached = null;
+    } else if (!match(cached.action)) {
+      cached = null;
+    }
+  }
+  const readChunk = async (range) => {
+    const result = await limit(() => collectChunkActions(chain, specs, range.from, range.to, cfg, match));
+    if (!budget.expired && result.actions.some(withinWindow)) {
+      progress.actions = dedupeActions([...progress.actions, ...result.actions.filter(withinWindow)])
+        .sort((a, b) => Number(BigInt(b.blockNumber ?? 0) - BigInt(a.blockNumber ?? 0)))
+        .slice(0, 10);
+    }
+    return result;
+  };
+  const remember = (actions, cacheBlock = null) => {
+    const latest = actions[0];
+    if (!budget.expired && latest?.blockNumber != null) {
+      const entry = { block: cacheBlock ?? BigInt(latest.blockNumber), action: latest, actions, head };
+      if (cacheKey === 'keeper' && latest.time && windowCutoff != null && nowSec != null) {
+        // Keep the last found action only until it leaves the keeper's live window.
+        entry.expiresAt = Date.parse(latest.time) / 1000 + (Number(nowSec) - Number(windowCutoff));
+      }
+      cache[cacheKey] = entry;
+    }
+  };
+  const success = (actions) => ({ actions, complete: true, reason: null, errors: [] });
+
+  if (cached && cached.head <= head && (cached.empty || ((cached.block >= windowStart || cacheKey === 'keeper') && cached.action))) {
+    // Warm scan: only blocks newer than the previously scanned head.
+    let end = head;
+    let failed = false;
+    const lower = cached.empty ? cached.head + 1n : cached.head;
+    const newer = [];
+    while (end >= lower) {
+      const ranges = [];
+      let cursor = end;
+      while (cursor >= lower && ranges.length < SCAN_CONCURRENCY) {
+        const from = cursor >= chunk - 1n && cursor - chunk + 1n > lower ? cursor - chunk + 1n : lower;
+        ranges.push({ from, to: cursor });
+        cursor = from - 1n;
+      }
+      const results = await Promise.all(ranges.map(readChunk));
+      for (const r of results) {
+        if (r.errors.length) { failed = true; break; }
+        if (r.actions.length) { newer.push(...r.actions); break; }
+      }
+      if (failed || newer.length) break;
+      end = ranges[ranges.length - 1].from - 1n;
+    }
+    if (!failed) {
+      if (newer.length) {
+        remember(newer);
+        return success(newer.slice(0, 10));
+      }
+      if (cached.empty) {
+        // An empty result covered the window at the previous head. Recheck only if needed below.
+        if (cached.head >= windowStart) {
+          if (!budget.expired) cache[cacheKey] = { ...cached, head };
+          return success([]);
+        }
+      } else {
+        if (!budget.expired) cache[cacheKey] = { ...cached, head };
+        return success(cached.actions ?? [cached.action]);
+      }
+    }
+  }
+
+  // The Reporter timestamp is only a hint. Always scan newest first from head
+  // through the hint chunk, then continue backward if no action was found.
+  const errors = [];
+  const inHintPhase = hintBlock != null && hintBlock >= windowStart && hintBlock <= head;
+  const lower = inHintPhase ? rangeAround(hintBlock, chunk, head, windowStart).from : windowStart;
+
+  const scanDown = async (end, stop) => {
+    let cursorEnd = end;
+    while (cursorEnd >= stop) {
+      const ranges = [];
+      let cursor = cursorEnd;
+      while (cursor >= stop && ranges.length < SCAN_CONCURRENCY) {
+        const from = cursor >= chunk - 1n && cursor - chunk + 1n > stop ? cursor - chunk + 1n : stop;
+        ranges.push({ from, to: cursor });
+        if (from === 0n) break;
+        cursor = from - 1n;
+      }
+      const results = await Promise.allSettled(ranges.map(readChunk));
+      for (const settled of results) {
+        if (settled.status === 'rejected') {
+          errors.push(budget.expired ? 'SCAN_BUDGET' : String(settled.reason?.message ?? settled.reason));
+        } else if (settled.value.errors.length) {
+          errors.push(...settled.value.errors);
+        } else {
+          const actions = settled.value.actions.filter(withinWindow);
+          if (actions.length) {
+            remember(actions);
+            return success(actions.slice(0, 10));
+          }
+        }
+        if (errors.length) {
+          return {
+            actions: [...progress.actions],
+            complete: false,
+            reason: budget.expired ? 'SCAN_BUDGET' : 'log scan failed before covering the live window',
+            errors,
+          };
+        }
+      }
+      const last = ranges[ranges.length - 1];
+      if (last.from <= stop) break;
+      cursorEnd = last.from - 1n;
+    }
+    return null;
+  };
+
+  if (inHintPhase) {
+    const found = await scanDown(head, lower);
+    if (found) return found;
+    if (lower > windowStart) {
+      const fallback = await scanDown(lower - 1n, windowStart);
+      if (fallback) return fallback;
+    }
+  } else {
+    const found = await scanDown(head, windowStart);
+    if (found) return found;
+  }
+
+  // The initial lower bound is estimated. Verify it against the actual block
+  // timestamp and extend backward until the full live window is covered.
+  if (windowCutoff != null) {
+    let boundary = windowStart;
+    while (boundary > 0n) {
+      const block = await safe(() => chain.getBlock({ blockNumber: boundary }));
+      if (!block.ok) {
+        return {
+          actions: [...progress.actions],
+          complete: false,
+          reason: budget.expired ? 'SCAN_BUDGET' : 'live-window start block unavailable: ' + block.e,
+          errors: [block.e],
+        };
+      }
+      if (Number(block.v.timestamp) < Number(windowCutoff)) break;
+      const to = boundary - 1n;
+      const from = to >= chunk - 1n ? to - chunk + 1n : 0n;
+      const found = await scanDown(to, from);
+      if (found) return found;
+      boundary = from;
+    }
+  }
+  if (!budget.expired) {
+    cache[cacheKey] = { empty: true, head, block: head, actions: [], action: null };
+  }
+  return success([]);
+}
+
+async function keeperHintTime(chain, cfg, nowSec, windowSeconds) {
+  const reporter = cfg.reporter ?? '0x57be0545518ea564dee1e359719e7541fd701c3a';
+  const strategy = cfg.aaveStrategy ?? '0x901a7b8633e3d5b90781bb80e4ed6f5ecef7ebfd';
+  const read = await safe(() => chain.read(reporter, REPORTER_LAST_REPORT_ABI, 'lastReport', [strategy]));
+  if (!read.ok || read.v == null) return null;
+  const ts = Number(read.v);
+  if (!Number.isFinite(ts) || ts <= 0) return null;
+  if (Number(nowSec) - ts > Number(windowSeconds) || ts > Number(nowSec)) return null;
+  return ts;
+}
+
+async function scanAgentActivity({ chain: baseChain, cfg, head, nowSec, logChunk, signer3b, requestStartedAt, skip = {}, requestDeadlineMs = REQUEST_DEADLINE_MS }) {
+  const keeperWindowSeconds = 2 * (cfg.activity?.keeperCadenceSeconds ?? 43_200);
+  const rebalancerWindowSeconds = cfg.activity?.rebalancerLiveWindowSeconds ?? 86_400;
+  const requested = Number(cfg.activity?.scanBudgetMs ?? SCAN_BUDGET_MS);
+  const budgetMs = Math.min(
+    Number.isFinite(requested) && requested >= 0 ? requested : SCAN_BUDGET_MS,
+    Math.max(0, requestDeadlineMs - (Date.now() - requestStartedAt)),
+  );
+  const budget = createScanBudget(budgetMs);
+  const chain = budgetChain(baseChain, budget);
+  // One shared limit keeps the combined keeper and rebalancer scans within a small RPC load.
+  const limit = makeLimiter(SCAN_CONCURRENCY, budget);
+  const progress = { keeper: { actions: [] }, rebalancer3b: { actions: [] } };
+  const results = { keeper: null, rebalancer3b: null };
+
+  const timedOut = (key) => ({
+    actions: [...progress[key].actions],
+    complete: false,
+    reason: 'SCAN_BUDGET',
+    errors: [],
+  });
+
+  const run = async () => {
+    const skipped = () => ({ actions: [], complete: true, reason: null, errors: [], skipped: true });
+    for (const key of ['keeper', 'rebalancer3b']) {
+      if (skip[key]) results[key] = skipped();
+    }
+    if (skip.keeper && skip.rebalancer3b) return;
+    const clock = await blockClock(chain, head, nowSec);
+    const keeperWindowStart = clock(nowSec - keeperWindowSeconds - 10);
+    const rebalancerWindowStart = clock(nowSec - rebalancerWindowSeconds - 10);
+    const cachedKeeper = actionScanCache().keeper;
+    const warmKeeper = Boolean(
+      cachedKeeper?.action && cachedKeeper.head <= head &&
+      cachedKeeper.action.time &&
+      Date.parse(cachedKeeper.action.time) / 1000 >= nowSec - keeperWindowSeconds &&
+      isKeeperAction({ txTo: cachedKeeper.action.to, keeper: cfg.keeper })
+    );
+    const hintTime = warmKeeper || skip.keeper ? null : await keeperHintTime(chain, cfg, nowSec, keeperWindowSeconds);
+    const keeperTask = skip.keeper ? Promise.resolve() : scanLatestAction(chain, {
+      specs: [
+        { address: cfg.keeper, event: KEEPER_REPORTED, type: 'poke.report' },
+        { address: cfg.keeper, event: KEEPER_ALLOC, type: 'poke.allocate' },
+      ],
+      match: (action) => isKeeperAction({ txTo: action.to, keeper: cfg.keeper }),
+      cfg, head, windowStart: keeperWindowStart, chunk: logChunk, cacheKey: 'keeper',
+      hintBlock: hintTime != null ? clock(hintTime) : null,
+      windowCutoff: nowSec - keeperWindowSeconds, nowSec,
+      budget, limit, progress: progress.keeper,
+    }).then((r) => { if (!budget.expired) results.keeper = r; });
+
+    const rebTask = skip.rebalancer3b ? Promise.resolve() : scanLatestAction(chain, {
+      specs: [
+        { address: cfg.guard, event: ALLOC_EVENT, type: 'setTargetDebt' },
+        { address: cfg.guard, event: ALLOC_REQ, type: 'setTargetDebt' },
+      ],
+      match: (action) => isRebalancer3bAction({
+        txFrom: action.from, txTo: action.to, eventCaller: action.caller,
+        signer: signer3b, guard: cfg.guard, keeper: cfg.keeper,
+      }),
+      cfg, head, windowStart: rebalancerWindowStart, chunk: logChunk, cacheKey: 'rebalancer3b',
+      budget, limit, progress: progress.rebalancer3b,
+    }).then((r) => { if (!budget.expired) results.rebalancer3b = r; });
+
+    await Promise.all([keeperTask, rebTask]);
+  };
+
+  try {
+    await Promise.race([run(), budget.promise]);
+  } catch (e) {
+    const message = e instanceof Error ? e.message.split('\n')[0] : String(e);
+    for (const key of ['keeper', 'rebalancer3b']) {
+      if (!results[key]) {
+        results[key] = budget.expired ? timedOut(key) : {
+          actions: [...progress[key].actions], complete: false,
+          reason: 'live-window start block unavailable: ' + message,
+          errors: [message],
+        };
+      }
+    }
+  } finally {
+    budget.stop();
+  }
+  return {
+    keeperScan: results.keeper ?? timedOut('keeper'),
+    rebScan: results.rebalancer3b ?? timedOut('rebalancer3b'),
+    keeperWindowSeconds,
+    rebalancerWindowSeconds,
+  };
+}
+
+export function requestDeadline(cfg) {
+  const value = Number(cfg?.activity?.requestDeadlineMs ?? REQUEST_DEADLINE_MS);
+  return Number.isFinite(value) && value >= 0 ? Math.min(value, REQUEST_DEADLINE_MS) : REQUEST_DEADLINE_MS;
+}
+
+export function timedOutActivity({ cfg = loadAgentsConfig(), nowMs = Date.now(), snapshot = null } = {}) {
+  const paused = Boolean(snapshot?.paused);
+  const disabled = {
+    keeper: configFlag(cfg, ['keeperEnabled', 'activity.keeperEnabled', 'keeper.enabled']) === false,
+    rebalancer3b: configFlag(cfg, ['rebalancerEnabled', 'activity.rebalancerEnabled', 'rebalancer.enabled']) === false,
+  };
+  const agents = {};
+  for (const key of ['sentinel', 'keeper', 'rebalancer3b', 'trading4']) {
+    const previous = snapshot?.agents?.[key];
+    if (previous) {
+      agents[key] = previous;
+      continue;
+    }
+    const fixed = paused ? 'paused' : disabled[key] ? 'off' : null;
+    agents[key] = {
+      chainId: cfg.chainId,
+      heartbeat: null,
+      status: fixed ?? 'unknown',
+      statusReason: fixed ? null : 'SCAN_BUDGET',
+      lastActions: [],
+      limits: {},
+      partial: !fixed,
+      errors: fixed ? [] : ['SCAN_BUDGET'],
+    };
+  }
+  const trading = agents.trading4;
+  agents.trading4 = {
+    ...trading,
+    pnl: { ...(trading.pnl ?? {}), dailyPnl: null, dailyPnlUsdc: null, dailyPnlPct: null, dailyPnlReason: 'SCAN_BUDGET' },
+    dailyPnlReason: 'SCAN_BUDGET',
+    partial: true,
+    errors: [...new Set([...(trading.errors ?? []), 'SCAN_BUDGET'])],
+  };
+  return {
+    schema: ACTIVITY_SCHEMA,
+    readAtMs: nowMs,
+    chainId: cfg.chainId,
+    vault: String(cfg.vault ?? '').toLowerCase(),
+    sentinel: null,
+    agents,
+    entries: [],
+    errors: ['SCAN_BUDGET'],
+    partial: true,
+    reads: { vault: false, keeper: false, guard: false },
+    blockNumber: snapshot?.blockNumber ?? null,
+    facts: { totalAssets: null, totalIdle: null },
+    historyWindow: activityHistoryWindow(cfg, null),
+  };
+}
+
+function activityHistoryWindow(cfg, head) {
+  const keeperSeconds = 2 * (cfg.activity?.keeperCadenceSeconds ?? 43_200);
+  const rebSeconds = cfg.activity?.rebalancerLiveWindowSeconds ?? 86_400;
+  const tradingBlocks = BigInt(cfg.activity?.logLookbackBlocks ?? 50_000);
+  return {
+    kind: 'agent-live-windows',
+    // The legacy fields describe the trading agent's block lookback only.
+    blocks: tradingBlocks.toString(),
+    fromBlock: head == null ? null : (head > tradingBlocks ? head - tradingBlocks : 0n).toString(),
+    keeperSeconds,
+    rebalancer3bSeconds: rebSeconds,
+    tradingBlocks: tradingBlocks.toString(),
+    note: 'Keeper searches up to ' + keeperSeconds + ' seconds and Rebalancer 3B up to ' + rebSeconds +
+      ' seconds by block timestamp, stopping at the latest attributed action. Trading uses the last ' +
+      tradingBlocks + ' blocks. PnL flow scans are separate.',
+  };
+}
+
+export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, nowMs = Date.now(), startedAt = Date.now() } = {}) {
+  const deadlineMs = requestDeadline(cfg);
+  const budget = createScanBudget(Math.max(0, deadlineMs - (Date.now() - startedAt)));
+  const state = { snapshot: null };
+  try {
+    const chain = budgetChain(clientFrom(transport, cfg), budget, { interrupt: true });
+    return await Promise.race([
+      collectWithinDeadline({ cfg, nowMs, chain, budget, state, startedAt, deadlineMs }),
+      budget.promise.then(() => new Promise((resolve) => {
+        // Let interrupted reads settle into a structured partial response first.
+        setTimeout(resolve, 100);
+      })).then(() => state.result ?? timedOutActivity({ cfg, nowMs, snapshot: state.snapshot })),
+    ]);
+  } finally {
+    budget.stop();
+  }
+}
+
+async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget, state, startedAt: requestStartedAt, deadlineMs }) {
   const errors = [];
   const blockR = await safe(() => chain.getBlock({ blockTag: 'latest' }));
-  if (!blockR.ok) throw new Error('block read failed');
+  if (!blockR.ok) {
+    if (requestBudget.expired) return timedOutActivity({ cfg, nowMs });
+    throw new Error('block read failed');
+  }
   const nowSec = Number(blockR.v.timestamp);
   const heartbeat = isoFromSeconds(nowSec);
   const head = blockR.v.number ?? (await chain.getBlockNumber());
@@ -164,7 +842,7 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
   const lookback = BigInt(cfg.activity.logLookbackBlocks ?? 50_000);
   const logChunk = BigInt(cfg.activity.logChunkBlocks ?? 9_000);
   const fromBlock = head > lookback ? head - lookback : 0n;
-  const historyWindow = { kind: 'recent-history', blocks: lookback.toString(), fromBlock: fromBlock.toString(), note: 'lastActions use this recent window; PnL flow scans are separate' };
+  const historyWindow = activityHistoryWindow(cfg, head);
 
   const vaultAssets = await safe(() => chain.read(cfg.vault, vaultAbi, 'totalAssets', undefined, pin));
   const vaultIdle = await safe(() => chain.read(cfg.vault, vaultAbi, 'totalIdle', undefined, pin));
@@ -247,49 +925,44 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
   };
   const sentinel = evaluateSentinel(snapshot, sentinelPolicyFromConfig(cfg));
 
-  const keeperReported = await logsFor(chain, cfg.keeper, KEEPER_REPORTED, fromBlock, head, logChunk);
-  const keeperAllocLogs = await logsFor(chain, cfg.keeper, KEEPER_ALLOC, fromBlock, head, logChunk);
-  const guardExec = await logsFor(chain, cfg.guard, ALLOC_EVENT, fromBlock, head, logChunk);
-  const guardReq = await logsFor(chain, cfg.guard, ALLOC_REQ, fromBlock, head, logChunk);
-  const keeperLogErrors = [...keeperReported.errors, ...keeperAllocLogs.errors];
-  const rebLogErrors = [...guardExec.errors, ...guardReq.errors];
-  // Receipt and block read errors are appended after actions are built.
-  const keeperLogs = [
-    ...keeperReported.logs.map((l) => ({ log: l, type: 'poke.report' })),
-    ...keeperAllocLogs.logs.map((l) => ({ log: l, type: 'poke.allocate' })),
-  ];
-  const rebLogs = [
-    ...guardExec.logs.map((l) => ({ log: l, type: 'setTargetDebt' })),
-    ...guardReq.logs.map((l) => ({ log: l, type: 'allocationRequested' })),
-  ];
-
-  const keeperActions = [];
-  const keeperReadErrors = [];
-  for (const x of keeperLogs.slice(-20)) {
-    const action = await actionFromLog(chain, x.log, x.type, cfg.chainId);
-    keeperReadErrors.push(...(action.readErrors ?? []));
-    delete action.readErrors;
-    if (isKeeperAction({ txTo: action.to, keeper: cfg.keeper })) keeperActions.push(action);
-  }
-  const rebActions = [];
-  const rebReadErrors = [];
-  for (const x of rebLogs.slice(-20)) {
-    const action = await actionFromLog(chain, x.log, x.type === 'allocationRequested' ? 'setTargetDebt' : x.type, cfg.chainId);
-    rebReadErrors.push(...(action.readErrors ?? []));
-    delete action.readErrors;
-    if (isRebalancer3bAction({
-      txFrom: action.from,
-      txTo: action.to,
-      eventCaller: action.caller,
-      signer: signer3b,
-      guard: cfg.guard,
-      keeper: cfg.keeper,
-    })) rebActions.push(action);
-  }
-  keeperLogErrors.push(...keeperReadErrors);
-  rebLogErrors.push(...rebReadErrors);
-  const keeperLast = dedupeActions(keeperActions).slice(-10);
-  const rebLast = dedupeActions(rebActions).slice(-10);
+  const paused = Boolean(vaultShut.ok && vaultShut.v);
+  const keeperEnabled = configFlag(cfg, ['keeperEnabled', 'activity.keeperEnabled', 'keeper.enabled']) ?? true;
+  const rebalancerEnabled = configFlag(cfg, ['rebalancerEnabled', 'activity.rebalancerEnabled', 'rebalancer.enabled']) ?? true;
+  state.snapshot = { paused, blockNumber: String(head) };
+  const skip = {
+    keeper: paused || !keeperEnabled || (keeperAlloc.ok && !keeperAlloc.v),
+    rebalancer3b: paused || !rebalancerEnabled || !signer3b || (rebAlloc.ok && !rebAlloc.v),
+  };
+  const { keeperScan, rebScan, keeperWindowSeconds, rebalancerWindowSeconds } = await scanAgentActivity({
+    chain, cfg, head, nowSec, logChunk, signer3b, requestStartedAt, skip,
+    // Leave part of the overall deadline for the PnL scan.
+    requestDeadlineMs: Math.max(0, deadlineMs - Math.min(3_000, Math.floor(deadlineMs / 5))),
+  });
+  state.snapshot.agents = Object.fromEntries(
+    [['keeper', keeperScan], ['rebalancer3b', rebScan]].map(([key, scan]) => [key, {
+      chainId: cfg.chainId,
+      heartbeat,
+      status: paused ? 'paused' : skip[key] ? 'off' : (!scan.complete ? 'unknown' :
+        deriveAgentStatus({
+          paused: false,
+          authorized: true,
+          lastActionAtSec: latestActionTimeSec(scan.actions),
+          nowSec,
+          liveWindowSeconds: key === 'keeper' ? keeperWindowSeconds : rebalancerWindowSeconds,
+          scanComplete: scan.complete,
+          holdingWhenNoAction: key === 'rebalancer3b',
+        })),
+      statusReason: scan.reason ?? null,
+      lastActions: scan.actions,
+      limits: {},
+      partial: !scan.complete,
+      errors: scan.errors,
+    }])
+  );
+  const keeperLogErrors = [...keeperScan.errors];
+  const rebLogErrors = [...rebScan.errors];
+  const keeperLast = keeperScan.actions;
+  const rebLast = rebScan.actions;
 
   let trading = {
     chainId: cfg.chainId,
@@ -330,13 +1003,13 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
       computed.sinceStartReason = NO_INCEPTION;
       if (inception?.block != null) {
         const { vaultStrategyTransfers } = await import('../../../../scripts/agents/lib/logs.js');
-        const after = await vaultStrategyTransfers(chain, {
+        const after = await flowTransfers(chain, {
           asset: cfg.asset,
           vault: cfg.vault,
           strategy: cfg.aaveStrategy,
           fromBlock: BigInt(inception.block) + 1n,
           toBlock: head,
-        });
+        }, cfg);
         const since = sinceStartFromSnapshot({ equityNow: assetsNow.v, snapshot: inception, flowsAfter: after });
         computed.sinceStart = since.sinceStart;
         computed.sinceStartReason = since.reason;
@@ -411,13 +1084,13 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
         const dayBlock = chain._pc ? await blockAtOrBefore(chain._pc, utcDayStart(nowSec)) : null;
         if (!dayBlock) flowsIncomplete = true;
         else {
-          const scanned = await vaultStrategyTransfers(chain._pc, {
+          const scanned = await flowTransfers(chain, {
             asset: cfg.asset,
             vault: cfg.vault,
             strategy: cfg.tradingStrategy,
             fromBlock: dayBlock.number,
             toBlock: head,
-          });
+          }, cfg);
           flows.push(...scanned);
         }
       } catch (e) {
@@ -440,13 +1113,13 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
       if (inception?.block != null && !flowsIncomplete && !gasUnknown && chain._pc) {
         try {
           const { vaultStrategyTransfers } = await import('../../../../scripts/agents/lib/logs.js');
-          const after = await vaultStrategyTransfers(chain._pc, {
+          const after = await flowTransfers(chain, {
             asset: cfg.asset,
             vault: cfg.vault,
             strategy: cfg.tradingStrategy,
             fromBlock: BigInt(inception.block) + 1n,
             toBlock: head,
-          });
+          }, cfg);
           const since = sinceStartFromSnapshot({ equityNow: eq, snapshot: inception, flowsAfter: after, gasUsdc: gas });
           computed.sinceStart = since.sinceStart;
           computed.sinceStartReason = since.reason;
@@ -528,10 +1201,14 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
       status: deriveAgentStatus({
         paused: Boolean(vaultShut.ok && vaultShut.v),
         authorized: Boolean(preview.ok && keeperAlloc.ok && keeperAlloc.v),
+        enabled: configFlag(cfg, ['keeperEnabled', 'activity.keeperEnabled', 'keeper.enabled']) ?? true,
         lastActionAtSec: latestActionTimeSec(keeperLast),
         nowSec,
-        liveWindowSeconds: 2 * (cfg.activity?.keeperCadenceSeconds ?? 43_200),
+        liveWindowSeconds: keeperWindowSeconds,
+        scanComplete: keeperScan.complete,
+        holdingWhenNoAction: false,
       }),
+      statusReason: keeperScan.complete ? null : (keeperScan.reason ?? 'scan did not cover the live window'),
       lastActions: keeperLast,
       limits: {
         reportIntervalSeconds: 43200,
@@ -541,7 +1218,7 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
         isAllocator: keeperAlloc.ok ? keeperAlloc.v : null,
       },
       preview: preview.ok ? { canReport: preview.v[0], canAllocate: preview.v[1], currentDebt: usdcToDecimal(preview.v[2]), targetDebt: usdcToDecimal(preview.v[3]) } : null,
-      partial: keeperLogErrors.length > 0,
+      partial: keeperLogErrors.length > 0 || keeperScan.complete === false,
       errors: keeperLogErrors,
     },
     rebalancer3b: {
@@ -550,10 +1227,14 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
       status: deriveAgentStatus({
         paused: Boolean(vaultShut.ok && vaultShut.v),
         authorized: Boolean(signer3b && rebAlloc.ok && rebAlloc.v),
+        enabled: configFlag(cfg, ['rebalancerEnabled', 'activity.rebalancerEnabled', 'rebalancer.enabled']) ?? true,
         lastActionAtSec: latestActionTimeSec(rebLast),
         nowSec,
-        liveWindowSeconds: cfg.activity?.rebalancerLiveWindowSeconds ?? 86_400,
+        liveWindowSeconds: rebalancerWindowSeconds,
+        scanComplete: rebScan.complete,
+        holdingWhenNoAction: true,
       }),
+      statusReason: rebScan.complete ? null : (rebScan.reason ?? 'scan did not cover the live window'),
       lastActions: rebLast,
       signer: signer3b,
       isAllocator: rebAlloc.ok ? rebAlloc.v : null,
@@ -567,11 +1248,62 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
             maxLossBps: configs.v.maxLossBps == null ? 10 : Number(configs.v.maxLossBps),
           }
         : null,
-      partial: rebLogErrors.length > 0,
+      partial: rebLogErrors.length > 0 || rebScan.complete === false,
       errors: rebLogErrors,
     },
     trading4: trading,
   };
+
+  for (const [key, agent, scan] of [
+    ['keeper', agents.keeper, keeperScan],
+    ['rebalancer3b', agents.rebalancer3b, rebScan],
+  ]) {
+    const enabled = key === 'keeper' ? keeperEnabled : rebalancerEnabled;
+    const authFailed = key === 'keeper'
+      ? (!keeperAlloc.ok || (!preview.ok && Boolean(keeperAlloc.ok && keeperAlloc.v)))
+      : Boolean(signer3b && !rebAlloc.ok);
+    const fixed = paused ? 'paused' : !enabled ? 'off' : skip[key] ? 'off' : null;
+
+    if (fixed) {
+      agent.status = fixed;
+      agent.statusReason = null;
+      continue;
+    }
+    if (!scan.complete || scan.errors.length) {
+      agent.status = 'unknown';
+      agent.partial = true;
+      agent.statusReason = scan.reason ?? 'scan did not cover the live window';
+    }
+    if (authFailed) {
+      agent.status = 'unknown';
+      agent.partial = true;
+      const error = 'authorization read failed';
+      agent.statusReason = requestBudget.expired ? 'SCAN_BUDGET' : error;
+      agent.errors = [...agent.errors, error];
+    }
+  }
+
+  const pnlCap = [...(trading.errors ?? []), ...(trading.logErrors ?? [])].some((e) => String(e).includes('PNL_CHUNK_CAP'));
+  if ((requestBudget.expired && (!trading.pnl || trading.pnl.dailyPnlUsdc == null || trading.partial)) || pnlCap ||
+      (requestBudget.expired && trading.partial)) {
+    const reason = requestBudget.expired ? 'SCAN_BUDGET' : 'PNL_CHUNK_CAP';
+    trading.pnl = {
+      equityUsdc: null,
+      sinceStartPnlUsdc: null,
+      ...(trading.pnl ?? {}),
+      dailyPnl: null,
+      dailyPnlUsdc: null,
+      dailyPnlPct: null,
+      dailyPnlReason: reason,
+    };
+    trading.dailyPnlReason = reason;
+    trading.partial = true;
+    trading.errors = [...new Set([...(trading.errors ?? []), reason])];
+  }
+  if (requestBudget.expired) {
+    trading.partial = true;
+    trading.errors = [...new Set([...(trading.errors ?? []), 'SCAN_BUDGET'])];
+  }
 
   const entries = [];
   const ts = nowMs;
@@ -627,7 +1359,7 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
   for (const a of rebLast) pushAction(a, 'agent-3b-rebalancer', 'rebalancer_action', 'Rebalancer ' + a.type, (signer3b ?? cfg.guard).toLowerCase());
   for (const a of trading.lastActions ?? []) pushAction(a, 'agent-4-trading', 'trading_action', 'Trading ' + a.type, (trader ?? cfg.tradingStrategy ?? cfg.vault).toLowerCase());
 
-  return {
+  const result = {
     schema: ACTIVITY_SCHEMA,
     readAtMs: nowMs,
     chainId: cfg.chainId,
@@ -636,7 +1368,8 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
     agents,
     entries,
     errors: [...errors, ...keeperLogErrors, ...rebLogErrors, ...(trading.errors ?? [])],
-    partial: keeperLogErrors.length + rebLogErrors.length + (trading.errors?.length ?? 0) > 0,
+    partial: requestBudget.expired || agents.keeper.partial || agents.rebalancer3b.partial ||
+      keeperLogErrors.length + rebLogErrors.length + (trading.errors?.length ?? 0) > 0 || keeperScan.complete === false || rebScan.complete === false,
     reads: { vault: vaultAssets.ok, keeper: preview.ok, guard: configs.ok },
     blockNumber: snapshot.blockNumber,
     facts: {
@@ -645,6 +1378,9 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
     },
     historyWindow,
   };
+  state.result = result;
+  state.snapshot = { ...state.snapshot, agents };
+  return result;
 }
 
 export function buildV1ActivityResponse(run, query, { nowMs, stale, runner }) {
