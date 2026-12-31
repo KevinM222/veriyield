@@ -153,6 +153,12 @@ An expired recipient proposal is replaced by a new round. The recipient still ch
 
 `DeployFullStack` phases `schedule` and `post-delay` require the broadcaster to be the candidate owner. A Safe owner cannot sign those phases by broadcasting from one key. `BuildFullStackSafe` writes Safe Transaction Builder JSON and calldata for the same schedule, execute, and `enableTwoKeyShutdown` calls. The builder does not sign. Evidence: `contracts/test/SafeBuilder.t.sol`.
 
+## Yearn-2. Official Yearn governance can set a protocol fee on our strategies and vaults
+
+**Status:** Documented. Accepted on Ethereum, Base, Arbitrum, and Avalanche, where Yearn already deployed V3.1.1.
+
+On those four chains the VaultFactory `0x311de24e48C360B9A7765E7aB7eCDBABCd27B134` is governed by Yearn InitGov `0x6f3cBE2ab3483EC4BA7B672fbdCa0E9B33F88db8`. That governance can set the default protocol fee, a custom protocol fee for one vault or strategy, and the fee recipient. The code maximum is 5,000 bps, which is 50% of the fee the vault or strategy charges. TokenizedStrategy `0x3110D1Eec90f0651C18e75AD37711A8777342504` reads `protocol_fee_config()` from its immutable `FACTORY` on every fee-charging report. A VeriYield vault reads the same config from the factory that deployed it, and only when an accountant has assessed a vault fee. Launch leaves the vault accountant unset, so the live protocol-fee path for our system is the strategy performance fee. As of 2026-12-31 the factory on all four chains reports protocol fee 0 bps and recipient `address(0)`. Governance can raise the fee later, up to 5,000 bps, after a recipient is set. Depositors still pay at most the strategy performance fee. The protocol share splits that fee.
+
 ## Yearn-1. Factory governance starts as Yearn's published governance
 
 **Status:** Documented. Handoff is a Safe transaction, not a broadcast.
