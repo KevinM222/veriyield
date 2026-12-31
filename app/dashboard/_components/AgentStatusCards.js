@@ -29,6 +29,7 @@ function PnlPeriodBlock({ period }) {
         PnL: <span className="text-white font-medium">{period.pnlUsdc}</span>
         {period.pnlPct !== "—" ? ` (${period.pnlPct})` : ""}
       </p>
+      {period.reason ? <p className='text-xs text-gray-400 break-words'>{period.reason}</p> : null}
       <p className="text-xs text-gray-300 break-words">
         Max drawdown: <span className="text-white">{period.maxDrawdownPct}</span>
       </p>
@@ -91,7 +92,7 @@ export function AgentStatusCardsView({ loading, modeBanner, stale, vaultShort, c
                   data-testid={`agent-card-${card.key}`}
                   className="min-w-0 rounded-xl border border-cyan-500/20 bg-slate-950/60 p-4 flex flex-col gap-3"
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <h3 className="text-sm font-semibold text-white flex items-center gap-2">
                         <Icon size={16} className="text-cyan-400 shrink-0" aria-hidden="true" />
@@ -100,12 +101,15 @@ export function AgentStatusCardsView({ loading, modeBanner, stale, vaultShort, c
                       <p className="text-xs text-gray-400 mt-0.5 break-words">{card.subtitle}</p>
                     </div>
                     <span
-                      className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium ${badgeClasses(card.badge.tone)}`}
+                      className={`max-w-full rounded-full border px-2.5 py-0.5 text-xs font-medium break-words ${badgeClasses(card.badge.tone)}`}
                       data-testid={`agent-badge-${card.key}`}
                     >
                       {card.badge.label}
                     </span>
                   </div>
+                  {card.statusReason ? (
+                    <p className='text-xs text-amber-200 break-words'>{card.statusReason}</p>
+                  ) : null}
 
                   <dl className="space-y-1.5 text-xs">
                     <div className="flex flex-wrap justify-between gap-x-2">

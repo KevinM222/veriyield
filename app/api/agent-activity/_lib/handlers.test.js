@@ -331,3 +331,73 @@ describe('candidate manifest loading shared by status and agent-policy', () => {
     }
   });
 });
+
+describe('backward live-window scan', () => {
+  const head = 20_000_000n;
+  const keeperTx = '0x9298f26a00000000000000000000000000000000000000000000000000000001';
+  const keeperBlock = head - 209_000n;
+
+  function rangedTransport({ failLogs = false, keeperAt = keeperBlock, rebalancerAllocator = false } = {}) {
+    const transport = mockTransport({ rebalancerAllocator });
+    transport.getBlock = async ({ blockNumber } = {}) => {
+      const n = blockNumber ?? head;
+      // Base Sepolia is about 0.2 s per block, so 209k blocks is inside the 24 h keeper window.
+      const ageBlocks = head - n;
+      return { timestamp: BigInt(NOW_SEC) - (ageBlocks / 5n), number: n };
+    };
+    transport.getLogs = async ({ address, event, fromBlock, toBlock } = {}) => {
+      if (failLogs) throw new Error('log scan failed');
+      const a = String(address ?? '').toLowerCase();
+      const inRange = (block) => (fromBlock == null || block >= fromBlock) && (toBlock == null || block <= toBlock);
+      if (a === cfg.keeper.toLowerCase() && keeperAt != null && inRange(keeperAt)) {
+        const logs = [
+          { address: cfg.keeper, transactionHash: keeperTx, blockNumber: keeperAt, eventName: 'Reported', args: {} },
+          { address: cfg.keeper, transactionHash: keeperTx, blockNumber: keeperAt, eventName: 'Allocated', args: { oldDebt: 1n, newDebt: 1n } },
+        ];
+        return event?.name ? logs.filter((l) => l.eventName === event.name) : logs;
+      }
+      return [];
+    };
+    transport.getTransactionReceipt = async ({ hash } = {}) => ({
+      gasUsed: 100_000n,
+      effectiveGasPrice: 1_000_000n,
+      from: cfg.activity.rebalancerSigner,
+      to: cfg.keeper,
+      transactionHash: hash,
+    });
+    transport.getTransaction = async ({ hash } = {}) => ({ hash, from: cfg.activity.rebalancerSigner, to: cfg.keeper });
+    return transport;
+  }
+
+  it('finds a keeper action 209k blocks back and reports live', async () => {
+    globalThis.__veriyieldAgentActionScan = {};
+    const res = await activityGet(URL_BASE, { transport: rangedTransport(), now: () => NOW, state: fresh(), cfg });
+    const j = await body(res);
+    expect(j.agents.keeper.status).toBe('live');
+    expect(j.agents.keeper.lastActions.some((a) => a.txHash === keeperTx)).toBe(true);
+    expect(j.agents.keeper.lastActions[0].blockNumber).toBe(keeperBlock.toString());
+  });
+
+  it('returns unknown with partial when the scan fails before covering the live window', async () => {
+    globalThis.__veriyieldAgentActionScan = {};
+    const res = await activityGet(URL_BASE, { transport: rangedTransport({ failLogs: true }), now: () => NOW, state: fresh(), cfg });
+    const j = await body(res);
+    expect(j.agents.keeper.status).toBe('unknown');
+    expect(j.agents.keeper.status).not.toBe('off');
+    expect(j.agents.keeper.partial).toBe(true);
+    expect(j.agents.keeper.statusReason).toBeTruthy();
+  });
+
+  it('reports idle for an enabled rebalancer with no actions in the window', async () => {
+    globalThis.__veriyieldAgentActionScan = {};
+    const res = await activityGet(URL_BASE, {
+      transport: rangedTransport({ keeperAt: null, rebalancerAllocator: true }),
+      now: () => NOW,
+      state: fresh(),
+      cfg,
+    });
+    const j = await body(res);
+    expect(j.agents.rebalancer3b.status).toBe('idle');
+    expect(j.agents.rebalancer3b.lastActions).toEqual([]);
+  });
+});

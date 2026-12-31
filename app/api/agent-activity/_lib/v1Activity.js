@@ -152,6 +152,196 @@ async function actionFromLog(chain, log, type, chainId) {
   };
 }
 
+
+const REPORTER_LAST_REPORT_ABI = parseAbi(['function lastReport(address) view returns (uint256)']);
+
+function actionScanCache() {
+  const root = globalThis;
+  if (!root.__veriyieldAgentActionScan) root.__veriyieldAgentActionScan = {};
+  return root.__veriyieldAgentActionScan;
+}
+
+function configFlag(cfg, names) {
+  for (const name of names) {
+    const parts = name.split('.');
+    let cur = cfg;
+    for (const part of parts) cur = cur?.[part];
+    if (typeof cur === 'boolean') return cur;
+  }
+  return null;
+}
+
+async function blockTimestamp(chain, blockNumber) {
+  const block = await chain.getBlock({ blockNumber });
+  return Number(block.timestamp);
+}
+
+/** Earliest block whose timestamp is still inside the live window, using block timestamps. */
+async function windowStartBlock(chain, head, nowSec, windowSeconds) {
+  const target = Number(nowSec) - Number(windowSeconds);
+  let lo = 0n;
+  let hi = head;
+  let best = head;
+  // Bound the search by an estimate, then binary search.
+  try {
+    const sampleNumber = head > 100n ? head - 100n : 0n;
+    const sampleTs = sampleNumber === head ? nowSec : await blockTimestamp(chain, sampleNumber);
+    const spanBlocks = head > sampleNumber ? Number(head - sampleNumber) : 1;
+    const observed = spanBlocks > 0 ? (Number(nowSec) - Number(sampleTs)) / spanBlocks : 2;
+    const blockSeconds = observed > 0 ? observed : 2;
+    const estimate = BigInt(Math.ceil(Number(windowSeconds) / blockSeconds) + 200);
+    lo = head > estimate ? head - estimate : 0n;
+  } catch {
+    lo = 0n;
+  }
+  for (let i = 0; i < 8; i++) {
+    if (lo === 0n) break;
+    const ts = await blockTimestamp(chain, lo);
+    if (ts <= target) break;
+    const span = head - lo;
+    lo = lo > span ? lo - span : 0n;
+  }
+  while (lo <= hi) {
+    const mid = (lo + hi) / 2n;
+    const ts = await blockTimestamp(chain, mid);
+    if (ts >= target) {
+      best = mid;
+      if (mid === 0n) break;
+      hi = mid - 1n;
+    } else {
+      lo = mid + 1n;
+    }
+  }
+  return best;
+}
+
+async function logsInRange(chain, address, event, fromBlock, toBlock) {
+  if (fromBlock > toBlock) return { logs: [], error: null };
+  try {
+    const logs = await chain.getLogs({ address, event, fromBlock, toBlock });
+    return { logs: logs ?? [], error: null };
+  } catch (e) {
+    return { logs: [], error: e instanceof Error ? e.message.split('\n')[0] : String(e) };
+  }
+}
+
+async function collectChunkActions(chain, specs, fromBlock, toBlock, cfg, match) {
+  const found = [];
+  const errors = [];
+  for (const spec of specs) {
+    const got = await logsInRange(chain, spec.address, spec.event, fromBlock, toBlock);
+    if (got.error) errors.push(got.error);
+    for (const log of got.logs) found.push({ log, type: spec.type });
+  }
+  found.sort((a, b) => Number((b.log.blockNumber ?? 0n) - (a.log.blockNumber ?? 0n)));
+  const actions = [];
+  for (const item of found) {
+    const action = await actionFromLog(chain, item.log, item.type, cfg.chainId);
+    const readErrors = action.readErrors ?? [];
+    delete action.readErrors;
+    errors.push(...readErrors);
+    if (match(action)) actions.push(action);
+  }
+  return { actions: dedupeActions(actions), errors };
+}
+
+/**
+ * Scan backward from head in chunk-sized ranges and stop at the first matching action.
+ * The scan is capped at windowStart, which is derived from block timestamps.
+ */
+async function scanLatestAction(chain, {
+  specs,
+  match,
+  cfg,
+  head,
+  windowStart,
+  chunk,
+  cacheKey,
+  hintBlock = null,
+}) {
+  const cache = actionScanCache();
+  const cached = cache[cacheKey];
+  const errors = [];
+  let complete = true;
+  let reason = null;
+
+  if (cached?.block != null && cached.block <= head && cached.block >= windowStart && cached.action) {
+    const forward = await collectChunkActions(chain, specs, cached.block, head, cfg, match);
+    errors.push(...forward.errors);
+    if (forward.errors.length === 0 && forward.actions.length > 0) {
+      const latest = forward.actions[0];
+      cache[cacheKey] = { block: BigInt(latest.blockNumber), action: latest };
+      return { actions: forward.actions.slice(0, 10), complete: true, reason: null, errors };
+    }
+    if (forward.errors.length === 0) {
+      return { actions: [cached.action], complete: true, reason: null, errors };
+    }
+    errors.length = 0;
+  }
+
+  const ranges = [];
+  if (hintBlock != null && hintBlock >= windowStart && hintBlock <= head) {
+    const hintFrom = hintBlock > chunk ? hintBlock - chunk : 0n;
+    const start = hintFrom > windowStart ? hintFrom : windowStart;
+    ranges.push({ from: start, to: head, hinted: true });
+  }
+  ranges.push({ from: windowStart, to: head, hinted: false });
+
+  for (const range of ranges) {
+    let end = range.to;
+    let covered = false;
+    let hitError = false;
+    while (end >= range.from) {
+      let start = end >= chunk - 1n ? end - chunk + 1n : 0n;
+      if (start < range.from) start = range.from;
+      const chunkResult = await collectChunkActions(chain, specs, start, end, cfg, match);
+      if (chunkResult.errors.length > 0) {
+        errors.push(...chunkResult.errors);
+        hitError = true;
+        break;
+      }
+      if (chunkResult.actions.length > 0) {
+        const latest = chunkResult.actions[0];
+        if (latest.blockNumber != null) cache[cacheKey] = { block: BigInt(latest.blockNumber), action: latest };
+        return { actions: chunkResult.actions.slice(0, 10), complete: true, reason: null, errors };
+      }
+      if (start <= range.from) {
+        covered = true;
+        break;
+      }
+      end = start - 1n;
+    }
+    if (range.hinted && !hitError) {
+      // Hint neighborhood had no attributed action. Fall through to the full backward scan.
+      continue;
+    }
+    if (hitError) {
+      complete = false;
+      reason = 'log scan failed before covering the live window';
+      return { actions: [], complete, reason, errors };
+    }
+    if (covered) {
+      return { actions: [], complete: true, reason: null, errors };
+    }
+  }
+  return { actions: [], complete: false, reason: 'scan ended before covering the live window', errors };
+}
+
+async function keeperHintBlock(chain, cfg, head, nowSec, windowSeconds) {
+  if (!cfg.reporter || !cfg.aaveStrategy) return null;
+  const read = await safe(() => chain.read(cfg.reporter, REPORTER_LAST_REPORT_ABI, 'lastReport', [cfg.aaveStrategy]));
+  if (!read.ok || read.v == null) return null;
+  const ts = Number(read.v);
+  if (!Number.isFinite(ts) || ts <= 0) return null;
+  if (Number(nowSec) - ts > Number(windowSeconds)) return null;
+  try {
+    const block = await windowStartBlock(chain, head, ts, 0);
+    return block;
+  } catch {
+    return null;
+  }
+}
+
 export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, nowMs = Date.now() } = {}) {
   const chain = clientFrom(transport, cfg);
   const errors = [];
@@ -247,49 +437,64 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
   };
   const sentinel = evaluateSentinel(snapshot, sentinelPolicyFromConfig(cfg));
 
-  const keeperReported = await logsFor(chain, cfg.keeper, KEEPER_REPORTED, fromBlock, head, logChunk);
-  const keeperAllocLogs = await logsFor(chain, cfg.keeper, KEEPER_ALLOC, fromBlock, head, logChunk);
-  const guardExec = await logsFor(chain, cfg.guard, ALLOC_EVENT, fromBlock, head, logChunk);
-  const guardReq = await logsFor(chain, cfg.guard, ALLOC_REQ, fromBlock, head, logChunk);
-  const keeperLogErrors = [...keeperReported.errors, ...keeperAllocLogs.errors];
-  const rebLogErrors = [...guardExec.errors, ...guardReq.errors];
-  // Receipt and block read errors are appended after actions are built.
-  const keeperLogs = [
-    ...keeperReported.logs.map((l) => ({ log: l, type: 'poke.report' })),
-    ...keeperAllocLogs.logs.map((l) => ({ log: l, type: 'poke.allocate' })),
-  ];
-  const rebLogs = [
-    ...guardExec.logs.map((l) => ({ log: l, type: 'setTargetDebt' })),
-    ...guardReq.logs.map((l) => ({ log: l, type: 'allocationRequested' })),
-  ];
+  const keeperWindowSeconds = 2 * (cfg.activity?.keeperCadenceSeconds ?? 43_200);
+  const rebalancerWindowSeconds = cfg.activity?.rebalancerLiveWindowSeconds ?? 86_400;
+  let keeperWindowStart = fromBlock;
+  let rebalancerWindowStart = fromBlock;
+  let keeperWindowError = null;
+  let rebalancerWindowError = null;
+  try {
+    keeperWindowStart = await windowStartBlock(chain, head, nowSec, keeperWindowSeconds);
+  } catch (e) {
+    keeperWindowError = e instanceof Error ? e.message.split('\n')[0] : String(e);
+  }
+  try {
+    rebalancerWindowStart = await windowStartBlock(chain, head, nowSec, rebalancerWindowSeconds);
+  } catch (e) {
+    rebalancerWindowError = e instanceof Error ? e.message.split('\n')[0] : String(e);
+  }
 
-  const keeperActions = [];
-  const keeperReadErrors = [];
-  for (const x of keeperLogs.slice(-20)) {
-    const action = await actionFromLog(chain, x.log, x.type, cfg.chainId);
-    keeperReadErrors.push(...(action.readErrors ?? []));
-    delete action.readErrors;
-    if (isKeeperAction({ txTo: action.to, keeper: cfg.keeper })) keeperActions.push(action);
-  }
-  const rebActions = [];
-  const rebReadErrors = [];
-  for (const x of rebLogs.slice(-20)) {
-    const action = await actionFromLog(chain, x.log, x.type === 'allocationRequested' ? 'setTargetDebt' : x.type, cfg.chainId);
-    rebReadErrors.push(...(action.readErrors ?? []));
-    delete action.readErrors;
-    if (isRebalancer3bAction({
-      txFrom: action.from,
-      txTo: action.to,
-      eventCaller: action.caller,
-      signer: signer3b,
-      guard: cfg.guard,
-      keeper: cfg.keeper,
-    })) rebActions.push(action);
-  }
-  keeperLogErrors.push(...keeperReadErrors);
-  rebLogErrors.push(...rebReadErrors);
-  const keeperLast = dedupeActions(keeperActions).slice(-10);
-  const rebLast = dedupeActions(rebActions).slice(-10);
+  const hintBlock = keeperWindowError ? null : await keeperHintBlock(chain, cfg, head, nowSec, keeperWindowSeconds);
+  const keeperScan = keeperWindowError
+    ? { actions: [], complete: false, reason: 'live-window start block unavailable: ' + keeperWindowError, errors: [keeperWindowError] }
+    : await scanLatestAction(chain, {
+        specs: [
+          { address: cfg.keeper, event: KEEPER_REPORTED, type: 'poke.report' },
+          { address: cfg.keeper, event: KEEPER_ALLOC, type: 'poke.allocate' },
+        ],
+        match: (action) => isKeeperAction({ txTo: action.to, keeper: cfg.keeper }),
+        cfg,
+        head,
+        windowStart: keeperWindowStart,
+        chunk: logChunk,
+        cacheKey: 'keeper',
+        hintBlock,
+      });
+  const rebScan = rebalancerWindowError
+    ? { actions: [], complete: false, reason: 'live-window start block unavailable: ' + rebalancerWindowError, errors: [rebalancerWindowError] }
+    : await scanLatestAction(chain, {
+        specs: [
+          { address: cfg.guard, event: ALLOC_EVENT, type: 'setTargetDebt' },
+          { address: cfg.guard, event: ALLOC_REQ, type: 'setTargetDebt' },
+        ],
+        match: (action) => isRebalancer3bAction({
+          txFrom: action.from,
+          txTo: action.to,
+          eventCaller: action.caller,
+          signer: signer3b,
+          guard: cfg.guard,
+          keeper: cfg.keeper,
+        }),
+        cfg,
+        head,
+        windowStart: rebalancerWindowStart,
+        chunk: logChunk,
+        cacheKey: 'rebalancer3b',
+      });
+  const keeperLogErrors = [...keeperScan.errors];
+  const rebLogErrors = [...rebScan.errors];
+  const keeperLast = keeperScan.actions;
+  const rebLast = rebScan.actions;
 
   let trading = {
     chainId: cfg.chainId,
@@ -528,10 +733,14 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
       status: deriveAgentStatus({
         paused: Boolean(vaultShut.ok && vaultShut.v),
         authorized: Boolean(preview.ok && keeperAlloc.ok && keeperAlloc.v),
+        enabled: configFlag(cfg, ['keeperEnabled', 'activity.keeperEnabled', 'keeper.enabled']) ?? true,
         lastActionAtSec: latestActionTimeSec(keeperLast),
         nowSec,
-        liveWindowSeconds: 2 * (cfg.activity?.keeperCadenceSeconds ?? 43_200),
+        liveWindowSeconds: keeperWindowSeconds,
+        scanComplete: keeperScan.complete,
+        holdingWhenNoAction: false,
       }),
+      statusReason: keeperScan.complete ? null : (keeperScan.reason ?? 'scan did not cover the live window'),
       lastActions: keeperLast,
       limits: {
         reportIntervalSeconds: 43200,
@@ -541,7 +750,7 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
         isAllocator: keeperAlloc.ok ? keeperAlloc.v : null,
       },
       preview: preview.ok ? { canReport: preview.v[0], canAllocate: preview.v[1], currentDebt: usdcToDecimal(preview.v[2]), targetDebt: usdcToDecimal(preview.v[3]) } : null,
-      partial: keeperLogErrors.length > 0,
+      partial: keeperLogErrors.length > 0 || keeperScan.complete === false,
       errors: keeperLogErrors,
     },
     rebalancer3b: {
@@ -550,10 +759,14 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
       status: deriveAgentStatus({
         paused: Boolean(vaultShut.ok && vaultShut.v),
         authorized: Boolean(signer3b && rebAlloc.ok && rebAlloc.v),
+        enabled: configFlag(cfg, ['rebalancerEnabled', 'activity.rebalancerEnabled', 'rebalancer.enabled']) ?? true,
         lastActionAtSec: latestActionTimeSec(rebLast),
         nowSec,
-        liveWindowSeconds: cfg.activity?.rebalancerLiveWindowSeconds ?? 86_400,
+        liveWindowSeconds: rebalancerWindowSeconds,
+        scanComplete: rebScan.complete,
+        holdingWhenNoAction: true,
       }),
+      statusReason: rebScan.complete ? null : (rebScan.reason ?? 'scan did not cover the live window'),
       lastActions: rebLast,
       signer: signer3b,
       isAllocator: rebAlloc.ok ? rebAlloc.v : null,
@@ -567,7 +780,7 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
             maxLossBps: configs.v.maxLossBps == null ? 10 : Number(configs.v.maxLossBps),
           }
         : null,
-      partial: rebLogErrors.length > 0,
+      partial: rebLogErrors.length > 0 || rebScan.complete === false,
       errors: rebLogErrors,
     },
     trading4: trading,

@@ -5,6 +5,7 @@ export const STATUS = Object.freeze({
   idle: 'idle',
   paused: 'paused',
   off: 'off',
+  unknown: 'unknown',
 });
 
 const lc = (a) => (a == null ? null : String(a).toLowerCase());
@@ -50,13 +51,28 @@ export function isTradingAction({ txFrom, txTo, trader, strategy }) {
  * 3B live window is 24h because the runner only acts when a move is needed.
  * Other agents use 2x their expected cadence.
  */
-export function deriveAgentStatus({ paused, authorized, lastActionAtSec, nowSec, liveWindowSeconds }) {
+export function deriveAgentStatus({
+  paused,
+  authorized,
+  enabled = true,
+  lastActionAtSec,
+  nowSec,
+  liveWindowSeconds,
+  scanComplete = true,
+  holdingWhenNoAction = false,
+}) {
   if (paused) return STATUS.paused;
-  if (!authorized) return STATUS.off;
-  if (lastActionAtSec == null) return STATUS.off;
-  const age = Number(nowSec) - Number(lastActionAtSec);
-  if (age <= Number(liveWindowSeconds)) return STATUS.live;
-  return STATUS.idle;
+  if (enabled === false || !authorized) return STATUS.off;
+  if (lastActionAtSec != null) {
+    const age = Number(nowSec) - Number(lastActionAtSec);
+    if (age <= Number(liveWindowSeconds)) return STATUS.live;
+    if (!scanComplete) return STATUS.unknown;
+    return STATUS.idle;
+  }
+  if (!scanComplete) return STATUS.unknown;
+  // An enabled runner that is holding sends nothing, so no action in the window is idle.
+  if (holdingWhenNoAction) return STATUS.idle;
+  return STATUS.off;
 }
 
 export function dedupeActions(actions) {

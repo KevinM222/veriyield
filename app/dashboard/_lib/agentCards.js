@@ -28,7 +28,7 @@ export const AGENT_DEFINITIONS = Object.freeze([
     key: "trading",
     title: "Trading (4)",
     subtitle: "Agent 4 · Bounded strategy",
-    aliases: Object.freeze(["agent-4-trading", "trading", "agent4", "agent-4", "4"]),
+    aliases: Object.freeze(["agent-4-trading", "trading", "trading4", "agent4", "agent-4", "4"]),
   }),
 ]);
 
@@ -216,6 +216,8 @@ function normalizeStatusValue(raw) {
   if (lower === "paused" || lower === "hold" || lower === "degraded") return "paused";
   if (lower === "off" || lower === "disabled" || lower === "inactive" || lower === "stopped") return "off";
   if (lower === "simulation" || lower === "preview") return "simulation";
+  if (lower === "idle") return "idle";
+  if (lower === "unknown") return "unknown";
   return null;
 }
 
@@ -231,6 +233,12 @@ function statusBadgeFor(code, { readOnly = false } = {}) {
   }
   if (code === "simulation") {
     return { code: "simulation", label: "Simulation only", tone: "preview" };
+  }
+  if (code === "idle") {
+    return { code: "idle", label: "Live · holding, no recent transactions", tone: "live" };
+  }
+  if (code === "unknown") {
+    return { code: "unknown", label: "Unknown", tone: "warn" };
   }
   return { code: "unavailable", label: "Unavailable", tone: "muted" };
 }
@@ -526,16 +534,53 @@ export function parseAgentCards(
       contract: typeof record?.contract === "string" && ADDRESS_RE.test(record.contract) ? shortHex(record.contract) : null,
     };
 
+    if (def.key === "rebalancer" && !card.lastAction && record && Array.isArray(record.lastActions) && record.lastActions.length === 0) {
+      const decision = record.lastDecision ?? record.decision ?? null;
+      const code = typeof decision === "string" ? decision : decision?.code;
+      const holding = statusCode === "idle" || statusCode === "live";
+      card.lastAction = {
+        type: holding
+          ? ((code ? "Holding / " + code : "Holding") + " · No transactions yet")
+          : "No transactions yet",
+        timeRaw: null,
+        ts: null,
+        age: "—",
+        chainId,
+        txHash: null,
+        txShort: null,
+        txUrl: null,
+        simulated: false,
+      };
+    }
+    if (record?.statusReason && statusCode === "unknown") {
+      card.statusReason = String(record.statusReason);
+    }
+
     if (def.key === "trading") {
       const rawPnl = (activityOk && activityPayload.trading?.pnl)
         || record?.pnl
         || null;
-      const daily = parsePnlPeriod(rawPnl?.daily ?? null, "Daily", nowMs);
-      const sinceStart = parsePnlPeriod(
-        rawPnl?.sinceStart ?? rawPnl?.since_start ?? rawPnl?.sinceInception ?? null,
-        "Since start",
-        nowMs,
-      );
+      const flat = Boolean(rawPnl && typeof rawPnl === "object" && (rawPnl.dailyPnlUsdc !== undefined || rawPnl.sinceStartPnlUsdc !== undefined));
+      const dailyRaw = flat
+        ? {
+            pnlUsdc: rawPnl.dailyPnlUsdc,
+            pnlPct: rawPnl.dailyPnlPct,
+            markPrice: rawPnl.markPrice,
+            markSource: rawPnl.feed ?? rawPnl.markSource,
+            markAge: rawPnl.roundAgeSeconds ?? rawPnl.markAge,
+          }
+        : (rawPnl?.daily ?? null);
+      const sinceRaw = flat
+        ? { pnlUsdc: rawPnl.sinceStartPnlUsdc, pnlPct: rawPnl.sinceStartPnlPct }
+        : (rawPnl?.sinceStart ?? rawPnl?.since_start ?? rawPnl?.sinceInception ?? null);
+      const dailyLabel = flat && rawPnl.subject === "v1-aave" ? "Daily PnL (v1 Aave strategy)" : "Daily";
+      const daily = parsePnlPeriod(dailyRaw, dailyLabel, nowMs);
+      const sinceStart = parsePnlPeriod(sinceRaw, "Since start", nowMs);
+      const sinceReason = (flat ? rawPnl.sinceStartReason : sinceRaw?.reason) ?? record?.pnl?.sinceStartReason ?? null;
+      if (rawPnl?.sinceStartPnlUsdc == null && sinceReason && !sinceStart.available) {
+        sinceStart.pnlUsdc = "Not available yet";
+        sinceStart.reason = String(sinceReason);
+      }
       card.tradingPnl = {
         available: daily.available || sinceStart.available,
         daily,
