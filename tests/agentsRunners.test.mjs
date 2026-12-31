@@ -1,8 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { computeTargetDebt, computeSleeveTarget, sentinelBlocks, planAfterPoke } from '../scripts/agents/lib/target.js';
-import { quoteWithinOracle, gateBothDirections, oracleOut, buyPriceWithinOracle } from '../scripts/agents/lib/slippage.js';
-import { closesFromRounds, walkRoundHistory, BACKFILL_SOURCE } from '../scripts/agents/lib/chainlinkBars.js';
+import { quoteWithinOracle, gateBothDirections, oracleOut } from '../scripts/agents/lib/slippage.js';
+import { closesFromRounds, walkRoundHistory, backfillCloses, extendCloses, BACKFILL_SOURCE } from '../scripts/agents/lib/chainlinkBars.js';
 import { gasSince } from '../scripts/agents/lib/gas.js';
 import { runOnce } from '../scripts/agents/agent4-runner.mjs';
 import { hardDrawdownStop, markEquityUsdc, updatePeak, drawdownBps, applyFlowsToUnits, navPerUnit } from '../scripts/agents/lib/drawdown.js';
@@ -115,14 +115,32 @@ describe('slippage / oracle gating', () => {
     const good = gateBothDirections({ buyQuote: 995n, sellQuote: 995n, buyOracle: 1000n, sellOracle: 1000n, maxSlippageBps: 100 });
     assert.equal(good.ok, true);
   });
-  it('rejects a buy whose price is more than 100 bps worse even if output is inside the floor', () => {
+  it('rejects quotes 10% off the oracle either way and accepts 0.5% either way', () => {
     const oracle = 1_000_000n;
-    // 990_050 is above the 990_000 output floor, but the USDC/WETH price is more than 1% worse.
-    assert.equal(quoteWithinOracle(990_050n, oracle, 100).ok, true);
-    assert.equal(buyPriceWithinOracle(990_050n, oracle, 100).ok, false);
-    assert.equal(buyPriceWithinOracle(990_100n, oracle, 100).ok, true);
-    const gated = gateBothDirections({ buyQuote: 990_050n, sellQuote: 995_000n, buyOracle: oracle, sellOracle: oracle, maxSlippageBps: 100 });
-    assert.equal(gated.ok, false);
+    for (const side of ['buy', 'sell']) {
+      const high = gateBothDirections({
+        buyQuote: side === 'buy' ? 1_100_000n : 995_000n,
+        sellQuote: side === 'sell' ? 1_100_000n : 995_000n,
+        buyOracle: oracle,
+        sellOracle: oracle,
+        maxSlippageBps: 100,
+      });
+      const low = gateBothDirections({
+        buyQuote: side === 'buy' ? 900_000n : 995_000n,
+        sellQuote: side === 'sell' ? 900_000n : 995_000n,
+        buyOracle: oracle,
+        sellOracle: oracle,
+        maxSlippageBps: 100,
+      });
+      assert.equal(high.ok, false);
+      assert.equal(high.code, 'HOLD_OFF_PEG');
+      assert.equal(low.ok, false);
+      assert.equal(low.code, 'HOLD_SLIPPAGE');
+    }
+    assert.equal(quoteWithinOracle(1_005_000n, oracle, 100).ok, true);
+    assert.equal(quoteWithinOracle(995_000n, oracle, 100).ok, true);
+    const inside = gateBothDirections({ buyQuote: 1_005_000n, sellQuote: 995_000n, buyOracle: oracle, sellOracle: oracle, maxSlippageBps: 100 });
+    assert.equal(inside.ok, true);
   });
 });
 
@@ -203,7 +221,51 @@ describe('chainlink bar backfill', () => {
     });
     assert.equal(decision.bars, 18);
     assert.notEqual(decision.code, 'INSUFFICIENT_BARS');
-    assert.ok(['SMA_LONG', 'SMA_FLAT', 'ALREADY_LONG', 'ALREADY_FLAT', 'HOLD_SLIPPAGE'].includes(decision.code));
+    assert.ok(['SMA_LONG', 'SMA_FLAT', 'ALREADY_LONG', 'ALREADY_FLAT', 'HOLD_SLIPPAGE', 'HOLD_OFF_PEG', 'NO_CASH'].includes(decision.code));
+    assert.notEqual(decision.code, 'BAR_ALREADY_DECIDED');
+  });
+
+  it('retries a failed round read and marks the history incomplete if it still fails', async () => {
+    let fails = 0;
+    const client = {
+      async readContract({ functionName }) {
+        if (functionName === 'latestRoundData') return [5n, 2000n * 100_000_000n, 0n, 1_800_000_000n, 5n];
+        if (functionName === 'getRoundData') {
+          fails += 1;
+          throw new Error('round rpc down');
+        }
+        throw new Error(functionName);
+      },
+    };
+    const filled = await backfillCloses(client, 'feed', { now: 1_800_000_000, count: 18 });
+    assert.equal(filled.ok, false);
+    assert.equal(filled.code, 'BARS_INCOMPLETE');
+    assert.ok(fails >= 3);
+  });
+
+  it('extends only the rounds since the last stored bar', async () => {
+    const now = 1_800_000_000;
+    const barSeconds = 14_400;
+    const lastStart = lastClosedBarStart(now, barSeconds);
+    const phase = 1n << 64n;
+    let roundReads = 0;
+    const client = {
+      async readContract({ functionName, args }) {
+        if (functionName === 'latestRoundData') return [phase | 200n, 2500n * 100_000_000n, 0n, BigInt(now - 30), phase | 200n];
+        if (functionName === 'getRoundData') {
+          roundReads += 1;
+          const id = Number(BigInt(args[0]) & ((1n << 64n) - 1n));
+          const updatedAt = lastStart + barSeconds - (200 - id) * 1_800;
+          return [BigInt(args[0]), BigInt(2000 + id) * 100_000_000n, 0n, BigInt(updatedAt), BigInt(args[0])];
+        }
+        throw new Error(functionName);
+      },
+    };
+    const state = { closeBars: [lastStart - barSeconds], closes: [2000], closeSources: [BACKFILL_SOURCE] };
+    const extended = await extendCloses(client, 'feed', state, { now, barSeconds });
+    assert.equal(extended.ok, true);
+    assert.equal(extended.bars.at(-1), lastStart);
+    assert.ok(roundReads < 40);
   });
 
   it('since-start gas sums every trade since inception and fails closed on a missing receipt', async () => {

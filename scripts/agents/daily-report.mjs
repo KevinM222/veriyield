@@ -68,7 +68,8 @@ async function reportDrawdown({ cfg, sepolia, equity, eth, usdc, head, flows }) 
       if (before == null) {
         const nav = navPerUnit(equity, units);
         const nextPeak = updatePeak(peak, nav);
-        return { maxDrawdownBps: Number(hardDrawdownStop({ peak: nextPeak, equity: nav }).drawdownBps), peak: nextPeak.toString() };
+        const current = Number(hardDrawdownStop({ peak: nextPeak, equity: nav }).drawdownBps);
+        return { currentDrawdownBps: current, maxDrawdownBps: Math.max(Number(saved.worstDrawdownBps ?? 0), current), peak: nextPeak.toString() };
       }
       valued.push({ ...flow, equityBefore: before });
     }
@@ -77,9 +78,11 @@ async function reportDrawdown({ cfg, sepolia, equity, eth, usdc, head, flows }) 
   }
   const nav = navPerUnit(equity, units);
   peak = updatePeak(peak, nav);
-  savePeak({ peakNav: peak.toString(), navUnits: units.toString(), lastFlowBlock: head.toString() });
   const stop = hardDrawdownStop({ peak, equity: nav });
-  return { maxDrawdownBps: Number(stop.drawdownBps), peak: peak.toString() };
+  const current = Number(stop.drawdownBps);
+  const worst = Math.max(Number(saved.worstDrawdownBps ?? 0), current);
+  savePeak({ peakNav: peak.toString(), navUnits: units.toString(), lastFlowBlock: head.toString(), worstDrawdownBps: worst });
+  return { currentDrawdownBps: current, maxDrawdownBps: worst, peak: peak.toString() };
 }
 
 async function quoteMainnet(client, cfg, tokenIn, tokenOut, amountIn) {
@@ -409,6 +412,7 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
     pnl.dailyPct = null;
   }
   const dd = await reportDrawdown({ cfg, sepolia, equity, eth, usdc, head, flows: sinceStartFlows.length ? sinceStartFlows : dayFlows });
+  pnl.currentDrawdownBps = dd.currentDrawdownBps;
   pnl.maxDrawdownBps = dd.maxDrawdownBps;
   pnl.peakEquity = dd.peak;
 

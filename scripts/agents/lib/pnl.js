@@ -93,6 +93,7 @@ export function formatPnlBlock(pnl, mark) {
     dailyPnlPct: pnl.dailyPct,
     sinceStartPnlUsdc: pnl.sinceStart == null ? null : usdcToDecimal(pnl.sinceStart),
     sinceStartPnlPct: pnl.sinceStart == null ? null : pnl.sinceStartPct,
+    currentDrawdownBps: pnl.currentDrawdownBps ?? null,
     maxDrawdownBps: pnl.maxDrawdownBps ?? null,
     markPrice: mark?.price ?? null,
     feed: mark?.feed ?? null,

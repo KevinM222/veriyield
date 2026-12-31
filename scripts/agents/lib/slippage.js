@@ -16,48 +16,42 @@ export function oracleOut({ tokenIn, tokenOut, amountIn, usdc, weth, ethUsd, usd
   throw new Error('token pair is not USDC/WETH');
 }
 
+/**
+ * Two-sided band, same as StandinQuoteFork: reject when the quote is more than
+ * maxSlippageBps away from the oracle in either direction.
+ * A quote far above the oracle means the pool is off-peg.
+ */
 export function quoteWithinOracle(quoteOut, oracleImplied, maxSlippageBps = 100) {
   if (quoteOut == null || oracleImplied == null || oracleImplied <= 0n) {
     return { ok: false, code: 'QUOTE_UNAVAILABLE', detail: 'quote or oracle output is missing' };
   }
   const slip = BigInt(maxSlippageBps);
   const floor = (oracleImplied * (BPS - slip)) / BPS;
-  const gapBps = oracleImplied === 0n ? BPS : ((oracleImplied > quoteOut ? oracleImplied - quoteOut : 0n) * BPS) / oracleImplied;
+  const ceiling = (oracleImplied * (BPS + slip)) / BPS;
+  const delta = quoteOut > oracleImplied ? quoteOut - oracleImplied : oracleImplied - quoteOut;
+  const gapBps = (delta * BPS) / oracleImplied;
   if (quoteOut < floor) {
-    return { ok: false, code: 'SLIPPAGE', detail: 'quote is more than ' + maxSlippageBps + ' bps below the oracle', floor, gapBps, quoteOut, oracleImplied };
+    return { ok: false, code: 'SLIPPAGE', detail: 'quote is more than ' + maxSlippageBps + ' bps below the oracle', floor, ceiling, gapBps, quoteOut, oracleImplied };
   }
-  return { ok: true, code: 'WITHIN_ORACLE', floor, gapBps, quoteOut, oracleImplied };
-}
-
-/**
- * Buy-side price check. Paying more than maxSlippageBps above the oracle price
- * is worse even when the WETH output is still inside the output floor.
- * quoteOut / oracleOut < BPS / (BPS + slip) means the USDC-per-WETH price is too high.
- */
-export function buyPriceWithinOracle(quoteOut, oracleImplied, maxSlippageBps = 100) {
-  const base = quoteWithinOracle(quoteOut, oracleImplied, maxSlippageBps);
-  if (!base.ok) return base;
-  const slip = BigInt(maxSlippageBps);
-  if (quoteOut * (BPS + slip) < oracleImplied * BPS) {
-    return {
-      ok: false,
-      code: 'SLIPPAGE',
-      detail: 'buy price is more than ' + maxSlippageBps + ' bps worse than the oracle',
-      floor: base.floor,
-      gapBps: base.gapBps,
-      quoteOut,
-      oracleImplied,
-    };
+  if (quoteOut > ceiling) {
+    return { ok: false, code: 'OFF_PEG', detail: 'quote is more than ' + maxSlippageBps + ' bps above the oracle', floor, ceiling, gapBps, quoteOut, oracleImplied };
   }
-  return base;
+  return { ok: true, code: 'WITHIN_ORACLE', floor, ceiling, gapBps, quoteOut, oracleImplied };
 }
 
 /** Gate both directions: the intended trade and the reverse quote, so a one-sided pool cannot pass. */
 export function gateBothDirections({ buyQuote, sellQuote, buyOracle, sellOracle, maxSlippageBps = 100 }) {
-  const buy = buyPriceWithinOracle(buyQuote, buyOracle, maxSlippageBps);
+  const buy = quoteWithinOracle(buyQuote, buyOracle, maxSlippageBps);
   const sell = quoteWithinOracle(sellQuote, sellOracle, maxSlippageBps);
   if (!buy.ok || !sell.ok) {
-    return { ok: false, code: 'HOLD_SLIPPAGE', buy, sell, detail: 'quote is outside the oracle band; holding' };
+    const offPeg = buy.code === 'OFF_PEG' || sell.code === 'OFF_PEG';
+    return {
+      ok: false,
+      code: offPeg ? 'HOLD_OFF_PEG' : 'HOLD_SLIPPAGE',
+      buy,
+      sell,
+      detail: offPeg ? 'quote is more than the oracle band above the oracle; holding' : 'quote is outside the oracle band; holding',
+    };
   }
   return { ok: true, code: 'QUOTES_OK', buy, sell };
 }

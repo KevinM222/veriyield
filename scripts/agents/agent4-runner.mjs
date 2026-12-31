@@ -16,7 +16,7 @@ import {
   envPaths, assertExpectedSigner, withSignerLock, sendAndWait, gasFloorFor,
 } from './lib/runner.js';
 import { lastClosedBarStart } from './lib/smaTrend.js';
-import { backfillCloses, BACKFILL_SOURCE } from './lib/chainlinkBars.js';
+import { backfillCloses, extendCloses, barsHaveGaps } from './lib/chainlinkBars.js';
 import { applyFlowsToUnits, markEquityUsdc } from './lib/drawdown.js';
 import { vaultStrategyTransfers } from './lib/logs.js';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
@@ -59,33 +59,38 @@ async function quoteExact(client, quoter, tokenIn, tokenOut, amountIn, fee) {
   return result[0];
 }
 
-async function sampleClose(client, cfg, state, now) {
+export async function sampleClose(client, cfg, state, now) {
   const barSeconds = cfg.trading.barSeconds;
   const need = cfg.trading.smaSlow ?? 18;
   const bar = lastClosedBarStart(now, barSeconds);
   const closes = state.closes ?? [];
   const bars = state.closeBars ?? [];
-  const missing = closes.length < need || bars.length !== closes.length || Number(bars[bars.length - 1]) !== bar;
-  if (!missing && state.lastSampledBar === bar) return state;
-  if (missing) {
-    const filled = await backfillCloses(client, cfg.ethUsdFeed, { now, barSeconds, count: Math.max(need, 18) });
-    if (filled.ok) {
-      return {
-        ...state,
-        closes: filled.closes.slice(-64),
-        closeSources: filled.sources.slice(-64),
-        closeBars: filled.bars.slice(-64),
-        lastSampledBar: bar,
-        backfillCalls: filled.calls,
-      };
-    }
+  const emptyOrGapped = closes.length === 0 || bars.length !== closes.length || barsHaveGaps(bars, barSeconds) || closes.length < need;
+  if (!emptyOrGapped && Number(bars[bars.length - 1]) === bar) return { ...state, barsIncomplete: false };
+  const filled = emptyOrGapped
+    ? await backfillCloses(client, cfg.ethUsdFeed, { now, barSeconds, count: Math.max(need, 18) })
+    : await extendCloses(client, cfg.ethUsdFeed, state, { now, barSeconds });
+  if (!filled.ok) return { ...state, barsIncomplete: true, barsDetail: filled.detail ?? 'bar history incomplete' };
+  if (emptyOrGapped) {
+    return {
+      ...state,
+      closes: filled.closes.slice(-64),
+      closeSources: filled.sources.slice(-64),
+      closeBars: filled.bars.slice(-64),
+      lastSampledBar: bar,
+      backfillCalls: filled.calls,
+      barsIncomplete: false,
+    };
   }
-  if (state.lastSampledBar === bar) return state;
-  const eth = await readFeed(client, cfg.ethUsdFeed);
-  const nextCloses = [...closes, Number(eth.answer) / 1e8].slice(-64);
-  const nextSources = [...(state.closeSources ?? []), 'chainlink-sample'].slice(-64);
-  const nextBars = [...bars, bar].slice(-64);
-  return { ...state, closes: nextCloses, closeSources: nextSources, closeBars: nextBars, lastSampledBar: bar };
+  return {
+    ...state,
+    closes: [...closes, ...filled.closes].slice(-64),
+    closeSources: [...(state.closeSources ?? []), ...filled.sources].slice(-64),
+    closeBars: [...bars, ...filled.bars].slice(-64),
+    lastSampledBar: bar,
+    backfillCalls: filled.calls,
+    barsIncomplete: false,
+  };
 }
 
 async function flattenNow({ cfg, client, live, account, paths, pos, decision, now, sellOracle }) {
@@ -168,6 +173,11 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
   const now = Number(block.timestamp);
   const pin = block.number;
   state = await sampleClose(client, cfg, state, now);
+  if (state.barsIncomplete) {
+    const ev = { action: 'HOLD', code: 'BARS_INCOMPLETE', detail: state.barsDetail ?? 'Chainlink bar history is incomplete', buy: false };
+    appendLog(paths.logFile, { type: 'HOLD', agent: 'trading4', ...ev });
+    return ev;
+  }
 
   const [position, limits, ethUsd, usdcUsd] = await Promise.all([
     client.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'getPositionState', blockNumber: pin }),
@@ -413,24 +423,43 @@ export async function main(argv = process.argv.slice(2)) {
     if (!args.force && snapExisted) throw new Error('inception snapshot already exists; pass --force to overwrite');
     const previousState = stateExisted ? readFileSync(statePath) : null;
     const previousSnap = snapExisted ? readFileSync(snapPath) : null;
-    saveState(statePath, { ...emptyState(), initialized: true });
+    const rollback = async () => {
+      const { unlinkSync } = await import('node:fs');
+      if (previousState) writeFileSync(statePath, previousState);
+      else if (statePath && existsSync(statePath)) unlinkSync(statePath);
+      if (previousSnap) writeFileSync(snapPath, previousSnap);
+      else if (existsSync(snapPath) && !snapExisted) unlinkSync(snapPath);
+    };
     try {
+      saveState(statePath, { ...emptyState(), initialized: true });
       if (cfg.tradingStrategy && cfg.vault) {
         const { initInception } = await import('./daily-report.mjs');
         await initInception({ cfg, sepolia: client, force: args.force });
       }
-    } catch (e) {
-      if (previousState) writeFileSync(statePath, previousState);
-      else if (statePath && existsSync(statePath)) {
-        const { unlinkSync } = await import('node:fs');
-        unlinkSync(statePath);
+      const block = await client.getBlock();
+      const filled = await sampleClose(client, cfg, emptyState(), Number(block.timestamp));
+      if (filled.barsIncomplete || (filled.closes ?? []).length < (cfg.trading.smaSlow ?? 18)) {
+        throw new Error(filled.barsDetail ?? 'bar backfill incomplete');
       }
-      if (previousSnap) writeFileSync(snapPath, previousSnap);
+      // Persist bars only. lastDecidedBar stays unset so the first live cycle decides.
+      saveState(statePath, {
+        ...emptyState(),
+        initialized: true,
+        closes: filled.closes,
+        closeSources: filled.closeSources,
+        closeBars: filled.closeBars,
+        lastSampledBar: filled.lastSampledBar,
+        lastDecidedBar: null,
+      });
+    } catch (e) {
+      await rollback();
       throw e;
     }
+    process.stdout.write(JSON.stringify({ type: 'INIT', bars: (loadState(statePath)?.closes ?? []).length, lastDecidedBar: null }) + '\n');
+    if (!args.live) return 0;
   }
   const tick = async () => {
-    const result = await runOnce({ cfg, client, live: args.live, account, paths, statePath, initState: args.initState, persist: args.live || args.initState });
+    const result = await runOnce({ cfg, client, live: args.live, account, paths, statePath, initState: args.initState, persist: args.live });
     process.stdout.write(JSON.stringify(result, (_, v) => (typeof v === 'bigint' ? v.toString() : v)) + '\n');
   };
   if (!args.loop) {
