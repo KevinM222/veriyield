@@ -97,6 +97,13 @@ describe("BaseConstants parsing and drift", () => {
     expect(k.MIN_IDLE).toBe(0n);
     expect(k.AAVE_CAP_ABS).toBe(50_000_000_000n);
     expect(mainnetDefaultsGate(baseConstants, writerCfg)).toMatchObject({ ok: true });
+    const drifted = structuredClone(writerCfg);
+    drifted.rebalancer.targetDebtBps = 1;
+    drifted.rebalancer.idleBufferBps = 1;
+    const bad = mainnetDefaultsGate(baseConstants, drifted);
+    expect(bad.ok).toBe(false);
+    expect(bad.detail).toContain("AAVE_CAP_BPS");
+    expect(bad.detail).toContain("MIN_IDLE_BPS");
   });
   it("names every drifted number", () => {
     const bad = structuredClone(sepoliaCfg);

@@ -1,7 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { computeTargetDebt, computeSleeveTarget, sentinelBlocks, planAfterPoke } from '../scripts/agents/lib/target.js';
-import { quoteWithinOracle, gateBothDirections, oracleOut } from '../scripts/agents/lib/slippage.js';
+import { quoteWithinOracle, gateBothDirections, oracleOut, buyPriceWithinOracle } from '../scripts/agents/lib/slippage.js';
+import { closesFromRounds, walkRoundHistory, BACKFILL_SOURCE } from '../scripts/agents/lib/chainlinkBars.js';
+import { gasSince } from '../scripts/agents/lib/gas.js';
+import { runOnce } from '../scripts/agents/agent4-runner.mjs';
 import { hardDrawdownStop, markEquityUsdc, updatePeak, drawdownBps, applyFlowsToUnits, navPerUnit } from '../scripts/agents/lib/drawdown.js';
 import { computePnl, equityUsdc, gasToUsdc, maxDrawdownFromPeak, netFlows } from '../scripts/agents/lib/pnl.js';
 import { isLegacyMissingFunction } from '../scripts/agents/lib/chain.js';
@@ -111,6 +114,117 @@ describe('slippage / oracle gating', () => {
     assert.equal(bad.ok, false);
     const good = gateBothDirections({ buyQuote: 995n, sellQuote: 995n, buyOracle: 1000n, sellOracle: 1000n, maxSlippageBps: 100 });
     assert.equal(good.ok, true);
+  });
+  it('rejects a buy whose price is more than 100 bps worse even if output is inside the floor', () => {
+    const oracle = 1_000_000n;
+    // 990_050 is above the 990_000 output floor, but the USDC/WETH price is more than 1% worse.
+    assert.equal(quoteWithinOracle(990_050n, oracle, 100).ok, true);
+    assert.equal(buyPriceWithinOracle(990_050n, oracle, 100).ok, false);
+    assert.equal(buyPriceWithinOracle(990_100n, oracle, 100).ok, true);
+    const gated = gateBothDirections({ buyQuote: 990_050n, sellQuote: 995_000n, buyOracle: oracle, sellOracle: oracle, maxSlippageBps: 100 });
+    assert.equal(gated.ok, false);
+  });
+});
+
+describe('chainlink bar backfill', () => {
+  it('takes each 4h close from the last valid round at or before the bar boundary', async () => {
+    const barSeconds = 14_400;
+    const now = 1_800_000_000;
+    const lastStart = lastClosedBarStart(now, barSeconds);
+    const rounds = [];
+    // Two rounds per bar, plus one invalid round that must be skipped.
+    for (let i = 0; i < 20; i++) {
+      const boundary = lastStart - (17 - i) * barSeconds + barSeconds;
+      rounds.push({ roundId: BigInt(1000 + i * 2), answer: BigInt(2000 + i) * 100_000_000n, updatedAt: boundary - 100 });
+      rounds.push({ roundId: BigInt(1001 + i * 2), answer: 0n, updatedAt: boundary - 10 });
+      rounds.push({ roundId: BigInt(1001 + i * 2), answer: BigInt(3000 + i) * 100_000_000n, updatedAt: boundary - 5 });
+    }
+    const built = closesFromRounds(rounds.filter((r) => r.answer > 0n), { now, barSeconds, count: 18 });
+    assert.equal(built.ok, true);
+    assert.equal(built.closes.length, 18);
+    assert.equal(built.sources.every((s) => s === BACKFILL_SOURCE), true);
+    assert.equal(built.closes[17], 3017);
+
+    const phase = 1n << 64n;
+    const client = {
+      calls: 0,
+      async readContract({ functionName, args, address }) {
+        this.calls += 1;
+        if (functionName === 'latestRoundData' && address === 'feed') return [phase | 5n, 2100n * 100_000_000n, 0n, BigInt(now - 10), phase | 5n];
+        if (functionName === 'phaseAggregators') return '0x00000000000000000000000000000000000000aa';
+        if (functionName === 'latestRoundData') return [3n, 1900n * 100_000_000n, 0n, BigInt(now - 80_000), 3n];
+        if (functionName === 'getRoundData') {
+          const id = BigInt(args[0]);
+          if (id === (phase | 4n)) return [id, 0n, 0n, 0n, id];
+          return [id, 2000n * 100_000_000n, 0n, BigInt(now - Number(5n - (id & 0xffn)) * 1000), id];
+        }
+        throw new Error(functionName);
+      },
+    };
+    const walked = await walkRoundHistory(client, 'feed', { maxCalls: 8, oldestUpdatedAt: now - 20_000 });
+    assert.ok(walked.calls <= 8);
+    assert.equal(walked.rounds.some((r) => r.answer === 0n), false);
+  });
+
+  it('a fresh runner backfill produces a signal from mocked rounds', async () => {
+    const cfg = loadStandinConfig();
+    const now = 1_800_000_000;
+    const barSeconds = cfg.trading.barSeconds;
+    const lastStart = lastClosedBarStart(now, barSeconds);
+    const phase = 1n << 64n;
+    const client = {
+      async getBlock() { return { number: 100n, timestamp: BigInt(now) }; },
+      async readContract({ functionName, args }) {
+        if (functionName === 'latestRoundData') return [phase | 200n, 2500n * 100_000_000n, 0n, BigInt(now - 30), phase | 200n];
+        if (functionName === 'decimals') return 8;
+        if (functionName === 'description') return 'ETH / USD';
+        if (functionName === 'getRoundData') {
+          const id = Number(BigInt(args[0]) & ((1n << 64n) - 1n));
+          const boundary = lastStart + barSeconds;
+          const updatedAt = boundary - (200 - id) * 1_800;
+          const answer = BigInt(2000 + id) * 100_000_000n;
+          return [BigInt(args[0]), answer, 0n, BigInt(updatedAt), BigInt(args[0])];
+        }
+        if (functionName === 'getPositionState') return [0n, 0n, 0n, 600_000_000n, 0n, 0n, false];
+        if (functionName === 'limits') return [150_000_000n, 600_000_000n, 10_000n, 900n, 100n, 500n, 3600n, 90_000n];
+        throw new Error(functionName);
+      },
+      async simulateContract() { return { result: [1n] }; },
+      async getLogs() { return []; },
+    };
+    const decision = await runOnce({
+      cfg,
+      client,
+      live: false,
+      account: null,
+      paths: { stopFile: '/tmp/no-agent4-stop', logFile: '/tmp/agent4-backfill-test.jsonl', lockFile: '/tmp/agent4-backfill.lock' },
+      statePath: null,
+      persist: false,
+    });
+    assert.equal(decision.bars, 18);
+    assert.notEqual(decision.code, 'INSUFFICIENT_BARS');
+    assert.ok(['SMA_LONG', 'SMA_FLAT', 'ALREADY_LONG', 'ALREADY_FLAT', 'HOLD_SLIPPAGE'].includes(decision.code));
+  });
+
+  it('since-start gas sums every trade since inception and fails closed on a missing receipt', async () => {
+    const cfg = { tradingStrategy: '0x1111111111111111111111111111111111111111' };
+    const logs = [
+      { transactionHash: '0x' + '11'.repeat(32) },
+      { transactionHash: '0x' + '22'.repeat(32) },
+    ];
+    const client = {
+      async getLogs() { return logs; },
+      async getTransactionReceipt({ hash }) {
+        if (hash.endsWith('22')) return null;
+        return { gasUsed: 10n, effectiveGasPrice: 2n };
+      },
+    };
+    const missing = await gasSince(client, cfg, 1n, 10n);
+    assert.equal(missing.ok, false);
+    client.getTransactionReceipt = async () => ({ gasUsed: 10n, effectiveGasPrice: 2n });
+    const full = await gasSince(client, cfg, 1n, 10n);
+    assert.equal(full.ok, true);
+    assert.equal(full.gasWei, 80n);
   });
 });
 
@@ -520,7 +634,9 @@ time.sleep(5)
       async getTransactionReceipt() { return null; },
     });
     const prev = process.env.VERIYIELD_PNL_INCEPTION;
+    const prevDir = process.env.VERIYIELD_STATE_DIR;
     process.env.VERIYIELD_PNL_INCEPTION = join(tmpdir(), 'missing-inception-' + Date.now() + '.json');
+    process.env.VERIYIELD_STATE_DIR = join(tmpdir(), 'agent4-report-' + Date.now());
     try {
       const missing = await buildDailyReport({ cfg, sepolia: client(false), mainnet: client(false), nowMs: nowSec * 1000 });
       assert.equal(missing.pnl.sinceStartPnlUsdc, null);
@@ -535,6 +651,8 @@ time.sleep(5)
     } finally {
       if (prev == null) delete process.env.VERIYIELD_PNL_INCEPTION;
       else process.env.VERIYIELD_PNL_INCEPTION = prev;
+      if (prevDir == null) delete process.env.VERIYIELD_STATE_DIR;
+      else process.env.VERIYIELD_STATE_DIR = prevDir;
     }
   });
 });

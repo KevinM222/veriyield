@@ -10,6 +10,7 @@ import { defaultStateDir } from './runner.js';
 export const NO_INCEPTION = 'NO_INCEPTION_SNAPSHOT';
 export const SNAPSHOT_SUBJECT_MISMATCH = 'SNAPSHOT_SUBJECT_MISMATCH';
 export const GAS_UNKNOWN = 'GAS_UNKNOWN';
+export const GAS_INCOMPLETE = 'GAS_INCOMPLETE';
 export const FLOWS_INCOMPLETE = 'FLOWS_INCOMPLETE';
 export const READ_FAILED = 'READ_FAILED';
 

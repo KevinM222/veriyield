@@ -843,7 +843,8 @@ function activityHistoryWindow(cfg, head) {
 export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, nowMs = Date.now(), startedAt = Date.now(), snapshotState = null } = {}) {
   const deadlineMs = requestDeadline(cfg);
   const budget = createScanBudget(Math.max(0, deadlineMs - (Date.now() - startedAt)));
-  const state = { snapshot: snapshotState?.activitySnapshot ?? null, snapshotState };
+  // Per-request snapshot. A previous request's agent statuses must not be reused.
+  const state = { snapshot: null, snapshotState };
   try {
     const chain = budgetChain(clientFrom(transport, cfg), budget, { interrupt: true });
     return await Promise.race([
@@ -1053,7 +1054,7 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
           fromBlock: BigInt(inception.block) + 1n,
           toBlock: head,
         }, cfg);
-        const since = sinceStartFromSnapshot({ equityNow: assetsNow.v, snapshot: inception, flowsAfter: after });
+        const since = sinceStartFromSnapshot({ equityNow: assetsNow.v, snapshot: inception, flowsAfter: after, gasUsdc: 0n });
         computed.sinceStart = since.sinceStart;
         computed.sinceStartReason = since.reason;
       }
@@ -1166,23 +1167,33 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
             : flowsIncomplete
               ? FLOWS_INCOMPLETE
               : null;
-      if (inception?.block != null && !flowsIncomplete && !gasUnknown && chain._pc) {
+      if (inception?.block != null && !flowsIncomplete && chain._pc) {
         try {
           const { vaultStrategyTransfers } = await import('../../../../scripts/agents/lib/logs.js');
-          const after = await flowTransfers(tradeChain, {
-            asset: cfg.asset,
-            vault: cfg.tradingVault ?? cfg.vault,
-            strategy: cfg.tradingStrategy,
-            fromBlock: BigInt(inception.block) + 1n,
-            toBlock: head,
-          }, cfg);
-          const since = sinceStartFromSnapshot({ equityNow: eq, snapshot: inception, flowsAfter: after, gasUsdc: gas });
-          computed.sinceStart = since.sinceStart;
-          computed.sinceStartReason = since.reason;
+          const { gasSince } = await import('../../../../scripts/agents/lib/gas.js');
+          const { GAS_INCOMPLETE } = await import('../../../../scripts/agents/lib/inception.js');
+          const gasScan = await gasSince(tradeChain, cfg, BigInt(inception.block) + 1n, head);
+          if (!gasScan.ok) {
+            computed.sinceStart = null;
+            computed.sinceStartReason = GAS_INCOMPLETE;
+            tradeLogErrors.push('since-start gas incomplete: ' + (gasScan.error ?? 'receipt missing'));
+          } else {
+            const after = await flowTransfers(tradeChain, {
+              asset: cfg.asset,
+              vault: cfg.tradingVault ?? cfg.vault,
+              strategy: cfg.tradingStrategy,
+              fromBlock: BigInt(inception.block) + 1n,
+              toBlock: head,
+            }, cfg);
+            const sinceGas = gasToUsdc(gasScan.gasWei, ethRound.v[1], feedRound.v[1]);
+            const since = sinceStartFromSnapshot({ equityNow: eq, snapshot: inception, flowsAfter: after, gasUsdc: sinceGas });
+            computed.sinceStart = since.sinceStart;
+            computed.sinceStartReason = since.reason;
+          }
         } catch (e) {
           computed.sinceStart = null;
-          computed.sinceStartReason = 'flows incomplete, PnL null';
-          tradeLogErrors.push('since-start flows incomplete: ' + (e instanceof Error ? e.message.split('\n')[0] : String(e)));
+          computed.sinceStartReason = 'GAS_INCOMPLETE';
+          tradeLogErrors.push('since-start gas incomplete: ' + (e instanceof Error ? e.message.split('\n')[0] : String(e)));
         }
       }
       if (flowsIncomplete || gasUnknown) {

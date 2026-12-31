@@ -12,7 +12,7 @@
 import { loadStandinConfig } from './lib/loadConfig.js';
 import { publicClientFor, readFeed, chainForId } from './lib/chain.js';
 import { tradingAbi, quoterAbi, guardAbi, erc20Abi, aavePoolAbi, strategyAbi, vaultAbi } from './lib/abis.js';
-import { computePnl, equityUsdc, formatPnlBlock, maxDrawdownFromPeak, gasToUsdc, utcDayStart } from './lib/pnl.js';
+import { computePnl, equityUsdc, formatPnlBlock, gasToUsdc, utcDayStart } from './lib/pnl.js';
 import { shadowEquityFromFills, shadowReport, aaveHoldBenchmark, SHADOW_APPROXIMATION } from './lib/shadow.js';
 import { usdcToDecimal, isoFromSeconds } from './lib/units.js';
 import { parseAbi } from 'viem';
@@ -20,6 +20,67 @@ import { blockAtOrBefore } from './lib/blocks.js';
 import { vaultStrategyTransfers } from './lib/logs.js';
 import { timeWeightedAave } from './lib/benchmark.js';
 import { loadInception, saveInception, sinceStartFromSnapshot, inceptionSubjectError, snapshotSubject, NO_INCEPTION, GAS_UNKNOWN, FLOWS_INCOMPLETE, inceptionPath } from './lib/inception.js';
+import { gasSince } from './lib/gas.js';
+import { applyFlowsAtBlockEquity, navPerUnit, updatePeak, hardDrawdownStop } from './lib/drawdown.js';
+import { defaultStateDir } from './lib/runner.js';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+function peakPath() {
+  return join(defaultStateDir(), 'agent4-peak.json');
+}
+
+function loadPeak() {
+  const path = peakPath();
+  if (!existsSync(path)) return null;
+  try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; }
+}
+
+function savePeak(peak) {
+  const path = peakPath();
+  mkdirSync(defaultStateDir(), { recursive: true });
+  writeFileSync(path, JSON.stringify(peak) + '\n');
+}
+
+/** Flow-adjusted peak, persisted, matching the runner's NAV drawdown. */
+async function reportDrawdown({ cfg, sepolia, equity, eth, usdc, head, flows }) {
+  const runnerStatePath = process.env.VERIYIELD_AGENT4_STATE_FILE ?? join(defaultStateDir(), 'agent4-state.json');
+  let runner = null;
+  if (existsSync(runnerStatePath)) {
+    try { runner = JSON.parse(readFileSync(runnerStatePath, 'utf8')); } catch { runner = null; }
+  }
+  const saved = { ...(loadPeak() ?? {}) };
+  if (runner?.peakEquity != null && (saved.peakNav == null || BigInt(runner.peakEquity) > BigInt(saved.peakNav))) saved.peakNav = runner.peakEquity;
+  if (runner?.navUnits != null && saved.navUnits == null) saved.navUnits = runner.navUnits;
+  if (runner?.lastFlowBlock != null && saved.lastFlowBlock == null) saved.lastFlowBlock = runner.lastFlowBlock;
+  let units = saved.navUnits == null ? null : BigInt(saved.navUnits);
+  let peak = saved.peakNav == null ? null : BigInt(saved.peakNav);
+  const from = saved.lastFlowBlock == null ? null : BigInt(saved.lastFlowBlock) + 1n;
+  const fresh = (flows ?? []).filter((f) => from == null || (f.blockNumber != null && BigInt(f.blockNumber) >= from));
+  if (units == null) units = equity > 0n ? equity : 1n;
+  if (fresh.length) {
+    const valued = [];
+    for (const flow of fresh) {
+      const at = flow.blockNumber > 0n ? flow.blockNumber - 1n : flow.blockNumber;
+      const ethAt = await readFeed(sepolia, cfg.ethUsdFeed, at).catch(() => eth);
+      const usdcAt = await readFeed(sepolia, cfg.usdcUsdFeed, at).catch(() => usdc);
+      const before = await equityAt(sepolia, cfg, at, ethAt, usdcAt);
+      if (before == null) {
+        const nav = navPerUnit(equity, units);
+        const nextPeak = updatePeak(peak, nav);
+        return { maxDrawdownBps: Number(hardDrawdownStop({ peak: nextPeak, equity: nav }).drawdownBps), peak: nextPeak.toString() };
+      }
+      valued.push({ ...flow, equityBefore: before });
+    }
+    const next = applyFlowsAtBlockEquity({ units, flows: valued });
+    if (next != null) units = next;
+  }
+  const nav = navPerUnit(equity, units);
+  peak = updatePeak(peak, nav);
+  savePeak({ peakNav: peak.toString(), navUnits: units.toString(), lastFlowBlock: head.toString() });
+  const stop = hardDrawdownStop({ peak, equity: nav });
+  return { maxDrawdownBps: Number(stop.drawdownBps), peak: peak.toString() };
+}
 
 async function quoteMainnet(client, cfg, tokenIn, tokenOut, amountIn) {
   try {
@@ -193,7 +254,7 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
           computed.sinceStartReason = 'flows incomplete, PnL null';
         } else {
           sinceFlows = sinceScan.flows;
-          const since = sinceStartFromSnapshot({ equityNow: nowAssets, snapshot: inception, flowsAfter: sinceFlows });
+          const since = sinceStartFromSnapshot({ equityNow: nowAssets, snapshot: inception, flowsAfter: sinceFlows, gasUsdc: 0n });
           computed.sinceStart = since.sinceStart;
           computed.sinceStartReason = since.reason;
         }
@@ -347,8 +408,9 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
     pnl.daily = null;
     pnl.dailyPct = null;
   }
-  const dd = maxDrawdownFromPeak([startEquity ?? equity, equity]);
-  pnl.maxDrawdownBps = Number(dd.maxDrawdownBps);
+  const dd = await reportDrawdown({ cfg, sepolia, equity, eth, usdc, head, flows: sinceStartFlows.length ? sinceStartFlows : dayFlows });
+  pnl.maxDrawdownBps = dd.maxDrawdownBps;
+  pnl.peakEquity = dd.peak;
 
   const shadowEq = shadowEquityFromFills({
     startUsdc: equity,
@@ -396,32 +458,6 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
   };
 }
 
-async function gasSince(client, cfg, fromBlock, toBlock) {
-  try {
-    const { getLogsChunked } = await import('./lib/logs.js');
-    const tradeLogs = await getLogsChunked(client, {
-      address: cfg.tradingStrategy,
-      fromBlock,
-      toBlock,
-      event: parseAbi(['event TradeExecuted(bytes32 indexed intentId, address indexed tokenIn, address indexed tokenOut, uint256 amountIn, uint256 amountOut, uint256 oracleOut)'])[0],
-    });
-    const flatLogs = await getLogsChunked(client, {
-      address: cfg.tradingStrategy,
-      fromBlock,
-      toBlock,
-      event: parseAbi(['event PositionFlattened(bytes32 indexed intentId, address indexed tokenIn, uint256 amountIn, uint256 usdcOut)'])[0],
-    });
-    let gasWei = 0n;
-    for (const log of [...tradeLogs, ...flatLogs]) {
-      const receipt = await client.getTransactionReceipt({ hash: log.transactionHash }).catch(() => null);
-      if (!receipt) return { ok: false, gasWei: 0n, error: 'receipt missing for ' + log.transactionHash };
-      gasWei += receipt.gasUsed * (receipt.effectiveGasPrice ?? 0n);
-    }
-    return { ok: true, gasWei, error: null };
-  } catch (e) {
-    return { ok: false, gasWei: 0n, error: e instanceof Error ? e.message.split('\n')[0] : String(e) };
-  }
-}
 
 export async function initInception({ cfg, sepolia, force = false, dryRun = false }) {
   if (dryRun) return { written: false, reason: 'dry-run writes nothing' };

@@ -16,6 +16,7 @@ import {
   envPaths, assertExpectedSigner, withSignerLock, sendAndWait, gasFloorFor,
 } from './lib/runner.js';
 import { lastClosedBarStart } from './lib/smaTrend.js';
+import { backfillCloses, BACKFILL_SOURCE } from './lib/chainlinkBars.js';
 import { applyFlowsToUnits, markEquityUsdc } from './lib/drawdown.js';
 import { vaultStrategyTransfers } from './lib/logs.js';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
@@ -33,7 +34,7 @@ Env: VERIYIELD_AGENT_KEY_FILE, VERIYIELD_AGENT_STOP_FILE, VERIYIELD_AGENT_LOG_FI
 `;
 
 function emptyState() {
-  return { closes: [], lastDecidedBar: null, peakEquity: null, navUnits: null, halted: false, lastEquity: null, lastFlowBlock: null, initialized: false };
+  return { closes: [], closeSources: [], closeBars: [], lastDecidedBar: null, peakEquity: null, navUnits: null, halted: false, lastEquity: null, lastFlowBlock: null, initialized: false };
 }
 
 function loadState(path) {
@@ -59,11 +60,32 @@ async function quoteExact(client, quoter, tokenIn, tokenOut, amountIn, fee) {
 }
 
 async function sampleClose(client, cfg, state, now) {
-  const bar = lastClosedBarStart(now, cfg.trading.barSeconds);
+  const barSeconds = cfg.trading.barSeconds;
+  const need = cfg.trading.smaSlow ?? 18;
+  const bar = lastClosedBarStart(now, barSeconds);
+  const closes = state.closes ?? [];
+  const bars = state.closeBars ?? [];
+  const missing = closes.length < need || bars.length !== closes.length || Number(bars[bars.length - 1]) !== bar;
+  if (!missing && state.lastSampledBar === bar) return state;
+  if (missing) {
+    const filled = await backfillCloses(client, cfg.ethUsdFeed, { now, barSeconds, count: Math.max(need, 18) });
+    if (filled.ok) {
+      return {
+        ...state,
+        closes: filled.closes.slice(-64),
+        closeSources: filled.sources.slice(-64),
+        closeBars: filled.bars.slice(-64),
+        lastSampledBar: bar,
+        backfillCalls: filled.calls,
+      };
+    }
+  }
   if (state.lastSampledBar === bar) return state;
   const eth = await readFeed(client, cfg.ethUsdFeed);
-  const closes = [...(state.closes ?? []), Number(eth.answer) / 1e8].slice(-64);
-  return { ...state, closes, lastSampledBar: bar };
+  const nextCloses = [...closes, Number(eth.answer) / 1e8].slice(-64);
+  const nextSources = [...(state.closeSources ?? []), 'chainlink-sample'].slice(-64);
+  const nextBars = [...bars, bar].slice(-64);
+  return { ...state, closes: nextCloses, closeSources: nextSources, closeBars: nextBars, lastSampledBar: bar };
 }
 
 async function flattenNow({ cfg, client, live, account, paths, pos, decision, now, sellOracle }) {
@@ -359,6 +381,8 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
   if (decision.peak != null) state.peakEquity = decision.peak.toString();
   if (decision.equity != null) state.lastEquity = decision.equity.toString();
   if (persist) saveState(statePath, state);
+  decision.bars = (state.closes ?? []).length;
+  decision.closeSources = state.closeSources ?? [];
   return decision;
 }
 
@@ -381,15 +405,32 @@ export async function main(argv = process.argv.slice(2)) {
       process.stdout.write(JSON.stringify({ type: 'DRY_RUN', detail: 'init-state writes nothing on --dry-run' }) + '\n');
       return 0;
     }
-    if (existsSync(statePath) && !args.force) throw new Error('state file already exists; pass --force to overwrite');
+    const { inceptionPath } = await import('./lib/inception.js');
+    const snapPath = inceptionPath();
+    const stateExisted = Boolean(statePath && existsSync(statePath));
+    const snapExisted = existsSync(snapPath);
+    if (!args.force && stateExisted) throw new Error('state file already exists; pass --force to overwrite');
+    if (!args.force && snapExisted) throw new Error('inception snapshot already exists; pass --force to overwrite');
+    const previousState = stateExisted ? readFileSync(statePath) : null;
+    const previousSnap = snapExisted ? readFileSync(snapPath) : null;
     saveState(statePath, { ...emptyState(), initialized: true });
-    if (cfg.tradingStrategy && cfg.vault) {
-      const { initInception } = await import('./daily-report.mjs');
-      await initInception({ cfg, sepolia: client, force: args.force });
+    try {
+      if (cfg.tradingStrategy && cfg.vault) {
+        const { initInception } = await import('./daily-report.mjs');
+        await initInception({ cfg, sepolia: client, force: args.force });
+      }
+    } catch (e) {
+      if (previousState) writeFileSync(statePath, previousState);
+      else if (statePath && existsSync(statePath)) {
+        const { unlinkSync } = await import('node:fs');
+        unlinkSync(statePath);
+      }
+      if (previousSnap) writeFileSync(snapPath, previousSnap);
+      throw e;
     }
   }
   const tick = async () => {
-    const result = await runOnce({ cfg, client, live: args.live, account, paths, statePath, initState: args.initState, persist: args.live });
+    const result = await runOnce({ cfg, client, live: args.live, account, paths, statePath, initState: args.initState, persist: args.live || args.initState });
     process.stdout.write(JSON.stringify(result, (_, v) => (typeof v === 'bigint' ? v.toString() : v)) + '\n');
   };
   if (!args.loop) {

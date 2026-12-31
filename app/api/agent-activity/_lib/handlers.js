@@ -91,9 +91,9 @@ export async function activityGet(url, { transport, now = Date.now, state = shar
   } catch (error) {
     if (state.cache && nowMs - state.cache.expires < STALE_GRACE_MS) return respond(state.cache.run, true);
     if (error instanceof DeadlineError) {
-      const run = timedOutActivity({ cfg, nowMs, snapshot: state.activitySnapshot ?? null });
+      const run = timedOutActivity({ cfg, nowMs, snapshot: null });
       state.cache = { expires: nowMs + TTL_MS, run };
-      return respond(run, false);
+      return respond(run, true);
     }
     return jsonResponse(503, { ok: false, schema: ACTIVITY_SCHEMA, error: 'unavailable', runner: RUNNER });
   }

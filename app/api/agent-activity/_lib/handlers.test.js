@@ -1018,6 +1018,29 @@ describe('request deadline, RPC routing, and review fixes', () => {
     expect(starts).toBe(aborted.length);
   });
 
+  it('does not reuse the previous request snapshot when a later request times out', async () => {
+    const transport = mockTransport();
+    const state = fresh();
+    const first = await body(await activityGet(URL_BASE, { transport, now: () => NOW, state, cfg }));
+    expect(first.agents.keeper.status).toBe('live');
+    expect(state.activitySnapshot?.agents?.keeper?.status).toBe('live');
+    state.cache = null;
+    const hanging = mockTransport();
+    hanging.getBlock = async () => new Promise(() => {});
+    hanging.evmCall = async () => new Promise(() => {});
+    const timed = await body(await activityGet(URL_BASE, {
+      transport: hanging,
+      now: () => NOW + TTL_MS + 1_000,
+      state,
+      cfg,
+      timeoutMs: 40,
+    }));
+    expect(timed.agents.keeper.status).not.toBe('live');
+    expect(timed.agents.keeper.partial).toBe(true);
+    expect(timed.agents.rebalancer3b.partial).toBe(true);
+    expect(timed.stale).toBe(true);
+  });
+
   it('aborts a pending rate-limit retry when the request deadline expires', async () => {
     const f = fixture();
     const b = bridge(f, async ({ method, id }) => method === 'eth_getLogs' ? limited(id) : null);

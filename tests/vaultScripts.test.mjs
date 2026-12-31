@@ -13,7 +13,7 @@ function squadsDepsReady() {
     require.resolve('@sqds/multisig');
     return true;
   } catch {
-    const installed = spawnSync('npm', ['install', '--prefix', 'scripts/squads', '--no-audit', '--no-fund'], {
+    const installed = spawnSync('npm', ['ci', '--prefix', 'scripts/squads', '--no-audit', '--no-fund'], {
       cwd: new URL('..', import.meta.url),
       encoding: 'utf8',
     });
