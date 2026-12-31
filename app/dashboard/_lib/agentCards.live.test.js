@@ -47,8 +47,8 @@ describe("live agent-activity fixture", () => {
     const rebalancer = view.cards.find((card) => card.key === "rebalancer");
     expect(rebalancer.limits.map((l) => l.label + ": " + l.value)).toEqual([
       "Max deposit cap: 40,000 USDC",
-      "Max invested: 80%",
-      "Min idle: 20%",
+      "Max invested: 100%",
+      "Min idle: 0%",
       "Max move per epoch: 25%",
       "Cooldown: 1h",
       "Max loss: 0.10%",

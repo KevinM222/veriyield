@@ -85,7 +85,7 @@ Eleven more checks read the contracts that guard the vault. They use a second Mu
 | `allocator-idle-floor` | warning | idle cash is at least `minIdleBps` of `totalAssets` |
 | `reporter-freshness` | warning | the vault's `last_report` for the strategy is under 48h old |
 
-The pinned `allocatorExpected` values are the live limits read on 3 Dec 2026; raising them in `config.sepolia.json` and `config.sepolia-v2.json` is the deliberate way to accept a governance change. They stay at `capBps` 8000 and `minIdleBps` 2000 until Vault's limit update lands. In that same change, set the pin to `capBps` 10000 and `minIdleBps` 0. Do not change the pin early: the on-chain values are still 8000/2000, and an early pin change would make `allocator-params` fail today. A pin mismatch fails that check. It does not raise the sentinel tier, so it does not by itself block the writer. The sentinel measures strategy debt against the on-chain allocator cap and stays NORMAL at 100% of a 100% cap. Addresses (`governance` block) are copied from the manifest and `config.test.ts` fails on drift.
+The pinned `allocatorExpected` values are the live limits; raising them in `config.sepolia.json` and `config.sepolia-v2.json` is the deliberate way to accept a governance change. Live v1 is `capBps` 10000 and `minIdleBps` 0 after the 31 Dec 2026 setParams. Live v2 is still `capBps` 8000 and `minIdleBps` 2000. A pin mismatch fails that check. It does not raise the sentinel tier, so it does not by itself block the writer. The sentinel measures strategy debt against the on-chain allocator cap and stays NORMAL at 100% of a 100% cap. Addresses (`governance` block) are copied from the manifest and `config.test.ts` fails on drift.
 
 ### Flow reconciliation (deposits and withdrawals)
 

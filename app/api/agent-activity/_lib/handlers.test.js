@@ -67,8 +67,8 @@ function mockTransport(over = {}) {
       }
       if (t === cfg.guard.toLowerCase()) {
         const d = tryDecode(guardAbi);
-        if (d?.functionName === 'configs') return encode(guardAbi, 'configs', [true, 40_000_000_000n, 8000n, 10n]);
-        if (d?.functionName === 'minIdleBps') return encode(guardAbi, 'minIdleBps', 2000n);
+        if (d?.functionName === 'configs') return encode(guardAbi, 'configs', [true, 40_000_000_000n, 10000n, 10n]);
+        if (d?.functionName === 'minIdleBps') return encode(guardAbi, 'minIdleBps', 0n);
         if (d?.functionName === 'epochMoveBps') return encode(guardAbi, 'epochMoveBps', 2500n);
         if (d?.functionName === 'cooldown') return encode(guardAbi, 'cooldown', 3600n);
         if (d?.functionName === 'allocators') {
@@ -167,7 +167,8 @@ describe('GET /api/agent-activity handler (mocked v1 chain)', () => {
     expect(j.agents.sentinel.chainId).toBe(84532);
     expect(j.agents.keeper.status).toBe('live');
     expect(j.agents.keeper.lastActions.some((a) => a.type === 'poke.allocate')).toBe(true);
-    expect(j.agents.rebalancer3b.limits.capBps).toBe(8000);
+    expect(j.agents.rebalancer3b.limits.capBps).toBe(10000);
+    expect(j.agents.rebalancer3b.limits.minIdleBps).toBe(0);
     expect(j.agents.rebalancer3b.status).toBe('off');
     expect(j.agents.rebalancer3b.lastActions).toEqual([]);
     expect(j.agents.rebalancer3b.isAllocator).toBe(false);

@@ -104,7 +104,7 @@ describe("config.sepolia.json", () => {
     eq(g.roleManager, manifest.roleManager);
     eq(g.timelock48, manifest.timelock48);
     eq(g.timelock72, manifest.timelock72);
-    expect(g.allocatorExpected).toEqual({ capAbs: 40_000_000_000, capBps: 8000, epochMoveBps: 2500, cooldown: 3600, minIdleBps: 2000 });
+    expect(g.allocatorExpected).toEqual({ capAbs: 40_000_000_000, capBps: 10000, epochMoveBps: 2500, cooldown: 3600, minIdleBps: 0 });
     expect(g.maxReportAgeSeconds).toBe(172_800);
   });
 });

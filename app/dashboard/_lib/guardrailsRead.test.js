@@ -13,10 +13,10 @@ const GATE = {
 const LIVE = {
   cap: 1_000_000_000_000n,
   totalAssets: 3_009_999_760n,
-  minIdleBps: 2_000n,
+  minIdleBps: 0n,
   epochMoveBps: 2_500n,
   cooldown: 3_600n,
-  configs: [true, 40_000_000_000n, 8_000n],
+  configs: [true, 40_000_000_000n, 10_000n],
   totalDebt: 1_761_446_389n,
   totalIdle: 1_248_499_677n,
 };
@@ -46,9 +46,9 @@ describe("Guardrails read from Base Sepolia on every network", () => {
     const view = await readOnchainGuardrails(fakeClient(LIVE, calls), GATE);
     expect(view.status).toBe("live");
     expect(view.rows.map((row) => row.label + ": " + row.value)).toEqual([
-      "Strategy cap: 80% of vault assets (now about 2,408 USDC) · hard max 40,000 USDC",
+      "Strategy cap: 100% of vault assets (now about 3,010 USDC) · hard max 40,000 USDC",
       "Whole vault (all depositors): Invested: 58.5% (1,761.446389 USDC in strategy · 1,248.499677 USDC idle)",
-      "Idle floor: 20% (601.989213 USDC now)",
+      "Idle floor: 0% (no minimum idle required)",
       "Epoch move cap: 25% · cooldown 1 hour",
       "Deposit cap: 1,000,000 USDC",
     ]);
@@ -174,7 +174,7 @@ describe("Guardrails security follow-ups from #174", () => {
 
   it("shows the strategy cap without a current amount when total assets could not be read", async () => {
     const view = await readOnchainGuardrails(fakeClient({ ...LIVE, totalAssets: new Error("execution reverted") }), GATE);
-    expect(view.rows[0].value).toBe("80% of vault assets · hard max 40,000 USDC");
+    expect(view.rows[0].value).toBe("100% of vault assets · hard max 40,000 USDC");
     expect(view.status).toBe("partial");
   });
 });
@@ -201,8 +201,14 @@ function viemRevert() {
 }
 
 describe("Guardrails copy follows the on-chain guard in both states", () => {
-  it("shows today's 80% cap and 20% idle floor from the chain", async () => {
+  it("shows the live 100% cap and 0% idle floor from the chain", async () => {
     const view = await readOnchainGuardrails(fakeClient(LIVE), GATE);
+    expect(view.rows[0].value).toBe("100% of vault assets (now about 3,010 USDC) · hard max 40,000 USDC");
+    expect(view.rows[2].value).toBe("0% (no minimum idle required)");
+  });
+
+  it("still formats an 80% cap and 20% idle floor when the chain returns those limits", async () => {
+    const view = await readOnchainGuardrails(fakeClient({ ...LIVE, minIdleBps: 2_000n, configs: [true, 40_000_000_000n, 8_000n] }), GATE);
     expect(view.rows[0].value).toBe("80% of vault assets (now about 2,408 USDC) · hard max 40,000 USDC");
     expect(view.rows[2].value).toBe("20% (601.989213 USDC now)");
   });
@@ -270,7 +276,7 @@ describe("Guardrails security follow-ups from #178", () => {
     expect(fallbackCalls.length).toBe(0);
     expect(view.status).toBe("partial");
     expect(view.rows.find((row) => row.id === "epoch").value).toBe("Unavailable");
-    expect(view.rows.find((row) => row.id === "strategy").value).toMatch(/^80% of vault assets/);
+    expect(view.rows.find((row) => row.id === "strategy").value).toMatch(/^100% of vault assets/);
     expect(view.rows.at(-1).id).toBe("partial");
   });
 
@@ -413,7 +419,7 @@ describe("Guardrails fallback with real viem clients (security review of #181, M
       expect(fallbackLog.length).toBe(0);
       expect(view.status).toBe("partial");
       expect(view.rows.find((row) => row.id === "epoch").value).toBe("Unavailable");
-      expect(view.rows[0].value).toMatch(/^80% of vault assets/);
+      expect(view.rows[0].value).toMatch(/^100% of vault assets/);
     });
   }
 

@@ -173,7 +173,7 @@ export function createScenario() {
     forbidden: [],
     unknown: [],
     chainHead: null,
-    minIdleBps: 2_000n,
+    minIdleBps: 0n,
     epochMoveBps: 2_500n,
     cooldown: 3_600n,
     minimumIdle: 0n,
@@ -224,11 +224,11 @@ function answerDecoded(decoded, target, scenario) {
   if (name === 'pricePerShare') return encode(readAbi, name, scenario.pricePerShare);
   if (name === 'totalAssets') return encode(readAbi, name, scenario.totalAssets);
   if (name === 'minimum_total_idle') return encode(readAbi, name, scenario.minimumIdle ?? 0n);
-  if (name === 'minIdleBps') return encode(readAbi, name, scenario.minIdleBps ?? 2_000n);
+  if (name === 'minIdleBps') return encode(readAbi, name, scenario.minIdleBps ?? 0n);
   if (name === 'epochMoveBps') return encode(readAbi, name, scenario.epochMoveBps ?? 2_500n);
   if (name === 'cooldown') return encode(readAbi, name, scenario.cooldown ?? 3_600n);
   if (name === 'configs') {
-    return encode(readAbi, name, [scenario.strategyApproved ?? true, scenario.strategyCapAbs ?? 40_000_000_000n, scenario.strategyCapBps ?? 8_000n]);
+    return encode(readAbi, name, [scenario.strategyApproved ?? true, scenario.strategyCapAbs ?? 40_000_000_000n, scenario.strategyCapBps ?? 10_000n]);
   }
   if (name === 'totalIdle') return encode(readAbi, name, scenario.totalIdle ?? 0n);
   if (name === 'totalDebt') return encode(readAbi, name, scenario.totalDebt ?? 0n);
