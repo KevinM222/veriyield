@@ -273,13 +273,13 @@ function createScanBudget(ms) {
     promise: null,
     stop: () => {
       clearTimeout(timer);
-      if (!controller.signal.aborted) controller.abort();
+      if (!controller.signal.aborted) controller.abort(new Error('SCAN_BUDGET'));
     },
   };
   budget.promise = new Promise((resolve) => {
     timer = setTimeout(() => {
       budget.expired = true;
-      controller.abort();
+      controller.abort(new Error('SCAN_BUDGET'));
       resolve();
     }, Math.max(0, ms));
   });

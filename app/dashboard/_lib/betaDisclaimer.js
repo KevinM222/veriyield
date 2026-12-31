@@ -19,16 +19,18 @@ export function readBetaDisclaimerFlag(envValue = process.env.NEXT_PUBLIC_BETA_D
   return parseBetaDisclaimerFlag(envValue);
 }
 
-export function isTestnetChainId(chainId) {
-  const id = Number(chainId);
-  if (!Number.isInteger(id)) return false;
-  return TESTNET_CHAIN_IDS.has(id);
+function validChainId(value) {
+  const id = typeof value === "number"
+    ? value
+    : typeof value === "string" && /^[0-9]+$/.test(value)
+      ? Number(value)
+      : NaN;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-function validChainId(value) {
-  if (value == null || !/^\d+$/.test(String(value))) return null;
-  const id = Number(value);
-  return Number.isSafeInteger(id) && id > 0 ? id : null;
+export function isTestnetChainId(chainId) {
+  const id = validChainId(chainId);
+  return id != null && TESTNET_CHAIN_IDS.has(id);
 }
 
 /** Chain whose acknowledgement applies to the vault deposit panel. */
@@ -37,7 +39,9 @@ export function betaDepositChainId({ chainId = null, connected = false, vaultCha
   const wallet = connected ? validChainId(chainId) : null;
   // A mainnet vault always uses its own chain, even if the wallet is elsewhere.
   if (vault != null && !isTestnetChainId(vault)) return vault;
-  return wallet ?? vault;
+  // A connected wallet without a loaded chain is unknown and still needs the acknowledgement.
+  if (connected) return wallet;
+  return vault;
 }
 
 /**

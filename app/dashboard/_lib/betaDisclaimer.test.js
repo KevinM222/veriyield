@@ -120,3 +120,40 @@ describe("deposit acknowledgement chain", () => {
     expect(betaDepositChainId({ connected: true, chainId: 84532, vaultChainId: "8453" })).toBe(8453);
   });
 });
+
+describe("strict chain IDs for beta acknowledgement", () => {
+  const invalid = [
+    "0x14a34", "0X14A34", "+84532", "-84532", " 84532", "84532 ",
+    "84532.0", "8.4532e4", "", "0", 0, -1, 84532.5, NaN, Infinity,
+    Number.MAX_SAFE_INTEGER + 1, String(Number.MAX_SAFE_INTEGER + 1),
+    [84532], true, {}, 84532n, null, undefined,
+  ];
+
+  it("accepts only safe positive integers and decimal strings", () => {
+    expect(isTestnetChainId(84532)).toBe(true);
+    expect(isTestnetChainId("84532")).toBe(true);
+    for (const value of invalid) {
+      expect(isTestnetChainId(value)).toBe(false);
+      expect(betaDisclaimerApplies({ flag: "auto", connected: true, chainId: value })).toBe(true);
+      expect(betaDepositChainId({ connected: true, chainId: value, vaultChainId: 84532 })).toBeNull();
+    }
+    expect(betaAckStorageKey(WALLET_A, "8453")).toBe("veriyield.betaAck." + WALLET_A + ":8453");
+  });
+
+  it("keeps the acknowledgement required when a connected wallet has no loaded chain", () => {
+    for (const chainId of [null, undefined, ""]) {
+      const resolved = betaDepositChainId({ connected: true, chainId, vaultChainId: 84532 });
+      expect(resolved).toBeNull();
+      const applies = betaDisclaimerApplies({ flag: "auto", connected: true, chainId: resolved });
+      expect(applies).toBe(true);
+      const storage = memoryStorage({
+        [betaAckStorageKey(WALLET_A, 84532)]: "1",
+      });
+      expect(depositBlockedByBetaAck({
+        applies,
+        acknowledged: readBetaAck(WALLET_A, storage, resolved),
+      })).toBe(true);
+      expect(betaDisclaimerApplies({ flag: "off", connected: true, chainId: resolved })).toBe(false);
+    }
+  });
+});

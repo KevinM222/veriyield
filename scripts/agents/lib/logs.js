@@ -8,14 +8,15 @@ export const TRANSFER_EVENT = parseAbiItem('event Transfer(address indexed from,
 function retrySleep(ms, signal) {
   if (!signal) return new Promise((r) => setTimeout(r, ms));
   return new Promise((resolve, reject) => {
+    const abortError = () => signal.reason ?? new Error('SCAN_BUDGET');
     if (signal.aborted) {
-      reject(new Error('SCAN_BUDGET'));
+      reject(abortError());
       return;
     }
     const onAbort = () => {
       clearTimeout(timer);
       signal.removeEventListener('abort', onAbort);
-      reject(new Error('SCAN_BUDGET'));
+      reject(abortError());
     };
     const timer = setTimeout(() => {
       signal.removeEventListener('abort', onAbort);

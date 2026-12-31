@@ -61,6 +61,43 @@ function withTimeout(promise, ms) {
 
 class DeadlineError extends Error {}
 
+/** Keep stale data, but never let it hide an authorization failure from the timed-out refresh. */
+function overlayAuthorizationFailures(run, { cfg, nowMs, snapshot }) {
+  if (!snapshot) return null;
+  const failed = [
+    ['keeper', snapshot.keeperAuthFailed],
+    ['rebalancer3b', snapshot.rebalancerAuthFailed],
+    ['trading4', Boolean(cfg.tradingStrategy) && snapshot.tradingAuthFailed],
+  ].filter(([, value]) => value).map(([key]) => key);
+  if (!failed.length) return null;
+
+  const timeout = timedOutActivity({ cfg, nowMs, snapshot });
+  const agents = { ...run.agents };
+  for (const key of failed) {
+    const previous = agents[key] ?? timeout.agents[key];
+    const current = timeout.agents[key];
+    agents[key] = {
+      ...previous,
+      status: current.status,
+      statusReason: current.statusReason,
+      partial: true,
+      errors: [...new Set([...(previous.errors ?? []), 'authorization read failed'])],
+    };
+    if (key === 'keeper' && previous.limits) {
+      agents[key].limits = { ...previous.limits, isAllocator: null };
+    }
+    if (key === 'rebalancer3b' && 'isAllocator' in previous) {
+      agents[key].isAllocator = null;
+    }
+  }
+  return {
+    ...run,
+    agents,
+    partial: true,
+    errors: [...new Set([...(run.errors ?? []), 'SCAN_BUDGET', 'authorization read failed'])],
+  };
+}
+
 async function compute({ transport, nowMs, cfg, startedAt, state }) {
   const run = await collectV1Activity({ cfg, transport, nowMs, startedAt, snapshotState: state });
   if (!run.reads.vault && !run.reads.keeper && !run.reads.guard &&
@@ -120,7 +157,16 @@ export async function activityGet(url, { transport, now = Date.now, state = shar
     state.cache = { expires: nowMs + (hasDeadline(run) ? DEADLINE_TTL_MS : TTL_MS), run };
     return respond(run, false);
   } catch (error) {
-    if (state.cache && nowMs - state.cache.expires < STALE_GRACE_MS) return respond(state.cache.run, true);
+    if (state.cache && nowMs - state.cache.expires < STALE_GRACE_MS) {
+      if (error instanceof DeadlineError) {
+        const overlay = overlayAuthorizationFailures(state.cache.run, { cfg, nowMs, snapshot: error.snapshot ?? null });
+        if (overlay) {
+          state.cache = { expires: nowMs + DEADLINE_TTL_MS, run: overlay };
+          return respond(overlay, true);
+        }
+      }
+      return respond(state.cache.run, true);
+    }
     if (error instanceof DeadlineError) {
       const run = timedOutActivity({ cfg, nowMs, snapshot: error.snapshot ?? null });
       state.cache = { expires: nowMs + DEADLINE_TTL_MS, run };

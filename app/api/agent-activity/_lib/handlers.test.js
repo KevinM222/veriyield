@@ -1253,6 +1253,98 @@ describe('deadline cache and timeout authorization follow-ups', () => {
     }
   });
 
+  it.each([
+    { failures: ['keeper', 'rebalancer'], label: 'keeper and 3B authorization failed' },
+    { failures: ['keeper'], label: 'only keeper authorization failed' },
+    { failures: [], label: 'no authorization reads' },
+  ])('handles cached stale data after a hard timeout: $label', async ({ failures }) => {
+    const api = await clearFlows();
+    const state = fresh();
+    const c = config();
+    const good = await body(await api.activityGet(URL_BASE, {
+      transport: mockTransport({ rebalancerAllocator: true }),
+      state, now: () => NOW, cfg: c,
+    }));
+    expect(good.agents.keeper.status).toBe('live');
+    expect(good.agents.rebalancer3b.status).toBe('idle');
+    const originalCache = state.cache.run;
+
+    const transport = failingAuth(failures);
+    // A newer block makes the refresh read transfer logs beyond the cached day flows.
+    const originalBlock = transport.getBlock;
+    transport.getBlock = async (args = {}) => originalBlock({ blockNumber: args.blockNumber ?? 20_000_001n });
+    transport.getBlockNumber = async () => 20_000_001n;
+    let reached;
+    const hanging = new Promise((resolve) => { reached = resolve; });
+    hangPnl(transport, reached);
+    const realSetTimeout = globalThis.setTimeout;
+    let fireHardTimeout;
+    let hardTimer;
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation((fn, ms, ...args) => {
+      if (ms === 7_777) {
+        fireHardTimeout = fn;
+        hardTimer = realSetTimeout(() => {}, 100_000);
+        return hardTimer;
+      }
+      return realSetTimeout(fn, ms, ...args);
+    });
+    const t = NOW + TTL_MS + 1_000;
+    let clock = t;
+    try {
+      const opts = { transport, state, now: () => clock, cfg: c, timeoutMs: 7_777 };
+      const pending = [api.activityGet(URL_BASE, opts), api.activityGet(URL_BASE, opts)];
+      await Promise.race([
+        hanging,
+        new Promise((_, reject) => realSetTimeout(() => reject(new Error('refresh did not reach PnL')), 3_000).unref()),
+      ]);
+      fireHardTimeout();
+      const responses = await Promise.all(pending);
+      expect(responses.every((r) => r.status === 200)).toBe(true);
+      const bodies = await Promise.all(responses.map(body));
+      if (failures.length) {
+        bodies.push(await body(await api.activityGet(URL_BASE, opts)));
+      } else {
+        expect(state.cache.run).toBe(originalCache);
+      }
+
+      for (const j of bodies) {
+        expect(j.stale).toBe(true);
+        expect(j.partial).toBe(true);
+        for (const key of ['keeper', 'rebalancer3b']) {
+          const failed = key === 'keeper' ? failures.includes('keeper') : failures.includes('rebalancer');
+          if (failed) {
+            expect(j.agents[key]).toMatchObject({
+              status: 'unknown',
+              partial: true,
+              statusReason: 'authorization read failed',
+            });
+            expect(j.agents[key].errors).toContain('authorization read failed');
+          } else {
+            expect(j.agents[key]).toEqual(good.agents[key]);
+          }
+        }
+        expect(j.agents.sentinel).toEqual(good.agents.sentinel);
+        expect(j.agents.trading4).toEqual(good.agents.trading4);
+      }
+      expect(originalCache.agents.keeper.status).toBe('live');
+
+      if (failures.length) {
+        expect(state.cache.expires).toBe(t + 10_000);
+        clock = t + 10_000;
+        const recovered = await body(await api.activityGet(URL_BASE, {
+          transport: mockTransport({ rebalancerAllocator: true }),
+          state, now: () => clock, cfg: c,
+        }));
+        expect(recovered.agents.keeper.status).toBe('live');
+        expect(recovered.agents.rebalancer3b.status).toBe('idle');
+        expect(state.cache.expires).toBe(clock + TTL_MS);
+      }
+    } finally {
+      clearTimeout(hardTimer);
+      spy.mockRestore();
+    }
+  });
+
   it.each(['trader', 'position'])('preserves a failed trading %s read in the timeout snapshot', async (which) => {
     await clearFlows();
     const { collectV1Activity } = await import('./v1Activity');

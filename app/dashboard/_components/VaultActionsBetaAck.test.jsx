@@ -227,4 +227,37 @@ describe("VaultActions beta acknowledgement per chain", () => {
       .filter((b) => /redeem/i.test(b.textContent))
       .map((b) => [b.textContent, b.disabled])).toEqual(redeemBefore);
   });
+
+  it.each([undefined, null, "0x14a34"])("requires acknowledgement when the connected chain is unloaded or invalid (%s)", async (chainId) => {
+    window.localStorage.setItem(key(A, 84532), "1");
+    const view = render(createElement(VaultActions, { ...props(), chainId }));
+    await flush();
+    expect(ack()).toBeTruthy();
+    expect(checkbox().checked).toBe(false);
+
+    await startDeposit("1");
+    expect(submitButton("USDC amount").disabled).toBe(true);
+    expect(mocks.writes.length).toBe(0);
+
+    await typeInto("USDC assets", "1");
+    const withdrawWithAck = submitButton("USDC assets").outerHTML;
+    const redeemWithAck = [...document.querySelectorAll("button")]
+      .filter((b) => /redeem/i.test(b.textContent))
+      .map((b) => [b.textContent, b.disabled]);
+
+    vi.stubEnv("NEXT_PUBLIC_BETA_DISCLAIMER", "off");
+    view.rerender(createElement(VaultActions, { ...props(), chainId }));
+    await flush();
+    expect(ack()).toBeNull();
+    expect(submitButton("USDC assets").outerHTML).toBe(withdrawWithAck);
+    expect([...document.querySelectorAll("button")]
+      .filter((b) => /redeem/i.test(b.textContent))
+      .map((b) => [b.textContent, b.disabled])).toEqual(redeemWithAck);
+
+    vi.stubEnv("NEXT_PUBLIC_BETA_DISCLAIMER", "auto");
+    view.rerender(createElement(VaultActions, props()));
+    await flush();
+    expect(ack()).toBeNull();
+    expect(window.localStorage.getItem("veriyield.betaAck." + A + ":84532")).toBe("1");
+  });
 });
