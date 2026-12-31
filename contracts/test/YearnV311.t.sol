@@ -10,12 +10,16 @@ interface IYearnFactoryAdmin {
     function acceptGovernance() external;
     function set_protocol_fee_recipient(address newRecipient) external;
     function set_protocol_fee_bps(uint16 newFeeBps) external;
+    function set_custom_protocol_fee_bps(address vault, uint16 newCustomProtocolFee) external;
+    function protocol_fee_config() external view returns (uint16 feeBps, address recipient);
+    function use_custom_protocol_fee(address vault) external view returns (bool);
 }
 import {ChainConfig} from "../src/libraries/ChainConfig.sol";
 import {VeriYieldLaunch} from "../src/launch/VeriYieldLaunch.sol";
 import {MainnetReadiness} from "../src/launch/MainnetReadiness.sol";
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
 import {IYearnVault} from "../src/interfaces/IYearnVault.sol";
+import {PostDeployAssertions} from "../src/launch/PostDeployAssertions.sol";
 import {IStrategyControl} from "../src/interfaces/IStrategyControl.sol";
 import {AllocatorGuard} from "../src/AllocatorGuard.sol";
 import {ThresholdSafe} from "./mocks/ThresholdSafe.sol";
@@ -67,6 +71,45 @@ contract YearnV311ForkTest is BaseMainnetFork {
         probe.check();
     }
 
+    function test_pendingGovernanceFailsTheGate() public {
+        _readyOptimism();
+        address next = makeAddr("pending governance");
+        vm.prank(YearnV311.PUBLISHED_GOVERNANCE);
+        IYearnFactoryAdmin(YearnV311.FACTORY).transferGovernance(next);
+        YearnReadyProbe probe = new YearnReadyProbe();
+        vm.expectRevert(abi.encodeWithSelector(YearnV311.YearnMismatch.selector, "pending governance"));
+        probe.check();
+    }
+
+    function test_customProtocolFeeOnStrategyFailsPostDeploy() public {
+        require(
+            _selectChain(
+                vm.envOr("OPTIMISM_RPC_URL", string("https://mainnet.optimism.io")),
+                "https://optimism.publicnode.com",
+                10
+            ),
+            "optimism fork"
+        );
+        _deployAndMatch();
+        MainnetReadiness.requireYearnReady();
+        address safe = address(new ThresholdSafe(2));
+        VeriYieldLaunch launch = _deployLaunch(safe, makeAddr("allocator"), ChainConfig.forChain(10).usdc, false);
+        PostDeployAssertions.System memory system = _system(launch);
+        new PostDeployAssertions().assertAll(system);
+
+        IYearnFactoryAdmin factory = IYearnFactoryAdmin(YearnV311.FACTORY);
+        (, address recipient) = factory.protocol_fee_config();
+        vm.startPrank(YearnV311.PUBLISHED_GOVERNANCE);
+        if (recipient == address(0)) factory.set_protocol_fee_recipient(makeAddr("yearn fee"));
+        factory.set_custom_protocol_fee_bps(launch.strategy(), 1);
+        vm.stopPrank();
+        assertTrue(factory.use_custom_protocol_fee(launch.strategy()));
+
+        PostDeployAssertions assertions = new PostDeployAssertions();
+        vm.expectRevert(abi.encodeWithSelector(YearnV311.YearnMismatch.selector, "custom fee"));
+        assertions.assertAll(system);
+    }
+
     function test_governanceMismatchFailsTheGate() public {
         _readyOptimism();
         address next = makeAddr("other governance");
@@ -108,7 +151,56 @@ contract YearnV311ForkTest is BaseMainnetFork {
         _deployAndMatch();
         MainnetReadiness.requireYearnReady();
         address safe = address(new ThresholdSafe(2));
-        _runPath(safe, makeAddr("allocator"), ChainConfig.forChain(chainId).usdc);
+        VeriYieldLaunch launch = _deployLaunch(safe, makeAddr("allocator"), ChainConfig.forChain(chainId).usdc, true);
+        _userPath(launch, makeAddr("allocator"), ChainConfig.forChain(chainId).usdc, safe);
+    }
+
+    function _deployLaunch(address safe, address allocator, address usdc, bool unpause)
+        internal
+        returns (VeriYieldLaunch launch)
+    {
+        address predicted = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
+        _fund(usdc, predicted, BaseConstants.SEED);
+        launch = new VeriYieldLaunch(
+            VeriYieldLaunch.Config({
+                ownerSafe: safe,
+                guardian: makeAddr("guardian"),
+                allocator: allocator,
+                performanceFeeBps: BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS,
+                minIdle: BaseConstants.MIN_IDLE,
+                minIdleBps: BaseConstants.MIN_IDLE_BPS,
+                timelock48Delay: BaseConstants.TIMELOCK_48_MIN_DELAY,
+                timelock72Delay: BaseConstants.TIMELOCK_72_MIN_DELAY
+            })
+        );
+        if (unpause) {
+            address timelock48 = launch.timelock48();
+            address hook = launch.hook();
+            vm.prank(timelock48);
+            OracleDepositHook(hook).unpauseDeposits();
+        }
+    }
+
+    function _system(VeriYieldLaunch launch) internal view returns (PostDeployAssertions.System memory) {
+        return PostDeployAssertions.System({
+            launch: address(launch),
+            ownerSafe: launch.ownerSafe(),
+            guardian: launch.guardian(),
+            allocator: launch.allocator(),
+            vault: launch.vault(),
+            strategy: launch.strategy(),
+            lock: launch.strategyLock(),
+            roleManager: launch.roleManager(),
+            hook: launch.hook(),
+            guard: launch.allocatorGuard(),
+            guardianModule: launch.guardianModule(),
+            reporter: launch.reporter(),
+            timelock48: launch.timelock48(),
+            timelock72: launch.timelock72(),
+            expectedPerformanceFee: launch.performanceFeeBps(),
+            expectedMinIdle: launch.minIdle(),
+            expectedMinIdleBps: launch.minIdleBps()
+        });
     }
 
     function _deployAndMatch() internal {
@@ -126,28 +218,6 @@ contract YearnV311ForkTest is BaseMainnetFork {
             vm.parseBytes(vm.readFile("./deployments/yearn-v311/strategy.runtime.hex"))
         );
         assertEq(IYearnFactoryGov(YearnV311.FACTORY).governance(), YearnV311.PUBLISHED_GOVERNANCE);
-    }
-
-    function _runPath(address safe, address allocator, address usdc) internal {
-        address predicted = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
-        _fund(usdc, predicted, BaseConstants.SEED);
-        VeriYieldLaunch launch = new VeriYieldLaunch(
-            VeriYieldLaunch.Config({
-                ownerSafe: safe,
-                guardian: makeAddr("guardian"),
-                allocator: allocator,
-                performanceFeeBps: BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS,
-                minIdle: BaseConstants.MIN_IDLE,
-                minIdleBps: BaseConstants.MIN_IDLE_BPS,
-                timelock48Delay: BaseConstants.TIMELOCK_48_MIN_DELAY,
-                timelock72Delay: BaseConstants.TIMELOCK_72_MIN_DELAY
-            })
-        );
-        address timelock48 = launch.timelock48();
-        address hook = launch.hook();
-        vm.prank(timelock48);
-        OracleDepositHook(hook).unpauseDeposits();
-        _userPath(launch, allocator, usdc, safe);
     }
 
     function _userPath(VeriYieldLaunch launch, address allocator, address usdc, address safe) internal {

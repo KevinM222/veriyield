@@ -14,6 +14,8 @@ interface IYearnFactoryGov {
     function vault_original() external view returns (address);
     function apiVersion() external view returns (string memory);
     function protocol_fee_config() external view returns (uint16 feeBps, address recipient);
+    function protocol_fee_config(address target) external view returns (uint16 feeBps, address recipient);
+    function use_custom_protocol_fee(address target) external view returns (bool);
     function shutdown() external view returns (bool);
 }
 
@@ -105,7 +107,18 @@ library YearnV311 {
         if (keccak256(bytes(ITokenizedStrategyFactory(TOKENIZED_STRATEGY).apiVersion())) != keccak256("3.1.1")) {
             revert YearnMismatch("strategy api");
         }
+        // No-argument protocol_fee_config uses msg.sender as the key, so this
+        // is the default fee only. Per-strategy custom fees are checked after launch.
         (uint16 feeBps,) = factory.protocol_fee_config();
+        if (feeBps != 0) revert YearnMismatch("protocol fee");
+    }
+
+    /// @notice After launch, the effective fee for this vault or strategy must
+    /// be 0 and the factory must not have a custom-fee flag for it.
+    function assertNoCustomFee(address target) internal view {
+        IYearnFactoryGov factory = IYearnFactoryGov(FACTORY);
+        if (factory.use_custom_protocol_fee(target)) revert YearnMismatch("custom fee");
+        (uint16 feeBps,) = factory.protocol_fee_config(target);
         if (feeBps != 0) revert YearnMismatch("protocol fee");
     }
 

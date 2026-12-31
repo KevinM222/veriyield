@@ -61,6 +61,10 @@ contract PostDeployAssertions {
         if (chain.vaultFactory != YearnV311.FACTORY) revert AssertionFailed("factory address");
         if (chain.tokenizedStrategy != YearnV311.TOKENIZED_STRATEGY) revert AssertionFailed("tokenized strategy");
         YearnV311.requireLaunchReady();
+        if (ChainConfig.isMainnet(block.chainid)) {
+            YearnV311.assertNoCustomFee(s.vault);
+            YearnV311.assertNoCustomFee(s.strategy);
+        }
         _eq(vault.asset(), chain.usdc, "asset");
         if (keccak256(bytes(vault.name())) != keccak256(bytes(BaseConstants.VAULT_NAME))) {
             revert AssertionFailed("name");

@@ -73,6 +73,14 @@ contract DeployFullStackTest is Test {
         script.runPhaseTo("deploy", "./deployments/fullstack-live.json");
     }
 
+    function test_amoyRpcPathRevertsAmoySkipped() public {
+        vm.createSelectFork(vm.envOr("AMOY_RPC_URL", string("https://polygon-amoy-bor-rpc.publicnode.com")));
+        assertEq(block.chainid, 80002);
+        DeployFullStack script = new DeployFullStack();
+        vm.expectRevert(DeployFullStack.AmoySkipped.selector);
+        script.runPhaseTo("deploy", "./deployments/fullstack-amoy.candidate.json");
+    }
+
     function test_candidatePathResolvesASymlinkToTheLiveManifest() public {
         string memory link = "./deployments/fullstack-symlink.candidate.json";
         if (vm.exists(link)) vm.removeFile(link);

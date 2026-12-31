@@ -6,6 +6,7 @@ solc = "0.8.28"
 evm_version = "cancun"
 optimizer = true
 optimizer_runs = 200
+# realpath resolves candidate manifest paths before the live-index check.
 ffi = true
 auto_detect_remappings = false
 # Foundry rewrites `new` in tests and scripts into cheatcode deploys. That rewrite

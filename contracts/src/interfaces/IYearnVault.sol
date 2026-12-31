@@ -104,4 +104,6 @@ interface IYearnVaultFactory {
     function set_protocol_fee_bps(uint16 newFeeBps) external;
     function protocol_fee_config() external view returns (uint16 feeBps, address recipient);
     function protocol_fee_config(address vault) external view returns (uint16 feeBps, address recipient);
+    function use_custom_protocol_fee(address vault) external view returns (bool);
+    function set_custom_protocol_fee_bps(address vault, uint16 newCustomProtocolFee) external;
 }

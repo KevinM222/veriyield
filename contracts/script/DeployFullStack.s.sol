@@ -107,6 +107,8 @@ contract DeployFullStack is Script, TestnetDeployer {
 
     function _ready(bool broadcasting) internal returns (uint256 chainId) {
         chainId = vm.getChainId();
+        // Amoy has no Aave v3. Skip it even when the RPC already selected 80002.
+        if (chainId == 80002 || vm.envOr("VERIYIELD_CHAIN_ID", uint256(0)) == 80002) revert AmoySkipped();
         if (ChainConfig.isMainnet(chainId)) revert MainnetBlocked();
         // A plain `forge script` starts on 31337, where the testnet USDC has no code.
         // Dry-run forks Base Sepolia unless the caller already selected a testnet.
@@ -114,6 +116,7 @@ contract DeployFullStack is Script, TestnetDeployer {
             _forkSelected();
             chainId = vm.getChainId();
         }
+        if (chainId == 80002) revert AmoySkipped();
         if (ChainConfig.isMainnet(chainId)) revert MainnetBlocked();
         if (!ChainConfig.isTestnet(chainId)) revert WrongChain(chainId);
         MainnetGuard.assertBroadcastAllowed(chainId, broadcasting, false);

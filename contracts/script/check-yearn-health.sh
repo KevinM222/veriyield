@@ -1,25 +1,83 @@
 #!/usr/bin/env bash
 # Read-only Yearn health check for one mainnet or all six.
-# Alerts when protocol_fee_config() returns a non-zero bps, or when factory
-# governance is not Yearn InitGov, or a governance transfer is pending.
-# No transaction, no signature, no private key.
+# Alerts when the default protocol fee is non-zero, when a deployed VeriYield
+# vault or strategy has a custom fee flag or a non-zero effective fee, when
+# factory governance is not Yearn InitGov, or when a governance transfer is
+# pending. No transaction, no signature, no private key.
 #
 #   VERIYIELD_RPC_URL=https://mainnet.optimism.io ./script/check-yearn-health.sh
 #   ./script/check-yearn-health.sh
 #
-# With no RPC set, the script checks all six mainnets and skips a chain whose
-# factory has no code, reporting SKIP. A live factory that fails a check is FAIL.
+# With no RPC set, the script checks all six mainnets. Optimism and Polygon
+# SKIP while their manifest still marks Yearn undeployed. Once that manifest
+# marks them deployed, a missing factory is FAIL. A live factory that fails
+# a check is FAIL.
 set -uo pipefail
 
 FACTORY=0x311de24e48C360B9A7765E7aB7eCDBABCd27B134
 INIT_GOV=0x6f3cBE2ab3483EC4BA7B672fbdCa0E9B33F88db8
 ZERO=0x0000000000000000000000000000000000000000
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 fail=0
 
+manifest_for() {
+  case "$1" in
+    1) echo "$ROOT/deployments/ethereum.json" ;;
+    8453) echo "$ROOT/deployments/base.json" ;;
+    42161) echo "$ROOT/deployments/arbitrum.json" ;;
+    10) echo "$ROOT/deployments/optimism.json" ;;
+    137) echo "$ROOT/deployments/polygon.json" ;;
+    43114) echo "$ROOT/deployments/avalanche.json" ;;
+    *) echo "" ;;
+  esac
+}
+
+marked_deployed() {
+  local manifest="$1"
+  local yearn status vault strategy
+  yearn="$(jq -r '.coverage.yearn' "$manifest")"
+  status="$(jq -r '.status' "$manifest")"
+  vault="$(jq -r '.vault // empty' "$manifest")"
+  strategy="$(jq -r '.strategy // empty' "$manifest")"
+  if [[ "$yearn" == "true" || "$status" == "deployed" ]]; then
+    return 0
+  fi
+  if [[ -n "$vault" && "$vault" != "null" ]]; then
+    return 0
+  fi
+  if [[ -n "$strategy" && "$strategy" != "null" ]]; then
+    return 0
+  fi
+  return 1
+}
+
+check_target_fee() {
+  local name="$1" rpc="$2" label="$3" target="$4"
+  local custom fee bps
+  if [[ -z "$target" || "$target" == "null" ]]; then
+    return
+  fi
+  custom="$(cast call "$FACTORY" "use_custom_protocol_fee(address)(bool)" "$target" --rpc-url "$rpc")"
+  fee="$(cast call "$FACTORY" "protocol_fee_config(address)(uint16,address)" "$target" --rpc-url "$rpc")"
+  bps="$(printf '%s\n' "$fee" | sed -n '1p' | awk '{print $1}')"
+  if [[ "$custom" == "true" ]]; then
+    echo "ALERT $name $label custom protocol fee flag $target"
+    fail=1
+  else
+    echo "PASS $name $label custom protocol fee flag clear"
+  fi
+  if [[ "$bps" != "0" ]]; then
+    echo "ALERT $name $label effective protocol fee $bps bps $target"
+    fail=1
+  else
+    echo "PASS $name $label effective protocol fee 0"
+  fi
+}
+
 check_one() {
   local name="$1" rpc="$2" expect_chain="$3"
-  local chain code gov pending fee bps
+  local chain code gov pending fee bps manifest vault strategy
   if ! chain="$(cast chain-id --rpc-url "$rpc" 2>/dev/null)"; then
     echo "FAIL $name rpc unreachable"
     fail=1
@@ -30,13 +88,20 @@ check_one() {
     fail=1
     return
   fi
+  manifest="$(manifest_for "$chain")"
   code="$(cast code "$FACTORY" --rpc-url "$rpc" 2>/dev/null || true)"
   if [[ -z "$code" || "$code" == "0x" ]]; then
-    echo "SKIP $name factory has no code"
+    if [[ -n "$manifest" ]] && marked_deployed "$manifest"; then
+      echo "FAIL $name factory has no code and the manifest marks Yearn deployed"
+      fail=1
+    else
+      echo "SKIP $name factory has no code"
+    fi
     return
   fi
   gov="$(cast call "$FACTORY" "governance()(address)" --rpc-url "$rpc")"
   pending="$(cast call "$FACTORY" "pendingGovernance()(address)" --rpc-url "$rpc")"
+  # No-argument protocol_fee_config uses the caller as the key, so this is the default fee.
   fee="$(cast call "$FACTORY" "protocol_fee_config()(uint16,address)" --rpc-url "$rpc")"
   bps="$(printf '%s\n' "$fee" | sed -n '1p' | awk '{print $1}')"
   if [[ "${gov,,}" != "${INIT_GOV,,}" ]]; then
@@ -52,10 +117,16 @@ check_one() {
     echo "PASS $name pending governance zero"
   fi
   if [[ "$bps" != "0" ]]; then
-    echo "ALERT $name protocol fee $bps bps"
+    echo "ALERT $name default protocol fee $bps bps"
     fail=1
   else
-    echo "PASS $name protocol fee 0"
+    echo "PASS $name default protocol fee 0"
+  fi
+  if [[ -n "$manifest" && -f "$manifest" ]]; then
+    vault="$(jq -r '.vault // empty' "$manifest")"
+    strategy="$(jq -r '.strategy // empty' "$manifest")"
+    check_target_fee "$name" "$rpc" vault "$vault"
+    check_target_fee "$name" "$rpc" strategy "$strategy"
   fi
 }
 

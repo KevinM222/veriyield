@@ -32,7 +32,7 @@ Yearn sources stay AGPL-3.0 inside `lib/tokenized-strategy`.
 
 ## Pins
 
-See `.gitmodules` and `foundry.toml`.
+See `.gitmodules` and `foundry.toml`. `ffi = true` is enabled so deploy scripts can call `realpath` and resolve candidate manifest paths before the live-index check.
 
 | Dependency | Pin |
 |---|---|

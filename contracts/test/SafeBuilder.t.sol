@@ -33,27 +33,58 @@ contract SafeBuilderTest is Test {
         string memory json = vm.readFile(candidate);
         address timelock = json.readAddress(".timelock72");
         address guard = json.readAddress(".guard");
-        bytes memory propose = abi.encodeCall(AllocatorGuard.proposeAllocator, (json.readAddress(".keeper")));
-        bytes32 salt = keccak256("veriyield.fullstack.keeper");
-        uint256 delay = TimelockController(payable(timelock)).getMinDelay();
-        bytes memory built = new BuildFullStackSafe().scheduleCalldata(timelock, guard, propose, salt);
-        bytes memory expected =
-            abi.encodeCall(TimelockController.schedule, (guard, uint256(0), propose, bytes32(0), salt, delay));
-        assertEq(built, expected);
+        address vault = json.readAddress(".vault");
+        address keeper = json.readAddress(".keeper");
+        address fee = json.readAddress(".fee");
+        _assertOneSchedule(
+            timelock, guard, abi.encodeCall(AllocatorGuard.proposeAllocator, (keeper)), keccak256("veriyield.fullstack.keeper")
+        );
+        _assertOneSchedule(
+            timelock, vault, abi.encodeCall(TestnetVault.add_strategy, (fee, false)), keccak256("veriyield.fullstack.fee")
+        );
+        _assertOneSchedule(
+            timelock,
+            vault,
+            abi.encodeCall(TestnetVault.update_max_debt_for_strategy, (fee, BaseConstants.AAVE_CAP_ABS)),
+            keccak256("veriyield.fullstack.fee-debt")
+        );
     }
 
     function _assertExecute(string memory candidate) internal {
         string memory json = vm.readFile(candidate);
+        address timelock = json.readAddress(".timelock72");
+        address guard = json.readAddress(".guard");
         address vault = json.readAddress(".vault");
-        bytes memory debt =
-            abi.encodeCall(TestnetVault.update_max_debt_for_strategy, (json.readAddress(".fee"), BaseConstants.AAVE_CAP_ABS));
-        bytes32 salt = keccak256("veriyield.fullstack.fee-debt");
-        bytes memory built =
-            new BuildFullStackSafe().executeCalldata(json.readAddress(".timelock72"), vault, debt, salt);
-        bytes memory expected = abi.encodeCall(TimelockController.execute, (vault, uint256(0), debt, bytes32(0), salt));
-        assertEq(built, expected);
+        address keeper = json.readAddress(".keeper");
+        address fee = json.readAddress(".fee");
+        _assertOneExecute(
+            timelock, guard, abi.encodeCall(AllocatorGuard.proposeAllocator, (keeper)), keccak256("veriyield.fullstack.keeper")
+        );
+        _assertOneExecute(
+            timelock, vault, abi.encodeCall(TestnetVault.add_strategy, (fee, false)), keccak256("veriyield.fullstack.fee")
+        );
+        _assertOneExecute(
+            timelock,
+            vault,
+            abi.encodeCall(TestnetVault.update_max_debt_for_strategy, (fee, BaseConstants.AAVE_CAP_ABS)),
+            keccak256("veriyield.fullstack.fee-debt")
+        );
         assertEq(
             abi.encodeCall(GuardianModule.enableTwoKeyShutdown, ()), abi.encodeWithSignature("enableTwoKeyShutdown()")
         );
+    }
+
+    function _assertOneSchedule(address timelock, address target, bytes memory data, bytes32 salt) internal {
+        uint256 delay = TimelockController(payable(timelock)).getMinDelay();
+        bytes memory built = new BuildFullStackSafe().scheduleCalldata(timelock, target, data, salt);
+        bytes memory expected =
+            abi.encodeCall(TimelockController.schedule, (target, uint256(0), data, bytes32(0), salt, delay));
+        assertEq(built, expected);
+    }
+
+    function _assertOneExecute(address timelock, address target, bytes memory data, bytes32 salt) internal {
+        bytes memory built = new BuildFullStackSafe().executeCalldata(timelock, target, data, salt);
+        bytes memory expected = abi.encodeCall(TimelockController.execute, (target, uint256(0), data, bytes32(0), salt));
+        assertEq(built, expected);
     }
 }

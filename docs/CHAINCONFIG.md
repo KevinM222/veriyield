@@ -26,8 +26,8 @@ ChainConfig.Config
   swapRouter02            address     Uniswap v3 SwapRouter02
   allowedFeeTiers         uint24[]    default [500]
   weth                    address     WETH priced by ETH/USD. Zero when that chain has no WETH.
-  vaultFactory            address     Yearn V3.1.1 factory; zero when that factory has no code
-  tokenizedStrategy       address     Yearn TokenizedStrategy v3.1.1; zero when missing
+  vaultFactory            address     Yearn V3.1.1 factory. Canonical on all six mainnets. Launch-deployed on Optimism and Polygon.
+  tokenizedStrategy       address     Yearn TokenizedStrategy v3.1.1. Canonical on all six mainnets. Launch-deployed on Optimism and Polygon.
   timelock48Delay         uint256     mainnet 172800, testnet 60
   timelock72Delay         uint256     mainnet 259200, testnet 60
   mainnet                 bool
