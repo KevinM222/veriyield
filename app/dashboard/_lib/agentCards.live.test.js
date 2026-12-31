@@ -21,7 +21,7 @@ describe("live agent-activity fixture", () => {
     expect(byKey.trading.tradingPnl.daily.label).toBe("Daily PnL (v1 Aave strategy)");
     expect(byKey.trading.tradingPnl.daily.available).toBe(true);
     expect(byKey.trading.tradingPnl.sinceStart.pnlUsdc).toBe("Not available yet");
-    expect(byKey.trading.tradingPnl.sinceStart.reason).toBe("NO_INCEPTION_SNAPSHOT");
+    expect(byKey.trading.tradingPnl.sinceStart.reason).toBe("Tracking starts after the first snapshot");
     expect(byKey.trading.tradingPnl.sinceStart.pnlUsdc).not.toBe("0");
     for (const card of view.cards) {
       expect(card.badge.label).not.toMatch(/Simulation only/i);
@@ -40,5 +40,42 @@ describe("live agent-activity fixture", () => {
     expect(byKey.rebalancer.lastAction.type).toContain("No transactions yet");
     expect(byKey.keeper.badge.label).toBe("Unknown");
     expect(byKey.keeper.statusReason).toBe("scan did not cover the live window");
+  });
+
+  it("shows plain-English limits with the API values", () => {
+    const view = parseAgentCards(fixture, null, { nowMs: Date.parse(fixture.updatedAt) });
+    const rebalancer = view.cards.find((card) => card.key === "rebalancer");
+    expect(rebalancer.limits.map((l) => l.label + ": " + l.value)).toEqual([
+      "Max deposit cap: 40,000 USDC",
+      "Max invested: 80%",
+      "Min idle: 20%",
+      "Max move per epoch: 25%",
+      "Cooldown: 1h",
+      "Max loss: 0.10%",
+    ]);
+  });
+
+  it("never shows an unknown reason code", () => {
+    const payload = structuredClone(fixture);
+    payload.agents.trading4.pnl.sinceStartReason = "SOME_UNKNOWN_CODE";
+    payload.agents.keeper.status = "unknown";
+    payload.agents.keeper.statusReason = "SCAN_FAILED";
+    const view = parseAgentCards(payload, null, { nowMs: Date.parse(payload.updatedAt) });
+    const trading = view.cards.find((card) => card.key === "trading");
+    expect(trading.tradingPnl.sinceStart.reason).toBe("Not available yet");
+    expect(view.cards.find((card) => card.key === "keeper").statusReason).toBe("Not available yet");
+    expect(JSON.stringify(view)).not.toContain("SOME_UNKNOWN_CODE");
+  });
+
+  it("names the mark only when the payload names the asset or feed", () => {
+    const view = parseAgentCards(fixture, null, { nowMs: Date.parse(fixture.updatedAt) });
+    const daily = view.cards.find((card) => card.key === "trading").tradingPnl.daily;
+    expect(daily.markLabel).toBeUndefined();
+    expect(daily.markSource).toBe("0x4aDC…7cb1");
+
+    const payload = structuredClone(fixture);
+    payload.agents.trading4.pnl.feedName = "ETH/USD";
+    const named = parseAgentCards(payload, null, { nowMs: Date.parse(payload.updatedAt) });
+    expect(named.cards.find((card) => card.key === "trading").tradingPnl.daily.markLabel).toBe("ETH/USD mark");
   });
 });

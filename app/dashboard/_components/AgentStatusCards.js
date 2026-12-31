@@ -39,7 +39,7 @@ function PnlPeriodBlock({ period }) {
         {period.shadowMainnetPnlPct !== "—" ? ` (${period.shadowMainnetPnlPct})` : ""}
       </p>
       <p className="text-xs text-gray-400 break-words">
-        Mark: {period.markPrice} · Source: {period.markSource} · Age: {period.markAge}
+        {period.markLabel ?? "Mark"}: {period.markPrice} · Source: {period.markSource} · Age: {period.markAge}
       </p>
     </div>
   );

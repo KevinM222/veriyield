@@ -156,6 +156,46 @@ function humanizeKey(key) {
     .replace(/^\w/, (c) => c.toUpperCase());
 }
 
+const LIMIT_LABELS = new Map(Object.entries({
+  capAbs: "Max deposit cap",
+  capBps: "Max invested",
+  minIdleBps: "Min idle",
+  epochMoveBps: "Max move per epoch",
+  cooldown: "Cooldown",
+  maxLossBps: "Max loss",
+  depegWarningBps: "Depeg warning",
+  feedStaleSeconds: "Price feed stale after",
+  maxDepegBps: "Max depeg",
+  maxFeedAgeSeconds: "Max price feed age",
+  reportIntervalSeconds: "Report interval",
+  isAllocator: "Authorized allocator",
+  maxDeltaBps: "Max change",
+  maxTradeUsdc: "Max trade",
+  maxTradeAbs: "Max trade",
+  turnoverAbs: "Max turnover",
+  maxExposureBps: "Max exposure",
+  maxSlippageBps: "Max slippage",
+  maxDrawdownBps: "Max drawdown",
+  maxDrawdownPct: "Max drawdown",
+}));
+
+function limitLabel(key) {
+  return LIMIT_LABELS.get(String(key)) ?? humanizeKey(key);
+}
+
+const REASON_TEXT = new Map(Object.entries({
+  NO_INCEPTION_SNAPSHOT: "Tracking starts after the first snapshot",
+  "flows incomplete, PnL null": "Some transfers could not be read",
+  "gas unknown: receipt missing": "Transaction fees are not available yet",
+  "day-start equity unavailable": "Starting value for today is not available yet",
+  "trading strategy is not deployed": "Trading strategy is not deployed",
+  "day-start equity is not read on this route; daily PnL is reported by the daily report": "Daily PnL is available in the daily report",
+}));
+
+function reasonText(raw) {
+  return typeof raw === "string" ? (REASON_TEXT.get(raw.trim()) ?? "Not available yet") : "Not available yet";
+}
+
 function formatLimitValue(key, raw) {
   if (raw == null || raw === "") return "—";
   if (typeof raw === "boolean") return raw ? "Yes" : "No";
@@ -165,6 +205,8 @@ function formatLimitValue(key, raw) {
     if (lower.endsWith("bps")) return `${(n / 100).toFixed(n % 100 === 0 ? 0 : 2)}%`;
     if (lower.endsWith("pct") || lower.endsWith("percent")) return `${n}%`;
     if (lower.endsWith("usdc") || lower.endsWith("usd")) return `${n.toLocaleString("en-US")} USDC`;
+    if (lower === "capabs") return `${n.toLocaleString("en-US")} USDC`;
+    if (lower === "maxtradeabs" || lower === "turnoverabs") return `${n.toLocaleString("en-US")} USDC`;
     if (lower.endsWith("seconds") || lower.endsWith("sec") || lower === "cooldown") return formatDurationSeconds(n);
     return n.toLocaleString("en-US");
   }
@@ -184,7 +226,7 @@ export function normalizeLimits(raw) {
           : typeof item.name === "string" && item.name.trim()
             ? item.name.trim()
             : typeof item.id === "string" && item.id.trim()
-              ? humanizeKey(item.id)
+              ? limitLabel(item.id)
               : null;
         if (!label) continue;
         const val = item.value == null || item.value === ""
@@ -202,7 +244,7 @@ export function normalizeLimits(raw) {
     for (const [key, val] of Object.entries(raw)) {
       if (val == null || val === "") continue;
       if (typeof val === "object") continue;
-      out.push({ label: humanizeKey(key), value: formatLimitValue(key, val) });
+      out.push({ label: limitLabel(key), value: formatLimitValue(key, val) });
     }
     return out;
   }
@@ -394,6 +436,15 @@ function parsePnlPeriod(raw, label, nowMs) {
   const shadowMainnetPnlPct = formatSignedPct(raw.shadowMainnetPnlPct);
   const markPrice = formatUsdPrice(raw.markPrice);
   const markSource = formatMarkSource(raw.markSource);
+  const markNameCandidates = [
+    raw.markPair, raw.pair, raw.feedName, raw.feedDescription, raw.markAsset, raw.asset,
+    ...(raw.markSource && typeof raw.markSource === "object"
+      ? [raw.markSource.pair, raw.markSource.feedName, raw.markSource.description, raw.markSource.asset]
+      : typeof raw.markSource === "string" && /^[A-Za-z0-9]+\s*\/\s*[A-Za-z0-9]+$/.test(raw.markSource.trim())
+        ? [raw.markSource.trim()]
+        : []),
+  ];
+  const markName = markNameCandidates.find((v) => typeof v === "string" && v.trim() && !ADDRESS_RE.test(v.trim()));
   let markAge = "—";
   if (raw.markAge != null && raw.markAge !== "") {
     markAge = formatDurationSeconds(raw.markAge);
@@ -413,6 +464,7 @@ function parsePnlPeriod(raw, label, nowMs) {
     shadowMainnetPnlUsdc,
     shadowMainnetPnlPct,
     markPrice,
+    ...(markName ? { markLabel: `${markName.trim().replace(/\s*\/\s*/, "/")} mark` } : {}),
     markSource,
     markAge,
     periodStart: typeof raw.periodStart === "string" ? raw.periodStart : null,
@@ -553,7 +605,14 @@ export function parseAgentCards(
       };
     }
     if (record?.statusReason && statusCode === "unknown") {
-      card.statusReason = String(record.statusReason);
+      const scanReason = String(record.statusReason);
+      if (["log scan failed before covering the live window", "scan ended before covering the live window", "scan did not cover the live window"].includes(scanReason)) {
+        card.statusReason = scanReason;
+      } else if (scanReason.startsWith("live-window start block unavailable")) {
+        card.statusReason = "Could not determine the start of the recent activity period";
+      } else {
+        card.statusReason = reasonText(scanReason);
+      }
     }
 
     if (def.key === "trading") {
@@ -568,6 +627,12 @@ export function parseAgentCards(
             markPrice: rawPnl.markPrice,
             markSource: rawPnl.feed ?? rawPnl.markSource,
             markAge: rawPnl.roundAgeSeconds ?? rawPnl.markAge,
+            markPair: rawPnl.markPair,
+            pair: rawPnl.pair,
+            feedName: rawPnl.feedName,
+            feedDescription: rawPnl.feedDescription,
+            markAsset: rawPnl.markAsset,
+            asset: rawPnl.asset,
           }
         : (rawPnl?.daily ?? null);
       const sinceRaw = flat
@@ -579,7 +644,7 @@ export function parseAgentCards(
       const sinceReason = (flat ? rawPnl.sinceStartReason : sinceRaw?.reason) ?? record?.pnl?.sinceStartReason ?? null;
       if (rawPnl?.sinceStartPnlUsdc == null && sinceReason && !sinceStart.available) {
         sinceStart.pnlUsdc = "Not available yet";
-        sinceStart.reason = String(sinceReason);
+        sinceStart.reason = reasonText(sinceReason);
       }
       card.tradingPnl = {
         available: daily.available || sinceStart.available,
