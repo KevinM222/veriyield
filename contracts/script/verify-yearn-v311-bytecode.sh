@@ -27,12 +27,29 @@ for name in ("factory", "original", "strategy"):
 print("reference runtime files present")
 PY
 
+code_with_fallback() {
+  local rpc="$1" fallback="$2" addr="$3"
+  local live=""
+  local attempt
+  for attempt in 1 2; do
+    if live="$(cast code "$addr" --rpc-url "$rpc" 2>/dev/null)"; then
+      printf '%s' "$live"
+      return 0
+    fi
+    if live="$(cast code "$addr" --rpc-url "$fallback" 2>/dev/null)"; then
+      printf '%s' "$live"
+      return 0
+    fi
+  done
+  echo "FAIL: eth_getCode failed for $addr" >&2
+  return 1
+}
+
 compare_live() {
-  local chain="$1" rpc="$2" name="$3" addr="$4" file="$5"
-  local live ref
-  live="$(cast code "$addr" --rpc-url "$rpc" | tr '[:upper:]' '[:lower:]')"
+  local chain="$1" rpc="$2" fallback="$3" name="$4" addr="$5" file="$6"
+  local live ref hash
+  live="$(code_with_fallback "$rpc" "$fallback" "$addr" | tr '[:upper:]' '[:lower:]')"
   ref="$(tr -d '\n' < "$file" | tr '[:upper:]' '[:lower:]')"
-  local hash
   hash="$(cast keccak "$live")"
   if [[ "$live" != "$ref" ]]; then
     echo "FAIL chain=$chain contract=$name address=$addr match=no"
@@ -42,18 +59,18 @@ compare_live() {
 }
 
 echo "===== live reference chains ====="
-compare_live 1 "${ETH_RPC_URL:-https://ethereum.publicnode.com}" VaultFactory "$FACTORY" deployments/yearn-v311/factory.runtime.hex
-compare_live 1 "${ETH_RPC_URL:-https://ethereum.publicnode.com}" VaultOriginal "$ORIGINAL" deployments/yearn-v311/original.runtime.hex
-compare_live 1 "${ETH_RPC_URL:-https://ethereum.publicnode.com}" TokenizedStrategy "$STRATEGY" deployments/yearn-v311/strategy.runtime.hex
-compare_live 8453 "${BASE_RPC_URL:-https://base.publicnode.com}" VaultFactory "$FACTORY" deployments/yearn-v311/factory.runtime.hex
-compare_live 8453 "${BASE_RPC_URL:-https://base.publicnode.com}" VaultOriginal "$ORIGINAL" deployments/yearn-v311/original.runtime.hex
-compare_live 8453 "${BASE_RPC_URL:-https://base.publicnode.com}" TokenizedStrategy "$STRATEGY" deployments/yearn-v311/strategy.runtime.hex
-compare_live 42161 "${ARBITRUM_RPC_URL:-https://arb1.arbitrum.io/rpc}" VaultFactory "$FACTORY" deployments/yearn-v311/factory.runtime.hex
-compare_live 42161 "${ARBITRUM_RPC_URL:-https://arb1.arbitrum.io/rpc}" VaultOriginal "$ORIGINAL" deployments/yearn-v311/original.runtime.hex
-compare_live 42161 "${ARBITRUM_RPC_URL:-https://arb1.arbitrum.io/rpc}" TokenizedStrategy "$STRATEGY" deployments/yearn-v311/strategy.runtime.hex
-compare_live 43114 "${AVALANCHE_RPC_URL:-https://avalanche-c-chain-rpc.publicnode.com}" VaultFactory "$FACTORY" deployments/yearn-v311/factory.runtime.hex
-compare_live 43114 "${AVALANCHE_RPC_URL:-https://avalanche-c-chain-rpc.publicnode.com}" VaultOriginal "$ORIGINAL" deployments/yearn-v311/original.runtime.hex
-compare_live 43114 "${AVALANCHE_RPC_URL:-https://avalanche-c-chain-rpc.publicnode.com}" TokenizedStrategy "$STRATEGY" deployments/yearn-v311/strategy.runtime.hex
+compare_live 1 "${ETH_RPC_URL:-https://ethereum.publicnode.com}" "https://1rpc.io/eth" VaultFactory "$FACTORY" deployments/yearn-v311/factory.runtime.hex
+compare_live 1 "${ETH_RPC_URL:-https://ethereum.publicnode.com}" "https://1rpc.io/eth" VaultOriginal "$ORIGINAL" deployments/yearn-v311/original.runtime.hex
+compare_live 1 "${ETH_RPC_URL:-https://ethereum.publicnode.com}" "https://1rpc.io/eth" TokenizedStrategy "$STRATEGY" deployments/yearn-v311/strategy.runtime.hex
+compare_live 8453 "${BASE_RPC_URL:-https://base.publicnode.com}" "https://mainnet.base.org" VaultFactory "$FACTORY" deployments/yearn-v311/factory.runtime.hex
+compare_live 8453 "${BASE_RPC_URL:-https://base.publicnode.com}" "https://mainnet.base.org" VaultOriginal "$ORIGINAL" deployments/yearn-v311/original.runtime.hex
+compare_live 8453 "${BASE_RPC_URL:-https://base.publicnode.com}" "https://mainnet.base.org" TokenizedStrategy "$STRATEGY" deployments/yearn-v311/strategy.runtime.hex
+compare_live 42161 "${ARBITRUM_RPC_URL:-https://arb1.arbitrum.io/rpc}" "https://arbitrum.drpc.org" VaultFactory "$FACTORY" deployments/yearn-v311/factory.runtime.hex
+compare_live 42161 "${ARBITRUM_RPC_URL:-https://arb1.arbitrum.io/rpc}" "https://arbitrum.drpc.org" VaultOriginal "$ORIGINAL" deployments/yearn-v311/original.runtime.hex
+compare_live 42161 "${ARBITRUM_RPC_URL:-https://arb1.arbitrum.io/rpc}" "https://arbitrum.drpc.org" TokenizedStrategy "$STRATEGY" deployments/yearn-v311/strategy.runtime.hex
+compare_live 43114 "${AVALANCHE_RPC_URL:-https://avalanche-c-chain-rpc.publicnode.com}" "https://avalanche.drpc.org" VaultFactory "$FACTORY" deployments/yearn-v311/factory.runtime.hex
+compare_live 43114 "${AVALANCHE_RPC_URL:-https://avalanche-c-chain-rpc.publicnode.com}" "https://avalanche.drpc.org" VaultOriginal "$ORIGINAL" deployments/yearn-v311/original.runtime.hex
+compare_live 43114 "${AVALANCHE_RPC_URL:-https://avalanche-c-chain-rpc.publicnode.com}" "https://avalanche.drpc.org" TokenizedStrategy "$STRATEGY" deployments/yearn-v311/strategy.runtime.hex
 
 echo "===== Optimism fork deploy ====="
 VERIYIELD_CHAIN_ID=10 forge script script/VerifyYearnV311.s.sol --tc VerifyYearnV311 -vv

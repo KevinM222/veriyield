@@ -25,9 +25,17 @@ contract DeployYearnV311 is Script {
 
         uint256 chainId = vm.envOr("VERIYIELD_CHAIN_ID", uint256(10));
         if (chainId == 10) {
-            vm.createSelectFork(vm.envOr("OPTIMISM_RPC_URL", string("https://mainnet.optimism.io")));
+            _fork(
+                vm.envOr("OPTIMISM_RPC_URL", string("https://mainnet.optimism.io")),
+                "https://optimism.publicnode.com",
+                chainId
+            );
         } else if (chainId == 137) {
-            vm.createSelectFork(vm.envOr("POLYGON_RPC_URL", string("https://polygon-bor.publicnode.com")));
+            _fork(
+                vm.envOr("POLYGON_RPC_URL", string("https://polygon-bor.publicnode.com")),
+                "https://polygon.drpc.org",
+                chainId
+            );
         } else {
             revert WrongChain(chainId);
         }
@@ -57,6 +65,20 @@ contract DeployYearnV311 is Script {
         console2.log("target governance", governance);
         console2.log("wrote", path);
         console2.log("no broadcast");
+    }
+
+    /// @dev Public RPCs sometimes cannot serve the block they just named.
+    /// Retry the primary URL, then the fallback.
+    function _fork(string memory primary, string memory fallbackRpc, uint256 chainId) internal {
+        string[2] memory rpcs = [primary, fallbackRpc];
+        for (uint256 attempt; attempt < 2; ++attempt) {
+            for (uint256 i; i < 2; ++i) {
+                try vm.createSelectFork(rpcs[i]) returns (uint256) {
+                    if (block.chainid == chainId && block.number != 0) return;
+                } catch {}
+            }
+        }
+        revert WrongChain(chainId);
     }
 
     function _safeJson(address governance) internal view returns (string memory) {

@@ -45,20 +45,38 @@ contract VerifyYearnV311 is Script {
 
     function _fork(uint256 chainId) internal {
         if (chainId == 1) {
-            vm.createSelectFork(vm.envOr("ETH_RPC_URL", string("https://ethereum.publicnode.com")));
+            _select(vm.envOr("ETH_RPC_URL", string("https://ethereum.publicnode.com")), "https://1rpc.io/eth", chainId);
         } else if (chainId == 8453) {
-            vm.createSelectFork(vm.envOr("BASE_RPC_URL", string("https://base.publicnode.com")));
+            _select(vm.envOr("BASE_RPC_URL", string("https://base.publicnode.com")), "https://mainnet.base.org", chainId);
         } else if (chainId == 42161) {
-            vm.createSelectFork(vm.envOr("ARBITRUM_RPC_URL", string("https://arb1.arbitrum.io/rpc")));
+            _select(vm.envOr("ARBITRUM_RPC_URL", string("https://arb1.arbitrum.io/rpc")), "https://arbitrum.drpc.org", chainId);
         } else if (chainId == 10) {
-            vm.createSelectFork(vm.envOr("OPTIMISM_RPC_URL", string("https://mainnet.optimism.io")));
+            _select(vm.envOr("OPTIMISM_RPC_URL", string("https://mainnet.optimism.io")), "https://optimism.publicnode.com", chainId);
         } else if (chainId == 137) {
-            vm.createSelectFork(vm.envOr("POLYGON_RPC_URL", string("https://polygon-bor.publicnode.com")));
+            _select(
+                vm.envOr("POLYGON_RPC_URL", string("https://polygon-bor.publicnode.com")), "https://polygon.drpc.org", chainId
+            );
         } else if (chainId == 43114) {
-            vm.createSelectFork(vm.envOr("AVALANCHE_RPC_URL", string("https://avalanche-c-chain-rpc.publicnode.com")));
+            _select(
+                vm.envOr("AVALANCHE_RPC_URL", string("https://avalanche-c-chain-rpc.publicnode.com")),
+                "https://avalanche.drpc.org",
+                chainId
+            );
         } else {
             revert WrongChain(chainId);
         }
+    }
+
+    function _select(string memory primary, string memory fallbackRpc, uint256 chainId) internal {
+        string[2] memory rpcs = [primary, fallbackRpc];
+        for (uint256 attempt; attempt < 2; ++attempt) {
+            for (uint256 i; i < 2; ++i) {
+                try vm.createSelectFork(rpcs[i]) returns (uint256) {
+                    if (block.chainid == chainId && block.number != 0) return;
+                } catch {}
+            }
+        }
+        revert WrongChain(chainId);
     }
 
     function _row(uint256 chainId, string memory name, address target, bytes memory referenceCode) internal view {
