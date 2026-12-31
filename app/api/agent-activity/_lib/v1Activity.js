@@ -154,6 +154,8 @@ async function actionFromLog(chain, log, type, chainId) {
 
 
 const REPORTER_LAST_REPORT_ABI = parseAbi(['function lastReport(address) view returns (uint256)']);
+const SCAN_BUDGET_MS = 9_000;
+const SCAN_CONCURRENCY = 3;
 
 function actionScanCache() {
   const root = globalThis;
@@ -171,54 +173,49 @@ function configFlag(cfg, names) {
   return null;
 }
 
-async function blockTimestamp(chain, blockNumber) {
-  const block = await chain.getBlock({ blockNumber });
-  return Number(block.timestamp);
+function createScanBudget(ms) {
+  let timer;
+  const budget = { expired: false, promise: null, stop: () => clearTimeout(timer) };
+  budget.promise = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      budget.expired = true;
+      resolve();
+    }, Math.max(0, ms));
+  });
+  return budget;
 }
 
-/** Earliest block whose timestamp is still inside the live window, using block timestamps. */
-async function windowStartBlock(chain, head, nowSec, windowSeconds) {
-  const target = Number(nowSec) - Number(windowSeconds);
-  let lo = 0n;
-  let hi = head;
-  let best = head;
-  // Bound the search by an estimate, then binary search.
-  try {
-    const sampleNumber = head > 100n ? head - 100n : 0n;
-    const sampleTs = sampleNumber === head ? nowSec : await blockTimestamp(chain, sampleNumber);
-    const spanBlocks = head > sampleNumber ? Number(head - sampleNumber) : 1;
-    const observed = spanBlocks > 0 ? (Number(nowSec) - Number(sampleTs)) / spanBlocks : 2;
-    const blockSeconds = observed > 0 ? observed : 2;
-    const estimate = BigInt(Math.ceil(Number(windowSeconds) / blockSeconds) + 200);
-    lo = head > estimate ? head - estimate : 0n;
-  } catch {
-    lo = 0n;
+function budgetChain(chain, budget) {
+  const wrapped = { ...chain };
+  for (const name of ['read', 'getBlock', 'getLogs', 'getTransactionReceipt', 'getTransaction']) {
+    if (typeof chain[name] !== 'function') continue;
+    wrapped[name] = (...args) => {
+      if (budget.expired) return Promise.reject(new Error('SCAN_BUDGET'));
+      return chain[name](...args);
+    };
   }
-  for (let i = 0; i < 8; i++) {
-    if (lo === 0n) break;
-    const ts = await blockTimestamp(chain, lo);
-    if (ts <= target) break;
-    const span = head - lo;
-    lo = lo > span ? lo - span : 0n;
-  }
-  while (lo <= hi) {
-    const mid = (lo + hi) / 2n;
-    const ts = await blockTimestamp(chain, mid);
-    if (ts >= target) {
-      best = mid;
-      if (mid === 0n) break;
-      hi = mid - 1n;
-    } else {
-      lo = mid + 1n;
-    }
-  }
-  return best;
+  return wrapped;
 }
 
-async function logsInRange(chain, address, event, fromBlock, toBlock) {
-  if (fromBlock > toBlock) return { logs: [], error: null };
+/** Estimate blocks from one observed block interval instead of repeated binary searches. */
+async function blockClock(chain, head, nowSec) {
+  const sampleBlocks = head > 9_000n ? 9_000n : head;
+  let secondsPerBlock = 0.2;
+  if (sampleBlocks > 0n) {
+    const sample = await chain.getBlock({ blockNumber: head - sampleBlocks });
+    const observed = (Number(nowSec) - Number(sample.timestamp)) / Number(sampleBlocks);
+    if (observed > 0) secondsPerBlock = observed;
+  }
+  return (timestamp) => {
+    const age = Math.max(0, Number(nowSec) - Number(timestamp));
+    const delta = BigInt(Math.round(age / secondsPerBlock));
+    return head > delta ? head - delta : 0n;
+  };
+}
+
+async function logsInRange(chain, query) {
   try {
-    const logs = await chain.getLogs({ address, event, fromBlock, toBlock });
+    const logs = await chain.getLogs(query);
     return { logs: logs ?? [], error: null };
   } catch (e) {
     return { logs: [], error: e instanceof Error ? e.message.split('\n')[0] : String(e) };
@@ -228,15 +225,47 @@ async function logsInRange(chain, address, event, fromBlock, toBlock) {
 async function collectChunkActions(chain, specs, fromBlock, toBlock, cfg, match) {
   const found = [];
   const errors = [];
-  for (const spec of specs) {
-    const got = await logsInRange(chain, spec.address, spec.event, fromBlock, toBlock);
+  if (fromBlock > toBlock) return { actions: [], errors };
+  const sameAddress = specs.every((s) => String(s.address).toLowerCase() === String(specs[0].address).toLowerCase());
+  if (chain._pc && sameAddress && specs.length > 1) {
+    // One request for all events emitted by the same contract, through the existing RPC fallback.
+    const got = await logsInRange(chain, { address: specs[0].address, events: specs.map((s) => s.event), fromBlock, toBlock });
     if (got.error) errors.push(got.error);
-    for (const log of got.logs) found.push({ log, type: spec.type });
+    for (const log of got.logs) {
+      const spec = specs.find((s) => s.event.name === log.eventName);
+      if (spec) found.push({ log, type: spec.type });
+      else errors.push('unexpected log event ' + String(log.eventName ?? ''));
+    }
+  } else {
+    const results = await Promise.all(specs.map((spec) => logsInRange(chain, { address: spec.address, event: spec.event, fromBlock, toBlock })));
+    results.forEach((got, i) => {
+      if (got.error) errors.push(got.error);
+      for (const log of got.logs) found.push({ log, type: specs[i].type });
+    });
   }
-  found.sort((a, b) => Number((b.log.blockNumber ?? 0n) - (a.log.blockNumber ?? 0n)));
+  found.sort((a, b) => {
+    const diff = BigInt(b.log.blockNumber ?? 0) - BigInt(a.log.blockNumber ?? 0);
+    return diff > 0n ? 1 : diff < 0n ? -1 : 0;
+  });
+
+  // Read each transaction receipt and block once, even when one transaction emits several events.
+  const receipts = new Map();
+  const blocks = new Map();
+  const transactions = new Map();
+  const memo = (map, key, fn) => {
+    const k = String(key);
+    if (!map.has(k)) map.set(k, fn());
+    return map.get(k);
+  };
+  const cachedChain = {
+    ...chain,
+    getTransactionReceipt: (args) => memo(receipts, args.hash, () => chain.getTransactionReceipt(args)),
+    getBlock: (args) => memo(blocks, args.blockNumber, () => chain.getBlock(args)),
+    getTransaction: chain.getTransaction ? (args) => memo(transactions, args.hash, () => chain.getTransaction(args)) : undefined,
+  };
   const actions = [];
   for (const item of found) {
-    const action = await actionFromLog(chain, item.log, item.type, cfg.chainId);
+    const action = await actionFromLog(cachedChain, item.log, item.type, cfg.chainId);
     const readErrors = action.readErrors ?? [];
     delete action.readErrors;
     errors.push(...readErrors);
@@ -245,104 +274,260 @@ async function collectChunkActions(chain, specs, fromBlock, toBlock, cfg, match)
   return { actions: dedupeActions(actions), errors };
 }
 
-/**
- * Scan backward from head in chunk-sized ranges and stop at the first matching action.
- * The scan is capped at windowStart, which is derived from block timestamps.
- */
+function makeLimiter(limit, budget) {
+  let active = 0;
+  const waiting = [];
+  return async (fn) => {
+    if (active >= limit) {
+      await new Promise((resolve) => waiting.push(resolve));
+    } else {
+      active += 1;
+    }
+    try {
+      if (budget.expired) throw new Error('SCAN_BUDGET');
+      return await fn();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active -= 1;
+    }
+  };
+}
+
+function rangeAround(center, chunk, head, windowStart) {
+  const half = chunk / 2n;
+  let from = center > half ? center - half : 0n;
+  let to = from + chunk - 1n;
+  if (to > head) {
+    to = head;
+    from = to >= chunk - 1n ? to - chunk + 1n : 0n;
+  }
+  if (from < windowStart) from = windowStart;
+  return { from, to };
+}
+
 async function scanLatestAction(chain, {
-  specs,
-  match,
-  cfg,
-  head,
-  windowStart,
-  chunk,
-  cacheKey,
-  hintBlock = null,
+  specs, match, cfg, head, windowStart, chunk, cacheKey,
+  hintBlock = null, hintTime = null, budget, limit, progress,
 }) {
   const cache = actionScanCache();
   const cached = cache[cacheKey];
+  const readChunk = async (range) => {
+    const result = await limit(() => collectChunkActions(chain, specs, range.from, range.to, cfg, match));
+    if (!budget.expired && result.actions.length > 0) {
+      progress.actions = dedupeActions([...progress.actions, ...result.actions])
+        .sort((a, b) => Number(BigInt(b.blockNumber ?? 0) - BigInt(a.blockNumber ?? 0)))
+        .slice(0, 10);
+    }
+    return result;
+  };
+  const remember = (actions, cacheBlock = null) => {
+    const latest = actions[0];
+    if (!budget.expired && latest?.blockNumber != null) {
+      cache[cacheKey] = { block: cacheBlock ?? BigInt(latest.blockNumber), action: latest, actions, head };
+    }
+  };
+  const success = (actions) => ({ actions, complete: true, reason: null, errors: [] });
+
+  if (cached && cached.head <= head && (cached.empty || (cached.block >= windowStart && cached.action))) {
+    // Warm scan: only blocks newer than the previously scanned head.
+    let end = head;
+    let failed = false;
+    const lower = cached.empty ? cached.head + 1n : cached.head;
+    const newer = [];
+    while (end >= lower) {
+      const ranges = [];
+      let cursor = end;
+      while (cursor >= lower && ranges.length < SCAN_CONCURRENCY) {
+        const from = cursor >= chunk - 1n && cursor - chunk + 1n > lower ? cursor - chunk + 1n : lower;
+        ranges.push({ from, to: cursor });
+        cursor = from - 1n;
+      }
+      const results = await Promise.all(ranges.map(readChunk));
+      for (const r of results) {
+        if (r.errors.length) { failed = true; break; }
+        if (r.actions.length) { newer.push(...r.actions); break; }
+      }
+      if (failed || newer.length) break;
+      end = ranges[ranges.length - 1].from - 1n;
+    }
+    if (!failed) {
+      if (newer.length) {
+        remember(newer);
+        return success(newer.slice(0, 10));
+      }
+      if (cached.empty) {
+        // An empty result covered the window at the previous head. Recheck only if needed below.
+        if (cached.head >= windowStart) {
+          if (!budget.expired) cache[cacheKey] = { ...cached, head };
+          return success([]);
+        }
+      } else {
+        if (!budget.expired) cache[cacheKey] = { ...cached, head };
+        return success(cached.actions ?? [cached.action]);
+      }
+    }
+  }
+
+  if (hintBlock != null) {
+    const first = rangeAround(hintBlock, chunk, head, windowStart);
+    const r = await readChunk(first);
+    if (r.errors.length === 0 && r.actions.length > 0) {
+      remember(r.actions);
+      return success(r.actions.slice(0, 10));
+    }
+    if (r.errors.length === 0 && hintTime != null) {
+      // The estimate may be slightly off. Check the adjacent chunk in the direction of the report.
+      const lower = await safe(() => chain.getBlock({ blockNumber: first.from }));
+      let second = null;
+      if (lower.ok) {
+        if (Number(lower.v.timestamp) > Number(hintTime) && first.from > windowStart) {
+          const to = first.from - 1n;
+          const from = to >= chunk - 1n && to - chunk + 1n > windowStart ? to - chunk + 1n : windowStart;
+          second = { from, to };
+        } else if (Number(lower.v.timestamp) <= Number(hintTime) && first.to < head) {
+          const from = first.to + 1n;
+          const to = from + chunk - 1n < head ? from + chunk - 1n : head;
+          second = { from, to };
+        }
+      }
+      if (second) {
+        const r2 = await readChunk(second);
+        if (r2.errors.length === 0 && r2.actions.length > 0) {
+          remember(r2.actions);
+          return success(r2.actions.slice(0, 10));
+        }
+      }
+    }
+  }
+
   const errors = [];
-  let complete = true;
-  let reason = null;
-
-  if (cached?.block != null && cached.block <= head && cached.block >= windowStart && cached.action) {
-    const forward = await collectChunkActions(chain, specs, cached.block, head, cfg, match);
-    errors.push(...forward.errors);
-    if (forward.errors.length === 0 && forward.actions.length > 0) {
-      const latest = forward.actions[0];
-      cache[cacheKey] = { block: BigInt(latest.blockNumber), action: latest };
-      return { actions: forward.actions.slice(0, 10), complete: true, reason: null, errors };
+  for (let end = head; end >= windowStart;) {
+    const ranges = [];
+    let cursor = end;
+    while (cursor >= windowStart && ranges.length < SCAN_CONCURRENCY) {
+      const from = cursor >= chunk - 1n && cursor - chunk + 1n > windowStart ? cursor - chunk + 1n : windowStart;
+      ranges.push({ from, to: cursor });
+      if (from === 0n) break;
+      cursor = from - 1n;
     }
-    if (forward.errors.length === 0) {
-      return { actions: [cached.action], complete: true, reason: null, errors };
-    }
-    errors.length = 0;
-  }
-
-  const ranges = [];
-  if (hintBlock != null && hintBlock >= windowStart && hintBlock <= head) {
-    const hintFrom = hintBlock > chunk ? hintBlock - chunk : 0n;
-    const start = hintFrom > windowStart ? hintFrom : windowStart;
-    ranges.push({ from: start, to: head, hinted: true });
-  }
-  ranges.push({ from: windowStart, to: head, hinted: false });
-
-  for (const range of ranges) {
-    let end = range.to;
-    let covered = false;
-    let hitError = false;
-    while (end >= range.from) {
-      let start = end >= chunk - 1n ? end - chunk + 1n : 0n;
-      if (start < range.from) start = range.from;
-      const chunkResult = await collectChunkActions(chain, specs, start, end, cfg, match);
-      if (chunkResult.errors.length > 0) {
-        errors.push(...chunkResult.errors);
-        hitError = true;
-        break;
+    const results = await Promise.allSettled(ranges.map(readChunk));
+    for (const settled of results) {
+      if (settled.status === 'rejected') {
+        errors.push(budget.expired ? 'SCAN_BUDGET' : String(settled.reason?.message ?? settled.reason));
+      } else if (settled.value.errors.length) {
+        errors.push(...settled.value.errors);
+      } else if (settled.value.actions.length) {
+        remember(settled.value.actions);
+        return success(settled.value.actions.slice(0, 10));
       }
-      if (chunkResult.actions.length > 0) {
-        const latest = chunkResult.actions[0];
-        if (latest.blockNumber != null) cache[cacheKey] = { block: BigInt(latest.blockNumber), action: latest };
-        return { actions: chunkResult.actions.slice(0, 10), complete: true, reason: null, errors };
+      if (errors.length) {
+        return {
+          actions: [...progress.actions],
+          complete: false,
+          reason: budget.expired ? 'SCAN_BUDGET' : 'log scan failed before covering the live window',
+          errors,
+        };
       }
-      if (start <= range.from) {
-        covered = true;
-        break;
-      }
-      end = start - 1n;
     }
-    if (range.hinted && !hitError) {
-      // Hint neighborhood had no attributed action. Fall through to the full backward scan.
-      continue;
-    }
-    if (hitError) {
-      complete = false;
-      reason = 'log scan failed before covering the live window';
-      return { actions: [], complete, reason, errors };
-    }
-    if (covered) {
-      return { actions: [], complete: true, reason: null, errors };
-    }
+    const last = ranges[ranges.length - 1];
+    if (last.from <= windowStart) break;
+    end = last.from - 1n;
   }
-  return { actions: [], complete: false, reason: 'scan ended before covering the live window', errors };
+  return success([]);
 }
 
-async function keeperHintBlock(chain, cfg, head, nowSec, windowSeconds) {
-  if (!cfg.reporter || !cfg.aaveStrategy) return null;
-  const read = await safe(() => chain.read(cfg.reporter, REPORTER_LAST_REPORT_ABI, 'lastReport', [cfg.aaveStrategy]));
+async function keeperHintTime(chain, cfg, nowSec, windowSeconds) {
+  const reporter = cfg.reporter ?? '0x57be0545518ea564dee1e359719e7541fd701c3a';
+  const strategy = cfg.aaveStrategy ?? '0x901a7b8633e3d5b90781bb80e4ed6f5ecef7ebfd';
+  const read = await safe(() => chain.read(reporter, REPORTER_LAST_REPORT_ABI, 'lastReport', [strategy]));
   if (!read.ok || read.v == null) return null;
   const ts = Number(read.v);
   if (!Number.isFinite(ts) || ts <= 0) return null;
-  if (Number(nowSec) - ts > Number(windowSeconds)) return null;
+  if (Number(nowSec) - ts > Number(windowSeconds) || ts > Number(nowSec)) return null;
+  return ts;
+}
+
+async function scanAgentActivity({ chain: baseChain, cfg, head, nowSec, logChunk, signer3b, requestStartedAt }) {
+  const keeperWindowSeconds = 2 * (cfg.activity?.keeperCadenceSeconds ?? 43_200);
+  const rebalancerWindowSeconds = cfg.activity?.rebalancerLiveWindowSeconds ?? 86_400;
+  const requested = Number(cfg.activity?.scanBudgetMs ?? SCAN_BUDGET_MS);
+  const budgetMs = Math.min(
+    Number.isFinite(requested) && requested >= 0 ? requested : SCAN_BUDGET_MS,
+    Math.max(0, 14_000 - (Date.now() - requestStartedAt)),
+  );
+  const budget = createScanBudget(budgetMs);
+  const chain = budgetChain(baseChain, budget);
+  // One shared limit keeps the combined keeper and rebalancer scans within a small RPC load.
+  const limit = makeLimiter(SCAN_CONCURRENCY, budget);
+  const progress = { keeper: { actions: [] }, rebalancer3b: { actions: [] } };
+  const results = { keeper: null, rebalancer3b: null };
+
+  const timedOut = (key) => ({
+    actions: [...progress[key].actions],
+    complete: false,
+    reason: 'SCAN_BUDGET',
+    errors: [],
+  });
+
+  const run = async () => {
+    const clock = await blockClock(chain, head, nowSec);
+    const keeperWindowStart = clock(nowSec - keeperWindowSeconds - 10);
+    const rebalancerWindowStart = clock(nowSec - rebalancerWindowSeconds - 10);
+    const hintTime = await keeperHintTime(chain, cfg, nowSec, keeperWindowSeconds);
+    const keeperTask = scanLatestAction(chain, {
+      specs: [
+        { address: cfg.keeper, event: KEEPER_REPORTED, type: 'poke.report' },
+        { address: cfg.keeper, event: KEEPER_ALLOC, type: 'poke.allocate' },
+      ],
+      match: (action) => isKeeperAction({ txTo: action.to, keeper: cfg.keeper }),
+      cfg, head, windowStart: keeperWindowStart, chunk: logChunk, cacheKey: 'keeper',
+      hintBlock: hintTime != null ? clock(hintTime) : null,
+      hintTime, budget, limit, progress: progress.keeper,
+    }).then((r) => { if (!budget.expired) results.keeper = r; });
+
+    const rebTask = scanLatestAction(chain, {
+      specs: [
+        { address: cfg.guard, event: ALLOC_EVENT, type: 'setTargetDebt' },
+        { address: cfg.guard, event: ALLOC_REQ, type: 'setTargetDebt' },
+      ],
+      match: (action) => isRebalancer3bAction({
+        txFrom: action.from, txTo: action.to, eventCaller: action.caller,
+        signer: signer3b, guard: cfg.guard, keeper: cfg.keeper,
+      }),
+      cfg, head, windowStart: rebalancerWindowStart, chunk: logChunk, cacheKey: 'rebalancer3b',
+      budget, limit, progress: progress.rebalancer3b,
+    }).then((r) => { if (!budget.expired) results.rebalancer3b = r; });
+
+    await Promise.all([keeperTask, rebTask]);
+  };
+
   try {
-    const block = await windowStartBlock(chain, head, ts, 0);
-    return block;
-  } catch {
-    return null;
+    await Promise.race([run(), budget.promise]);
+  } catch (e) {
+    const message = e instanceof Error ? e.message.split('\n')[0] : String(e);
+    for (const key of ['keeper', 'rebalancer3b']) {
+      if (!results[key]) {
+        results[key] = budget.expired ? timedOut(key) : {
+          actions: [...progress[key].actions], complete: false,
+          reason: 'live-window start block unavailable: ' + message,
+          errors: [message],
+        };
+      }
+    }
+  } finally {
+    budget.stop();
   }
+  return {
+    keeperScan: results.keeper ?? timedOut('keeper'),
+    rebScan: results.rebalancer3b ?? timedOut('rebalancer3b'),
+    keeperWindowSeconds,
+    rebalancerWindowSeconds,
+  };
 }
 
 export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, nowMs = Date.now() } = {}) {
+  const requestStartedAt = Date.now();
   const chain = clientFrom(transport, cfg);
   const errors = [];
   const blockR = await safe(() => chain.getBlock({ blockTag: 'latest' }));
@@ -437,60 +622,9 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
   };
   const sentinel = evaluateSentinel(snapshot, sentinelPolicyFromConfig(cfg));
 
-  const keeperWindowSeconds = 2 * (cfg.activity?.keeperCadenceSeconds ?? 43_200);
-  const rebalancerWindowSeconds = cfg.activity?.rebalancerLiveWindowSeconds ?? 86_400;
-  let keeperWindowStart = fromBlock;
-  let rebalancerWindowStart = fromBlock;
-  let keeperWindowError = null;
-  let rebalancerWindowError = null;
-  try {
-    keeperWindowStart = await windowStartBlock(chain, head, nowSec, keeperWindowSeconds);
-  } catch (e) {
-    keeperWindowError = e instanceof Error ? e.message.split('\n')[0] : String(e);
-  }
-  try {
-    rebalancerWindowStart = await windowStartBlock(chain, head, nowSec, rebalancerWindowSeconds);
-  } catch (e) {
-    rebalancerWindowError = e instanceof Error ? e.message.split('\n')[0] : String(e);
-  }
-
-  const hintBlock = keeperWindowError ? null : await keeperHintBlock(chain, cfg, head, nowSec, keeperWindowSeconds);
-  const keeperScan = keeperWindowError
-    ? { actions: [], complete: false, reason: 'live-window start block unavailable: ' + keeperWindowError, errors: [keeperWindowError] }
-    : await scanLatestAction(chain, {
-        specs: [
-          { address: cfg.keeper, event: KEEPER_REPORTED, type: 'poke.report' },
-          { address: cfg.keeper, event: KEEPER_ALLOC, type: 'poke.allocate' },
-        ],
-        match: (action) => isKeeperAction({ txTo: action.to, keeper: cfg.keeper }),
-        cfg,
-        head,
-        windowStart: keeperWindowStart,
-        chunk: logChunk,
-        cacheKey: 'keeper',
-        hintBlock,
-      });
-  const rebScan = rebalancerWindowError
-    ? { actions: [], complete: false, reason: 'live-window start block unavailable: ' + rebalancerWindowError, errors: [rebalancerWindowError] }
-    : await scanLatestAction(chain, {
-        specs: [
-          { address: cfg.guard, event: ALLOC_EVENT, type: 'setTargetDebt' },
-          { address: cfg.guard, event: ALLOC_REQ, type: 'setTargetDebt' },
-        ],
-        match: (action) => isRebalancer3bAction({
-          txFrom: action.from,
-          txTo: action.to,
-          eventCaller: action.caller,
-          signer: signer3b,
-          guard: cfg.guard,
-          keeper: cfg.keeper,
-        }),
-        cfg,
-        head,
-        windowStart: rebalancerWindowStart,
-        chunk: logChunk,
-        cacheKey: 'rebalancer3b',
-      });
+  const { keeperScan, rebScan, keeperWindowSeconds, rebalancerWindowSeconds } = await scanAgentActivity({
+    chain, cfg, head, nowSec, logChunk, signer3b, requestStartedAt,
+  });
   const keeperLogErrors = [...keeperScan.errors];
   const rebLogErrors = [...rebScan.errors];
   const keeperLast = keeperScan.actions;
@@ -786,6 +920,14 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
     trading4: trading,
   };
 
+  for (const [agent, scan] of [[agents.keeper, keeperScan], [agents.rebalancer3b, rebScan]]) {
+    if (scan.reason === 'SCAN_BUDGET') {
+      agent.status = 'unknown';
+      agent.partial = true;
+      agent.statusReason = 'SCAN_BUDGET';
+    }
+  }
+
   const entries = [];
   const ts = nowMs;
   entries.push({
@@ -849,7 +991,7 @@ export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, n
     agents,
     entries,
     errors: [...errors, ...keeperLogErrors, ...rebLogErrors, ...(trading.errors ?? [])],
-    partial: keeperLogErrors.length + rebLogErrors.length + (trading.errors?.length ?? 0) > 0,
+    partial: keeperLogErrors.length + rebLogErrors.length + (trading.errors?.length ?? 0) > 0 || keeperScan.complete === false || rebScan.complete === false,
     reads: { vault: vaultAssets.ok, keeper: preview.ok, guard: configs.ok },
     blockNumber: snapshot.blockNumber,
     facts: {

@@ -401,3 +401,122 @@ describe('backward live-window scan', () => {
     expect(j.agents.rebalancer3b.lastActions).toEqual([]);
   });
 });
+
+describe('scan budget and reporter hint', () => {
+  const head = 20_000_000n;
+  const keeperBlock = head - 209_000n;
+  const keeperTx = '0x9298f26a00000000000000000000000000000000000000000000000000000001';
+
+  function hintedTransport() {
+    const transport = mockTransport({ rebalancerAllocator: true });
+    const keeperCalls = [];
+    const hintCalls = [];
+    const originalCall = transport.evmCall;
+    transport.evmCall = async (chain, to, data) => {
+      if (String(to).toLowerCase() === cfg.reporter.toLowerCase()) {
+        const { decodeFunctionData, parseAbi } = await import('viem');
+        const abi = parseAbi(['function lastReport(address) view returns (uint256)']);
+        const decoded = decodeFunctionData({ abi, data });
+        hintCalls.push({ to, args: decoded.args });
+        return encode(abi, 'lastReport', BigInt(NOW_SEC) - 209_000n / 5n);
+      }
+      return originalCall(chain, to, data);
+    };
+    transport.getBlock = async ({ blockNumber } = {}) => {
+      const n = blockNumber ?? head;
+      return { timestamp: BigInt(NOW_SEC) - (head - n) / 5n, number: n };
+    };
+    transport.getLogs = async ({ address, event, fromBlock, toBlock } = {}) => {
+      if (String(address).toLowerCase() !== cfg.keeper.toLowerCase()) return [];
+      keeperCalls.push({ fromBlock, toBlock });
+      if (keeperBlock < fromBlock || keeperBlock > toBlock) return [];
+      return [
+        { address: cfg.keeper, transactionHash: keeperTx, blockNumber: keeperBlock, eventName: 'Reported', args: {} },
+        { address: cfg.keeper, transactionHash: keeperTx, blockNumber: keeperBlock, eventName: 'Allocated', args: { oldDebt: 1n, newDebt: 1n } },
+      ].filter((l) => l.eventName === event?.name);
+    };
+    return { transport, keeperCalls, hintCalls };
+  }
+
+  it('jumps to the reporter hint and finds a keeper transaction 209k blocks back in few calls', async () => {
+    globalThis.__veriyieldAgentActionScan = {};
+    const { transport, keeperCalls, hintCalls } = hintedTransport();
+    const res = await activityGet(URL_BASE, { transport, now: () => NOW, state: fresh(), cfg });
+    const j = await body(res);
+    expect(res.status).toBe(200);
+    expect(j.agents.keeper.status).toBe('live');
+    expect(j.agents.keeper.lastActions[0].txHash).toBe(keeperTx);
+    expect(j.agents.keeper.lastActions[0].blockNumber).toBe(String(keeperBlock));
+    expect(String(hintCalls[0].args[0]).toLowerCase()).toBe(cfg.aaveStrategy.toLowerCase());
+    const chunks = new Set(keeperCalls.map((c) => String(c.fromBlock) + ':' + String(c.toBlock)));
+    expect(chunks.size).toBeLessThanOrEqual(2);
+    expect(keeperCalls.length).toBeLessThanOrEqual(4);
+    for (const c of keeperCalls) expect(c.toBlock - c.fromBlock + 1n).toBeLessThanOrEqual(9000n);
+  });
+
+  it('does not attribute a transaction solely because the reporter hint found it', async () => {
+    globalThis.__veriyieldAgentActionScan = {};
+    const { transport } = hintedTransport();
+    transport.getTransactionReceipt = async ({ hash }) => ({ gasUsed: 1n, from: cfg.activity.rebalancerSigner, to: cfg.guard, transactionHash: hash });
+    const res = await activityGet(URL_BASE, { transport, now: () => NOW, state: fresh(), cfg });
+    const j = await body(res);
+    expect(res.status).toBe(200);
+    expect(j.agents.keeper.lastActions).toEqual([]);
+  });
+
+  it('returns unknown and partial when the scan budget expires, without failing the response', async () => {
+    globalThis.__veriyieldAgentActionScan = {};
+    const { transport } = hintedTransport();
+    const originalLogs = transport.getLogs;
+    transport.getLogs = async (args) => {
+      if (String(args.address).toLowerCase() === cfg.guard.toLowerCase()) {
+        // The newest rebalancer chunk completes; older chunks hang past the budget.
+        if (args.toBlock === head) {
+          if (args.event?.name === 'AllocationRequested') {
+            return [{ address: cfg.guard, transactionHash: '0x' + '33'.repeat(32), blockNumber: head - 10n, eventName: 'AllocationRequested', args: { caller: cfg.activity.rebalancerSigner } }];
+          }
+          // Let the older concurrent chunk finish before this newer chunk completes.
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return [];
+        }
+        return new Promise(() => {});
+      }
+      return originalLogs(args);
+    };
+    // Use a separate transaction for the rebalancer action.
+    const originalReceipt = transport.getTransactionReceipt;
+    transport.getTransactionReceipt = async (args) => {
+      if (args.hash === '0x' + '33'.repeat(32)) {
+        return { gasUsed: 1n, from: cfg.activity.rebalancerSigner, to: cfg.guard, transactionHash: args.hash };
+      }
+      return originalReceipt(args);
+    };
+    const limited = { ...cfg, activity: { ...cfg.activity, scanBudgetMs: 100 } };
+    const started = Date.now();
+    const res = await activityGet(URL_BASE, { transport, now: () => NOW, state: fresh(), cfg: limited });
+    const j = await body(res);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(res.status).toBe(200);
+    expect(j.ok).toBe(true);
+    expect(j.partial).toBe(true);
+    expect(j.agents.rebalancer3b.status).toBe('unknown');
+    expect(j.agents.rebalancer3b.partial).toBe(true);
+    expect(j.agents.rebalancer3b.statusReason).toBe('SCAN_BUDGET');
+    expect(j.agents.rebalancer3b.lastActions.map((a) => a.txHash)).toContain('0x' + '33'.repeat(32));
+    expect(j.agents.keeper.status).toBe('live');
+    expect(j.agents.sentinel.status).toBe('live');
+  });
+
+  it('returns unknown and partial when the keeper scan itself hangs', async () => {
+    globalThis.__veriyieldAgentActionScan = {};
+    const { transport } = hintedTransport();
+    transport.getLogs = async () => new Promise(() => {});
+    const limited = { ...cfg, activity: { ...cfg.activity, scanBudgetMs: 30 } };
+    const res = await activityGet(URL_BASE, { transport, now: () => NOW, state: fresh(), cfg: limited });
+    const j = await body(res);
+    expect(res.status).toBe(200);
+    for (const key of ['keeper', 'rebalancer3b']) {
+      expect(j.agents[key]).toMatchObject({ status: 'unknown', partial: true, statusReason: 'SCAN_BUDGET', lastActions: [] });
+    }
+  });
+});
