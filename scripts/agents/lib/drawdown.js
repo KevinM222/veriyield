@@ -117,13 +117,17 @@ export function navPerUnit(equity, units) {
 }
 
 export function hardDrawdownStop({ peak, equity, maxDrawdownBps = 500 }) {
-  const dd = drawdownBps(peak, equity);
-  const tripped = dd >= BigInt(maxDrawdownBps);
+  const p = BigInt(peak);
+  const e = BigInt(equity);
+  const dd = drawdownBps(p, e);
+  // Compare the unrounded loss with the bps threshold so an exact 5.00% drop halts.
+  // Integer bps truncates, which can show 499 for a loss that is still >= 5%.
+  const tripped = p > 0n && e < p && (p - e) * BPS >= BigInt(maxDrawdownBps) * p;
   return {
     tripped,
-    drawdownBps: dd,
-    peak: BigInt(peak),
-    equity: BigInt(equity),
+    drawdownBps: tripped && dd < BigInt(maxDrawdownBps) ? BigInt(maxDrawdownBps) : dd,
+    peak: p,
+    equity: e,
     action: tripped ? 'HALT' : 'CONTINUE',
     haltBuys: tripped,
     flatten: tripped,

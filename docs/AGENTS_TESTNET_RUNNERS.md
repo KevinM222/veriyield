@@ -16,7 +16,13 @@ Copied from `contracts/deployments/base-sepolia.json`, `TestnetConstants.sol`, `
 | TestnetKeeper | `0x50fbcf3d2BF63C923b8f710A82AA919714B06513` |
 | Reporter | `0x57be0545518ea564dee1e359719e7541fd701c3a` |
 | Test USDC | `0xba50Cd2A20f6DA35D788639E581bca8d0B5d4D5f` |
-| Trading strategy | `null` until `VeriYieldBoundedTradingStrategy` is deployed |
+| v1 trading strategy | `null` (Agent 4 uses the stand-in strategy below) |
+| Stand-in vyWETH | `0xc941D1D805449d334B3a47e33C8f2014d27Cc9B3` (18 decimals, priced to ETH/USD) |
+| Stand-in USDC/vyWETH pool | `0x09B30646e443172306bE2716aDe1aB556a637160`, fee 500, token0 USDC, token1 vyWETH |
+| Stand-in vault | `0xf3e8E1cBAffEAf3d5fdD21CCAaB6465Afc0dCa95` |
+| Stand-in trading strategy | `0x3C6138A2Ae8eA4e8B1Da461E6E6912f507f2bb41` |
+| Stand-in Aave strategy | `0xC96788feBAC12CC6804F0f21E2BBa85Fe5590aD8` |
+| Stand-in AllocatorGuard | `0xe5c9D15659280F297b44F59De620fAa55Be73971` |
 | Uniswap v3 factory (Sepolia) | `0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24` |
 | SwapRouter02 (Sepolia) | `0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4` |
 | QuoterV2 (Sepolia) | `0xC5290058841028F1614F3A6F0F5816cAd0df5E27` |
@@ -71,7 +77,9 @@ The signer must already be an allocator on the v1 guard. This runner does not gr
 
 ## Agent 4 (`scripts/agents/agent4-runner.mjs`)
 
-If `tradingStrategy` is null, the runner logs `TRADING_NOT_CONFIGURED` and exits. When an address is set, it decides on 4h bar closes with a pluggable strategy module (default `sma-trend`: SMA 6 / 18). Before any trade it quotes both directions with QuoterV2 and compares each quote to the Chainlink oracle-implied output. It trades only when both quotes are within `maxSlippageBps` (default 100). Otherwise it holds.
+Agent 4 reads `profiles.standin` in `scripts/agents/config.json`. Keeper and Agent 3B stay on the v1 vault. The activity API keeps sentinel, keeper, and 3B on v1; only the trading4 card reads the stand-in strategy. `VERIYIELD_TRADER_SIGNER` defaults to `0x76360B6e54132e35F009BA5C9467221093b33f75`. Quotes, `executeTrade`, and `flattenToUSDC` use vyWETH and fee 500. The 1% oracle guard compares the quote with Chainlink ETH/USD. Config trade size is capped at 150 USDC and cooldown is at least 900s, matching the on-chain limits. The sleeve is unfunded until go-live.
+
+If the stand-in vault or `tradingStrategy` is null, the runner logs `TRADING_NOT_CONFIGURED` and exits. When an address is set, it decides on 4h bar closes with a pluggable strategy module (default `sma-trend`: SMA 6 / 18). Before any trade it quotes both directions with QuoterV2 and compares each quote to the Chainlink oracle-implied output. It trades only when both quotes are within `maxSlippageBps` (default 100). Otherwise it holds.
 
 Calls: `executeTrade(intentId, tokenIn, tokenOut, amountIn, minAmountOut, poolFee, deadline)` or `flattenToUSDC`. Limits come from `getPositionState()` and `limits()`.
 
@@ -80,6 +88,7 @@ Hard stop: drawdown is measured on flow-adjusted equity (NAV per unit), so a wit
 ```bash
 node --experimental-strip-types scripts/agents/agent4-runner.mjs
 node --experimental-strip-types scripts/agents/agent4-runner.mjs --init-state
+# --dry-run writes nothing. An existing state file or inception snapshot needs --force.
 ```
 
 ## Daily report
@@ -91,7 +100,7 @@ node --experimental-strip-types scripts/agents/daily-report.mjs
 node --experimental-strip-types scripts/agents/daily-report.mjs --init-inception
 ```
 
-Equity = USDC + WETH at Chainlink ETH/USD (USDC at USDC/USD). Daily PnL uses the equity at the last block at or before UTC midnight, net of vault-strategy transfers since that block. Since-start PnL is null with `NO_INCEPTION_SNAPSHOT` until an inception snapshot exists at `$HOME/.veriyield-testnet/pnl-inception.json`. The snapshot stores the block and equity at first funding. Later flows after that block are scanned in full and subtracted. Agent 4 `--init-state` writes the same snapshot once the trading strategy is configured. A snapshot from yesterday plus principal funded since must net those later flows; principal is never reported as profit.
+Equity = USDC + WETH at Chainlink ETH/USD (USDC at USDC/USD). Daily PnL uses the equity at the last block at or before UTC midnight, net of vault-strategy transfers since that block. Since-start PnL is null with `NO_INCEPTION_SNAPSHOT` until an inception snapshot exists at `$HOME/.veriyield-testnet/pnl-inception.json`. The snapshot stores the block, equity, chain id, and strategy address. A report refuses a snapshot for a different strategy or chain, so an Aave snapshot is not reused for trading. Later flows after that block are scanned in full and subtracted. Since-start gas covers every trade and flatten since the inception block. Agent 4 `--init-state` writes the same snapshot once the stand-in vault and trading strategy are configured. `--init-inception` and `--init-state` do not overwrite an existing file without `--force`, and `--dry-run` writes nothing. A snapshot from yesterday plus principal funded since must net those later flows; principal is never reported as profit.
 
 Shadow mainnet re-prices each testnet fill with QuoterV2 on Base mainnet at the **current** block for the same size and direction. That is a liquidity approximation, not a historical archive quote. Testnet-only gains that the shadow does not reproduce are labeled `testnet artifact`. The Aave-hold benchmark reads `getReserveData(USDC).liquidityIndex` on the configured pool at period start and end. On testnet, if that index is unreadable, it uses the v1 Aave strategy `totalAssets / currentDebt` growth instead.
 

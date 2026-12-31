@@ -46,6 +46,8 @@
     "ethUsdFeed": "0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1",
     "weth": "0x4200000000000000000000000000000000000006",
     "targetDebtBps": 10000,
+    "capAbs": 50000000000,
+    "minIdle": 0,
     "idleBufferBps": 0,
     "minMoveBps": 100,
     "minMoveUnits": 1000000,

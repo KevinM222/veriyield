@@ -15,10 +15,10 @@ export function defaultStateDir(env = process.env) {
   return join(env.HOME || homedir(), DEFAULT_STATE_DIR_NAME);
 }
 
-const KNOWN_FLAGS = new Set(['--live', '--dry-run', '--help', '-h', '--loop', '--init-state']);
+const KNOWN_FLAGS = new Set(['--live', '--dry-run', '--help', '-h', '--loop', '--init-state', '--force']);
 
 export function parseRunnerArgs(argv) {
-  const out = { live: false, dryRun: false, help: false, once: true, loop: false, initState: false };
+  const out = { live: false, dryRun: false, help: false, once: true, loop: false, initState: false, force: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--private-key' || a.startsWith('--private-key=') || a === '--mnemonic') {
@@ -30,6 +30,7 @@ export function parseRunnerArgs(argv) {
     else if (a === '--help' || a === '-h') out.help = true;
     else if (a === '--loop') { out.loop = true; out.once = false; }
     else if (a === '--init-state') out.initState = true;
+    else if (a === '--force') out.force = true;
   }
   if (out.live && out.dryRun) throw new Error('pass only one of --live and --dry-run');
   if (out.dryRun) out.live = false;

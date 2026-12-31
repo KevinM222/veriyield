@@ -98,8 +98,9 @@ abstract contract BaseMainnetFork is Test {
             rpcs[2] = "https://polygon.drpc.org";
         } else if (chainId == 43114) {
             if (vm.envExists("AVALANCHE_RPC_URL")) rpcs[0] = vm.envString("AVALANCHE_RPC_URL");
-            rpcs[1] = "https://avalanche-c-chain-rpc.publicnode.com";
-            rpcs[2] = "https://api.avax.network/ext/bc/C/rpc";
+            // publicnode timed out on the pinned archive read, so the official endpoint is tried first.
+            rpcs[1] = "https://api.avax.network/ext/bc/C/rpc";
+            rpcs[2] = "https://avalanche-c-chain-rpc.publicnode.com";
             rpcs[3] = "https://avalanche.drpc.org";
         }
     }

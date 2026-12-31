@@ -2,6 +2,9 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { computeTargetDebt, computeSleeveTarget, sentinelBlocks, planAfterPoke } from '../scripts/agents/lib/target.js';
 import { quoteWithinOracle, gateBothDirections, oracleOut } from '../scripts/agents/lib/slippage.js';
+import { closesFromRounds, walkRoundHistory, backfillCloses, extendCloses, BACKFILL_SOURCE } from '../scripts/agents/lib/chainlinkBars.js';
+import { gasSince } from '../scripts/agents/lib/gas.js';
+import { runOnce } from '../scripts/agents/agent4-runner.mjs';
 import { hardDrawdownStop, markEquityUsdc, updatePeak, drawdownBps, applyFlowsToUnits, navPerUnit } from '../scripts/agents/lib/drawdown.js';
 import { computePnl, equityUsdc, gasToUsdc, maxDrawdownFromPeak, netFlows } from '../scripts/agents/lib/pnl.js';
 import { isLegacyMissingFunction } from '../scripts/agents/lib/chain.js';
@@ -9,7 +12,8 @@ import { assertExpectedSigner, envPaths, gasFloorFor, withSignerLock, acquireSig
 import { evaluateSleeveMove, flowsFromTransfers } from '../scripts/agents/lib/drawdown.js';
 import { getLogsChunked } from '../scripts/agents/lib/logs.js';
 import { timeWeightedAave } from '../scripts/agents/lib/benchmark.js';
-import { sinceStartFromSnapshot, NO_INCEPTION } from '../scripts/agents/lib/inception.js';
+import { sinceStartFromSnapshot, inceptionSubjectError, NO_INCEPTION, SNAPSHOT_SUBJECT_MISMATCH } from '../scripts/agents/lib/inception.js';
+import { loadStandinConfig, loadAgentConfig as loadV1 } from '../scripts/agents/lib/loadConfig.js';
 import { shadowReport } from '../scripts/agents/lib/shadow.js';
 import { applyFlowsAtBlockEquity } from '../scripts/agents/lib/drawdown.js';
 import { computePnl as computePnlAgain } from '../scripts/agents/lib/pnl.js';
@@ -111,6 +115,294 @@ describe('slippage / oracle gating', () => {
     const good = gateBothDirections({ buyQuote: 995n, sellQuote: 995n, buyOracle: 1000n, sellOracle: 1000n, maxSlippageBps: 100 });
     assert.equal(good.ok, true);
   });
+  it('rejects quotes 10% off the oracle either way and accepts 0.5% either way', () => {
+    const oracle = 1_000_000n;
+    for (const side of ['buy', 'sell']) {
+      const high = gateBothDirections({
+        buyQuote: side === 'buy' ? 1_100_000n : 995_000n,
+        sellQuote: side === 'sell' ? 1_100_000n : 995_000n,
+        buyOracle: oracle,
+        sellOracle: oracle,
+        maxSlippageBps: 100,
+      });
+      const low = gateBothDirections({
+        buyQuote: side === 'buy' ? 900_000n : 995_000n,
+        sellQuote: side === 'sell' ? 900_000n : 995_000n,
+        buyOracle: oracle,
+        sellOracle: oracle,
+        maxSlippageBps: 100,
+      });
+      assert.equal(high.ok, false);
+      assert.equal(high.code, 'HOLD_OFF_PEG');
+      assert.equal(low.ok, false);
+      assert.equal(low.code, 'HOLD_SLIPPAGE');
+    }
+    assert.equal(quoteWithinOracle(1_005_000n, oracle, 100).ok, true);
+    assert.equal(quoteWithinOracle(995_000n, oracle, 100).ok, true);
+    const inside = gateBothDirections({ buyQuote: 1_005_000n, sellQuote: 995_000n, buyOracle: oracle, sellOracle: oracle, maxSlippageBps: 100 });
+    assert.equal(inside.ok, true);
+  });
+});
+
+describe('chainlink bar backfill', () => {
+  it('takes each 4h close from the last valid round at or before the bar boundary', async () => {
+    const barSeconds = 14_400;
+    const now = 1_800_000_000;
+    const lastStart = lastClosedBarStart(now, barSeconds);
+    const rounds = [];
+    // Two rounds per bar, plus one invalid round that must be skipped.
+    for (let i = 0; i < 20; i++) {
+      const boundary = lastStart - (17 - i) * barSeconds + barSeconds;
+      rounds.push({ roundId: BigInt(1000 + i * 2), answer: BigInt(2000 + i) * 100_000_000n, updatedAt: boundary - 100 });
+      rounds.push({ roundId: BigInt(1001 + i * 2), answer: 0n, updatedAt: boundary - 10 });
+      rounds.push({ roundId: BigInt(1001 + i * 2), answer: BigInt(3000 + i) * 100_000_000n, updatedAt: boundary - 5 });
+    }
+    const built = closesFromRounds(rounds.filter((r) => r.answer > 0n), { now, barSeconds, count: 18 });
+    assert.equal(built.ok, true);
+    assert.equal(built.closes.length, 18);
+    assert.equal(built.sources.every((s) => s === BACKFILL_SOURCE), true);
+    assert.equal(built.closes[17], 3017);
+
+    const phase = 1n << 64n;
+    const client = {
+      calls: 0,
+      async readContract({ functionName, args, address }) {
+        this.calls += 1;
+        if (functionName === 'latestRoundData' && address === 'feed') return [phase | 5n, 2100n * 100_000_000n, 0n, BigInt(now - 10), phase | 5n];
+        if (functionName === 'phaseAggregators') return '0x00000000000000000000000000000000000000aa';
+        if (functionName === 'latestRoundData') return [3n, 1900n * 100_000_000n, 0n, BigInt(now - 80_000), 3n];
+        if (functionName === 'getRoundData') {
+          const id = BigInt(args[0]);
+          if (id === (phase | 4n)) return [id, 0n, 0n, 0n, id];
+          return [id, 2000n * 100_000_000n, 0n, BigInt(now - Number(5n - (id & 0xffn)) * 1000), id];
+        }
+        throw new Error(functionName);
+      },
+    };
+    const walked = await walkRoundHistory(client, 'feed', { maxCalls: 8, oldestUpdatedAt: now - 20_000 });
+    assert.ok(walked.calls <= 8);
+    assert.equal(walked.rounds.some((r) => r.answer === 0n), false);
+  });
+
+  it('a fresh runner backfill produces a signal from mocked rounds', async () => {
+    const cfg = loadStandinConfig();
+    const now = 1_800_000_000;
+    const barSeconds = cfg.trading.barSeconds;
+    const lastStart = lastClosedBarStart(now, barSeconds);
+    const phase = 1n << 64n;
+    const client = {
+      async getBlock() { return { number: 100n, timestamp: BigInt(now) }; },
+      async readContract({ functionName, args }) {
+        if (functionName === 'latestRoundData') return [phase | 200n, 2500n * 100_000_000n, 0n, BigInt(now - 30), phase | 200n];
+        if (functionName === 'decimals') return 8;
+        if (functionName === 'description') return 'ETH / USD';
+        if (functionName === 'getRoundData') {
+          const id = Number(BigInt(args[0]) & ((1n << 64n) - 1n));
+          const boundary = lastStart + barSeconds;
+          const updatedAt = boundary - (200 - id) * 1_800;
+          const answer = BigInt(2000 + id) * 100_000_000n;
+          return [BigInt(args[0]), answer, 0n, BigInt(updatedAt), BigInt(args[0])];
+        }
+        if (functionName === 'getPositionState') return [0n, 0n, 0n, 600_000_000n, 0n, 0n, false];
+        if (functionName === 'limits') return [150_000_000n, 600_000_000n, 10_000n, 900n, 100n, 500n, 3600n, 90_000n];
+        throw new Error(functionName);
+      },
+      async simulateContract() { return { result: [1n] }; },
+      async getLogs() { return []; },
+    };
+    const decision = await runOnce({
+      cfg,
+      client,
+      live: false,
+      account: null,
+      paths: { stopFile: '/tmp/no-agent4-stop', logFile: '/tmp/agent4-backfill-test.jsonl', lockFile: '/tmp/agent4-backfill.lock' },
+      statePath: null,
+      persist: false,
+    });
+    assert.equal(decision.bars, 18);
+    assert.notEqual(decision.code, 'INSUFFICIENT_BARS');
+    assert.ok(['SMA_LONG', 'SMA_FLAT', 'ALREADY_LONG', 'ALREADY_FLAT', 'HOLD_SLIPPAGE', 'HOLD_OFF_PEG', 'NO_CASH'].includes(decision.code));
+    assert.notEqual(decision.code, 'BAR_ALREADY_DECIDED');
+  });
+
+  it('proceeds when ETH is fresh and USDC/USD is 58k seconds old', async () => {
+    const cfg = loadStandinConfig();
+    const now = 1_800_000_000;
+    const phase = 1n << 64n;
+    const barSeconds = cfg.trading.barSeconds;
+    const lastStart = lastClosedBarStart(now, barSeconds);
+    const client = {
+      async getBlock() { return { number: 100n, timestamp: BigInt(now) }; },
+      async readContract({ functionName, args, address }) {
+        if (functionName === 'latestRoundData') {
+          const usdc = String(address).toLowerCase() === String(cfg.usdcUsdFeed).toLowerCase();
+          const updated = usdc ? now - 58_235 : now - 30;
+          const answer = usdc ? 1n : 2000n;
+          return [phase | 200n, answer * 100_000_000n, 0n, BigInt(updated), phase | 200n];
+        }
+        if (functionName === 'decimals') return 8;
+        if (functionName === 'description') return 'feed';
+        if (functionName === 'getRoundData') {
+          const id = Number(BigInt(args[0]) & ((1n << 64n) - 1n));
+          const updatedAt = lastStart + barSeconds - (200 - id) * 1_800;
+          return [BigInt(args[0]), BigInt(2000 + id) * 100_000_000n, 0n, BigInt(updatedAt), BigInt(args[0])];
+        }
+        if (functionName === 'getPositionState') return [0n, 0n, 0n, 600_000_000n, 0n, 0n, false];
+        if (functionName === 'limits') return [150_000_000n, 600_000_000n, 10_000n, 900n, 100n, 500n, 3600n, 90_000n];
+        throw new Error(functionName);
+      },
+      async simulateContract() { return { result: [10n ** 15n] }; },
+      async getLogs() { return []; },
+    };
+    const decision = await runOnce({
+      cfg,
+      client,
+      live: false,
+      account: null,
+      paths: { stopFile: '/tmp/no-agent4-stop-usdc', logFile: '/tmp/agent4-usdc-age.jsonl', lockFile: '/tmp/agent4-usdc.lock' },
+      statePath: null,
+      persist: false,
+    });
+    assert.notEqual(decision.code, 'READ_FAILED');
+    assert.equal(decision.bars, 18);
+  });
+
+  it('reads ETH and USDC stale limits from the trading strategy', async () => {
+    const cfg = loadStandinConfig();
+    const client = {
+      async readContract({ functionName }) {
+        if (functionName === 'limits') return [150_000_000n, 600_000_000n, 10_000n, 900n, 100n, 500n, 3600n, 90_000n];
+        throw new Error(functionName);
+      },
+    };
+    const limits = await client.readContract({ functionName: 'limits' });
+    assert.equal(limits[6], 3600n);
+    assert.equal(limits[7], 90_000n);
+    const src = readFileSync(new URL('../scripts/agents/agent4-runner.mjs', import.meta.url), 'utf8');
+    assert.match(src, /limits\[6\]/);
+    assert.match(src, /limits\[7\]/);
+    assert.equal(src.includes('ethStaleAfterSeconds'), false);
+  });
+
+  it('halts and flattens on a drawdown breach even when bar reads keep failing', async () => {
+    const cfg = loadStandinConfig();
+    const now = 1_800_000_000;
+    const peak = 300n * U;
+    // 6.23% below a 300 USDC peak. ETH at 2000, so held WETH marks to 281.31 USDC.
+    const held = (281_310_000n * 10n ** 12n) / 2000n;
+    const dir = mkdtempSync(join(tmpdir(), 'agent4-halt-'));
+    const statePath = join(dir, 'agent4-state.json');
+    writeFileSync(statePath, JSON.stringify({
+      closes: [],
+      closeSources: [],
+      closeBars: [],
+      lastDecidedBar: null,
+      peakEquity: '1000000000000',
+      navUnits: peak.toString(),
+      halted: false,
+      lastEquity: peak.toString(),
+      lastFlowBlock: '100',
+      initialized: true,
+    }));
+    let flattened = false;
+    const client = {
+      async getBlock() { return { number: 100n, timestamp: BigInt(now) }; },
+      async readContract({ functionName, address }) {
+        if (functionName === 'latestRoundData') {
+          const usdc = String(address).toLowerCase() === String(cfg.usdcUsdFeed).toLowerCase();
+          return [1n, (usdc ? 1n : 2000n) * 100_000_000n, 0n, BigInt(now - 30), 1n];
+        }
+        if (functionName === 'decimals') return 8;
+        if (functionName === 'description') return 'feed';
+        if (functionName === 'getRoundData') throw new Error('bar read failed');
+        if (functionName === 'getPositionState') return [0n, held, 0n, 600_000_000n, 0n, peak, false];
+        if (functionName === 'limits') return [150_000_000n, 600_000_000n, 10_000n, 900n, 100n, 500n, 3600n, 90_000n];
+        throw new Error(functionName);
+      },
+      async simulateContract({ functionName }) {
+        if (functionName === 'flattenToUSDC') flattened = true;
+        return { result: [held] };
+      },
+      async getLogs() { return []; },
+    };
+    const decision = await runOnce({
+      cfg,
+      client,
+      live: false,
+      account: null,
+      paths: { stopFile: join(dir, 'agent4.stop'), logFile: join(dir, 'agent4.jsonl'), lockFile: join(dir, 'lock') },
+      statePath,
+      persist: false,
+    });
+    assert.equal(decision.action, 'HALT');
+    assert.equal(decision.code, 'HARD_DRAWDOWN');
+    assert.equal(flattened, true);
+    assert.equal(decision.flattenResult?.simulated, true);
+  });
+
+  it('retries a failed round read and marks the history incomplete if it still fails', async () => {
+    let fails = 0;
+    const client = {
+      async readContract({ functionName }) {
+        if (functionName === 'latestRoundData') return [5n, 2000n * 100_000_000n, 0n, 1_800_000_000n, 5n];
+        if (functionName === 'getRoundData') {
+          fails += 1;
+          throw new Error('round rpc down');
+        }
+        throw new Error(functionName);
+      },
+    };
+    const filled = await backfillCloses(client, 'feed', { now: 1_800_000_000, count: 18 });
+    assert.equal(filled.ok, false);
+    assert.equal(filled.code, 'BARS_INCOMPLETE');
+    assert.ok(fails >= 3);
+  });
+
+  it('extends only the rounds since the last stored bar', async () => {
+    const now = 1_800_000_000;
+    const barSeconds = 14_400;
+    const lastStart = lastClosedBarStart(now, barSeconds);
+    const phase = 1n << 64n;
+    let roundReads = 0;
+    const client = {
+      async readContract({ functionName, args }) {
+        if (functionName === 'latestRoundData') return [phase | 200n, 2500n * 100_000_000n, 0n, BigInt(now - 30), phase | 200n];
+        if (functionName === 'getRoundData') {
+          roundReads += 1;
+          const id = Number(BigInt(args[0]) & ((1n << 64n) - 1n));
+          const updatedAt = lastStart + barSeconds - (200 - id) * 1_800;
+          return [BigInt(args[0]), BigInt(2000 + id) * 100_000_000n, 0n, BigInt(updatedAt), BigInt(args[0])];
+        }
+        throw new Error(functionName);
+      },
+    };
+    const state = { closeBars: [lastStart - barSeconds], closes: [2000], closeSources: [BACKFILL_SOURCE] };
+    const extended = await extendCloses(client, 'feed', state, { now, barSeconds });
+    assert.equal(extended.ok, true);
+    assert.equal(extended.bars.at(-1), lastStart);
+    assert.ok(roundReads < 40);
+  });
+
+  it('since-start gas sums every trade since inception and fails closed on a missing receipt', async () => {
+    const cfg = { tradingStrategy: '0x1111111111111111111111111111111111111111' };
+    const logs = [
+      { transactionHash: '0x' + '11'.repeat(32) },
+      { transactionHash: '0x' + '22'.repeat(32) },
+    ];
+    const client = {
+      async getLogs() { return logs; },
+      async getTransactionReceipt({ hash }) {
+        if (hash.endsWith('22')) return null;
+        return { gasUsed: 10n, effectiveGasPrice: 2n };
+      },
+    };
+    const missing = await gasSince(client, cfg, 1n, 10n);
+    assert.equal(missing.ok, false);
+    client.getTransactionReceipt = async () => ({ gasUsed: 10n, effectiveGasPrice: 2n });
+    const full = await gasSince(client, cfg, 1n, 10n);
+    assert.equal(full.ok, true);
+    assert.equal(full.gasWei, 80n);
+  });
 });
 
 describe('drawdown stop', () => {
@@ -119,6 +411,8 @@ describe('drawdown stop', () => {
     assert.equal(hardDrawdownStop({ peak, equity: 285n * U, maxDrawdownBps: 500 }).tripped, true);
     assert.equal(hardDrawdownStop({ peak, equity: 285n * U + 1n, maxDrawdownBps: 500 }).tripped, false);
     assert.equal(drawdownBps(peak, 285n * U), 500n);
+    // 501 / 10001 truncates to 499 bps, but the loss is still above 5%.
+    assert.equal(hardDrawdownStop({ peak: 10_001n, equity: 9_500n, maxDrawdownBps: 500 }).tripped, true);
   });
   it('marks WETH at Chainlink and raises the peak', () => {
     const eq = markEquityUsdc({
@@ -455,6 +749,22 @@ time.sleep(5)
     const missing = sinceStartFromSnapshot({ equityNow: 1_761_429_009n, snapshot: null, flowsAfter: [] });
     assert.equal(missing.sinceStart, null);
     assert.equal(missing.reason, NO_INCEPTION);
+    const mismatch = inceptionSubjectError(
+      { block: '1', equity: '1', chainId: 84532, strategy: '0x901a7b8633e3d5b90781bb80e4ed6f5ecef7ebfd', kind: 'aave' },
+      { chainId: 84532, tradingStrategy: '0x1111111111111111111111111111111111111111', aaveStrategy: '0x901a7b8633e3d5b90781bb80e4ed6f5ecef7ebfd' },
+    );
+    assert.equal(mismatch, SNAPSHOT_SUBJECT_MISMATCH);
+    const standin = loadStandinConfig();
+    assert.equal(standin.wantToken.toLowerCase(), '0xc941d1d805449d334b3a47e33c8f2014d27cc9b3');
+    assert.equal(standin.uniswap.poolFee, 500);
+    assert.equal(standin.weth.toLowerCase(), standin.wantToken.toLowerCase());
+    assert.equal(loadV1().vault.toLowerCase(), '0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2');
+    assert.equal(loadV1().tradingStrategy, null);
+    assert.equal(standin.vault.toLowerCase(), '0xf3e8e1cbaffeaf3d5fdd21ccaab6465afc0dca95');
+    assert.equal(standin.tradingStrategy.toLowerCase(), '0x3c6138a2ae8ea4e8b1da461e6e6912f507f2bb41');
+    assert.equal(standin.trading.maxTradeUsdc, '150000000');
+    assert.equal(standin.trading.cooldownSeconds, 900);
+    assert.equal(standin.v1Vault.toLowerCase(), loadV1().vault.toLowerCase());
     const later = sinceStartFromSnapshot({
       equityNow: 300n * U,
       snapshot: { block: '10', equity: '0' },
@@ -501,7 +811,9 @@ time.sleep(5)
       async getTransactionReceipt() { return null; },
     });
     const prev = process.env.VERIYIELD_PNL_INCEPTION;
+    const prevDir = process.env.VERIYIELD_STATE_DIR;
     process.env.VERIYIELD_PNL_INCEPTION = join(tmpdir(), 'missing-inception-' + Date.now() + '.json');
+    process.env.VERIYIELD_STATE_DIR = join(tmpdir(), 'agent4-report-' + Date.now());
     try {
       const missing = await buildDailyReport({ cfg, sepolia: client(false), mainnet: client(false), nowMs: nowSec * 1000 });
       assert.equal(missing.pnl.sinceStartPnlUsdc, null);
@@ -516,6 +828,8 @@ time.sleep(5)
     } finally {
       if (prev == null) delete process.env.VERIYIELD_PNL_INCEPTION;
       else process.env.VERIYIELD_PNL_INCEPTION = prev;
+      if (prevDir == null) delete process.env.VERIYIELD_STATE_DIR;
+      else process.env.VERIYIELD_STATE_DIR = prevDir;
     }
   });
 });

@@ -187,7 +187,10 @@ describe('GET /api/chainlink-status', () => {
     const body = await res.json();
     expect(body).toMatchObject({ ok: true, severity: 'ok', passed: 63, total: 63, runner: { creDonRun: false }, dataQuality: { status: 'ok', readBlock: 'latest', degradedProfiles: [] } });
     expect(body.profiles.sepoliaV2.checks.some((c) => c.name === 'v2-vault-not-shutdown' && c.status === 'pass')).toBe(true);
-    expect(body.profiles.sepoliaV2.informational.some((c) => c.name === 'v2-candidate-pending')).toBe(true);
+    const { existsSync } = await import('node:fs');
+    if (!existsSync('contracts/deployments/base-sepolia.v2.redeploy.json')) {
+      expect(body.profiles.sepoliaV2.informational.some((c) => c.name === 'v2-candidate-pending')).toBe(true);
+    }
     expect(body.dataQuality.chains.map((c) => c.status)).toEqual(['ok', 'ok']);
     // only keyless public endpoints from live.rpcs.json were called: eth_call reads plus the head-block probe
     expect(calls.length).toBeGreaterThan(0);

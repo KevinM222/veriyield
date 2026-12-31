@@ -72,7 +72,7 @@ export function decideTrading(input) {
     sellOracle: quotes.sellOracle,
     maxSlippageBps: slip,
   });
-  if (!gated.ok) return { action: 'HOLD', code: 'HOLD_SLIPPAGE', equity, index, peak, bar, signal, gated, detail: gated.detail };
+  if (!gated.ok) return { action: 'HOLD', code: gated.code, equity, index, peak, bar, signal, gated, detail: gated.detail };
 
   if (signal.action === 'BUY') {
     if (position.nextTradeTime && BigInt(now) < BigInt(position.nextTradeTime)) {

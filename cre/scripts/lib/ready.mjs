@@ -95,10 +95,10 @@ export function mainnetDefaultsGate(solText, writerConfig) {
   const k = parseBaseConstants(solText);
   const reb = writerConfig?.rebalancer ?? {};
   const pairs = [
-    ["AAVE_CAP_ABS", k.AAVE_CAP_ABS, k.AAVE_CAP_ABS],
-    ["AAVE_CAP_BPS", k.AAVE_CAP_BPS, k.AAVE_CAP_BPS],
-    ["MIN_IDLE_BPS", k.MIN_IDLE_BPS, k.MIN_IDLE_BPS],
-    ["MIN_IDLE", k.MIN_IDLE, k.MIN_IDLE],
+    ["AAVE_CAP_ABS", reb.capAbs ?? reb.aaveCapAbs, k.AAVE_CAP_ABS],
+    ["AAVE_CAP_BPS", reb.capBps ?? reb.targetDebtBps, k.AAVE_CAP_BPS],
+    ["MIN_IDLE_BPS", reb.minIdleBps ?? reb.idleBufferBps, k.MIN_IDLE_BPS],
+    ["MIN_IDLE", reb.minIdle ?? reb.minIdleAbs, k.MIN_IDLE],
     ["writer.targetDebtBps", reb.targetDebtBps, k.AAVE_CAP_BPS],
     ["writer.idleBufferBps", reb.idleBufferBps, k.MIN_IDLE_BPS],
   ];
