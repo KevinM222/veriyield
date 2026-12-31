@@ -20,6 +20,7 @@ ZERO=0x0000000000000000000000000000000000000000
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 fail=0
+rpc_error=0
 
 manifest_for() {
   case "$1" in
@@ -59,7 +60,8 @@ check_target_fee() {
     return
   fi
   if ! size="$(cast codesize "$target" --rpc-url "$rpc")"; then
-    echo "FAIL $name $label codesize call failed $target"
+    echo "RPC error $name $label codesize $target"
+    rpc_error=1
     fail=1
     return
   fi
@@ -102,7 +104,8 @@ check_one() {
   local name="$1" rpc="$2" expect_chain="$3"
   local chain code gov pending fee bps manifest vault strategy
   if ! chain="$(cast chain-id --rpc-url "$rpc" 2>/dev/null)"; then
-    echo "FAIL $name rpc unreachable"
+    echo "RPC error $name chain-id"
+    rpc_error=1
     fail=1
     return
   fi
@@ -112,7 +115,12 @@ check_one() {
     return
   fi
   manifest="${VERIYIELD_HEALTH_MANIFEST:-$(manifest_for "$chain")}"
-  code="$(cast code "$FACTORY" --rpc-url "$rpc" 2>/dev/null || true)"
+  if ! code="$(cast code "$FACTORY" --rpc-url "$rpc")"; then
+    echo "RPC error $name factory eth_getCode $FACTORY"
+    rpc_error=1
+    fail=1
+    return
+  fi
   if [[ -z "$code" || "$code" == "0x" ]]; then
     if [[ -n "$manifest" ]] && marked_deployed "$manifest"; then
       echo "FAIL $name factory has no code and the manifest marks Yearn deployed"
@@ -154,7 +162,11 @@ check_one() {
 }
 
 if [[ -n "${VERIYIELD_RPC_URL:-}" ]]; then
-  chain="$(cast chain-id --rpc-url "$VERIYIELD_RPC_URL")"
+  if ! chain="$(cast chain-id --rpc-url "$VERIYIELD_RPC_URL")"; then
+    echo "RPC error chain-id"
+    echo "FAIL Yearn health RPC error"
+    exit 2
+  fi
   check_one "chain-$chain" "$VERIYIELD_RPC_URL" "$chain"
 else
   check_one ethereum "${ETH_RPC_URL:-https://ethereum.publicnode.com}" 1
@@ -165,6 +177,10 @@ else
   check_one avalanche "${AVALANCHE_RPC_URL:-https://avalanche-c-chain-rpc.publicnode.com}" 43114
 fi
 
+if [[ "$rpc_error" -ne 0 ]]; then
+  echo "FAIL Yearn health RPC error"
+  exit 2
+fi
 if [[ "$fail" -ne 0 ]]; then
   echo "FAIL Yearn health"
   exit 1

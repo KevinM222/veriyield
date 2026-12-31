@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 
 log="$(mktemp)"
 set +e
-forge test -vv >"$log" 2>&1
+forge test -vv --fork-retries 10 --fork-retry-backoff 2000 --compute-units-per-second 25 >"$log" 2>&1
 status=$?
 set -e
 cat "$log"

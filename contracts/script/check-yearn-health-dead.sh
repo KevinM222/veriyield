@@ -19,12 +19,16 @@ run_case() {
   set -e
   rm -f "$tmp"
   printf '%s\n' "$out"
+  if grep -q "RPC error" <<<"$out"; then
+    echo "FAIL dead $field hit an RPC error" >&2
+    exit 1
+  fi
   if [[ "$status" -eq 0 ]]; then
     echo "FAIL dead $field did not fail the health check" >&2
     exit 1
   fi
-  if ! grep -q "has no code" <<<"$out"; then
-    echo "FAIL dead $field exited $status without a has no code message" >&2
+  if ! grep -q "FAIL chain-8453 $field has no code $dead" <<<"$out"; then
+    echo "FAIL dead $field exited $status without the exact $field has no code message" >&2
     exit 1
   fi
   echo "PASS dead $field fails the health check"

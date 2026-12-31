@@ -16,6 +16,13 @@ jobs:
         with:
           submodules: recursive
       - uses: foundry-rs/foundry-toolchain@v1
+      - name: Cache Foundry RPC state
+        uses: actions/cache@v4
+        with:
+          path: ~/.foundry/cache/rpc
+          key: foundry-rpc-${{ runner.os }}-26747562-63924848-70472711-77493133-538246567-161543963-99988868-104502472-78830554-${{ hashFiles('contracts/foundry.toml') }}
+          restore-keys: |
+            foundry-rpc-${{ runner.os }}-26747562-63924848-70472711-77493133-538246567-161543963-99988868-104502472-78830554-
       - name: Forge test (Base fork)
         working-directory: contracts
         env:

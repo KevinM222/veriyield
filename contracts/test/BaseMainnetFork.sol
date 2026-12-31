@@ -6,68 +6,33 @@ import {Test} from "forge-std/Test.sol";
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 
-/// @notice Base mainnet fork selection that does not fail the suite when the
-/// RPC cannot serve a block. `BASE_MAINNET_RPC_URL` is preferred when it is
-/// set (an archive endpoint). The URL is never logged.
+/// @notice Mainnet fork selection. A pinned fork fails closed when no RPC can
+/// serve that block. `BASE_MAINNET_RPC_URL` is preferred when it is set.
+/// The URL is never logged.
 abstract contract BaseMainnetFork is Test {
-    /// @dev A recent Base block the swap tests were written against. Public
-    /// `mainnet.base.org` often cannot serve it. An archive URL can.
+    /// @dev Base block the swap tests were written against.
     uint256 internal constant BASE_MAINNET_PIN = 70_472_711;
 
-    /// @dev Fork Base at `pin` when any RPC has that block, otherwise at the
-    /// block an RPC is willing to serve. Tries the archive URL, `BASE_RPC_URL`,
-    /// then public fallbacks. Pin attempts run before head attempts so a public
-    /// RPC that cannot serve history does not skip a later archive URL. Each URL
-    /// is retried once. Returns false when none work.
+    /// @dev Fork Base at `pin`. Tries the archive URL, `BASE_RPC_URL`, then
+    /// public RPCs that can serve history. Fails closed if none can serve the pin.
     function _selectBaseMainnet(uint256 pin) internal returns (bool) {
-        string[5] memory rpcs = _baseMainnetRpcs();
-        if (pin != 0) {
-            for (uint256 attempt; attempt < 2; ++attempt) {
-                for (uint256 i; i < rpcs.length; ++i) {
-                    if (bytes(rpcs[i]).length == 0) continue;
-                    if (_forkAt(rpcs[i], pin)) return true;
-                }
-            }
-        }
-        for (uint256 attempt; attempt < 2; ++attempt) {
-            for (uint256 i; i < rpcs.length; ++i) {
-                if (bytes(rpcs[i]).length == 0) continue;
-                if (_forkHead(rpcs[i])) return true;
-            }
+        if (pin == 0) return false;
+        string[6] memory rpcs = _baseMainnetRpcs();
+        for (uint256 i; i < rpcs.length; ++i) {
+            if (bytes(rpcs[i]).length == 0) continue;
+            if (_forkChainAt(rpcs[i], BaseConstants.CHAIN_ID, pin)) return true;
         }
         return false;
     }
 
-    function _baseMainnetRpc() internal view returns (string memory rpc) {
-        string[5] memory rpcs = _baseMainnetRpcs();
-        for (uint256 i; i < rpcs.length; ++i) {
-            if (bytes(rpcs[i]).length != 0) return rpcs[i];
-        }
-        return "https://base.publicnode.com";
-    }
-
-    function _baseMainnetRpcs() internal view returns (string[5] memory rpcs) {
+    function _baseMainnetRpcs() internal view returns (string[6] memory rpcs) {
         if (vm.envExists("BASE_MAINNET_RPC_URL")) rpcs[0] = vm.envString("BASE_MAINNET_RPC_URL");
         if (vm.envExists("BASE_RPC_URL")) rpcs[1] = vm.envString("BASE_RPC_URL");
-        rpcs[2] = "https://base.publicnode.com";
-        rpcs[3] = "https://mainnet.base.org";
-        rpcs[4] = "https://base.drpc.org";
-    }
-
-    function _forkAt(string memory rpc, uint256 pin) internal returns (bool) {
-        try vm.createSelectFork(rpc, pin) returns (uint256) {
-            return block.chainid == BaseConstants.CHAIN_ID && block.number == pin;
-        } catch {
-            return false;
-        }
-    }
-
-    function _forkHead(string memory rpc) internal returns (bool) {
-        try vm.createSelectFork(rpc) returns (uint256) {
-            return block.chainid == BaseConstants.CHAIN_ID && block.number != 0;
-        } catch {
-            return false;
-        }
+        // publicnode cannot serve the older Yearn and System pin, so archive RPCs come first.
+        rpcs[2] = "https://mainnet.base.org";
+        rpcs[3] = "https://base.drpc.org";
+        rpcs[4] = "https://base.gateway.tenderly.co";
+        rpcs[5] = "https://base.publicnode.com";
     }
 
     /// @dev Recent blocks the historical-state RPCs served on 2026-12-31.
@@ -75,22 +40,19 @@ abstract contract BaseMainnetFork is Test {
     uint256 internal constant ETHEREUM_MAINNET_PIN = 26_747_562;
     uint256 internal constant BASE_RECENT_PIN = 77_493_133;
     uint256 internal constant ARBITRUM_MAINNET_PIN = 538_246_567;
-    uint256 internal constant OPTIMISM_MAINNET_PIN = 161_544_998;
+    uint256 internal constant OPTIMISM_MAINNET_PIN = 161_543_963;
     uint256 internal constant POLYGON_MAINNET_PIN = 99_988_868;
     uint256 internal constant AVALANCHE_MAINNET_PIN = 104_502_472;
 
     /// @dev Fork `chainId` at its recent pin. Tries RPCs that serve historical
-    /// state, with backoff. Fails closed if none can serve the pin. No head fallback.
+    /// state. Fails closed if none can serve the pin. No head fallback.
     function _selectPinnedMainnet(uint256 chainId) internal returns (bool) {
         uint256 pin = _mainnetPin(chainId);
         if (pin == 0) return false;
-        string[4] memory rpcs = _pinnedMainnetRpcs(chainId);
-        for (uint256 attempt; attempt < 3; ++attempt) {
-            if (attempt != 0) vm.sleep(400 * attempt);
-            for (uint256 i; i < rpcs.length; ++i) {
-                if (bytes(rpcs[i]).length == 0) continue;
-                if (_forkChainAt(rpcs[i], chainId, pin)) return true;
-            }
+        string[6] memory rpcs = _pinnedMainnetRpcs(chainId);
+        for (uint256 i; i < rpcs.length; ++i) {
+            if (bytes(rpcs[i]).length == 0) continue;
+            if (_forkChainAt(rpcs[i], chainId, pin)) return true;
         }
         return false;
     }
@@ -105,7 +67,7 @@ abstract contract BaseMainnetFork is Test {
         return 0;
     }
 
-    function _pinnedMainnetRpcs(uint256 chainId) internal view returns (string[4] memory rpcs) {
+    function _pinnedMainnetRpcs(uint256 chainId) internal view returns (string[6] memory rpcs) {
         if (chainId == 1) {
             if (vm.envExists("ETH_RPC_URL")) rpcs[0] = vm.envString("ETH_RPC_URL");
             rpcs[1] = "https://eth.drpc.org";
@@ -113,19 +75,24 @@ abstract contract BaseMainnetFork is Test {
         } else if (chainId == 8453) {
             if (vm.envExists("BASE_MAINNET_RPC_URL")) rpcs[0] = vm.envString("BASE_MAINNET_RPC_URL");
             else if (vm.envExists("BASE_RPC_URL")) rpcs[0] = vm.envString("BASE_RPC_URL");
-            rpcs[1] = "https://base.publicnode.com";
-            rpcs[2] = "https://mainnet.base.org";
-            rpcs[3] = "https://base.drpc.org";
+            rpcs[1] = "https://mainnet.base.org";
+            rpcs[2] = "https://base.drpc.org";
+            rpcs[3] = "https://base.gateway.tenderly.co";
+            rpcs[4] = "https://base.publicnode.com";
         } else if (chainId == 42161) {
             if (vm.envExists("ARBITRUM_RPC_URL")) rpcs[0] = vm.envString("ARBITRUM_RPC_URL");
             rpcs[1] = "https://arb1.arbitrum.io/rpc";
         } else if (chainId == 10) {
             if (vm.envExists("OPTIMISM_RPC_URL")) rpcs[0] = vm.envString("OPTIMISM_RPC_URL");
-            rpcs[1] = "https://optimism.drpc.org";
-            rpcs[2] = "https://mainnet.optimism.io";
+            // publicnode rejects archive reads, so pinned forks use endpoints that serve the pin.
+            rpcs[1] = "https://optimism.gateway.tenderly.co";
+            rpcs[2] = "https://op-pokt.nodies.app";
+            rpcs[3] = "https://optimism.drpc.org";
+            rpcs[4] = "https://mainnet.optimism.io";
         } else if (chainId == 137) {
             if (vm.envExists("POLYGON_RPC_URL")) rpcs[0] = vm.envString("POLYGON_RPC_URL");
-            rpcs[1] = "https://polygon.drpc.org";
+            rpcs[1] = "https://polygon.gateway.tenderly.co";
+            rpcs[2] = "https://polygon.drpc.org";
         } else if (chainId == 43114) {
             if (vm.envExists("AVALANCHE_RPC_URL")) rpcs[0] = vm.envString("AVALANCHE_RPC_URL");
             rpcs[1] = "https://avalanche-c-chain-rpc.publicnode.com";
@@ -134,52 +101,30 @@ abstract contract BaseMainnetFork is Test {
         }
     }
 
-    /// @dev Select `chainId` from `primary`, then `fallbackRpc`. Each URL is retried with backoff.
-    function _selectChain(string memory primary, string memory fallbackRpc, uint256 chainId) internal returns (bool) {
-        string[4] memory rpcs;
-        rpcs[0] = primary;
-        rpcs[1] = fallbackRpc;
-        return _selectRpcs(rpcs, chainId, 0);
-    }
-
-    /// @dev Pin `pin` when an RPC can serve it, otherwise the head that RPC will serve.
-    /// Retries each URL with backoff so a 429 does not fail the suite on the first miss.
-    function _selectRpcs(string[4] memory rpcs, uint256 chainId, uint256 pin) internal returns (bool) {
-        if (pin != 0) {
-            for (uint256 attempt; attempt < 3; ++attempt) {
-                if (attempt != 0) vm.sleep(400 * attempt);
-                for (uint256 i; i < rpcs.length; ++i) {
-                    if (bytes(rpcs[i]).length == 0) continue;
-                    if (_forkChainAt(rpcs[i], chainId, pin)) return true;
-                }
-            }
-        }
-        for (uint256 attempt; attempt < 3; ++attempt) {
-            if (attempt != 0) vm.sleep(400 * attempt);
-            for (uint256 i; i < rpcs.length; ++i) {
-                if (bytes(rpcs[i]).length == 0) continue;
-                if (_forkChainHead(rpcs[i], chainId)) return true;
-            }
-        }
-        return false;
-    }
-
     function _forkChainAt(string memory rpc, uint256 chainId, uint256 pin) internal returns (bool) {
         try vm.createSelectFork(rpc, pin) returns (uint256) {
             // Arbitrum's block.number is the L1 block, so it will not equal the L2 pin.
-            if (chainId == 42161) return block.chainid == chainId;
-            return block.chainid == chainId && block.number == pin;
+            if (chainId != 42161 && block.number != pin) return false;
+            if (block.chainid != chainId) return false;
+            // A fork can select and still fail the next archive read. Reject that RPC.
+            try this.archiveCodeSize(_archiveProbe(chainId)) returns (uint256 size) {
+                return size != 0;
+            } catch {
+                return false;
+            }
         } catch {
             return false;
         }
     }
 
-    function _forkChainHead(string memory rpc, uint256 chainId) internal returns (bool) {
-        try vm.createSelectFork(rpc) returns (uint256) {
-            return block.chainid == chainId && block.number != 0;
-        } catch {
-            return false;
-        }
+    function archiveCodeSize(address target) external view returns (uint256) {
+        return target.code.length;
+    }
+
+    function _archiveProbe(uint256 chainId) internal pure returns (address) {
+        if (chainId == 1) return 0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2;
+        if (chainId == 8453) return 0xA238Dd80C259a72e81d7e4664a9801593F98d1c5;
+        return 0x794a61358D6845594F94dc1DB02A252b5b4814aD;
     }
 
     /// @dev Base Sepolia at the head this RPC will serve. `BASE_SEPOLIA_RPC_URL`
