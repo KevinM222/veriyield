@@ -45,7 +45,7 @@ function PnlPeriodBlock({ period }) {
   );
 }
 
-export function AgentStatusCardsView({ loading, modeBanner, stale, vaultShort, chainId, cards }) {
+export function AgentStatusCardsView({ loading, modeBanner, stale, refreshFailedMessage, vaultShort, chainId, cards }) {
   return (
     <section
       aria-labelledby="agent-status-heading"
@@ -72,6 +72,17 @@ export function AgentStatusCardsView({ loading, modeBanner, stale, vaultShort, c
         </p>
       ) : (
         <>
+          {refreshFailedMessage ? (
+            <p
+              role="status"
+              aria-live="polite"
+              className="mb-4 rounded-xl border border-gray-600 bg-gray-800/80 px-3 py-2 text-xs text-gray-200 break-words"
+              data-testid="agent-refresh-failed"
+            >
+              {refreshFailedMessage}
+            </p>
+          ) : null}
+
           {modeBanner ? (
             <p
               role="status"
@@ -101,7 +112,7 @@ export function AgentStatusCardsView({ loading, modeBanner, stale, vaultShort, c
                       <p className="text-xs text-gray-400 mt-0.5 break-words">{card.subtitle}</p>
                     </div>
                     <span
-                      className={`max-w-full rounded-full border px-2.5 py-0.5 text-xs font-medium break-words ${badgeClasses(card.badge.tone)}`}
+                      className={`max-w-full rounded-full border px-2.5 py-0.5 text-xs font-medium break-words ${badgeClasses(refreshFailedMessage && card.badge.tone === "live" ? "stale" : card.badge.tone)}`}
                       data-testid={`agent-badge-${card.key}`}
                     >
                       {card.badge.label}

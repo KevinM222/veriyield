@@ -5,7 +5,28 @@ import { parseAbiItem } from 'viem';
 
 export const TRANSFER_EVENT = parseAbiItem('event Transfer(address indexed from, address indexed to, uint256 value)');
 
-export async function getLogsChunked(client, query, { chunk = 9_000n, retries = 3 } = {}) {
+function retrySleep(ms, signal) {
+  if (!signal) return new Promise((r) => setTimeout(r, ms));
+  return new Promise((resolve, reject) => {
+    const abortError = () => signal.reason ?? new Error('SCAN_BUDGET');
+    if (signal.aborted) {
+      reject(abortError());
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      reject(abortError());
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export async function getLogsChunked(client, query, { chunk = 9_000n, retries = 3, signal = client?._abortSignal } = {}) {
   const fromBlock = BigInt(query.fromBlock);
   const toBlock = BigInt(query.toBlock);
   const out = [];
@@ -25,7 +46,7 @@ export async function getLogsChunked(client, query, { chunk = 9_000n, retries = 
           step = step / 2n;
           end = start + step - 1n > toBlock ? toBlock : start + step - 1n;
         }
-        await new Promise((r) => setTimeout(r, 200 * (attempt + 1)));
+        await retrySleep(200 * (attempt + 1), signal);
       }
     }
     if (lastErr) {
@@ -40,7 +61,8 @@ export async function getLogsChunked(client, query, { chunk = 9_000n, retries = 
 }
 
 /** Asset transfers between the vault and a strategy. Debt reports do not move tokens. */
-export async function vaultStrategyTransfers(client, { asset, vault, strategy, fromBlock, toBlock }) {
+export async function vaultStrategyTransfers(client, { asset, vault, strategy, fromBlock, toBlock }, { signal = client?._abortSignal } = {}) {
+  const options = signal ? { signal } : undefined;
   const [inbound, outbound] = await Promise.all([
     getLogsChunked(client, {
       address: asset,
@@ -48,14 +70,14 @@ export async function vaultStrategyTransfers(client, { asset, vault, strategy, f
       args: { from: vault, to: strategy },
       fromBlock,
       toBlock,
-    }),
+    }, options),
     getLogsChunked(client, {
       address: asset,
       event: TRANSFER_EVENT,
       args: { from: strategy, to: vault },
       fromBlock,
       toBlock,
-    }),
+    }, options),
   ]);
   const flows = [
     ...inbound.map((log) => ({ direction: 'in', amount: log.args.value, blockNumber: log.blockNumber, txHash: log.transactionHash })),

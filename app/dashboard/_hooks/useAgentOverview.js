@@ -21,6 +21,8 @@ export function useAgentOverview(explorerByChainId = DEFAULT_EXPLORER_BY_CHAIN_I
     activity: null,
     chainlinkStatus: null,
     error: false,
+    lastUpdatedMs: null,
+    refreshFailed: false,
   });
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -42,16 +44,20 @@ export function useAgentOverview(explorerByChainId = DEFAULT_EXPLORER_BY_CHAIN_I
 
       if (cancelled || ticket !== latest) return;
 
-      const nextActivity = activityRes.status === "fulfilled" ? activityRes.value : null;
+      const receivedActivity = activityRes.status === "fulfilled" ? activityRes.value : null;
+      const nextActivity = receivedActivity && receivedActivity.ok !== false ? receivedActivity : null;
       const nextStatus = statusRes.status === "fulfilled" ? statusRes.value : null;
+      const loadedAt = Date.now();
 
       setState((prev) => ({
         loading: false,
         activity: nextActivity ?? prev.activity,
         chainlinkStatus: nextStatus ?? prev.chainlinkStatus,
         error: !nextActivity && !prev.activity,
+        lastUpdatedMs: nextActivity ? loadedAt : prev.lastUpdatedMs,
+        refreshFailed: !nextActivity && Boolean(prev.activity),
       }));
-      setNowMs(Date.now());
+      setNowMs(loadedAt);
     }
 
     void load();
@@ -70,9 +76,23 @@ export function useAgentOverview(explorerByChainId = DEFAULT_EXPLORER_BY_CHAIN_I
     [state.activity, state.chainlinkStatus, nowMs, explorerByChainId],
   );
 
+  const refreshFailed = state.refreshFailed && state.lastUpdatedMs != null;
   return {
     loading: state.loading,
     error: state.error,
     ...parsed,
+    ...(refreshFailed ? {
+      stale: true,
+      refreshFailedMessage: "Last updated " + formatElapsed(nowMs - state.lastUpdatedMs) + " ago, refresh failed",
+    } : {}),
   };
+}
+
+function formatElapsed(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return seconds + "s";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return minutes + " min";
+  const hours = Math.floor(minutes / 60);
+  return hours + " hr";
 }

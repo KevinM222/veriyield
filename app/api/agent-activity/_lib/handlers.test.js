@@ -1069,3 +1069,372 @@ describe('request deadline, RPC routing, and review fixes', () => {
     expect(active).toBe(0);
   });
 });
+
+describe('deadline cache and timeout authorization follow-ups', () => {
+  beforeEach(() => {
+    vi.useRealTimers();
+    globalThis.__veriyieldAgentActionScan = {};
+  });
+
+  const sameAddr = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase();
+  const never = () => new Promise(() => {});
+  const rebalancer = cfg.activity.rebalancerSigner;
+
+  function failingAuth(which) {
+    const transport = mockTransport({ rebalancerAllocator: true });
+    const original = transport.evmCall;
+    transport.evmCall = async (chain, to, data) => {
+      const sel = data.slice(0, 10);
+      const arg = '0x' + data.slice(-40);
+      if (sel === '0x084ea36e' && sameAddr(to, cfg.guard)) {
+        if (which.includes('keeper') && sameAddr(arg, cfg.keeper)) throw new Error('keeper auth unavailable');
+        if (which.includes('rebalancer') && sameAddr(arg, rebalancer)) throw new Error('rebalancer auth unavailable');
+      }
+      if (which.includes('preview') && sameAddr(to, cfg.keeper) && sel === '0xefae2305') throw new Error('preview unavailable');
+      if (which.includes('trader') && sel === '0x4039ad0d') throw new Error('trader auth unavailable');
+      if (which.includes('position') && sel === '0xddf32035') throw new Error('position unavailable');
+      return original(chain, to, data);
+    };
+    return transport;
+  }
+
+  // Let agent scans finish, then hang the later PnL transfer reads.
+  function hangPnl(transport, onHang = () => {}) {
+    const original = transport.getLogs;
+    const pnl = { hung: false };
+    transport.getLogs = async (args = {}) => {
+      if (sameAddr(args.address, cfg.asset)) {
+        pnl.hung = true;
+        onHang();
+        return never();
+      }
+      return original(args);
+    };
+    return pnl;
+  }
+
+  const config = (activity = {}, over = {}) => ({
+    ...cfg,
+    tradingStrategy: null,
+    tradingVault: null,
+    ...over,
+    activity: { ...cfg.activity, ...activity },
+  });
+
+  async function clearFlows() {
+    vi.resetModules();
+    return import('./handlers');
+  }
+
+  it('caches a collector deadline response for only 10 seconds and shares one flight', async () => {
+    const api = await clearFlows();
+    const state = fresh();
+    const transport = mockTransport();
+    const originalBlock = transport.getBlock;
+    let latestReads = 0;
+    let hang = true;
+    transport.getBlock = async (args = {}) => {
+      if (args.blockTag === 'latest') {
+        latestReads += 1;
+        if (hang) return never();
+      }
+      return originalBlock(args);
+    };
+    let t = NOW;
+    const opts = { transport, state, now: () => t, cfg: config({ requestDeadlineMs: 200 }) };
+    const responses = await Promise.all([api.activityGet(URL_BASE, opts), api.activityGet(URL_BASE, opts)]);
+    expect(latestReads).toBe(1);
+    for (const res of responses) {
+      const j = await body(res);
+      expect(j.partial).toBe(true);
+      expect(j.agents.keeper.statusReason).toBe('SCAN_BUDGET');
+    }
+    expect(state.cache.expires).toBe(NOW + 10_000);
+    expect(api.DEADLINE_TTL_MS).toBeLessThanOrEqual(10_000);
+
+    hang = false;
+    t = NOW + 9_999;
+    await api.activityGet(URL_BASE, opts);
+    expect(latestReads).toBe(1);
+
+    t = NOW + 10_000;
+    const recovered = await body(await api.activityGet(URL_BASE, { ...opts, cfg: config() }));
+    expect(latestReads).toBeGreaterThan(1);
+    expect(recovered.agents.keeper.status).toBe('live');
+    expect(state.cache.expires).toBe(t + TTL_MS);
+  });
+
+  it('forces a handler hard timeout and caches that response briefly', async () => {
+    const api = await clearFlows();
+    const state = fresh();
+    const transport = mockTransport();
+    const originalBlock = transport.getBlock;
+    let blockCalls = 0;
+    transport.getBlock = (args = {}) => {
+      blockCalls += 1;
+      if (blockCalls === 1) return never();
+      return originalBlock(args);
+    };
+    const opts = { transport, state, now: () => NOW, cfg: config({ requestDeadlineMs: 15_000 }), timeoutMs: 0 };
+    const [a, b] = await Promise.all([api.activityGet(URL_BASE, opts), api.activityGet(URL_BASE, opts)]);
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    const j = await body(a);
+    expect(j.agents.keeper.status).toBe('unknown');
+    expect(state.cache.expires).toBe(NOW + 10_000);
+  });
+
+  it.each([
+    [['keeper'], ['keeper'], []],
+    [['rebalancer'], ['rebalancer3b'], ['keeper']],
+    [['preview'], ['keeper'], []],
+    [['keeper', 'rebalancer'], ['keeper', 'rebalancer3b'], []],
+  ])('preserves failed authorization %j when the deadline fires after the scan', async (which, unknown, unaffected) => {
+    const api = await clearFlows();
+    const transport = failingAuth(which);
+    const pnl = hangPnl(transport);
+    const state = fresh();
+    const j = await body(await api.activityGet(URL_BASE, {
+      transport, state, now: () => NOW, cfg: config({ requestDeadlineMs: 800 }),
+    }));
+    expect(pnl.hung).toBe(true);
+    expect(j.partial).toBe(true);
+    for (const key of unknown) {
+      expect(j.agents[key]).toMatchObject({ status: 'unknown', partial: true });
+      expect(j.agents[key].errors).toContain('authorization read failed');
+      expect(state.activitySnapshot.agents[key]).toMatchObject({
+        status: 'unknown', partial: true, statusReason: 'authorization read failed',
+      });
+      const { timedOutActivity } = await import('./v1Activity');
+      const timeout = timedOutActivity({ cfg: config(), nowMs: NOW, snapshot: state.activitySnapshot });
+      expect(timeout.agents[key]).toMatchObject({
+        status: 'unknown', partial: true, statusReason: 'authorization read failed',
+      });
+    }
+    for (const key of unaffected) expect(j.agents[key].status).not.toBe('unknown');
+    expect(state.cache.expires).toBe(NOW + 10_000);
+  });
+
+  it('preserves failed authorization when the handler hard timeout fires', async () => {
+    const api = await clearFlows();
+    const transport = failingAuth(['keeper', 'rebalancer']);
+    let reached;
+    const hanging = new Promise((resolve) => { reached = resolve; });
+    hangPnl(transport, reached);
+    const state = fresh();
+    const realSetTimeout = globalThis.setTimeout;
+    let fireHardTimeout;
+    let hardTimer;
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation((fn, ms, ...args) => {
+      if (ms === 7_777) {
+        fireHardTimeout = fn;
+        hardTimer = realSetTimeout(() => {}, 100_000);
+        return hardTimer;
+      }
+      return realSetTimeout(fn, ms, ...args);
+    });
+    try {
+      const opts = { transport, state, now: () => NOW, cfg: config(), timeoutMs: 7_777 };
+      const pending = [api.activityGet(URL_BASE, opts), api.activityGet(URL_BASE, opts)];
+      await hanging;
+      expect(fireHardTimeout).toBeTypeOf('function');
+      fireHardTimeout();
+      for (const res of await Promise.all(pending)) {
+        const j = await body(res);
+        for (const key of ['keeper', 'rebalancer3b']) {
+          expect(j.agents[key]).toMatchObject({ status: 'unknown', partial: true, statusReason: 'authorization read failed' });
+        }
+        expect(j.partial).toBe(true);
+      }
+      expect(state.cache.expires).toBe(NOW + 10_000);
+    } finally {
+      clearTimeout(hardTimer);
+      spy.mockRestore();
+    }
+  });
+
+  it.each([
+    { failures: ['keeper', 'rebalancer'], label: 'keeper and 3B authorization failed' },
+    { failures: ['keeper'], label: 'only keeper authorization failed' },
+    { failures: [], label: 'no authorization reads' },
+  ])('handles cached stale data after a hard timeout: $label', async ({ failures }) => {
+    const api = await clearFlows();
+    const state = fresh();
+    const c = config();
+    const good = await body(await api.activityGet(URL_BASE, {
+      transport: mockTransport({ rebalancerAllocator: true }),
+      state, now: () => NOW, cfg: c,
+    }));
+    expect(good.agents.keeper.status).toBe('live');
+    expect(good.agents.rebalancer3b.status).toBe('idle');
+    const originalCache = state.cache.run;
+
+    const transport = failingAuth(failures);
+    // A newer block makes the refresh read transfer logs beyond the cached day flows.
+    const originalBlock = transport.getBlock;
+    transport.getBlock = async (args = {}) => originalBlock({ blockNumber: args.blockNumber ?? 20_000_001n });
+    transport.getBlockNumber = async () => 20_000_001n;
+    let reached;
+    const hanging = new Promise((resolve) => { reached = resolve; });
+    hangPnl(transport, reached);
+    const realSetTimeout = globalThis.setTimeout;
+    let fireHardTimeout;
+    let hardTimer;
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation((fn, ms, ...args) => {
+      if (ms === 7_777) {
+        fireHardTimeout = fn;
+        hardTimer = realSetTimeout(() => {}, 100_000);
+        return hardTimer;
+      }
+      return realSetTimeout(fn, ms, ...args);
+    });
+    const t = NOW + TTL_MS + 1_000;
+    let clock = t;
+    try {
+      const opts = { transport, state, now: () => clock, cfg: c, timeoutMs: 7_777 };
+      const pending = [api.activityGet(URL_BASE, opts), api.activityGet(URL_BASE, opts)];
+      await Promise.race([
+        hanging,
+        new Promise((_, reject) => realSetTimeout(() => reject(new Error('refresh did not reach PnL')), 3_000).unref()),
+      ]);
+      fireHardTimeout();
+      const responses = await Promise.all(pending);
+      expect(responses.every((r) => r.status === 200)).toBe(true);
+      const bodies = await Promise.all(responses.map(body));
+      if (failures.length) {
+        bodies.push(await body(await api.activityGet(URL_BASE, opts)));
+      } else {
+        expect(state.cache.run).toBe(originalCache);
+      }
+
+      for (const j of bodies) {
+        expect(j.stale).toBe(true);
+        expect(j.partial).toBe(true);
+        for (const key of ['keeper', 'rebalancer3b']) {
+          const failed = key === 'keeper' ? failures.includes('keeper') : failures.includes('rebalancer');
+          if (failed) {
+            expect(j.agents[key]).toMatchObject({
+              status: 'unknown',
+              partial: true,
+              statusReason: 'authorization read failed',
+            });
+            expect(j.agents[key].errors).toContain('authorization read failed');
+          } else {
+            expect(j.agents[key]).toEqual(good.agents[key]);
+          }
+        }
+        expect(j.agents.sentinel).toEqual(good.agents.sentinel);
+        expect(j.agents.trading4).toEqual(good.agents.trading4);
+      }
+      expect(originalCache.agents.keeper.status).toBe('live');
+
+      if (failures.length) {
+        expect(state.cache.expires).toBe(t + 10_000);
+        clock = t + 10_000;
+        const recovered = await body(await api.activityGet(URL_BASE, {
+          transport: mockTransport({ rebalancerAllocator: true }),
+          state, now: () => clock, cfg: c,
+        }));
+        expect(recovered.agents.keeper.status).toBe('live');
+        expect(recovered.agents.rebalancer3b.status).toBe('idle');
+        expect(state.cache.expires).toBe(clock + TTL_MS);
+      }
+    } finally {
+      clearTimeout(hardTimer);
+      spy.mockRestore();
+    }
+  });
+
+  it.each(['trader', 'position'])('preserves a failed trading %s read in the timeout snapshot', async (which) => {
+    await clearFlows();
+    const { collectV1Activity } = await import('./v1Activity');
+    const transport = failingAuth([which]);
+    hangPnl(transport);
+    const trading = '0x00000000000000000000000000000000000000aa';
+    const c = config(
+      { requestDeadlineMs: 600, traderSigner: '0x00000000000000000000000000000000000000bb' },
+      { tradingStrategy: trading, tradingVault: cfg.vault },
+    );
+    // The mock trading contract answers for the default configured strategy.
+    const original = transport.evmCall;
+    transport.evmCall = async (chain, to, data) => {
+      if (sameAddr(to, trading)) {
+        const sel = data.slice(0, 10);
+        if (sel === '0x4039ad0d') {
+          if (which === 'trader') throw new Error('trader auth unavailable');
+          return encode(tradingAbi, 'isTrader', true);
+        }
+        if (sel === '0xddf32035') {
+          if (which === 'position') throw new Error('position unavailable');
+          return encode(tradingAbi, 'getPositionState', { idleUsdc: 0n, heldWeth: 0n, oracleNav: 0n, remainingTurnover: 600_000_000n, nextTradeTime: 0n, highWaterMark: 0n, breakerTripped: false });
+        }
+        const { decodeFunctionData } = await import('viem');
+        const d = decodeFunctionData({ abi: tradingAbi, data });
+        if (d.functionName === 'limits') return encode(tradingAbi, 'limits', [150_000_000n, 600_000_000n, 10_000n, 900n, 100n, 500n, 3600n, 90_000n]);
+        if (d.functionName === 'isShutdown') return encode(tradingAbi, 'isShutdown', false);
+      }
+      return original(chain, to, data);
+    };
+    if (which === 'position') {
+      const originalLogs = transport.getLogs;
+      transport.getLogs = async (args = {}) => sameAddr(args.address, trading) ? never() : originalLogs(args);
+    }
+    const snapshotState = {};
+    const run = await collectV1Activity({ cfg: c, transport, nowMs: NOW, snapshotState });
+    expect(run.partial).toBe(true);
+    expect(snapshotState.activitySnapshot.tradingAuthFailed).toBe(true);
+    expect(run.agents.trading4).toMatchObject({ status: 'unknown', partial: true, statusReason: 'authorization read failed' });
+
+  });
+
+  it('keeps trading4 off when the initial block read times out and no strategy is configured', async () => {
+    const api = await clearFlows();
+    for (const timeoutMs of [null, 40]) {
+      const transport = mockTransport();
+      transport.getBlock = async () => never();
+      const state = fresh();
+      const res = await api.activityGet(URL_BASE, {
+        transport, state, now: () => NOW,
+        cfg: config({ requestDeadlineMs: 150 }),
+        timeoutMs,
+      });
+      expect(res.status).toBe(200);
+      const j = await body(res);
+      expect(j.agents.trading4.status).toBe('off');
+      expect(j.agents.trading4.partial).toBe(false);
+      expect(j.agents.keeper).toMatchObject({ status: 'unknown', partial: true });
+      expect(j.partial).toBe(true);
+    }
+
+    const transport = mockTransport();
+    transport.getBlock = async () => never();
+    const { collectV1Activity } = await import('./v1Activity');
+    const enabled = await collectV1Activity({
+      cfg: config({ requestDeadlineMs: 100 }, { tradingStrategy: '0x00000000000000000000000000000000000000aa' }),
+      transport,
+      nowMs: NOW,
+    });
+    expect(enabled.agents.trading4.status).toBe('unknown');
+  });
+
+  it('stops PnL retry delays when the activity request deadline expires', async () => {
+    const api = await clearFlows();
+    const transport = mockTransport();
+    let calls = 0;
+    const original = transport.getLogs;
+    transport.getLogs = async (args = {}) => {
+      if (sameAddr(args.address, cfg.asset)) {
+        calls += 1;
+        throw new Error('flow rpc failed');
+      }
+      return original(args);
+    };
+    const state = fresh();
+    await api.activityGet(URL_BASE, {
+      transport, state, now: () => NOW, cfg: config({ requestDeadlineMs: 100 }),
+    });
+    const after = calls;
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(calls).toBe(after);
+  });
+});
