@@ -21,10 +21,16 @@ export function loadAgentsConfig() {
   if (String(manifest.allocatorGuard).toLowerCase() !== String(cfg.guard).toLowerCase()) throw new Error('agents config guard drifted from the v1 manifest');
   if (String(manifest.reporter).toLowerCase() !== String(cfg.reporter).toLowerCase()) throw new Error('agents config reporter drifted from the v1 manifest');
   cfg.keeper = envAddr('VERIYIELD_KEEPER', cfg.keeper);
-  cfg.tradingStrategy = envAddr('VERIYIELD_TRADING_STRATEGY', cfg.tradingStrategy);
+  const standin = cfg.profiles?.standin ?? {};
+  // Keeper and 3B stay on the v1 vault. Trading4 reads the stand-in profile.
+  cfg.tradingVault = envAddr('VERIYIELD_STANDIN_VAULT', standin.vault ?? null);
+  cfg.tradingStrategy = envAddr('VERIYIELD_TRADING_STRATEGY', standin.tradingStrategy ?? null);
+  cfg.wantToken = standin.wantToken ?? cfg.weth;
+  cfg.standinPool = standin.pool ?? null;
+  cfg.standinPoolFee = standin.poolFee ?? 500;
   cfg.activity = cfg.activity ?? {};
   cfg.activity.rebalancerSigner = envAddr('VERIYIELD_3B_SIGNER', cfg.activity.rebalancerSigner);
-  cfg.activity.traderSigner = envAddr('VERIYIELD_TRADER_SIGNER', cfg.activity.traderSigner);
+  cfg.activity.traderSigner = envAddr('VERIYIELD_TRADER_SIGNER', standin.traderSigner ?? cfg.activity.traderSigner);
   cfg.activity.keeperSigner = envAddr('VERIYIELD_KEEPER_SIGNER', cfg.activity.keeperSigner);
   return cfg;
 }

@@ -99,7 +99,7 @@ export function formatPnlBlock(pnl, mark) {
     roundUpdatedAt: mark?.updatedAtIso ?? null,
     roundAgeSeconds: mark?.ageSeconds ?? null,
     dailyPnlReason: pnl.daily == null ? (pnl.dailyReason ?? 'day-start equity unavailable') : null,
-    sinceStartReason: pnl.sinceStart == null ? (pnl.sinceStartReason ?? 'NO_INCEPTION_SNAPSHOT') : null,
+    sinceStartReason: pnl.sinceStart == null ? (pnl.sinceStartReason ?? 'SINCE_START_UNAVAILABLE') : null,
   };
 }
 

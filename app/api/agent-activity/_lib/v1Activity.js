@@ -26,7 +26,7 @@ async function cachedDayFlows(chain, cfg, nowSec, head) {
     if (flowCache.checkpoint != null && flowCache.checkpoint < head) {
       const more = await flowTransfers(chain, {
         asset: cfg.asset,
-        vault: cfg.vault,
+        vault: cfg.tradingStrategy ? (cfg.tradingVault ?? cfg.vault) : cfg.vault,
         strategy: cfg.tradingStrategy ?? cfg.aaveStrategy,
         fromBlock: flowCache.checkpoint + 1n,
         toBlock: head,
@@ -41,7 +41,7 @@ async function cachedDayFlows(chain, cfg, nowSec, head) {
   if (!dayBlock) throw new Error('day-start block unavailable');
   const flows = await flowTransfers(chain, {
     asset: cfg.asset,
-    vault: cfg.vault,
+    vault: cfg.tradingStrategy ? (cfg.tradingVault ?? cfg.vault) : cfg.vault,
     strategy: cfg.tradingStrategy ?? cfg.aaveStrategy,
     fromBlock: dayBlock.number,
     toBlock: head,
@@ -185,7 +185,19 @@ async function logsFor(chain, address, event, fromBlock, toBlock, chunk = 9000n)
   const step = BigInt(chunk);
   for (let start = fromBlock; start <= toBlock; start += step) {
     const end = start + step - 1n > toBlock ? toBlock : start + step - 1n;
-    const r = await safe(() => chain.getLogs({ address, event, fromBlock: start, toBlock: end }));
+    if (chain._budgets?.some((b) => b.expired)) {
+      errors.push('SCAN_BUDGET');
+      break;
+    }
+    const budget = chain._budgets?.[chain._budgets.length - 1];
+    const r = await safe(() => {
+      const pending = chain.getLogs({ address, event, fromBlock: start, toBlock: end });
+      if (!budget?.promise) return pending;
+      return Promise.race([
+        pending,
+        budget.promise.then(() => { throw new Error('SCAN_BUDGET'); }),
+      ]);
+    });
     if (r.ok) out.push(...r.v);
     else errors.push(r.e);
   }
@@ -337,20 +349,28 @@ function flowClient(client, params, cfg) {
       const out = [];
       // Larger configured ranges combine the helper's smaller default pages.
       const grouped = Boolean(client._logsWithBudgets) && size > 9_000n && from >= start;
-      for (let cursor = from; cursor <= to;) {
-        let pageFrom = cursor;
-        let pageTo = cursor + size - 1n < to ? cursor + size - 1n : to;
-        if (grouped) {
-          pageFrom = start + ((cursor - start) / size) * size;
-          pageTo = pageFrom + size - 1n < end ? pageFrom + size - 1n : end;
+      const read = (async () => {
+        for (let cursor = from; cursor <= to;) {
+          let pageFrom = cursor;
+          let pageTo = cursor + size - 1n < to ? cursor + size - 1n : to;
+          if (grouped) {
+            pageFrom = start + ((cursor - start) / size) * size;
+            pageTo = pageFrom + size - 1n < end ? pageFrom + size - 1n : end;
+          }
+          const logs = await queryPage(query, pageFrom, pageTo);
+          for (const log of logs ?? []) {
+            if (log.blockNumber == null || (BigInt(log.blockNumber) >= from && BigInt(log.blockNumber) <= to)) out.push(log);
+          }
+          cursor = pageTo + 1n;
         }
-        const logs = await queryPage(query, pageFrom, pageTo);
-        for (const log of logs ?? []) {
-          if (log.blockNumber == null || (BigInt(log.blockNumber) >= from && BigInt(log.blockNumber) <= to)) out.push(log);
-        }
-        cursor = pageTo + 1n;
-      }
-      return out;
+        return out;
+      })();
+      const budget = client._budgets?.[client._budgets.length - 1];
+      if (!budget?.promise) return read;
+      return Promise.race([
+        read,
+        budget.promise.then(() => { throw new Error('SCAN_BUDGET'); }),
+      ]);
     },
   };
 }
@@ -755,7 +775,8 @@ export function timedOutActivity({ cfg = loadAgentsConfig(), nowMs = Date.now(),
       agents[key] = previous;
       continue;
     }
-    const fixed = paused ? 'paused' : disabled[key] ? 'off' : null;
+    const tradingOff = key === 'trading4' && !cfg.tradingStrategy;
+    const fixed = paused ? 'paused' : disabled[key] || tradingOff ? 'off' : null;
     agents[key] = {
       chainId: cfg.chainId,
       heartbeat: null,
@@ -768,13 +789,22 @@ export function timedOutActivity({ cfg = loadAgentsConfig(), nowMs = Date.now(),
     };
   }
   const trading = agents.trading4;
+  const tradingOff = !cfg.tradingStrategy;
   agents.trading4 = {
     ...trading,
+    status: tradingOff ? 'off' : (snapshot?.tradingAuthFailed ? 'unknown' : trading.status),
+    statusReason: tradingOff ? null : (snapshot?.tradingAuthFailed ? 'authorization read failed' : trading.statusReason),
     pnl: { ...(trading.pnl ?? {}), dailyPnl: null, dailyPnlUsdc: null, dailyPnlPct: null, dailyPnlReason: 'SCAN_BUDGET' },
     dailyPnlReason: 'SCAN_BUDGET',
-    partial: true,
-    errors: [...new Set([...(trading.errors ?? []), 'SCAN_BUDGET'])],
+    partial: tradingOff ? Boolean(trading.partial) : true,
+    errors: tradingOff ? (trading.errors ?? []) : [...new Set([...(trading.errors ?? []), 'SCAN_BUDGET', ...(snapshot?.tradingAuthFailed ? ['authorization read failed'] : [])])],
   };
+  if (snapshot?.keeperAuthFailed && agents.keeper) {
+    agents.keeper = { ...agents.keeper, status: 'unknown', partial: true, statusReason: 'authorization read failed', errors: [...new Set([...(agents.keeper.errors ?? []), 'authorization read failed'])] };
+  }
+  if (snapshot?.rebalancerAuthFailed && agents.rebalancer3b) {
+    agents.rebalancer3b = { ...agents.rebalancer3b, status: 'unknown', partial: true, statusReason: 'authorization read failed', errors: [...new Set([...(agents.rebalancer3b.errors ?? []), 'authorization read failed'])] };
+  }
   return {
     schema: ACTIVITY_SCHEMA,
     readAtMs: nowMs,
@@ -810,10 +840,10 @@ function activityHistoryWindow(cfg, head) {
   };
 }
 
-export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, nowMs = Date.now(), startedAt = Date.now() } = {}) {
+export async function collectV1Activity({ cfg = loadAgentsConfig(), transport, nowMs = Date.now(), startedAt = Date.now(), snapshotState = null } = {}) {
   const deadlineMs = requestDeadline(cfg);
   const budget = createScanBudget(Math.max(0, deadlineMs - (Date.now() - startedAt)));
-  const state = { snapshot: null };
+  const state = { snapshot: snapshotState?.activitySnapshot ?? null, snapshotState };
   try {
     const chain = budgetChain(clientFrom(transport, cfg), budget, { interrupt: true });
     return await Promise.race([
@@ -832,7 +862,7 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
   const errors = [];
   const blockR = await safe(() => chain.getBlock({ blockTag: 'latest' }));
   if (!blockR.ok) {
-    if (requestBudget.expired) return timedOutActivity({ cfg, nowMs });
+    if (requestBudget.expired) return timedOutActivity({ cfg, nowMs, snapshot: state.snapshot });
     throw new Error('block read failed');
   }
   const nowSec = Number(blockR.v.timestamp);
@@ -928,7 +958,18 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
   const paused = Boolean(vaultShut.ok && vaultShut.v);
   const keeperEnabled = configFlag(cfg, ['keeperEnabled', 'activity.keeperEnabled', 'keeper.enabled']) ?? true;
   const rebalancerEnabled = configFlag(cfg, ['rebalancerEnabled', 'activity.rebalancerEnabled', 'rebalancer.enabled']) ?? true;
-  state.snapshot = { paused, blockNumber: String(head) };
+  const tradingAuth = cfg.tradingStrategy && trader
+    ? await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'isTrader', [trader], pin))
+    : { ok: true, v: false };
+  const snapshotNow = {
+    paused,
+    blockNumber: String(head),
+    tradingAuthFailed: Boolean(cfg.tradingStrategy) && !tradingAuth.ok,
+    keeperAuthFailed: !keeperAlloc.ok,
+    rebalancerAuthFailed: Boolean(signer3b && !rebAlloc.ok),
+  };
+  state.snapshot = snapshotNow;
+  if (state.snapshotState) state.snapshotState.activitySnapshot = snapshotNow;
   const skip = {
     keeper: paused || !keeperEnabled || (keeperAlloc.ok && !keeperAlloc.v),
     rebalancer3b: paused || !rebalancerEnabled || !signer3b || (rebAlloc.ok && !rebAlloc.v),
@@ -988,8 +1029,10 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
       const scanned = await cachedDayFlows(chain, cfg, nowSec, head);
       const dayAssets = await safe(() => chain.read(cfg.aaveStrategy, strategyAbi, 'totalAssets', undefined, scanned.dayBlock.number));
       if (!dayAssets.ok) throw new Error(dayAssets.e);
-      const { loadInception, sinceStartFromSnapshot, NO_INCEPTION } = await import('../../../../scripts/agents/lib/inception.js');
-      const inception = loadInception();
+      const { loadInception, sinceStartFromSnapshot, inceptionSubjectError, NO_INCEPTION } = await import('../../../../scripts/agents/lib/inception.js');
+      const loaded = loadInception();
+      const subjectError = loaded ? inceptionSubjectError(loaded, { ...cfg, tradingStrategy: null }) : NO_INCEPTION;
+      const inception = subjectError ? null : loaded;
       const computed = computePnl({
         equityNow: assetsNow.v,
         startEquity: dayAssets.v,
@@ -1000,7 +1043,7 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
         dayGasUsdc: 0n,
       });
       computed.sinceStart = null;
-      computed.sinceStartReason = NO_INCEPTION;
+      computed.sinceStartReason = subjectError ?? NO_INCEPTION;
       if (inception?.block != null) {
         const { vaultStrategyTransfers } = await import('../../../../scripts/agents/lib/logs.js');
         const after = await flowTransfers(chain, {
@@ -1029,7 +1072,7 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
         dailyPnlUsdc: null,
         sinceStartPnlUsdc: null,
         dailyPnlReason: 'flows incomplete, PnL null',
-        sinceStartReason: 'NO_INCEPTION_SNAPSHOT',
+        sinceStartReason: 'READ_FAILED',
         subject: 'v1-aave',
       };
     }
@@ -1041,15 +1084,18 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
   }
 
   if (cfg.tradingStrategy) {
-    const pos = await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'getPositionState'));
-    const lim = await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'limits'));
-    const shut = await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'isShutdown'));
-    const tradeLogs = await logsFor(chain, cfg.tradingStrategy, TRADE_EVENT, fromBlock, head, logChunk);
-    const flatLogs = await logsFor(chain, cfg.tradingStrategy, FLAT_EVENT, fromBlock, head, logChunk);
+    const requestedTradeBudget = Number(cfg.activity?.scanBudgetMs ?? SCAN_BUDGET_MS);
+    const tradeBudget = createScanBudget(Number.isFinite(requestedTradeBudget) && requestedTradeBudget >= 0 ? requestedTradeBudget : SCAN_BUDGET_MS);
+    const tradeChain = budgetChain(chain, tradeBudget, { interrupt: true });
+    const pos = await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'getPositionState', undefined, pin));
+    const lim = await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'limits', undefined, pin));
+    const shut = await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'isShutdown', undefined, pin));
+    const tradeLogs = await logsFor(tradeChain, cfg.tradingStrategy, TRADE_EVENT, fromBlock, head, logChunk);
+    const flatLogs = await logsFor(tradeChain, cfg.tradingStrategy, FLAT_EVENT, fromBlock, head, logChunk);
     const tradeLogErrors = [...tradeLogs.errors, ...flatLogs.errors];
     const lastActions = [];
     for (const l of [...tradeLogs.logs, ...flatLogs.logs].slice(-20)) {
-      const action = await actionFromLog(chain, l, l.eventName === 'PositionFlattened' ? 'flattenToUSDC' : 'executeTrade', cfg.chainId);
+      const action = await actionFromLog(tradeChain, l, l.eventName === 'PositionFlattened' ? 'flattenToUSDC' : 'executeTrade', cfg.chainId);
       tradeLogErrors.push(...(action.readErrors ?? []));
       delete action.readErrors;
       if (isTradingAction({ txFrom: action.from, txTo: action.to, trader, strategy: cfg.tradingStrategy })) lastActions.push(action);
@@ -1067,7 +1113,7 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
       let gasUnknown = false;
       for (const a of lastActions) {
         if (!a.txHash) continue;
-        const rec = await safe(() => chain.getTransactionReceipt({ hash: a.txHash }));
+        const rec = await safe(() => tradeChain.getTransactionReceipt({ hash: a.txHash }));
         if (rec.ok && rec.v) gasWei += rec.v.gasUsed * (rec.v.effectiveGasPrice ?? 0n);
         else {
           gasUnknown = true;
@@ -1081,12 +1127,12 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
         const { vaultStrategyTransfers } = await import('../../../../scripts/agents/lib/logs.js');
         const { blockAtOrBefore } = await import('../../../../scripts/agents/lib/blocks.js');
         const { utcDayStart } = await import('../../../../scripts/agents/lib/pnl.js');
-        const dayBlock = chain._pc ? await blockAtOrBefore(chain._pc, utcDayStart(nowSec)) : null;
+        const dayBlock = await blockAtOrBefore(tradeChain, utcDayStart(nowSec));
         if (!dayBlock) flowsIncomplete = true;
         else {
-          const scanned = await flowTransfers(chain, {
+          const scanned = await flowTransfers(tradeChain, {
             asset: cfg.asset,
-            vault: cfg.vault,
+            vault: cfg.tradingVault ?? cfg.vault,
             strategy: cfg.tradingStrategy,
             fromBlock: dayBlock.number,
             toBlock: head,
@@ -1097,8 +1143,10 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
         flowsIncomplete = true;
         tradeLogErrors.push('flows incomplete: ' + (e instanceof Error ? e.message.split('\n')[0] : String(e)));
       }
-      const { loadInception, sinceStartFromSnapshot, NO_INCEPTION } = await import('../../../../scripts/agents/lib/inception.js');
-      const inception = loadInception();
+      const { loadInception, sinceStartFromSnapshot, inceptionSubjectError, NO_INCEPTION, GAS_UNKNOWN, FLOWS_INCOMPLETE } = await import('../../../../scripts/agents/lib/inception.js');
+      const loaded = loadInception();
+      const subjectError = loaded ? inceptionSubjectError(loaded, cfg) : NO_INCEPTION;
+      const inception = subjectError ? null : loaded;
       const computed = computePnl({
         equityNow: eq,
         startEquity: inception?.equity != null ? BigInt(inception.equity) : eq,
@@ -1109,13 +1157,21 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
       });
       computed.sinceStart = null;
       computed.sinceStartPct = null;
-      computed.sinceStartReason = NO_INCEPTION;
+      computed.sinceStartReason = !loaded
+        ? NO_INCEPTION
+        : subjectError
+          ? subjectError
+          : gasUnknown
+            ? GAS_UNKNOWN
+            : flowsIncomplete
+              ? FLOWS_INCOMPLETE
+              : null;
       if (inception?.block != null && !flowsIncomplete && !gasUnknown && chain._pc) {
         try {
           const { vaultStrategyTransfers } = await import('../../../../scripts/agents/lib/logs.js');
-          const after = await flowTransfers(chain, {
+          const after = await flowTransfers(tradeChain, {
             asset: cfg.asset,
-            vault: cfg.vault,
+            vault: cfg.tradingVault ?? cfg.vault,
             strategy: cfg.tradingStrategy,
             fromBlock: BigInt(inception.block) + 1n,
             toBlock: head,
@@ -1143,11 +1199,13 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
       pnl = formatPnlBlock(computed, mark);
     }
     const tradingPaused = Boolean(shut.ok && shut.v) || Boolean(pos.ok && (pos.v.breakerTripped ?? pos.v[6])) || Boolean(vaultShut.ok && vaultShut.v);
-    const tradingAuthorized = Boolean(cfg.tradingStrategy) && pos.ok && Boolean(trader);
+    const tradingAuthFailed = Boolean(cfg.tradingStrategy) && (!tradingAuth.ok || !pos.ok);
+    const tradingAuthorized = Boolean(cfg.tradingStrategy) && tradingAuth.ok && Boolean(tradingAuth.v) && pos.ok;
     trading = {
       chainId: cfg.chainId,
       heartbeat,
-      status: deriveAgentStatus({
+      statusReason: tradingAuthFailed ? 'authorization read failed' : null,
+      status: tradingAuthFailed ? 'unknown' : deriveAgentStatus({
         paused: tradingPaused,
         authorized: tradingAuthorized,
         lastActionAtSec: latestActionTimeSec(lastActions),
@@ -1178,6 +1236,7 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
           }
         : null,
     };
+    tradeBudget.stop();
   }
 
   const agents = {

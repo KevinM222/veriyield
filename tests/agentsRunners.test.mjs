@@ -9,7 +9,8 @@ import { assertExpectedSigner, envPaths, gasFloorFor, withSignerLock, acquireSig
 import { evaluateSleeveMove, flowsFromTransfers } from '../scripts/agents/lib/drawdown.js';
 import { getLogsChunked } from '../scripts/agents/lib/logs.js';
 import { timeWeightedAave } from '../scripts/agents/lib/benchmark.js';
-import { sinceStartFromSnapshot, NO_INCEPTION } from '../scripts/agents/lib/inception.js';
+import { sinceStartFromSnapshot, inceptionSubjectError, NO_INCEPTION, SNAPSHOT_SUBJECT_MISMATCH } from '../scripts/agents/lib/inception.js';
+import { loadStandinConfig, loadAgentConfig as loadV1 } from '../scripts/agents/lib/loadConfig.js';
 import { shadowReport } from '../scripts/agents/lib/shadow.js';
 import { applyFlowsAtBlockEquity } from '../scripts/agents/lib/drawdown.js';
 import { computePnl as computePnlAgain } from '../scripts/agents/lib/pnl.js';
@@ -119,6 +120,8 @@ describe('drawdown stop', () => {
     assert.equal(hardDrawdownStop({ peak, equity: 285n * U, maxDrawdownBps: 500 }).tripped, true);
     assert.equal(hardDrawdownStop({ peak, equity: 285n * U + 1n, maxDrawdownBps: 500 }).tripped, false);
     assert.equal(drawdownBps(peak, 285n * U), 500n);
+    // 501 / 10001 truncates to 499 bps, but the loss is still above 5%.
+    assert.equal(hardDrawdownStop({ peak: 10_001n, equity: 9_500n, maxDrawdownBps: 500 }).tripped, true);
   });
   it('marks WETH at Chainlink and raises the peak', () => {
     const eq = markEquityUsdc({
@@ -455,6 +458,22 @@ time.sleep(5)
     const missing = sinceStartFromSnapshot({ equityNow: 1_761_429_009n, snapshot: null, flowsAfter: [] });
     assert.equal(missing.sinceStart, null);
     assert.equal(missing.reason, NO_INCEPTION);
+    const mismatch = inceptionSubjectError(
+      { block: '1', equity: '1', chainId: 84532, strategy: '0x901a7b8633e3d5b90781bb80e4ed6f5ecef7ebfd', kind: 'aave' },
+      { chainId: 84532, tradingStrategy: '0x1111111111111111111111111111111111111111', aaveStrategy: '0x901a7b8633e3d5b90781bb80e4ed6f5ecef7ebfd' },
+    );
+    assert.equal(mismatch, SNAPSHOT_SUBJECT_MISMATCH);
+    const standin = loadStandinConfig();
+    assert.equal(standin.wantToken.toLowerCase(), '0xc941d1d805449d334b3a47e33c8f2014d27cc9b3');
+    assert.equal(standin.uniswap.poolFee, 500);
+    assert.equal(standin.weth.toLowerCase(), standin.wantToken.toLowerCase());
+    assert.equal(loadV1().vault.toLowerCase(), '0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2');
+    assert.equal(loadV1().tradingStrategy, null);
+    assert.equal(standin.vault.toLowerCase(), '0xf3e8e1cbaffeaf3d5fdd21ccaab6465afc0dca95');
+    assert.equal(standin.tradingStrategy.toLowerCase(), '0x3c6138a2ae8ea4e8b1da461e6e6912f507f2bb41');
+    assert.equal(standin.trading.maxTradeUsdc, '150000000');
+    assert.equal(standin.trading.cooldownSeconds, 900);
+    assert.equal(standin.v1Vault.toLowerCase(), loadV1().vault.toLowerCase());
     const later = sinceStartFromSnapshot({
       equityNow: 300n * U,
       snapshot: { block: '10', equity: '0' },

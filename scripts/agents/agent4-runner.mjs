@@ -6,7 +6,7 @@
  * flattenToUSDC until the position is flat; the stop file is written only then.
  */
 import { keccak256, encodePacked, toHex } from 'viem';
-import { loadAgentConfig } from './lib/loadConfig.js';
+import { loadStandinConfig } from './lib/loadConfig.js';
 import { publicClientFor, walletClientFor, readFeed } from './lib/chain.js';
 import { tradingAbi, quoterAbi, erc20Abi } from './lib/abis.js';
 import { decideTrading } from './lib/decide4.js';
@@ -26,6 +26,7 @@ const HELP = `agent4-runner — interim Agent 4 trading (Base Sepolia)
   --live        send executeTrade / flattenToUSDC
   --dry-run     simulate only (error if combined with --live)
   --init-state  create the persistent state file (required before the first --live run)
+  --force       overwrite an existing state file or inception snapshot
   --loop
 Env: VERIYIELD_AGENT_KEY_FILE, VERIYIELD_AGENT_STOP_FILE, VERIYIELD_AGENT_LOG_FILE,
      VERIYIELD_AGENT4_STATE_FILE, VERIYIELD_STATE_DIR, VERIYIELD_SIGNER_LOCK
@@ -124,8 +125,8 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
     appendLog(paths.logFile, ev);
     return ev;
   }
-  if (!cfg.tradingStrategy) {
-    const ev = { type: 'OFF', agent: 'trading4', code: 'TRADING_NOT_CONFIGURED', detail: 'tradingStrategy is null; contract is not deployed' };
+  if (!cfg.tradingStrategy || !cfg.vault) {
+    const ev = { type: 'OFF', agent: 'trading4', code: 'TRADING_NOT_CONFIGURED', detail: 'stand-in vault or tradingStrategy is null; addresses are not set' };
     appendLog(paths.logFile, ev);
     return ev;
   }
@@ -143,13 +144,14 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
 
   const block = await client.getBlock();
   const now = Number(block.timestamp);
+  const pin = block.number;
   state = await sampleClose(client, cfg, state, now);
 
   const [position, limits, ethUsd, usdcUsd] = await Promise.all([
-    client.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'getPositionState' }),
-    client.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'limits' }),
-    readFeed(client, cfg.ethUsdFeed),
-    readFeed(client, cfg.usdcUsdFeed),
+    client.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'getPositionState', blockNumber: pin }),
+    client.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'limits', blockNumber: pin }),
+    readFeed(client, cfg.ethUsdFeed, pin),
+    readFeed(client, cfg.usdcUsdFeed, pin),
   ]);
   const pos = {
     idleUsdc: position.idleUsdc ?? position[0],
@@ -169,7 +171,19 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
     maxDrawdownBps: limits[5],
   };
 
-  const buyAmount = pos.idleUsdc > 0n ? (pos.idleUsdc < lim.maxTradeAbs ? pos.idleUsdc : lim.maxTradeAbs) : 1_000_000n;
+  const configMaxTrade = BigInt(cfg.trading.maxTradeUsdc ?? 150_000_000);
+  const tradeCap = lim.maxTradeAbs < configMaxTrade ? lim.maxTradeAbs : configMaxTrade;
+  if (Number(lim.cooldown) < Number(cfg.trading.cooldownSeconds ?? 900)) {
+    const ev = { action: 'HOLD', code: 'LIMIT_MISMATCH', detail: 'on-chain cooldown is below the configured 900s floor', buy: false };
+    appendLog(paths.logFile, { type: 'HOLD', agent: 'trading4', ...ev });
+    return ev;
+  }
+  if (lim.maxTradeAbs > configMaxTrade) {
+    const ev = { action: 'HOLD', code: 'LIMIT_MISMATCH', detail: 'on-chain maxTrade exceeds the configured 150 USDC cap', buy: false };
+    appendLog(paths.logFile, { type: 'HOLD', agent: 'trading4', ...ev });
+    return ev;
+  }
+  const buyAmount = pos.idleUsdc > 0n ? (pos.idleUsdc < tradeCap ? pos.idleUsdc : tradeCap) : 1_000_000n;
   const sellAmount = pos.heldWeth > 0n ? pos.heldWeth : 10n ** 15n;
   let buyOut = null;
   let sellOut = null;
@@ -354,7 +368,7 @@ export async function main(argv = process.argv.slice(2)) {
     process.stdout.write(HELP);
     return 0;
   }
-  const cfg = loadAgentConfig();
+  const cfg = loadStandinConfig();
   const paths = envPaths(process.env, cfg.runner, 'trading4');
   const client = publicClientFor(cfg.rpcUrls);
   const account = process.env[paths.keyFileEnv] ? loadAccountFromEnv(process.env, paths.keyFileEnv) : null;
@@ -363,10 +377,15 @@ export async function main(argv = process.argv.slice(2)) {
   else if (account && cfg.activity?.traderSigner) assertExpectedSigner(account, cfg.activity.traderSigner, 'trader signer');
   const statePath = paths.stateFile;
   if (args.initState) {
-    if (!existsSync(statePath)) saveState(statePath, { ...emptyState(), initialized: true });
-    if (cfg.tradingStrategy) {
+    if (args.dryRun) {
+      process.stdout.write(JSON.stringify({ type: 'DRY_RUN', detail: 'init-state writes nothing on --dry-run' }) + '\n');
+      return 0;
+    }
+    if (existsSync(statePath) && !args.force) throw new Error('state file already exists; pass --force to overwrite');
+    saveState(statePath, { ...emptyState(), initialized: true });
+    if (cfg.tradingStrategy && cfg.vault) {
       const { initInception } = await import('./daily-report.mjs');
-      await initInception({ cfg, sepolia: client });
+      await initInception({ cfg, sepolia: client, force: args.force });
     }
   }
   const tick = async () => {

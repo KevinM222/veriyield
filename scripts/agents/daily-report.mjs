@@ -9,7 +9,7 @@
  * Aave benchmark: pool liquidityIndex at period start and end; if that read
  * fails, the v1 Aave strategy totalAssets / currentDebt growth.
  */
-import { loadAgentConfig } from './lib/loadConfig.js';
+import { loadStandinConfig } from './lib/loadConfig.js';
 import { publicClientFor, readFeed, chainForId } from './lib/chain.js';
 import { tradingAbi, quoterAbi, guardAbi, erc20Abi, aavePoolAbi, strategyAbi, vaultAbi } from './lib/abis.js';
 import { computePnl, equityUsdc, formatPnlBlock, maxDrawdownFromPeak, gasToUsdc, utcDayStart } from './lib/pnl.js';
@@ -19,7 +19,7 @@ import { parseAbi } from 'viem';
 import { blockAtOrBefore } from './lib/blocks.js';
 import { vaultStrategyTransfers } from './lib/logs.js';
 import { timeWeightedAave } from './lib/benchmark.js';
-import { loadInception, saveInception, sinceStartFromSnapshot, NO_INCEPTION, inceptionPath } from './lib/inception.js';
+import { loadInception, saveInception, sinceStartFromSnapshot, inceptionSubjectError, snapshotSubject, NO_INCEPTION, GAS_UNKNOWN, FLOWS_INCOMPLETE, inceptionPath } from './lib/inception.js';
 
 async function quoteMainnet(client, cfg, tokenIn, tokenOut, amountIn) {
   try {
@@ -116,14 +116,20 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
   };
 
   const head = await sepolia.getBlockNumber();
-  const inception = loadInception();
+  const loadedInception = loadInception();
+  const inceptionError = loadedInception ? inceptionSubjectError(loadedInception, cfg) : NO_INCEPTION;
+  const inception = inceptionError ? null : loadedInception;
 
   async function periodFlows(strategy, fromBlock) {
     if (fromBlock == null) return { ok: false, flows: [], error: 'period start block unavailable' };
+    const vault = strategy && cfg.tradingStrategy && String(strategy).toLowerCase() === String(cfg.tradingStrategy).toLowerCase()
+      ? (cfg.tradingVault ?? cfg.vault)
+      : (cfg.v1Vault ?? cfg.vault);
+    if (!vault) return { ok: false, flows: [], error: 'vault address unavailable' };
     try {
       const flows = await vaultStrategyTransfers(sepolia, {
         asset: cfg.asset,
-        vault: cfg.vault,
+        vault,
         strategy,
         fromBlock,
         toBlock: head,
@@ -165,7 +171,7 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
         sinceStartPnlPct: null,
         maxDrawdownBps: null,
         dailyPnlReason: dailyInputs.reason,
-        sinceStartReason: NO_INCEPTION,
+        sinceStartReason: inceptionError ?? NO_INCEPTION,
       };
     } else {
       const computed = computePnl({
@@ -194,7 +200,7 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
       } else {
         computed.sinceStart = null;
         computed.sinceStartPct = null;
-        computed.sinceStartReason = NO_INCEPTION;
+        computed.sinceStartReason = inceptionError ?? NO_INCEPTION;
       }
       pnl = formatPnlBlock(computed, mark);
       pnl.sinceStartReason = computed.sinceStartReason ?? null;
@@ -233,7 +239,8 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
     };
   }
 
-  const position = await sepolia.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'getPositionState' });
+  const headBlock = await sepolia.getBlock({ blockTag: 'latest' });
+  const position = await sepolia.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'getPositionState', blockNumber: headBlock.number });
   const idle = position.idleUsdc ?? position[0];
   const weth = position.heldWeth ?? position[1];
   const equity = equityUsdc({ usdcUnits: idle, wethWei: weth, ethUsdAnswer: eth.answer, usdcUsdAnswer: usdc.answer });
@@ -297,7 +304,6 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
     });
   }
 
-  const gasUsdc = gasToUsdc(gasWei, eth.answer, usdc.answer);
   const dayGasUsdc = gasToUsdc(dayGasWei, eth.answer, usdc.answer);
   const startEquity = inception?.equity != null ? BigInt(inception.equity) : null;
   let sinceStartFlows = [];
@@ -305,7 +311,13 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
     const sinceScan = await periodFlows(cfg.tradingStrategy, BigInt(inception.block) + 1n);
     if (!sinceScan.ok) flowError = sinceScan.error;
     else sinceStartFlows = sinceScan.flows;
+    if (!flowError) {
+      const gasScan = await gasSince(sepolia, cfg, BigInt(inception.block) + 1n, head);
+      if (!gasScan.ok) flowError = gasScan.error;
+      else gasWei = gasScan.gasWei;
+    }
   }
+  const gasUsdc = gasToUsdc(gasWei, eth.answer, usdc.answer);
   const dayStartEquity = dayBlock ? await equityAt(sepolia, cfg, dayBlock.number, eth, usdc) : null;
   dailyInputs.dayStartEquity = dayStartEquity == null ? null : dayStartEquity.toString();
   dailyInputs.equityNow = equity.toString();
@@ -323,7 +335,9 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
   if (flowError || startEquity == null) {
     pnl.sinceStart = null;
     pnl.sinceStartPct = null;
-    pnl.sinceStartReason = flowError ? 'flows incomplete, PnL null' : NO_INCEPTION;
+    pnl.sinceStartReason = flowError
+      ? (String(flowError).includes('receipt missing') ? GAS_UNKNOWN : FLOWS_INCOMPLETE)
+      : (inceptionError ?? NO_INCEPTION);
   } else {
     const since = sinceStartFromSnapshot({ equityNow: equity, snapshot: inception, flowsAfter: sinceStartFlows, gasUsdc });
     pnl.sinceStart = since.sinceStart;
@@ -382,12 +396,41 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
   };
 }
 
-export async function initInception({ cfg, sepolia }) {
+async function gasSince(client, cfg, fromBlock, toBlock) {
+  try {
+    const { getLogsChunked } = await import('./lib/logs.js');
+    const tradeLogs = await getLogsChunked(client, {
+      address: cfg.tradingStrategy,
+      fromBlock,
+      toBlock,
+      event: parseAbi(['event TradeExecuted(bytes32 indexed intentId, address indexed tokenIn, address indexed tokenOut, uint256 amountIn, uint256 amountOut, uint256 oracleOut)'])[0],
+    });
+    const flatLogs = await getLogsChunked(client, {
+      address: cfg.tradingStrategy,
+      fromBlock,
+      toBlock,
+      event: parseAbi(['event PositionFlattened(bytes32 indexed intentId, address indexed tokenIn, uint256 amountIn, uint256 usdcOut)'])[0],
+    });
+    let gasWei = 0n;
+    for (const log of [...tradeLogs, ...flatLogs]) {
+      const receipt = await client.getTransactionReceipt({ hash: log.transactionHash }).catch(() => null);
+      if (!receipt) return { ok: false, gasWei: 0n, error: 'receipt missing for ' + log.transactionHash };
+      gasWei += receipt.gasUsed * (receipt.effectiveGasPrice ?? 0n);
+    }
+    return { ok: true, gasWei, error: null };
+  } catch (e) {
+    return { ok: false, gasWei: 0n, error: e instanceof Error ? e.message.split('\n')[0] : String(e) };
+  }
+}
+
+export async function initInception({ cfg, sepolia, force = false, dryRun = false }) {
+  if (dryRun) return { written: false, reason: 'dry-run writes nothing' };
   const block = await sepolia.getBlock({ blockTag: 'latest' });
-  const strategy = cfg.tradingStrategy ?? cfg.aaveStrategy;
+  const subject = snapshotSubject(cfg);
+  const strategy = subject.strategy;
   let equity;
   if (cfg.tradingStrategy) {
-    const position = await sepolia.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'getPositionState' });
+    const position = await sepolia.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'getPositionState', blockNumber: block.number });
     const eth = await readFeed(sepolia, cfg.ethUsdFeed);
     const usdc = await readFeed(sepolia, cfg.usdcUsdFeed);
     equity = equityUsdc({
@@ -403,17 +446,19 @@ export async function initInception({ cfg, sepolia }) {
     block: block.number.toString(),
     equity: equity.toString(),
     strategy,
+    chainId: subject.chainId,
+    kind: subject.kind,
     createdAt: new Date().toISOString(),
   };
-  saveInception(snapshot);
+  saveInception(snapshot, inceptionPath(), { force });
   return { path: inceptionPath(), snapshot };
 }
 
 export async function main(argv = process.argv.slice(2)) {
-  const cfg = loadAgentConfig();
+  const cfg = loadStandinConfig();
   const sepolia = publicClientFor(cfg.rpcUrls);
   if (argv.includes('--init-inception')) {
-    const created = await initInception({ cfg, sepolia });
+    const created = await initInception({ cfg, sepolia, force: argv.includes('--force'), dryRun: argv.includes('--dry-run') });
     process.stdout.write(JSON.stringify(created, null, 2) + '\n');
     return;
   }

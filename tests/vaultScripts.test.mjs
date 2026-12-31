@@ -7,6 +7,27 @@ import test from 'node:test';
 const require = createRequire(new URL('../scripts/squads/package.json', import.meta.url));
 const DEVNET_GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
 
+function squadsDepsReady() {
+  try {
+    require.resolve('@solana/web3.js');
+    require.resolve('@sqds/multisig');
+    return true;
+  } catch {
+    const installed = spawnSync('npm', ['install', '--prefix', 'scripts/squads', '--no-audit', '--no-fund'], {
+      cwd: new URL('..', import.meta.url),
+      encoding: 'utf8',
+    });
+    if (installed.status !== 0) return false;
+    try {
+      require.resolve('@solana/web3.js');
+      require.resolve('@sqds/multisig');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
 test('devnet rehearsal refuses a missing key and stays a dry run', async () => {
   const missing = run('scripts/solana-vault-devnet-rehearsal.mjs', [], { SOLANA_CLUSTER: 'devnet' });
   assert.notEqual(missing.status, 0);
@@ -155,7 +176,11 @@ test('squads setup refuses a missing role, duplicate members, and a missing clus
   assert.match(dup.stderr, /distinct/);
 });
 
-test('squads setup dry-run uses 72h for upgrade and 0 for admin', async () => {
+test('squads setup dry-run uses 72h for upgrade and 0 for admin', async (t) => {
+  if (!squadsDepsReady()) {
+    t.skip('scripts/squads dependencies are not installed');
+    return;
+  }
   await withRpc((body) => {
     if (body.method === 'getGenesisHash') return DEVNET_GENESIS;
     return null;
@@ -180,7 +205,11 @@ test('squads setup dry-run uses 72h for upgrade and 0 for admin', async () => {
   });
 });
 
-test('upgrade transfer refuses a Squad time lock under 72 hours', async () => {
+test('upgrade transfer refuses a Squad time lock under 72 hours', async (t) => {
+  if (!squadsDepsReady()) {
+    t.skip('scripts/squads dependencies are not installed');
+    return;
+  }
   const { PublicKey } = require('@solana/web3.js');
   const multisigSdk = require('@sqds/multisig');
   const multisig = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');

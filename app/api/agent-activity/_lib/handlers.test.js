@@ -12,7 +12,7 @@ import { mkdirSync, writeFileSync, unlinkSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import liveV2Manifest from '../../../../contracts/deployments/base-sepolia.v2.json';
 import * as route from '../route';
-import { vaultAbi, strategyAbi, guardAbi, keeperAbi, feedAbi, hookAbi, guardianAbi, seqAbi } from '../../../../scripts/agents/lib/abis.js';
+import { vaultAbi, strategyAbi, guardAbi, keeperAbi, feedAbi, hookAbi, guardianAbi, seqAbi, tradingAbi } from '../../../../scripts/agents/lib/abis.js';
 
 const NOW = 1_798_555_200_000;
 const NOW_SEC = Math.floor(NOW / 1000);
@@ -100,6 +100,15 @@ function mockTransport(over = {}) {
       }
       if (t === cfg.guardianModule.toLowerCase()) return encode(guardianAbi, 'guardian', '0xb1d573af3cd813530858e675a977dc9d29e51d89');
       if (t === cfg.sequencerFeed.toLowerCase()) return encode(seqAbi, 'isTestnetSequencerBypass', true);
+      if (cfg.tradingStrategy && t === cfg.tradingStrategy.toLowerCase()) {
+        const d = tryDecode(tradingAbi);
+        if (d?.functionName === 'getPositionState') {
+          return encode(tradingAbi, 'getPositionState', { idleUsdc: 0n, heldWeth: 0n, oracleNav: 0n, remainingTurnover: 600_000_000n, nextTradeTime: 0n, highWaterMark: 0n, breakerTripped: false });
+        }
+        if (d?.functionName === 'limits') return encode(tradingAbi, 'limits', [150_000_000n, 600_000_000n, 10_000n, 900n, 100n, 500n, 3600n, 90_000n]);
+        if (d?.functionName === 'isShutdown') return encode(tradingAbi, 'isShutdown', false);
+        if (d?.functionName === 'isTrader') return encode(tradingAbi, 'isTrader', true);
+      }
       throw new Error('unexpected call ' + to + ' ' + data.slice(0, 10));
     },
     async getBlock({ blockNumber } = {}) {
@@ -162,10 +171,8 @@ describe('GET /api/agent-activity handler (mocked v1 chain)', () => {
     expect(j.agents.rebalancer3b.status).toBe('off');
     expect(j.agents.rebalancer3b.lastActions).toEqual([]);
     expect(j.agents.rebalancer3b.isAllocator).toBe(false);
-    expect(j.agents.trading4.status).toBe('off');
+    expect(j.agents.trading4.strategy).toBe(cfg.tradingStrategy);
     expect(j.agents.trading4.pnl?.sinceStartPnlUsdc ?? null).toBeNull();
-    expect(j.agents.trading4.pnl?.sinceStartReason).toBe('NO_INCEPTION_SNAPSHOT');
-    expect(j.agents.trading4.strategy).toBeNull();
     expect(j.updatedAt).toBe(new Date(NOW).toISOString());
     for (const e of j.entries) {
       expect(typeof e.timestamp).toBe('number');

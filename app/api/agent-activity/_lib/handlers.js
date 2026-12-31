@@ -47,8 +47,8 @@ function withTimeout(promise, ms) {
 
 class DeadlineError extends Error {}
 
-async function compute({ transport, nowMs, cfg, startedAt }) {
-  const run = await collectV1Activity({ cfg, transport, nowMs, startedAt });
+async function compute({ transport, nowMs, cfg, startedAt, state }) {
+  const run = await collectV1Activity({ cfg, transport, nowMs, startedAt, snapshotState: state });
   if (!run.reads.vault && !run.reads.keeper && !run.reads.guard &&
       !run.errors?.includes('SCAN_BUDGET')) throw new Error('every read failed');
   return run;
@@ -76,7 +76,7 @@ export async function activityGet(url, { transport, now = Date.now, state = shar
         },
       };
       state.flight = withTimeout(
-        compute({ transport, nowMs, cfg: runCfg, startedAt: Date.now() }),
+        compute({ transport, nowMs, cfg: runCfg, startedAt: Date.now(), state }),
         deadlineMs,
       ).catch((error) => {
         if (error?.message === 'timeout') throw new DeadlineError('SCAN_BUDGET');
@@ -91,7 +91,7 @@ export async function activityGet(url, { transport, now = Date.now, state = shar
   } catch (error) {
     if (state.cache && nowMs - state.cache.expires < STALE_GRACE_MS) return respond(state.cache.run, true);
     if (error instanceof DeadlineError) {
-      const run = timedOutActivity({ cfg, nowMs });
+      const run = timedOutActivity({ cfg, nowMs, snapshot: state.activitySnapshot ?? null });
       state.cache = { expires: nowMs + TTL_MS, run };
       return respond(run, false);
     }
