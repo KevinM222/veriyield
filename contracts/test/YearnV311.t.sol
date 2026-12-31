@@ -107,7 +107,7 @@ contract YearnV311ForkTest is BaseMainnetFork {
     }
 
     function test_baseRuntimeMatchesStoredReferenceBytes() public {
-        require(_selectBaseMainnet(0), "base fork");
+        require(_selectPinnedMainnet(8453), "base fork");
         YearnV311.assertRuntimeBytes(
             vm.parseBytes(vm.readFile("./deployments/yearn-v311/factory.runtime.hex")),
             vm.parseBytes(vm.readFile("./deployments/yearn-v311/original.runtime.hex")),

@@ -90,64 +90,37 @@ contract ChainConfigTest is BaseMainnetFork {
     }
 
     function test_baseMainnetAddressesHaveCodeAndViews() public {
-        require(_selectBaseMainnet(0), "base fork");
+        require(_selectPinnedMainnet(8453), "base fork");
         _assertLive(ChainConfig.base());
         _assertCcip(0x881e3A65B4d4a04dD529061dd0071cf975F58bCD, ChainConfig.ethereum().ccipChainSelector);
     }
 
     function test_ethereumMainnetAddressesHaveCodeAndViews() public {
-        require(
-            _selectChain(vm.envOr("ETH_RPC_URL", string("https://ethereum.publicnode.com")), "https://1rpc.io/eth", 1),
-            "eth fork"
-        );
+        require(_selectPinnedMainnet(1), "eth fork");
         _assertLive(ChainConfig.ethereum());
         _assertCcip(0x80226fc0Ee2b096224EeAc085Bb9a8cba1146f7D, ChainConfig.base().ccipChainSelector);
     }
 
     function test_arbitrumMainnetAddressesHaveCodeAndViews() public {
-        require(
-            _selectChain(
-                vm.envOr("ARBITRUM_RPC_URL", string("https://arb1.arbitrum.io/rpc")), "https://arbitrum.drpc.org", 42161
-            ),
-            "arb fork"
-        );
+        require(_selectPinnedMainnet(42161), "arb fork");
         _assertLive(ChainConfig.arbitrum());
         _assertCcip(0x141fa059441E0ca23ce184B6A78bafD2A517DdE8, ChainConfig.ethereum().ccipChainSelector);
     }
 
     function test_optimismMainnetAddressesHaveCodeAndViews() public {
-        require(
-            _selectChain(
-                vm.envOr("OPTIMISM_RPC_URL", string("https://mainnet.optimism.io")),
-                "https://optimism.publicnode.com",
-                10
-            ),
-            "op fork"
-        );
+        require(_selectPinnedMainnet(10), "op fork");
         _assertLive(ChainConfig.optimism());
         _assertCcip(0x3206695CaE29952f4b0c22a169725a865bc8Ce0f, ChainConfig.ethereum().ccipChainSelector);
     }
 
     function test_polygonMainnetAddressesHaveCodeAndViews() public {
-        require(
-            _selectChain(
-                vm.envOr("POLYGON_RPC_URL", string("https://polygon-bor.publicnode.com")), "https://polygon.drpc.org", 137
-            ),
-            "polygon fork"
-        );
+        require(_selectPinnedMainnet(137), "polygon fork");
         _assertLive(ChainConfig.polygon());
         _assertCcip(0x849c5ED5a80F5B408Dd4969b78c2C8fdf0565Bfe, ChainConfig.ethereum().ccipChainSelector);
     }
 
     function test_avalancheMainnetAddressesHaveCodeAndViews() public {
-        require(
-            _selectChain(
-                vm.envOr("AVALANCHE_RPC_URL", string("https://avalanche-c-chain-rpc.publicnode.com")),
-                "https://avalanche.drpc.org",
-                43114
-            ),
-            "avax fork"
-        );
+        require(_selectPinnedMainnet(43114), "avax fork");
         _assertLive(ChainConfig.avalanche());
         _assertCcip(0xF4c7E640EdA248ef95972845a62bdC74237805dB, ChainConfig.ethereum().ccipChainSelector);
     }

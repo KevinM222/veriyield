@@ -1,22 +1,34 @@
 #!/usr/bin/env bash
-# A manifest strategy with no code must fail the Yearn health check.
-# Read-only. No transaction, no signature, no private key.
+# A manifest vault or strategy with no code must fail the Yearn health check.
+# The health check exits 1 for each dead address. This wrapper exits 0 only
+# when both of those runs fail. Read-only. No transaction, no signature, no private key.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-tmp="$(mktemp)"
-trap 'rm -f "$tmp"' EXIT
-jq '.strategy = "0x000000000000000000000000000000000000dEaD"' deployments/base.json > "$tmp"
+rpc="${BASE_RPC_URL:-https://base.publicnode.com}"
+dead="0x000000000000000000000000000000000000dEaD"
 
-set +e
-VERIYIELD_RPC_URL="${BASE_RPC_URL:-https://base.publicnode.com}" \
-VERIYIELD_HEALTH_MANIFEST="$tmp" \
-  ./script/check-yearn-health.sh
-status=$?
-set -e
+run_case() {
+  local field="$1"
+  local tmp status out
+  tmp="$(mktemp)"
+  jq --arg dead "$dead" --arg field "$field" '.[$field] = $dead' deployments/base.json > "$tmp"
+  set +e
+  out="$(VERIYIELD_RPC_URL="$rpc" VERIYIELD_HEALTH_MANIFEST="$tmp" ./script/check-yearn-health.sh 2>&1)"
+  status=$?
+  set -e
+  rm -f "$tmp"
+  printf '%s\n' "$out"
+  if [[ "$status" -eq 0 ]]; then
+    echo "FAIL dead $field did not fail the health check" >&2
+    exit 1
+  fi
+  if ! grep -q "has no code" <<<"$out"; then
+    echo "FAIL dead $field exited $status without a has no code message" >&2
+    exit 1
+  fi
+  echo "PASS dead $field fails the health check"
+}
 
-if [[ "$status" -eq 0 ]]; then
-  echo "FAIL dead strategy did not fail the health check" >&2
-  exit 1
-fi
-echo "PASS dead strategy fails the health check"
+run_case strategy
+run_case vault

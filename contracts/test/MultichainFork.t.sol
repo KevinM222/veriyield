@@ -96,28 +96,33 @@ contract MultichainForkTest is BaseMainnetFork, TestnetDeployer {
     }
 
     function test_ethereumMainnetAaveAndOracle() public {
-        _mainnetPath(vm.envOr("ETH_RPC_URL", string("https://ethereum.publicnode.com")), 1);
+        require(_selectPinnedMainnet(1), "ethereum fork");
+        _mainnetPathReady(1);
     }
 
     function test_baseMainnetAaveAndOracle() public {
-        require(_selectBaseMainnet(0), "base fork");
+        require(_selectPinnedMainnet(8453), "base fork");
         _mainnetPathReady(8453);
     }
 
     function test_arbitrumMainnetAaveAndOracle() public {
-        _mainnetPath(vm.envOr("ARBITRUM_RPC_URL", string("https://arb1.arbitrum.io/rpc")), 42161);
+        require(_selectPinnedMainnet(42161), "arbitrum fork");
+        _mainnetPathReady(42161);
     }
 
     function test_optimismMainnetAaveAndOracle() public {
-        _mainnetPath(vm.envOr("OPTIMISM_RPC_URL", string("https://mainnet.optimism.io")), 10);
+        require(_selectPinnedMainnet(10), "optimism fork");
+        _mainnetPathReady(10);
     }
 
     function test_polygonMainnetAaveAndOracle() public {
-        _mainnetPath(vm.envOr("POLYGON_RPC_URL", string("https://polygon-bor.publicnode.com")), 137);
+        require(_selectPinnedMainnet(137), "polygon fork");
+        _mainnetPathReady(137);
     }
 
     function test_avalancheMainnetAaveAndOracle() public {
-        _mainnetPath(vm.envOr("AVALANCHE_RPC_URL", string("https://avalanche-c-chain-rpc.publicnode.com")), 43114);
+        require(_selectPinnedMainnet(43114), "avalanche fork");
+        _mainnetPathReady(43114);
     }
 
     function _stack(string memory rpc, uint256 chainId, bool expectRouter) internal {
@@ -167,20 +172,6 @@ contract MultichainForkTest is BaseMainnetFork, TestnetDeployer {
             (uint256 nav,) = _navOrZero(book);
             nav;
         }
-    }
-
-    function _mainnetPath(string memory rpc, uint256 chainId) internal {
-        require(_selectChain(rpc, _fallbackRpc(chainId), chainId), "fork");
-        _mainnetPathReady(chainId);
-    }
-
-    function _fallbackRpc(uint256 chainId) internal pure returns (string memory) {
-        if (chainId == 1) return "https://1rpc.io/eth";
-        if (chainId == 42161) return "https://arbitrum.drpc.org";
-        if (chainId == 10) return "https://optimism.publicnode.com";
-        if (chainId == 137) return "https://polygon.drpc.org";
-        if (chainId == 43114) return "https://avalanche.drpc.org";
-        return "https://base.publicnode.com";
     }
 
     function _mainnetPathReady(uint256 chainId) internal {
