@@ -75,6 +75,30 @@ library YearnV311 {
         if (FACTORY.codehash != FACTORY_CODEHASH) revert YearnMismatch("factory code");
         if (VAULT_ORIGINAL.codehash != ORIGINAL_CODEHASH) revert YearnMismatch("original code");
         if (TOKENIZED_STRATEGY.codehash != STRATEGY_CODEHASH) revert YearnMismatch("strategy code");
+        assertKeyConfig();
+    }
+
+    /// @notice Byte-for-byte equality against Yearn's runtime on a reference chain.
+    /// `expected` is the `eth_getCode` payload stored from Base.
+    function assertRuntimeBytes(bytes memory factoryCode, bytes memory originalCode, bytes memory strategyCode)
+        internal
+        view
+    {
+        if (keccak256(FACTORY.code) != keccak256(factoryCode) || FACTORY.code.length != factoryCode.length) {
+            revert YearnMismatch("factory bytes");
+        }
+        if (
+            keccak256(VAULT_ORIGINAL.code) != keccak256(originalCode)
+                || VAULT_ORIGINAL.code.length != originalCode.length
+        ) revert YearnMismatch("original bytes");
+        if (
+            keccak256(TOKENIZED_STRATEGY.code) != keccak256(strategyCode)
+                || TOKENIZED_STRATEGY.code.length != strategyCode.length
+        ) revert YearnMismatch("strategy bytes");
+        assertRuntimeMatch();
+    }
+
+    function assertKeyConfig() internal view {
         IYearnFactoryGov factory = IYearnFactoryGov(FACTORY);
         if (keccak256(bytes(factory.apiVersion())) != keccak256("3.1.1")) revert YearnMismatch("api");
         if (factory.vault_original() != VAULT_ORIGINAL) revert YearnMismatch("vault original");

@@ -131,9 +131,9 @@ On 2026-12-30 a 2 USDC `supply` to the Ethereum Sepolia Aave v3 pool reverted wi
 
 ## Chain-2. Yearn V3.1.1 is missing on Optimism and Polygon mainnet
 
-**Status:** Documented.
+**Status:** Launch-deployed in this package. Live code is still absent until Kevin's go-ahead.
 
-`eth_getCode` on 2026-12-30 found Yearn VaultFactory `0x311de24e48C360B9A7765E7aB7eCDBABCd27B134` on Ethereum, Base, Arbitrum, and Avalanche. Optimism and Polygon had V3.1.0 and not V3.1.1. `VeriYieldLaunch` reverts when that factory has no code. Aave, the oracle hook, and the trading strategy can still be forked on those two chains.
+`eth_getCode` on 2026-12-30 found Yearn VaultFactory `0x311de24e48C360B9A7765E7aB7eCDBABCd27B134` on Ethereum, Base, Arbitrum, and Avalanche. Optimism and Polygon had V3.1.0 and not V3.1.1. This package deploys Yearn's published V3.1.1 payloads through CreateX on those two chains. `MainnetReadiness.requireYearnReady` refuses the launch until the runtime matches and governance is the supplied Safe. Coverage `yearn` stays false until the live deploy. Evidence: `contracts/script/verify-yearn-v311-bytecode.sh` and `contracts/test/YearnV311.t.sol`.
 
 ## Carry-1. `emergencyWithdraw` above the Aave balance
 

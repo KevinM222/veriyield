@@ -16,4 +16,6 @@ echo "===== DeployYearnV311 optimism ====="
 VERIYIELD_CHAIN_ID=10 forge script script/DeployYearnV311.s.sol --tc DeployYearnV311 -vv
 echo "===== DeployYearnV311 polygon ====="
 VERIYIELD_CHAIN_ID=137 forge script script/DeployYearnV311.s.sol --tc DeployYearnV311 -vv
+echo "===== verify Yearn V3.1.1 bytecode ====="
+bash script/verify-yearn-v311-bytecode.sh
 echo "dry-run only; no broadcast"

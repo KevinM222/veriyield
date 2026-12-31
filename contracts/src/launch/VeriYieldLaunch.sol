@@ -20,7 +20,6 @@ import {StrategyManagerLock} from "../StrategyManagerLock.sol";
 import {VeriYieldAaveV3Lender} from "../VeriYieldAaveV3Lender.sol";
 import {PostDeployAssertions} from "./PostDeployAssertions.sol";
 import {MainnetReadiness} from "./MainnetReadiness.sol";
-import {YearnV311} from "./YearnV311.sol";
 import {SafeThreshold} from "../libraries/SafeThreshold.sol";
 
 /// @title VeriYieldLaunch
@@ -98,7 +97,7 @@ contract VeriYieldLaunch {
         if (config.minIdleBps > BaseConstants.BPS || config.minIdle > BaseConstants.DEPOSIT_CAP) revert IdleOutOfRange();
         // Mainnet profile. A 60 second delay cannot pass, including on chain 8453.
         MainnetReadiness.requireProfileDelays(true, block.chainid, config.timelock48Delay, config.timelock72Delay);
-        YearnV311.requireLaunchReady(ownerSafe_);
+        MainnetReadiness.requireYearnReady(ownerSafe_);
         if (IERC20(ChainConfig.current().usdc).balanceOf(address(this)) < BaseConstants.SEED) revert SeedMissing();
 
         ownerSafe = ownerSafe_;

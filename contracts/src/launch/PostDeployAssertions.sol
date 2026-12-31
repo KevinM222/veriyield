@@ -59,7 +59,12 @@ contract PostDeployAssertions {
         ChainConfig.Config memory chain = ChainConfig.current();
         _eq(vault.FACTORY(), chain.vaultFactory, "factory");
         if (keccak256(bytes(vault.apiVersion())) != keccak256("3.1.1")) revert AssertionFailed("api");
+        if (chain.vaultFactory != YearnV311.FACTORY) revert AssertionFailed("factory address");
+        if (chain.tokenizedStrategy != YearnV311.TOKENIZED_STRATEGY) revert AssertionFailed("tokenized strategy");
         if (chain.vaultFactory.codehash != YearnV311.FACTORY_CODEHASH) revert AssertionFailed("factory code");
+        if (keccak256(bytes(IYearnVaultFactory(chain.vaultFactory).apiVersion())) != keccak256("3.1.1")) {
+            revert AssertionFailed("factory api");
+        }
         if (IYearnVaultFactory(chain.vaultFactory).vault_original() != YearnV311.VAULT_ORIGINAL) {
             revert AssertionFailed("vault original");
         }

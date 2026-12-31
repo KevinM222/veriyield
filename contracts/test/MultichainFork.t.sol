@@ -12,11 +12,12 @@ import {OracleDepositHook} from "../src/OracleDepositHook.sol";
 import {VeriYieldBoundedTradingStrategy} from "../src/VeriYieldBoundedTradingStrategy.sol";
 import {ThresholdSafe} from "./mocks/ThresholdSafe.sol";
 import {IYearnVault} from "../src/interfaces/IYearnVault.sol";
+import {BaseMainnetFork} from "./BaseMainnetFork.sol";
 
 /// @notice Fork coverage for the five non-Base testnets and the six mainnets.
 /// Missing protocols are asserted, not faked. Amoy has no Aave or Uniswap.
 /// Fuji has Aave and no Uniswap. OP and Polygon mainnet lack Yearn V3.1.1.
-contract MultichainForkTest is Test, TestnetDeployer {
+contract MultichainForkTest is BaseMainnetFork, TestnetDeployer {
     function test_arbitrumSepoliaStack() public {
         _stack(vm.envOr("ARBITRUM_SEPOLIA_RPC_URL", string("https://sepolia-rollup.arbitrum.io/rpc")), 421614, true);
         _assertCcip(0x2a9C5afB0d0e4BAb2BCdaE109EC4b0c4Be15a165, ChainConfig.ethereumSepolia().ccipChainSelector);
@@ -99,7 +100,8 @@ contract MultichainForkTest is Test, TestnetDeployer {
     }
 
     function test_baseMainnetAaveAndOracle() public {
-        _mainnetPath(vm.envOr("BASE_RPC_URL", string("https://base.publicnode.com")), 8453);
+        require(_selectBaseMainnet(0), "base fork");
+        _mainnetPathReady(8453);
     }
 
     function test_arbitrumMainnetAaveAndOracle() public {
@@ -168,7 +170,20 @@ contract MultichainForkTest is Test, TestnetDeployer {
     }
 
     function _mainnetPath(string memory rpc, uint256 chainId) internal {
-        vm.createSelectFork(rpc);
+        require(_selectChain(rpc, _fallbackRpc(chainId), chainId), "fork");
+        _mainnetPathReady(chainId);
+    }
+
+    function _fallbackRpc(uint256 chainId) internal pure returns (string memory) {
+        if (chainId == 1) return "https://1rpc.io/eth";
+        if (chainId == 42161) return "https://arbitrum.drpc.org";
+        if (chainId == 10) return "https://optimism.publicnode.com";
+        if (chainId == 137) return "https://polygon.drpc.org";
+        if (chainId == 43114) return "https://avalanche.drpc.org";
+        return "https://base.publicnode.com";
+    }
+
+    function _mainnetPathReady(uint256 chainId) internal {
         assertEq(block.chainid, chainId);
         ChainConfig.Config memory cfg = ChainConfig.forChain(chainId);
         assertGt(cfg.aavePool.code.length, 0);

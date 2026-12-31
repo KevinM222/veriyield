@@ -50,6 +50,7 @@ contract DeployFork is Script {
         uint256 delay72 = vm.envOr("TIMELOCK_72_DELAY", BaseConstants.TIMELOCK_72_MIN_DELAY);
         // Predeploy gate. Chain 8453 and the mainnet profile refuse a short delay.
         MainnetReadiness.requireProfileDelays(true, block.chainid, delay48, delay72);
+        MainnetReadiness.requireYearnReady(ownerSafe);
         VeriYieldLaunch.Config memory config = VeriYieldLaunch.Config({
             ownerSafe: ownerSafe,
             guardian: guardian_,

@@ -14,20 +14,44 @@ abstract contract BaseMainnetFork is Test {
     /// `mainnet.base.org` often cannot serve it. An archive URL can.
     uint256 internal constant BASE_MAINNET_PIN = 70_472_711;
 
-    /// @dev Fork Base at `pin` when this RPC has that block, otherwise at the
-    /// block the RPC is willing to serve. Returns false when neither works.
+    /// @dev Fork Base at `pin` when any RPC has that block, otherwise at the
+    /// block an RPC is willing to serve. Tries the archive URL, `BASE_RPC_URL`,
+    /// then public fallbacks. Pin attempts run before head attempts so a public
+    /// RPC that cannot serve history does not skip a later archive URL. Each URL
+    /// is retried once. Returns false when none work.
     function _selectBaseMainnet(uint256 pin) internal returns (bool) {
-        string memory rpc = _baseMainnetRpc();
-        if (pin != 0 && _forkAt(rpc, pin)) return true;
-        return _forkHead(rpc);
+        string[5] memory rpcs = _baseMainnetRpcs();
+        if (pin != 0) {
+            for (uint256 attempt; attempt < 2; ++attempt) {
+                for (uint256 i; i < rpcs.length; ++i) {
+                    if (bytes(rpcs[i]).length == 0) continue;
+                    if (_forkAt(rpcs[i], pin)) return true;
+                }
+            }
+        }
+        for (uint256 attempt; attempt < 2; ++attempt) {
+            for (uint256 i; i < rpcs.length; ++i) {
+                if (bytes(rpcs[i]).length == 0) continue;
+                if (_forkHead(rpcs[i])) return true;
+            }
+        }
+        return false;
     }
 
     function _baseMainnetRpc() internal view returns (string memory rpc) {
-        if (vm.envExists("BASE_MAINNET_RPC_URL")) {
-            rpc = vm.envString("BASE_MAINNET_RPC_URL");
-            if (bytes(rpc).length != 0) return rpc;
+        string[5] memory rpcs = _baseMainnetRpcs();
+        for (uint256 i; i < rpcs.length; ++i) {
+            if (bytes(rpcs[i]).length != 0) return rpcs[i];
         }
-        return vm.envOr("BASE_RPC_URL", string("https://mainnet.base.org"));
+        return "https://base.publicnode.com";
+    }
+
+    function _baseMainnetRpcs() internal view returns (string[5] memory rpcs) {
+        if (vm.envExists("BASE_MAINNET_RPC_URL")) rpcs[0] = vm.envString("BASE_MAINNET_RPC_URL");
+        if (vm.envExists("BASE_RPC_URL")) rpcs[1] = vm.envString("BASE_RPC_URL");
+        rpcs[2] = "https://base.publicnode.com";
+        rpcs[3] = "https://mainnet.base.org";
+        rpcs[4] = "https://base.drpc.org";
     }
 
     function _forkAt(string memory rpc, uint256 pin) internal returns (bool) {
@@ -44,6 +68,20 @@ abstract contract BaseMainnetFork is Test {
         } catch {
             return false;
         }
+    }
+
+    /// @dev Select `chainId` from `primary`, then `fallbackRpc`. Each URL is retried once.
+    function _selectChain(string memory primary, string memory fallbackRpc, uint256 chainId) internal returns (bool) {
+        string[2] memory rpcs = [primary, fallbackRpc];
+        for (uint256 attempt; attempt < 2; ++attempt) {
+            for (uint256 i; i < 2; ++i) {
+                if (bytes(rpcs[i]).length == 0) continue;
+                try vm.createSelectFork(rpcs[i]) returns (uint256) {
+                    if (block.chainid == chainId && block.number != 0) return true;
+                } catch {}
+            }
+        }
+        return false;
     }
 
     /// @dev Base Sepolia at the head this RPC will serve. `BASE_SEPOLIA_RPC_URL`
