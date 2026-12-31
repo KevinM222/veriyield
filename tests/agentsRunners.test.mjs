@@ -225,6 +225,62 @@ describe('chainlink bar backfill', () => {
     assert.notEqual(decision.code, 'BAR_ALREADY_DECIDED');
   });
 
+  it('halts and flattens on a drawdown breach even when bar reads keep failing', async () => {
+    const cfg = loadStandinConfig();
+    const now = 1_800_000_000;
+    const peak = 300n * U;
+    // 6.23% below a 300 USDC peak. ETH at 2000, so held WETH marks to 281.31 USDC.
+    const held = (281_310_000n * 10n ** 12n) / 2000n;
+    const dir = mkdtempSync(join(tmpdir(), 'agent4-halt-'));
+    const statePath = join(dir, 'agent4-state.json');
+    writeFileSync(statePath, JSON.stringify({
+      closes: [],
+      closeSources: [],
+      closeBars: [],
+      lastDecidedBar: null,
+      peakEquity: '1000000000000',
+      navUnits: peak.toString(),
+      halted: false,
+      lastEquity: peak.toString(),
+      lastFlowBlock: '100',
+      initialized: true,
+    }));
+    let flattened = false;
+    const client = {
+      async getBlock() { return { number: 100n, timestamp: BigInt(now) }; },
+      async readContract({ functionName, address }) {
+        if (functionName === 'latestRoundData') {
+          const usdc = String(address).toLowerCase() === String(cfg.usdcUsdFeed).toLowerCase();
+          return [1n, (usdc ? 1n : 2000n) * 100_000_000n, 0n, BigInt(now - 30), 1n];
+        }
+        if (functionName === 'decimals') return 8;
+        if (functionName === 'description') return 'feed';
+        if (functionName === 'getRoundData') throw new Error('bar read failed');
+        if (functionName === 'getPositionState') return [0n, held, 0n, 600_000_000n, 0n, peak, false];
+        if (functionName === 'limits') return [150_000_000n, 600_000_000n, 10_000n, 900n, 100n, 500n, 3600n, 90_000n];
+        throw new Error(functionName);
+      },
+      async simulateContract({ functionName }) {
+        if (functionName === 'flattenToUSDC') flattened = true;
+        return { result: [held] };
+      },
+      async getLogs() { return []; },
+    };
+    const decision = await runOnce({
+      cfg,
+      client,
+      live: false,
+      account: null,
+      paths: { stopFile: join(dir, 'agent4.stop'), logFile: join(dir, 'agent4.jsonl'), lockFile: join(dir, 'lock') },
+      statePath,
+      persist: false,
+    });
+    assert.equal(decision.action, 'HALT');
+    assert.equal(decision.code, 'HARD_DRAWDOWN');
+    assert.equal(flattened, true);
+    assert.equal(decision.flattenResult?.simulated, true);
+  });
+
   it('retries a failed round read and marks the history incomplete if it still fails', async () => {
     let fails = 0;
     const client = {

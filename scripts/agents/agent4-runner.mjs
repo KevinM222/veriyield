@@ -172,19 +172,29 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
   const block = await client.getBlock();
   const now = Number(block.timestamp);
   const pin = block.number;
-  state = await sampleClose(client, cfg, state, now);
-  if (state.barsIncomplete) {
-    const ev = { action: 'HOLD', code: 'BARS_INCOMPLETE', detail: state.barsDetail ?? 'Chainlink bar history is incomplete', buy: false };
-    appendLog(paths.logFile, { type: 'HOLD', agent: 'trading4', ...ev });
-    return ev;
-  }
 
-  const [position, limits, ethUsd, usdcUsd] = await Promise.all([
-    client.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'getPositionState', blockNumber: pin }),
-    client.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'limits', blockNumber: pin }),
-    readFeed(client, cfg.ethUsdFeed, pin),
-    readFeed(client, cfg.usdcUsdFeed, pin),
-  ]);
+  let position;
+  let limits;
+  let ethUsd;
+  let usdcUsd;
+  try {
+    [position, limits, ethUsd, usdcUsd] = await Promise.all([
+      client.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'getPositionState', blockNumber: pin }),
+      client.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'limits', blockNumber: pin }),
+      readFeed(client, cfg.ethUsdFeed, pin),
+      readFeed(client, cfg.usdcUsdFeed, pin),
+    ]);
+  } catch (e) {
+    const detail = e instanceof Error ? e.message.split('\n')[0] : String(e);
+    appendLog(paths.logFile, { type: 'READ_FAILED', agent: 'trading4', detail });
+    return { action: 'HOLD', code: 'READ_FAILED', detail, buy: false };
+  }
+  const staleAfter = Number(cfg.standin?.ethStaleAfterSeconds ?? cfg.trading?.ethStaleAfterSeconds ?? 3600);
+  if (!(Number(ethUsd.answer) > 0) || !(Number(usdcUsd.answer) > 0) || now - Number(ethUsd.updatedAt) > staleAfter || now - Number(usdcUsd.updatedAt) > staleAfter) {
+    const detail = 'latest oracle price is stale or invalid';
+    appendLog(paths.logFile, { type: 'READ_FAILED', agent: 'trading4', detail });
+    return { action: 'HOLD', code: 'READ_FAILED', detail, buy: false };
+  }
   const pos = {
     idleUsdc: position.idleUsdc ?? position[0],
     heldWeth: position.heldWeth ?? position[1],
@@ -205,16 +215,6 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
 
   const configMaxTrade = BigInt(cfg.trading.maxTradeUsdc ?? 150_000_000);
   const tradeCap = lim.maxTradeAbs < configMaxTrade ? lim.maxTradeAbs : configMaxTrade;
-  if (Number(lim.cooldown) < Number(cfg.trading.cooldownSeconds ?? 900)) {
-    const ev = { action: 'HOLD', code: 'LIMIT_MISMATCH', detail: 'on-chain cooldown is below the configured 900s floor', buy: false };
-    appendLog(paths.logFile, { type: 'HOLD', agent: 'trading4', ...ev });
-    return ev;
-  }
-  if (lim.maxTradeAbs > configMaxTrade) {
-    const ev = { action: 'HOLD', code: 'LIMIT_MISMATCH', detail: 'on-chain maxTrade exceeds the configured 150 USDC cap', buy: false };
-    appendLog(paths.logFile, { type: 'HOLD', agent: 'trading4', ...ev });
-    return ev;
-  }
   const buyAmount = pos.idleUsdc > 0n ? (pos.idleUsdc < tradeCap ? pos.idleUsdc : tradeCap) : 1_000_000n;
   const sellAmount = pos.heldWeth > 0n ? pos.heldWeth : 10n ** 15n;
   let buyOut = null;
@@ -283,7 +283,48 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
     if (units != null) state.navUnits = units.toString();
   }
 
-  const decision = decideTrading({
+  // Hard stop uses the latest oracle, position, and quote. It does not wait on bar history.
+  const risk = decideTrading({
+    now,
+    barSeconds: cfg.trading.barSeconds,
+    lastDecidedBar: state.lastDecidedBar,
+    closes: state.closes,
+    strategyModule: cfg.trading.strategyModule,
+    smaFast: cfg.trading.smaFast,
+    smaSlow: cfg.trading.smaSlow,
+    position: pos,
+    limits: { ...lim, remainingTurnover: pos.remainingTurnover },
+    quotes: { buyOut, sellOut, buyOracle, sellOracle },
+    feeds,
+    tokens,
+    peakEquity: state.peakEquity == null ? null : BigInt(state.peakEquity),
+    navUnits: state.navUnits == null ? null : BigInt(state.navUnits),
+    halted: Boolean(state.halted),
+    hardDrawdownBps: cfg.trading.hardDrawdownBps,
+    maxSlippageBps: Math.min(cfg.trading.maxSlippageBps, Number(lim.maxSlippageBps)),
+    sleeveUsdc: null,
+  });
+  if (risk.action !== 'HALT') {
+    state = await sampleClose(client, cfg, state, now);
+    if (state.barsIncomplete) {
+      const ev = { action: 'HOLD', code: 'BARS_INCOMPLETE', detail: state.barsDetail ?? 'Chainlink bar history is incomplete', buy: false, equity: risk.equity?.toString?.() ?? null, peak: risk.peak?.toString?.() ?? null };
+      appendLog(paths.logFile, { type: 'HOLD', agent: 'trading4', ...ev });
+      if (persist) saveState(statePath, state);
+      return ev;
+    }
+    if (Number(lim.cooldown) < Number(cfg.trading.cooldownSeconds ?? 900)) {
+      const ev = { action: 'HOLD', code: 'LIMIT_MISMATCH', detail: 'on-chain cooldown is below the configured 900s floor', buy: false };
+      appendLog(paths.logFile, { type: 'HOLD', agent: 'trading4', ...ev });
+      return ev;
+    }
+    if (lim.maxTradeAbs > configMaxTrade) {
+      const ev = { action: 'HOLD', code: 'LIMIT_MISMATCH', detail: 'on-chain maxTrade exceeds the configured 150 USDC cap', buy: false };
+      appendLog(paths.logFile, { type: 'HOLD', agent: 'trading4', ...ev });
+      return ev;
+    }
+  }
+
+  const decision = risk.action === 'HALT' ? risk : decideTrading({
     now,
     barSeconds: cfg.trading.barSeconds,
     lastDecidedBar: state.lastDecidedBar,
@@ -326,7 +367,7 @@ export async function runOnce({ cfg, client, live, account, paths, statePath, in
   }
 
   if (decision.action === 'HALT') {
-    appendLog(paths.logFile, { type: 'HALT', agent: 'trading4', chainId: cfg.chainId, detail: decision.detail, equity: decision.equity?.toString(), peak: decision.peak?.toString() });
+    appendLog(paths.logFile, { type: 'HALT', agent: 'trading4', chainId: cfg.chainId, detail: decision.detail, equity: decision.equity?.toString?.() ?? null, peak: decision.peak?.toString?.() ?? null });
     const flat = await flattenNow({ cfg, client, live, account, paths, pos, decision, now, sellOracle });
     decision.flattenResult = flat;
     if (flat.flat && persist) {
