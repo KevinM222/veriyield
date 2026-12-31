@@ -147,11 +147,17 @@ On 2026-12-30 a 2 USDC `supply` to the Ethereum Sepolia Aave v3 pool reverted wi
 
 An expired recipient proposal is replaced by a new round. The recipient still changes only after both keys approve the new round. Evidence: `test_expiredRecipientProposalCanBeReplaced`.
 
-## Deploy-1. Full-stack schedule and post-delay need the owner key
+## Deploy-1. Full-stack schedule and post-delay need the owner Safe
 
-**Status:** Documented. Fails closed. No code change in this note.
+**Status:** Builder added. The EOA broadcast path still fails closed.
 
-`DeployFullStack` phases `schedule` and `post-delay` require the broadcaster to be the candidate owner. A Safe owner cannot sign those phases with the current script. The broadcast reverts instead of sending the calls from another key. Before mainnet, those phases get Safe-transaction builders, such as Safe tx JSON or calldata output, so the Safe signs them. See `contracts/TESTNET_RUNBOOK.md`.
+`DeployFullStack` phases `schedule` and `post-delay` require the broadcaster to be the candidate owner. A Safe owner cannot sign those phases by broadcasting from one key. `BuildFullStackSafe` writes Safe Transaction Builder JSON and calldata for the same schedule, execute, and `enableTwoKeyShutdown` calls. The builder does not sign. Evidence: `contracts/test/SafeBuilder.t.sol`.
+
+## Yearn-1. Factory governance starts as Yearn's published governance
+
+**Status:** Documented. Handoff is a Safe transaction, not a broadcast.
+
+CreateX is present on Optimism and Polygon, so the launch package deploys Yearn's published V3.1.1 payloads and lands on the same addresses as Ethereum, Base, Arbitrum, and Avalanche. The factory constructor argument is Yearn's published governance `0x6f3cBE2ab3483EC4BA7B672fbdCa0E9B33F88db8`. Changing that argument changes the factory address and the TokenizedStrategy address, and the lender calls TokenizedStrategy at the canonical address. `GOVERNANCE` is Kevin's Safe, supplied as a parameter. The deploy script writes `transferGovernance`, `acceptGovernance`, `set_protocol_fee_recipient`, and `set_protocol_fee_bps(0)`. Launch refuses until that Safe is governance, the protocol fee is 0, and the fee recipient is that Safe. This repo does not hold Yearn's governance key and does not broadcast. Evidence: `contracts/test/YearnV311.t.sol`.
 
 ## Other open items already recorded
 

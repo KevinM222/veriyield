@@ -9,6 +9,8 @@ import {IYearnVault} from "../interfaces/IYearnVault.sol";
 import {IStrategyControl} from "../interfaces/IStrategyControl.sol";
 import {BaseConstants} from "../libraries/BaseConstants.sol";
 import {ChainConfig} from "../libraries/ChainConfig.sol";
+import {YearnV311} from "./YearnV311.sol";
+import {IYearnVaultFactory} from "../interfaces/IYearnVault.sol";
 import {VaultRoles} from "../libraries/VaultRoles.sol";
 import {OracleDepositHook} from "../OracleDepositHook.sol";
 import {GuardianModule} from "../GuardianModule.sol";
@@ -57,6 +59,12 @@ contract PostDeployAssertions {
         ChainConfig.Config memory chain = ChainConfig.current();
         _eq(vault.FACTORY(), chain.vaultFactory, "factory");
         if (keccak256(bytes(vault.apiVersion())) != keccak256("3.1.1")) revert AssertionFailed("api");
+        if (chain.vaultFactory.codehash != YearnV311.FACTORY_CODEHASH) revert AssertionFailed("factory code");
+        if (IYearnVaultFactory(chain.vaultFactory).vault_original() != YearnV311.VAULT_ORIGINAL) {
+            revert AssertionFailed("vault original");
+        }
+        if (chain.tokenizedStrategy.codehash != YearnV311.STRATEGY_CODEHASH) revert AssertionFailed("strategy code");
+        if (YearnV311.VAULT_ORIGINAL.codehash != YearnV311.ORIGINAL_CODEHASH) revert AssertionFailed("original code");
         _eq(vault.asset(), chain.usdc, "asset");
         if (keccak256(bytes(vault.name())) != keccak256(bytes(BaseConstants.VAULT_NAME))) {
             revert AssertionFailed("name");

@@ -96,6 +96,7 @@ interface IYearnVaultFactory {
     ) external returns (address);
 
     function apiVersion() external view returns (string memory);
+    function vault_original() external view returns (address);
     function governance() external view returns (address);
     function set_protocol_fee_recipient(address newRecipient) external;
     function set_protocol_fee_bps(uint16 newFeeBps) external;

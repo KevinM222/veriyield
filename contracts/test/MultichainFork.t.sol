@@ -210,6 +210,8 @@ contract MultichainForkTest is Test, TestnetDeployer {
         book.getPositionState();
 
         if (cfg.vaultFactory.code.length == 0) {
+            // Yearn V3.1.1 is launch-deployed on Optimism and Polygon. Live code
+            // stays absent until that deploy. The full launch path is in YearnV311.t.sol.
             assertTrue(chainId == 10 || chainId == 137);
         }
     }

@@ -89,7 +89,7 @@
       },
       "rpcUrls": [
         "https://ethereum.publicnode.com",
-        "https://eth.llamarpc.com"
+        "https://1rpc.io/eth"
       ]
     },
     {
@@ -168,14 +168,14 @@
       "usdc": "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85",
       "manifestPath": "deployments/optimism.json",
       "forkOnly": false,
-      "note": "Planned mainnet. Yearn V3.1.1 factory has no code yet. Launch is pending Kevin's decision. sequencerMode REAL.",
+      "note": "Planned mainnet. Yearn V3.1.1 is launch-deployed from Yearn's published bytecode. Live code is absent until that deploy. sequencerMode REAL.",
       "coverage": {
         "mode": "partial",
         "aave": true,
         "uniswap": true,
         "feeds": true,
         "yearn": false,
-        "notes": "Yearn V3.1.1 is missing. Launch is pending Kevin's decision."
+        "notes": "Yearn V3.1.1 is not on chain yet. The launch package deploys Yearn's published bytecode through CreateX. Fork tests deploy it, match the runtime bytecode, and run the mainnet launch path."
       },
       "rpcUrls": [
         "https://mainnet.optimism.io",
@@ -198,18 +198,18 @@
       "usdc": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
       "manifestPath": "deployments/polygon.json",
       "forkOnly": false,
-      "note": "Planned mainnet. Yearn V3.1.1 factory has no code yet. Launch is pending Kevin's decision. sequencerMode NONE.",
+      "note": "Planned mainnet. Yearn V3.1.1 is launch-deployed from Yearn's published bytecode. Live code is absent until that deploy. sequencerMode NONE.",
       "coverage": {
         "mode": "partial",
         "aave": true,
         "uniswap": true,
         "feeds": true,
         "yearn": false,
-        "notes": "Yearn V3.1.1 is missing. Launch is pending Kevin's decision."
+        "notes": "Yearn V3.1.1 is not on chain yet. The launch package deploys Yearn's published bytecode through CreateX. Fork tests deploy it, match the runtime bytecode, and run the mainnet launch path."
       },
       "rpcUrls": [
         "https://polygon-bor.publicnode.com",
-        "https://polygon-rpc.com"
+        "https://polygon.drpc.org"
       ]
     },
     {
@@ -329,7 +329,7 @@
       },
       "rpcUrls": [
         "https://ethereum-sepolia.publicnode.com",
-        "https://rpc.sepolia.org"
+        "https://sepolia.drpc.org"
       ]
     },
     {
@@ -389,7 +389,7 @@
       },
       "rpcUrls": [
         "https://polygon-amoy-bor-rpc.publicnode.com",
-        "https://rpc-amoy.polygon.technology"
+        "https://polygon-amoy.drpc.org"
       ]
     },
     {

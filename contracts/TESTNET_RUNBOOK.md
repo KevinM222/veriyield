@@ -176,7 +176,11 @@ A broadcast cannot warp and cannot send a call from a key other than the broadca
 
 Wait until the candidate `readyAt` before `post-delay`. Do not send `enableTwoKeyShutdown` or the timelock execute from the deployer key.
 
-`schedule` and `post-delay` require the broadcaster to be the candidate owner. A Safe owner cannot sign those phases with this script. The call fails closed. Before mainnet, those two phases get Safe-transaction builders, such as Safe tx JSON or calldata output, so the Safe signs them.
+`schedule` and `post-delay` require the broadcaster to be the candidate owner. A Safe owner cannot sign those phases with this script. The call fails closed. `BuildFullStackSafe` writes Safe Transaction Builder JSON and calldata for those owner steps, and for `enableTwoKeyShutdown`, so a threshold-2 Safe can sign them. The builder does not sign and does not broadcast.
+
+Amoy is skipped on purpose. `VERIYIELD_CHAIN_ID=80002` reverts `AmoySkipped` because Amoy has no Aave v3.
+
+Yearn V3.1.1 on Optimism and Polygon is deployed by `script/DeployYearnV311.s.sol` from Yearn's published CreateX payloads. `GOVERNANCE` is Kevin's Safe and is never hardcoded. The script writes the governance handoff and the protocol-fee transactions. It does not broadcast.
 
 ```bash
 # Dry-run, all steps, no broadcast.

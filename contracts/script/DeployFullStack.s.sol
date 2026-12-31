@@ -50,6 +50,7 @@ contract DeployFullStack is Script, TestnetDeployer {
     error CandidateRequired();
     error NotReady();
     error BadCandidatePath(string path);
+    error AmoySkipped();
 
     string internal manifestOverride;
 
@@ -331,14 +332,26 @@ contract DeployFullStack is Script, TestnetDeployer {
 
     /// @dev Candidate writes stay on `*.candidate.json`. A live index path is refused
     /// even if someone names it with a `./` prefix.
-    function _requireCandidatePath(string memory path) internal view {
-        if (!_endsWith(path, ".candidate.json")) revert BadCandidatePath(path);
+    function _requireCandidatePath(string memory path) internal {
+        string memory resolved = _realPath(path);
+        if (!_endsWith(resolved, ".candidate.json")) revert BadCandidatePath(path);
         string memory index = vm.readFile("./deployments/index.json");
         for (uint256 i; i < 14; ++i) {
             string memory listed = index.readString(string.concat(".chains[", vm.toString(i), "].manifestPath"));
             if (bytes(listed).length == 0) continue;
-            if (_samePath(path, listed)) revert BadCandidatePath(path);
+            if (_samePath(resolved, listed) || _samePath(resolved, _realPath(string.concat("./", listed)))) {
+                revert BadCandidatePath(path);
+            }
         }
+    }
+
+    /// @dev Resolve symlinks before the suffix check and the live-index check.
+    function _realPath(string memory path) internal returns (string memory) {
+        string[] memory cmd = new string[](3);
+        cmd[0] = "realpath";
+        cmd[1] = "-m";
+        cmd[2] = path;
+        return string(vm.ffi(cmd));
     }
 
     function _samePath(string memory a, string memory b) internal pure returns (bool) {
@@ -385,7 +398,8 @@ contract DeployFullStack is Script, TestnetDeployer {
         } else if (want == 43113) {
             vm.createSelectFork(vm.envOr("FUJI_RPC_URL", string("https://avalanche-fuji-c-chain-rpc.publicnode.com")));
         } else if (want == 80002) {
-            vm.createSelectFork(vm.envOr("AMOY_RPC_URL", string("https://polygon-amoy-bor-rpc.publicnode.com")));
+            // Amoy has no Aave v3. Full-stack deploy is skipped on purpose.
+            revert AmoySkipped();
         } else revert WrongChain(want);
     }
 

@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: AGPL-3.0
+pragma solidity 0.8.28;
+
+import {ChainConfig} from "../libraries/ChainConfig.sol";
+import {IYearnVaultFactory} from "../interfaces/IYearnVault.sol";
+
+interface ICreateX {
+    function deployCreate2(bytes32 salt, bytes memory initCode) external payable returns (address newContract);
+}
+
+interface IYearnFactoryGov {
+    function governance() external view returns (address);
+    function pendingGovernance() external view returns (address);
+    function vault_original() external view returns (address);
+    function apiVersion() external view returns (string memory);
+    function protocol_fee_config() external view returns (uint16 feeBps, address recipient);
+    function transferGovernance(address newGovernance) external;
+    function acceptGovernance() external;
+    function set_protocol_fee_recipient(address newRecipient) external;
+    function set_protocol_fee_bps(uint16 newFeeBps) external;
+}
+
+interface ITokenizedStrategyFactory {
+    function FACTORY() external view returns (address);
+    function apiVersion() external view returns (string memory);
+}
+
+/// @notice Deploys Yearn's published V3.1.1 creation bytecode through CreateX.
+/// The init code is the payload from Yearn's own CreateX transactions. Nothing
+/// is recompiled. CreateX is present on Optimism and Polygon, so the canonical
+/// addresses match Ethereum, Base, Arbitrum, and Avalanche.
+library YearnV311 {
+    address internal constant CREATE_X = 0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed;
+    address internal constant VAULT_ORIGINAL = 0xc1F484Dee9a586c122D658B8AFE3436c2F4290be;
+    address internal constant FACTORY = 0x311de24e48C360B9A7765E7aB7eCDBABCd27B134;
+    address internal constant TOKENIZED_STRATEGY = 0x3110D1Eec90f0651C18e75AD37711A8777342504;
+    /// @dev Yearn's published factory constructor governance. Not a VeriYield Safe.
+    address internal constant PUBLISHED_GOVERNANCE = 0x6f3cBE2ab3483EC4BA7B672fbdCa0E9B33F88db8;
+
+    bytes32 internal constant SALT_VAULT = bytes32(uint256(0x235b));
+    bytes32 internal constant SALT_STRATEGY = bytes32(uint256(0xa47));
+
+    bytes32 internal constant FACTORY_CODEHASH = 0x56914c8f834a9086a79a25bc31533843ea166d2efcd08e7d12793ce231b8b804;
+    bytes32 internal constant ORIGINAL_CODEHASH = 0x6909c58e42814ae46cadd909f29f19163751b77ff4a2ccf62c5a87e933e02be6;
+    bytes32 internal constant STRATEGY_CODEHASH = 0x38c3b5bb5cd304e4759807d31f37c440ff9cb9811b35c3c61b8c81e3d61fd16f;
+
+    error YearnMismatch(string what);
+    error CreateXMissing();
+    error GovernanceRequired();
+
+    function needsLocalDeploy(uint256 chainId) internal pure returns (bool) {
+        return chainId == 10 || chainId == 137;
+    }
+
+    function deployPublished(bytes memory originalInit, bytes memory factoryInit, bytes memory strategyInit) internal {
+        if (CREATE_X.code.length == 0) revert CreateXMissing();
+        ICreateX createX = ICreateX(CREATE_X);
+        if (VAULT_ORIGINAL.code.length == 0) {
+            address original = createX.deployCreate2(SALT_VAULT, originalInit);
+            if (original != VAULT_ORIGINAL) revert YearnMismatch("original address");
+        }
+        if (FACTORY.code.length == 0) {
+            address factory = createX.deployCreate2(SALT_VAULT, factoryInit);
+            if (factory != FACTORY) revert YearnMismatch("factory address");
+        }
+        if (TOKENIZED_STRATEGY.code.length == 0) {
+            address strategy = createX.deployCreate2(SALT_STRATEGY, strategyInit);
+            if (strategy != TOKENIZED_STRATEGY) revert YearnMismatch("strategy address");
+        }
+    }
+
+    /// @notice Runtime bytecode must match the reference hashes. Governance and
+    /// the protocol fee recipient are storage, so they are not part of the hash.
+    function assertRuntimeMatch() internal view {
+        if (FACTORY.codehash != FACTORY_CODEHASH) revert YearnMismatch("factory code");
+        if (VAULT_ORIGINAL.codehash != ORIGINAL_CODEHASH) revert YearnMismatch("original code");
+        if (TOKENIZED_STRATEGY.codehash != STRATEGY_CODEHASH) revert YearnMismatch("strategy code");
+        IYearnFactoryGov factory = IYearnFactoryGov(FACTORY);
+        if (keccak256(bytes(factory.apiVersion())) != keccak256("3.1.1")) revert YearnMismatch("api");
+        if (factory.vault_original() != VAULT_ORIGINAL) revert YearnMismatch("vault original");
+        if (ITokenizedStrategyFactory(TOKENIZED_STRATEGY).FACTORY() != FACTORY) revert YearnMismatch("strategy factory");
+        if (keccak256(bytes(ITokenizedStrategyFactory(TOKENIZED_STRATEGY).apiVersion())) != keccak256("3.1.1")) {
+            revert YearnMismatch("strategy api");
+        }
+    }
+
+    /// @notice Launch gate for Optimism and Polygon. Refuses until the deployed
+    /// runtime matches and the factory governance is the supplied Safe, with
+    /// protocol fee 0 and that Safe as fee recipient.
+    function requireLaunchReady(address governanceSafe) internal view {
+        if (!needsLocalDeploy(block.chainid)) return;
+        if (governanceSafe == address(0)) revert GovernanceRequired();
+        assertRuntimeMatch();
+        IYearnFactoryGov factory = IYearnFactoryGov(FACTORY);
+        if (factory.governance() != governanceSafe) revert YearnMismatch("governance");
+        (uint16 feeBps, address recipient) = factory.protocol_fee_config();
+        if (feeBps != 0) revert YearnMismatch("protocol fee");
+        if (recipient != governanceSafe) revert YearnMismatch("fee recipient");
+        ChainConfig.Config memory cfg = ChainConfig.current();
+        if (cfg.vaultFactory != FACTORY || cfg.tokenizedStrategy != TOKENIZED_STRATEGY) {
+            revert YearnMismatch("chain config");
+        }
+    }
+}

@@ -149,7 +149,10 @@ library ChainConfig {
         cfg.ccipChainSelector = 3_734_403_246_176_062_136;
         cfg.swapRouter02 = 0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45;
         cfg.weth = 0x4200000000000000000000000000000000000006;
-        // Yearn V3.1.1 has no code on Optimism as of 2026-12-30.
+        // Launch-deployed. CreateX is present, so these are Yearn's canonical addresses.
+        // Live code is absent until the Yearn deploy script runs.
+        cfg.vaultFactory = YEARN_FACTORY_311;
+        cfg.tokenizedStrategy = TOKENIZED_STRATEGY_311;
         cfg.forkOnly = false;
     }
 
@@ -166,6 +169,10 @@ library ChainConfig {
         cfg.ccipChainSelector = 4_051_577_828_743_386_545;
         cfg.swapRouter02 = 0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45;
         cfg.weth = 0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619;
+        // Launch-deployed. CreateX is present, so these are Yearn's canonical addresses.
+        // Live code is absent until the Yearn deploy script runs.
+        cfg.vaultFactory = YEARN_FACTORY_311;
+        cfg.tokenizedStrategy = TOKENIZED_STRATEGY_311;
     }
 
     function avalanche() internal pure returns (Config memory cfg) {

@@ -83,7 +83,7 @@ Current values, checked 2026-12-30:
 | Chain | mode | aave | uniswap | feeds | yearn | notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | Ethereum, Base, Arbitrum, Avalanche | live | true | true | true | true | Protocols present. Vault not deployed yet. |
-| Optimism, Polygon | partial | true | true | true | false | Yearn V3.1.1 is missing. Launch is pending Kevin's decision. |
+| Optimism, Polygon | partial | true | true | true | false | Yearn V3.1.1 is not on chain yet. The launch package deploys Yearn's published bytecode. |
 | Base Sepolia, Arbitrum Sepolia, OP Sepolia | live | true | true | true | false | Testnet stack. Yearn is not used. |
 | Ethereum Sepolia | partial | true | true | true | false | Aave USDC supply cap is full, so allocation reverts. |
 | Avalanche Fuji | partial | true | false | true | false | No Uniswap, so trading is fork-only. |

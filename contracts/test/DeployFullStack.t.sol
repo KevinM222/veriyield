@@ -72,4 +72,25 @@ contract DeployFullStackTest is Test {
         );
         script.runPhaseTo("deploy", "./deployments/fullstack-live.json");
     }
+
+    function test_candidatePathResolvesASymlinkToTheLiveManifest() public {
+        string memory link = "./deployments/fullstack-symlink.candidate.json";
+        if (vm.exists(link)) vm.removeFile(link);
+        string[] memory cmd = new string[](4);
+        cmd[0] = "ln";
+        cmd[1] = "-s";
+        cmd[2] = "base-sepolia.json";
+        cmd[3] = link;
+        vm.ffi(cmd);
+
+        DeployFullStack script = new DeployFullStack();
+        vm.expectRevert(abi.encodeWithSelector(DeployFullStack.BadCandidatePath.selector, link));
+        script.runPhaseTo("deploy", link);
+
+        string[] memory rm = new string[](3);
+        rm[0] = "rm";
+        rm[1] = "-f";
+        rm[2] = link;
+        vm.ffi(rm);
+    }
 }
