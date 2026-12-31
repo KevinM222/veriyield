@@ -31,6 +31,7 @@ import { portfolioSnapshotReady, readQueryAccount } from './_lib/portfolioBalanc
 import { DetailsSection, InfoTip } from './_components/PlainHelp';
 import { AgentStatusCards } from './_components/AgentStatusCards';
 import { ChainStatusList } from './_components/ChainStatusList';
+import { BetaDisclaimerBanner } from './_components/BetaDisclaimerBanner';
 
 const mockPerformance = [
   { day: 'Day 1', value: 10000 },
@@ -413,6 +414,8 @@ export default function Dashboard() {
           <ConnectButton />
         </div>
       </header>
+
+      <BetaDisclaimerBanner />
 
       <FirstRunChecklist
         connected={isConnected}

@@ -1,6 +1,7 @@
 import './globals.css';
 import { Inter } from 'next/font/google';
 import { QueryProvider } from './query-provider';
+import { SolanaBetaDisclaimerBanner } from './SolanaBetaDisclaimerBanner';
 
 const inter = Inter({ subsets: ['latin'] });
 
@@ -13,7 +14,10 @@ export default function RootLayout({ children }) {
   return (
     <html lang="en" className="dark">
       <body className={`${inter.className} bg-navy text-white min-h-screen`}>
-        <QueryProvider>{children}</QueryProvider>
+        <QueryProvider>
+          <SolanaBetaDisclaimerBanner />
+          {children}
+        </QueryProvider>
       </body>
     </html>
   );

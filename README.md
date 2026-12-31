@@ -40,3 +40,13 @@ Deployed via Vercel from GitHub.
 - Solana USDC vault program is in `programs/veriyield-vault`. Build with `npm run build:vault` and test with `npm run test:vault`. No live deploy yet.
 - Real Chainlink for Agents skills integration
 - Live data feeds
+
+## Beta disclaimer
+
+`NEXT_PUBLIC_BETA_DISCLAIMER` controls the "Beta: use at your own risk" banner and the first-deposit acknowledgement. Change only this environment variable; no code change is needed to turn it off.
+
+- `auto` (default when unset): shown on mainnet chains, on the Solana mainnet dashboard, and when no wallet is connected. Hidden on testnets such as Base Sepolia.
+- `on`: shown everywhere.
+- `off`: hidden everywhere.
+
+The acknowledgement is stored in localStorage per wallet address. It disables Deposit until checked, and never blocks Withdraw.

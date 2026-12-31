@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import {
+  BETA_ACK_STORAGE_PREFIX,
+  betaAckStorageKey,
+  betaDisclaimerApplies,
+  depositBlockedByBetaAck,
+  parseBetaDisclaimerFlag,
+  readBetaAck,
+  writeBetaAck,
+} from "./betaDisclaimer";
+
+function memoryStorage(initial = {}) {
+  const data = { ...initial };
+  return {
+    getItem: (key) => (Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null),
+    setItem: (key, value) => { data[key] = String(value); },
+    removeItem: (key) => { delete data[key]; },
+    data,
+  };
+}
+
+const WALLET_A = "0x1111111111111111111111111111111111111111";
+const WALLET_B = "0x2222222222222222222222222222222222222222";
+
+describe("beta disclaimer flag", () => {
+  it("parses auto, on, off, unset, and garbage", () => {
+    expect(parseBetaDisclaimerFlag(undefined)).toBe("auto");
+    expect(parseBetaDisclaimerFlag(null)).toBe("auto");
+    expect(parseBetaDisclaimerFlag("")).toBe("auto");
+    expect(parseBetaDisclaimerFlag("auto")).toBe("auto");
+    expect(parseBetaDisclaimerFlag("AUTO")).toBe("auto");
+    expect(parseBetaDisclaimerFlag("on")).toBe("on");
+    expect(parseBetaDisclaimerFlag("ON")).toBe("on");
+    expect(parseBetaDisclaimerFlag("off")).toBe("off");
+    expect(parseBetaDisclaimerFlag("maybe")).toBe("auto");
+    expect(parseBetaDisclaimerFlag("true")).toBe("auto");
+  });
+
+  it("shows the banner on mainnet and when disconnected under auto, and hides it on testnets", () => {
+    expect(betaDisclaimerApplies({ flag: "auto", connected: false, chainId: 84532 })).toBe(true);
+    expect(betaDisclaimerApplies({ flag: "auto", connected: true, chainId: 84532 })).toBe(false);
+    expect(betaDisclaimerApplies({ flag: "auto", connected: true, chainId: 1 })).toBe(true);
+    expect(betaDisclaimerApplies({ flag: "auto", connected: true, chainId: 8453 })).toBe(true);
+    expect(betaDisclaimerApplies({ flag: "auto", connected: true, chainId: 421614 })).toBe(false);
+    expect(betaDisclaimerApplies({ flag: "auto", surface: "solana" })).toBe(true);
+  });
+
+  it("on shows everywhere and off hides everywhere", () => {
+    expect(betaDisclaimerApplies({ flag: "on", connected: true, chainId: 84532 })).toBe(true);
+    expect(betaDisclaimerApplies({ flag: "on", connected: false, chainId: 84532 })).toBe(true);
+    expect(betaDisclaimerApplies({ flag: "off", connected: false, chainId: 1 })).toBe(false);
+    expect(betaDisclaimerApplies({ flag: "off", surface: "solana" })).toBe(false);
+    expect(betaDisclaimerApplies({ flag: "off", connected: true, chainId: 84532 })).toBe(false);
+  });
+
+  it("gates deposit until acknowledged, and never gates withdraw", () => {
+    expect(depositBlockedByBetaAck({ applies: true, acknowledged: false })).toBe(true);
+    expect(depositBlockedByBetaAck({ applies: true, acknowledged: true })).toBe(false);
+    expect(depositBlockedByBetaAck({ applies: false, acknowledged: false })).toBe(false);
+  });
+
+  it("stores acknowledgement per wallet address", () => {
+    const storage = memoryStorage();
+    expect(betaAckStorageKey(WALLET_A)).toBe(BETA_ACK_STORAGE_PREFIX + WALLET_A);
+    expect(readBetaAck(WALLET_A, storage)).toBe(false);
+    writeBetaAck(WALLET_A, storage, true);
+    expect(readBetaAck(WALLET_A, storage)).toBe(true);
+    expect(readBetaAck(WALLET_B, storage)).toBe(false);
+    writeBetaAck(WALLET_A.toUpperCase().replace("0X", "0x"), storage, true);
+    expect(readBetaAck(WALLET_A, storage)).toBe(true);
+    writeBetaAck(WALLET_A, storage, false);
+    expect(readBetaAck(WALLET_A, storage)).toBe(false);
+  });
+});

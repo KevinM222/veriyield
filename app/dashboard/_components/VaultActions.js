@@ -33,6 +33,8 @@ import {
 } from "../_lib/positionReadout";
 import { VaultPanelView } from "./VaultPanelView";
 import { useDepositLimitReason } from "../_hooks/useDepositLimitReason";
+import { BETA_ACK_REASON } from "../_lib/betaDisclaimer";
+import { BetaDepositAck, useBetaDepositAck } from "./BetaDepositAck";
 import { bindRefetchOnWindowFocus, notifyVaultReads } from "../_lib/vaultReads";
 import { vaultNoticeKey, vaultNoticeVisible } from "../_lib/vaultPanelState";
 import {
@@ -70,6 +72,7 @@ function withdrawFieldBlocker(text, parsed, maxWithdraw) {
 
 export function VaultActions({ chainId, address, isConnected, onActivity }) {
   const gate = testnetVaultGate();
+  const betaAck = useBetaDepositAck({ address, chainId: BASE_SEPOLIA_CHAIN_ID, connected: isConnected });
   const onSepolia = chainId === BASE_SEPOLIA_CHAIN_ID;
   const canRead = Boolean(gate.enabled && isConnected && onSepolia && address);
 
@@ -557,9 +560,30 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
     ? withdrawSubmitLabel(withdrawParsed.amount, maxWithdraw)
     : "Withdraw";
 
+  const depositBlockedByAck = betaAck.blocked;
+  const gatedPanel = depositBlockedByAck
+    ? {
+        ...panel,
+        buttons: {
+          ...panel.buttons,
+          deposit: {
+            ...panel.buttons.deposit,
+            enabled: false,
+            hint: BETA_ACK_REASON,
+          },
+        },
+      }
+    : panel;
+
   return (
+    <>
+    <BetaDepositAck
+      visible={betaAck.required}
+      checked={betaAck.acknowledged}
+      onChange={betaAck.setAck}
+    />
     <VaultPanelView
-      state={panel}
+      state={gatedPanel}
       stats={canRead ? {
         usdc: position.usdc.text,
         shares: position.shares.text,
@@ -582,11 +606,12 @@ export function VaultActions({ chainId, address, isConnected, onActivity }) {
       onRedeemText={setRedeemText}
       onWithdrawLoss={setWithdrawLoss}
       onRedeemLoss={setRedeemLoss}
-      onDeposit={() => runWrite("deposit", depositText, "", maxDeposit, usdcBalance)}
+      onDeposit={() => { if (depositBlockedByAck) return; runWrite("deposit", depositText, "", maxDeposit, usdcBalance); }}
       onWithdraw={() => runWrite("withdraw", withdrawText, withdrawLoss, maxWithdraw, undefined)}
       onRedeem={() => runWrite("redeem", redeemText, redeemLoss, maxRedeem, shares)}
       onRedeemAll={runRedeemAll}
       onRetry={() => { void onRetry(); }}
     />
+    </>
   );
 }

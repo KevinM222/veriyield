@@ -1784,3 +1784,28 @@ test('Agent status cards and Network Availability render honestly for simulation
     await live.close();
   }
 });
+
+
+test('Beta disclaimer follows the auto default: shown when disconnected, hidden on Base Sepolia', { timeout: 90000 }, async () => {
+  const disconnected = await openSession();
+  try {
+    await disconnected.page.setViewport({ width: 390, height: 844 });
+    await goto(disconnected.page, '/dashboard');
+    await expectText(disconnected.page, 'Beta: use at your own risk');
+    const overflow = await disconnected.page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    if (overflow) throw new Error('Horizontal overflow with beta banner at 390x844');
+    await assertNeverSigned(disconnected);
+  } finally {
+    await disconnected.close();
+  }
+
+  const sepolia = await openSepolia(() => {});
+  try {
+    await sepolia.page.waitForFunction(() => !document.querySelector('[data-testid="beta-disclaimer-banner"]'), { timeout: 15000 });
+    const ack = await sepolia.page.$('[data-testid="beta-deposit-ack"]');
+    if (ack) throw new Error('Testnet deposit showed the beta acknowledgement under auto');
+    await assertNeverSigned(sepolia);
+  } finally {
+    await sepolia.close();
+  }
+});

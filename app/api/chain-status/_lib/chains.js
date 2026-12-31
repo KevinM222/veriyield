@@ -1,3 +1,4 @@
+import * as viemChains from "viem/chains";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -73,10 +74,75 @@ export function sanitizeHttpsUrl(value) {
 }
 
 function normalizeStatus(raw) {
-  if (typeof raw !== "string") return "planned";
+  if (typeof raw !== "string") return "unknown";
   const lower = raw.trim().toLowerCase();
-  if (lower === "deployed" || lower === "planned" || lower === "retired") return lower;
-  return "planned";
+  // "legacy" is an older deployed stack. It must never be treated as planned.
+  if (lower === "deployed" || lower === "planned" || lower === "retired" || lower === "legacy") return lower;
+  return "unknown";
+}
+
+const KNOWN_CHAINS = Object.values(viemChains).filter((chain) => chain && Number.isInteger(chain.id));
+
+/** Yearn coverage counts only on a known mainnet. Testnets never use Yearn. */
+export function isMainnetChainId(chainId) {
+  const id = Number(chainId);
+  if (!Number.isInteger(id)) return false;
+  const chain = KNOWN_CHAINS.find((item) => item.id === id);
+  if (!chain) return false;
+  return chain.testnet !== true;
+}
+
+function displayChainName(name) {
+  if (typeof name !== "string" || !name.trim()) return name;
+  const trimmed = name.trim();
+  if (/\s/.test(trimmed)) return trimmed;
+  if (!trimmed.includes("-") && trimmed !== trimmed.toLowerCase()) return trimmed;
+  return trimmed.split("-").filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+}
+
+function normalizeCoverage(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const mode = typeof raw.mode === "string" ? raw.mode.trim().toLowerCase() : null;
+  return {
+    mode,
+    aave: raw.aave === true,
+    uniswap: raw.uniswap === true,
+    feeds: raw.feeds === true,
+    yearn: raw.yearn === true,
+    notes: typeof raw.notes === "string" ? raw.notes.trim() : "",
+  };
+}
+
+function firstNoteClause(notes) {
+  if (!notes) return "";
+  const sentence = notes.split(/[.!]/)[0].trim();
+  return sentence.replace(/,\s*so\b.*$/i, "").trim();
+}
+
+/**
+ * Secondary coverage badge. The status label stays separate.
+ * coverage "live" has no badge. Solana placeholder coverage is ignored by the caller.
+ */
+export function coverageBadgeFor(coverage, chainId) {
+  if (!coverage || !coverage.mode || coverage.mode === "live") return null;
+  if (coverage.mode === "fork-only") return "Fork test only";
+  if (coverage.mode !== "partial") return null;
+  const missing = [];
+  if (coverage.aave === false) missing.push("Aave");
+  if (coverage.uniswap === false) missing.push("Uniswap");
+  if (coverage.feeds === false) missing.push("Chainlink feeds");
+  if (isMainnetChainId(chainId) && coverage.yearn === false) missing.push("Yearn");
+  if (missing.length > 0) return "Partial: no " + missing.join(", no ");
+  const clause = firstNoteClause(coverage.notes);
+  return clause ? "Partial: " + clause : "Partial";
+}
+
+function resolveManifestPath(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const trimmed = raw.trim().replace(/^\/+/, "");
+  if (!trimmed || trimmed.includes("..")) return null;
+  if (trimmed.startsWith("contracts/")) return trimmed;
+  return "contracts/" + trimmed;
 }
 
 function normalizeType(raw) {
@@ -102,11 +168,17 @@ function normalizeIndexEntry(raw) {
     : (Number.isInteger(Number(rawChainId)) && Number(rawChainId) > 0 ? Number(rawChainId) : null);
   if (chainId === null) return null;
 
-  const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : `Chain ${chainId}`;
+  const rawName = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : `Chain ${chainId}`;
+  const name = displayChainName(rawName);
   const version = typeof raw.version === "string" && raw.version.trim() ? raw.version.trim() : null;
   const status = normalizeStatus(raw.status);
-  const explorer = sanitizeHttpsUrl(raw.explorer ?? raw.explorerUrl)
+  const explorer = sanitizeHttpsUrl(raw.explorerBaseUrl ?? raw.explorer ?? raw.explorerUrl)
     ?? (type === "evm" ? DEFAULT_EXPLORERS[Number(chainId)] ?? null : null);
+  const blockRaw = raw.deployBlock ?? raw.deploymentBlock;
+  const deploymentBlock = blockRaw != null && /^\d+$/.test(String(blockRaw)) && String(blockRaw) !== "0"
+    ? String(blockRaw)
+    : null;
+  const coverage = type === "svm" ? null : normalizeCoverage(raw.coverage);
 
   return {
     type,
@@ -119,13 +191,13 @@ function normalizeIndexEntry(raw) {
     strategy: isValidAddress(raw.strategy) ? raw.strategy : null,
     keeper: isValidAddress(raw.keeper) ? raw.keeper : null,
     usdc: type === "evm" ? (isValidAddress(raw.usdc) ? raw.usdc : null) : (typeof raw.usdc === "string" && raw.usdc.trim() ? raw.usdc.trim() : null),
-    deploymentBlock: raw.deploymentBlock != null && /^\d+$/.test(String(raw.deploymentBlock))
-      ? String(raw.deploymentBlock)
-      : null,
+    deploymentBlock,
     explorer,
-    manifestPath: typeof raw.manifestPath === "string" && raw.manifestPath.trim() ? raw.manifestPath.trim() : null,
+    manifestPath: resolveManifestPath(raw.manifestPath),
     abiVersion: typeof raw.abiVersion === "string" && raw.abiVersion.trim() ? raw.abiVersion.trim() : null,
     rpcUrls: type === "evm" ? normalizeRpcUrls(raw.rpcUrls, chainId) : [],
+    coverage,
+    forkOnly: raw.forkOnly === true,
   };
 }
 
@@ -266,22 +338,35 @@ export async function resolveChainEntry(entry, { probeEvm = probeEvmVault } = {}
     deploymentBlock: entry.deploymentBlock,
     explorer: entry.explorer,
     abiVersion: entry.abiVersion,
+    manifestPath: entry.manifestPath ?? null,
+    coverage: entry.type === "svm" ? null : (entry.coverage ?? null),
+    coverageBadge: entry.type === "svm" ? null : coverageBadgeFor(entry.coverage, entry.chainId),
+    rpcUrls: entry.rpcUrls ?? [],
   };
 
-  if (entry.status === "planned") {
-    return { ...base, displayStatus: "coming_soon", label: "Coming soon", liveReadOk: false };
+  // Solana rows are owned by the Solana bot. Check type before status so a
+  // planned placeholder is not labeled Coming soon, and ignore its coverage.
+  if (entry.type === "svm") {
+    return { ...base, displayStatus: "solana_separate", label: "Solana dashboard", liveReadOk: false, coverageBadge: null };
   }
   if (entry.status === "retired") {
     return { ...base, displayStatus: "retired", label: "Retired", liveReadOk: false };
   }
-  if (entry.type === "svm") {
-    // Solana is owned by the Solana bot; never fake an EVM read here.
-    return { ...base, displayStatus: "solana_separate", label: "Solana dashboard", liveReadOk: false };
+  if (entry.status === "planned") {
+    return { ...base, displayStatus: "coming_soon", label: "Coming soon", liveReadOk: false };
   }
-  // status === "deployed" for EVM: require a passing live read.
+  if (entry.status !== "deployed" && entry.status !== "legacy") {
+    return { ...base, displayStatus: "unavailable", label: "Unavailable", liveReadOk: false };
+  }
+  // deployed, or legacy: Live only when the live read succeeds, and never when coverage is fork-only.
   const probe = await probeEvm(entry);
-  if (probe?.ok === true) {
+  const forkOnly = entry.coverage?.mode === "fork-only" || entry.forkOnly === true;
+  if (probe?.ok === true && !forkOnly) {
     return { ...base, displayStatus: "live", label: "Live", liveReadOk: true };
+  }
+  if (probe?.ok === true && forkOnly) {
+    // Primary label is capped so a fork-only row is never Live. Drop the same secondary badge.
+    return { ...base, displayStatus: "fork_only", label: "Fork test only", liveReadOk: true, coverageBadge: null };
   }
   return { ...base, displayStatus: "unavailable", label: "Unavailable", liveReadOk: false };
 }

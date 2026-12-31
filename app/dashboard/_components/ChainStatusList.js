@@ -94,12 +94,22 @@ export function ChainStatusListView({ loading, error, stale, chains }) {
                     </Link>
                   ) : null}
                 </div>
-                <span
-                  className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium ${statusClasses(chain.displayStatus)}`}
-                  data-testid={`chain-badge-${chain.chainId}`}
-                >
-                  {chain.label}
-                </span>
+                <div className="flex shrink-0 flex-col items-end gap-1">
+                  <span
+                    className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${statusClasses(chain.displayStatus)}`}
+                    data-testid={`chain-badge-${chain.chainId}`}
+                  >
+                    {chain.label}
+                  </span>
+                  {chain.coverageBadge ? (
+                    <span
+                      className="max-w-[12rem] rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-right text-xs font-medium text-amber-200 break-words"
+                      data-testid={`chain-coverage-${chain.chainId}`}
+                    >
+                      {chain.coverageBadge}
+                    </span>
+                  ) : null}
+                </div>
               </li>
             );
           })}
