@@ -81,7 +81,10 @@ abstract contract BaseMainnetFork is Test {
             rpcs[4] = "https://base.publicnode.com";
         } else if (chainId == 42161) {
             if (vm.envExists("ARBITRUM_RPC_URL")) rpcs[0] = vm.envString("ARBITRUM_RPC_URL");
-            rpcs[1] = "https://arb1.arbitrum.io/rpc";
+            // The official RPC keeps only a short state window, so the pin uses archive endpoints first.
+            rpcs[1] = "https://arb-pokt.nodies.app";
+            rpcs[2] = "https://arbitrum.meowrpc.com";
+            rpcs[3] = "https://arb1.arbitrum.io/rpc";
         } else if (chainId == 10) {
             if (vm.envExists("OPTIMISM_RPC_URL")) rpcs[0] = vm.envString("OPTIMISM_RPC_URL");
             // publicnode rejects archive reads, so pinned forks use endpoints that serve the pin.

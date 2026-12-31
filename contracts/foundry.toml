@@ -63,6 +63,8 @@ base_drpc = { endpoint = "https://base.drpc.org", retries = 10, retry_backoff = 
 base_tenderly = { endpoint = "https://base.gateway.tenderly.co", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
 base_sepolia = { endpoint = "https://sepolia.base.org", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
 arb = { endpoint = "https://arb1.arbitrum.io/rpc", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+arb_nodies = { endpoint = "https://arb-pokt.nodies.app", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+arb_meow = { endpoint = "https://arbitrum.meowrpc.com", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
 op_drpc = { endpoint = "https://optimism.drpc.org", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
 op_org = { endpoint = "https://mainnet.optimism.io", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
 polygon_drpc = { endpoint = "https://polygon.drpc.org", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
