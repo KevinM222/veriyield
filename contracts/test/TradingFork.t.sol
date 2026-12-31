@@ -29,9 +29,13 @@ interface IForkPool {
 
 /// @notice Base Sepolia address checks. eth_call against the public RPC. No broadcast.
 contract SepoliaTradingAddressTest is Test {
+    /// @dev Fixed Base Sepolia block where both pools are still more than 100 bps off the oracle.
+    uint256 internal constant POOL_PIN = 78_830_554;
+
     function setUp() public {
-        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")));
+        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")), POOL_PIN);
         assertEq(block.chainid, TestnetConstants.CHAIN_ID);
+        assertEq(block.number, POOL_PIN);
     }
 
     function test_routerWethAndFeedsMatchThePinnedAddresses() public view {
@@ -88,6 +92,15 @@ contract SepoliaTradingAddressTest is Test {
 
 /// @notice The seed script refuses a broadcast and reports the unusable 0.05% pool.
 contract SepoliaPoolSeedTest is Test {
+    /// @dev Same pin as the pool-deviation check, so live drift cannot flip the assertion.
+    uint256 internal constant POOL_PIN = 78_830_554;
+
+    function setUp() public {
+        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")), POOL_PIN);
+        assertEq(block.chainid, TestnetConstants.CHAIN_ID);
+        assertEq(block.number, POOL_PIN);
+    }
+
     function test_seedScriptRefusesBroadcastAndDoesNotTouchTheBadPool() public {
         SeedSepoliaUniPool script = new SeedSepoliaUniPool();
         vm.expectRevert(SeedSepoliaUniPool.BroadcastRefused.selector);

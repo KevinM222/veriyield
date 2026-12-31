@@ -54,8 +54,18 @@ marked_deployed() {
 
 check_target_fee() {
   local name="$1" rpc="$2" label="$3" target="$4"
-  local custom fee bps
+  local custom fee bps size
   if [[ -z "$target" || "$target" == "null" ]]; then
+    return
+  fi
+  if ! size="$(cast codesize "$target" --rpc-url "$rpc")"; then
+    echo "FAIL $name $label codesize call failed $target"
+    fail=1
+    return
+  fi
+  if [[ "$size" == "0" ]]; then
+    echo "FAIL $name $label has no code $target"
+    fail=1
     return
   fi
   if ! custom="$(cast call "$FACTORY" "use_custom_protocol_fee(address)(bool)" "$target" --rpc-url "$rpc")"; then
@@ -101,7 +111,7 @@ check_one() {
     fail=1
     return
   fi
-  manifest="$(manifest_for "$chain")"
+  manifest="${VERIYIELD_HEALTH_MANIFEST:-$(manifest_for "$chain")}"
   code="$(cast code "$FACTORY" --rpc-url "$rpc" 2>/dev/null || true)"
   if [[ -z "$code" || "$code" == "0x" ]]; then
     if [[ -n "$manifest" ]] && marked_deployed "$manifest"; then
