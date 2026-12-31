@@ -289,7 +289,12 @@ function createScanBudget(ms) {
 function budgetChain(chain, budget, { interrupt = false } = {}) {
   const budgets = [...(chain._budgets ?? []), budget];
   const base = chain._scoped ? chain._scoped(budgets) : chain;
-  const wrapped = { ...base, _budgets: budgets };
+  const signals = budgets.map((b) => b.controller?.signal).filter(Boolean);
+  const wrapped = {
+    ...base,
+    _budgets: budgets,
+    _abortSignal: signals.length > 1 ? AbortSignal.any(signals) : signals[0],
+  };
   for (const name of ['read', 'getBlock', 'getBlockNumber', 'getLogs', 'getTransactionReceipt', 'getTransaction']) {
     if (typeof base[name] !== 'function') continue;
     wrapped[name] = (...args) => {
@@ -799,10 +804,10 @@ export function timedOutActivity({ cfg = loadAgentsConfig(), nowMs = Date.now(),
     partial: tradingOff ? Boolean(trading.partial) : true,
     errors: tradingOff ? (trading.errors ?? []) : [...new Set([...(trading.errors ?? []), 'SCAN_BUDGET', ...(snapshot?.tradingAuthFailed ? ['authorization read failed'] : [])])],
   };
-  if (snapshot?.keeperAuthFailed && agents.keeper) {
+  if (snapshot?.keeperAuthFailed && agents.keeper && !paused && !disabled.keeper) {
     agents.keeper = { ...agents.keeper, status: 'unknown', partial: true, statusReason: 'authorization read failed', errors: [...new Set([...(agents.keeper.errors ?? []), 'authorization read failed'])] };
   }
-  if (snapshot?.rebalancerAuthFailed && agents.rebalancer3b) {
+  if (snapshot?.rebalancerAuthFailed && agents.rebalancer3b && !paused && !disabled.rebalancer3b) {
     agents.rebalancer3b = { ...agents.rebalancer3b, status: 'unknown', partial: true, statusReason: 'authorization read failed', errors: [...new Set([...(agents.rebalancer3b.errors ?? []), 'authorization read failed'])] };
   }
   return {
@@ -966,7 +971,7 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
     paused,
     blockNumber: String(head),
     tradingAuthFailed: Boolean(cfg.tradingStrategy) && !tradingAuth.ok,
-    keeperAuthFailed: !keeperAlloc.ok,
+    keeperAuthFailed: !keeperAlloc.ok || (!preview.ok && Boolean(keeperAlloc.v)),
     rebalancerAuthFailed: Boolean(signer3b && !rebAlloc.ok),
   };
   state.snapshot = snapshotNow;
@@ -1001,6 +1006,20 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
       errors: scan.errors,
     }])
   );
+  for (const [key, failed] of [
+    ['keeper', snapshotNow.keeperAuthFailed],
+    ['rebalancer3b', snapshotNow.rebalancerAuthFailed],
+  ]) {
+    if (!failed || paused || skip[key]) continue;
+    const agent = state.snapshot.agents[key];
+    state.snapshot.agents[key] = {
+      ...agent,
+      status: 'unknown',
+      statusReason: 'authorization read failed',
+      partial: true,
+      errors: [...new Set([...agent.errors, 'authorization read failed'])],
+    };
+  }
   const keeperLogErrors = [...keeperScan.errors];
   const rebLogErrors = [...rebScan.errors];
   const keeperLast = keeperScan.actions;
@@ -1089,6 +1108,7 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
     const tradeBudget = createScanBudget(Number.isFinite(requestedTradeBudget) && requestedTradeBudget >= 0 ? requestedTradeBudget : SCAN_BUDGET_MS);
     const tradeChain = budgetChain(chain, tradeBudget, { interrupt: true });
     const pos = await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'getPositionState', undefined, pin));
+    if (!pos.ok) snapshotNow.tradingAuthFailed = true;
     const lim = await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'limits', undefined, pin));
     const shut = await safe(() => chain.read(cfg.tradingStrategy, tradingAbi, 'isShutdown', undefined, pin));
     const tradeLogs = await logsFor(tradeChain, cfg.tradingStrategy, TRADE_EVENT, fromBlock, head, logChunk);

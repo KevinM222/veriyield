@@ -18,6 +18,20 @@ export const RUNNER = Object.freeze({
 });
 
 export const TTL_MS = 60_000;
+export const DEADLINE_TTL_MS = 10_000;
+
+function hasDeadline(run) {
+  const marked = (values) => Array.isArray(values) && values.some((v) => String(v).includes('SCAN_BUDGET'));
+  if (marked(run.errors)) return true;
+  return Object.values(run.agents ?? {}).some((agent) =>
+    agent && (
+      agent.statusReason === 'SCAN_BUDGET' ||
+      agent.dailyPnlReason === 'SCAN_BUDGET' ||
+      agent.pnl?.dailyPnlReason === 'SCAN_BUDGET' ||
+      marked(agent.errors) ||
+      marked(agent.logErrors)
+    ));
+}
 export const RUN_TIMEOUT_MS = 15_000;
 export const STALE_GRACE_MS = 300_000;
 
@@ -75,24 +89,41 @@ export async function activityGet(url, { transport, now = Date.now, state = shar
           requestDeadlineMs: Math.max(0, Math.min(deadlineMs, requestDeadline(cfg)) - Math.min(150, Math.floor(deadlineMs / 10))),
         },
       };
+      // Give each flight its own snapshot so a late earlier flight cannot replace it.
+      const flightSnapshot = {
+        activitySnapshot: null,
+      };
+      const snapshotBridge = {
+        get activitySnapshot() { return flightSnapshot.activitySnapshot; },
+        set activitySnapshot(value) {
+          flightSnapshot.activitySnapshot = value;
+          if (state.latestFlightSnapshot === flightSnapshot) state.activitySnapshot = value;
+        },
+      };
+      state.latestFlightSnapshot = flightSnapshot;
+      state.activitySnapshot = null;
       state.flight = withTimeout(
-        compute({ transport, nowMs, cfg: runCfg, startedAt: Date.now(), state }),
+        compute({ transport, nowMs, cfg: runCfg, startedAt: Date.now(), state: snapshotBridge }),
         deadlineMs,
       ).catch((error) => {
-        if (error?.message === 'timeout') throw new DeadlineError('SCAN_BUDGET');
+        if (error?.message === 'timeout') {
+          const deadlineError = new DeadlineError('SCAN_BUDGET');
+          deadlineError.snapshot = flightSnapshot.activitySnapshot;
+          throw deadlineError;
+        }
         throw error;
       }).finally(() => {
         state.flight = null;
       });
     }
     const run = await state.flight;
-    state.cache = { expires: nowMs + TTL_MS, run };
+    state.cache = { expires: nowMs + (hasDeadline(run) ? DEADLINE_TTL_MS : TTL_MS), run };
     return respond(run, false);
   } catch (error) {
     if (state.cache && nowMs - state.cache.expires < STALE_GRACE_MS) return respond(state.cache.run, true);
     if (error instanceof DeadlineError) {
-      const run = timedOutActivity({ cfg, nowMs, snapshot: null });
-      state.cache = { expires: nowMs + TTL_MS, run };
+      const run = timedOutActivity({ cfg, nowMs, snapshot: error.snapshot ?? null });
+      state.cache = { expires: nowMs + DEADLINE_TTL_MS, run };
       return respond(run, true);
     }
     return jsonResponse(503, { ok: false, schema: ACTIVITY_SCHEMA, error: 'unavailable', runner: RUNNER });

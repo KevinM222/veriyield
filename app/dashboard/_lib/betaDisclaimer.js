@@ -1,11 +1,10 @@
-import * as viemChains from "viem/chains";
-
 export const BETA_BANNER_TEXT = "Beta: use at your own risk";
 export const BETA_ACK_TEXT = "I understand VeriYield is in beta and I may lose funds.";
 export const BETA_ACK_REASON = "Acknowledge the beta disclaimer before depositing.";
 export const BETA_ACK_STORAGE_PREFIX = "veriyield.betaAck.";
 
-const KNOWN_CHAINS = Object.values(viemChains).filter((chain) => chain && Number.isInteger(chain.id));
+// Base Sepolia, Arbitrum Sepolia, OP Sepolia, Ethereum Sepolia, Avalanche Fuji, Polygon Amoy.
+const TESTNET_CHAIN_IDS = new Set([84532, 421614, 11155420, 11155111, 43113, 80002]);
 
 /** Unset, empty, "auto", and unrecognized values all mean auto. */
 export function parseBetaDisclaimerFlag(value) {
@@ -23,8 +22,22 @@ export function readBetaDisclaimerFlag(envValue = process.env.NEXT_PUBLIC_BETA_D
 export function isTestnetChainId(chainId) {
   const id = Number(chainId);
   if (!Number.isInteger(id)) return false;
-  const chain = KNOWN_CHAINS.find((item) => item.id === id);
-  return Boolean(chain && chain.testnet === true);
+  return TESTNET_CHAIN_IDS.has(id);
+}
+
+function validChainId(value) {
+  if (value == null || !/^\d+$/.test(String(value))) return null;
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/** Chain whose acknowledgement applies to the vault deposit panel. */
+export function betaDepositChainId({ chainId = null, connected = false, vaultChainId = null } = {}) {
+  const vault = validChainId(vaultChainId);
+  const wallet = connected ? validChainId(chainId) : null;
+  // A mainnet vault always uses its own chain, even if the wallet is elsewhere.
+  if (vault != null && !isTestnetChainId(vault)) return vault;
+  return wallet ?? vault;
 }
 
 /**

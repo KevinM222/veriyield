@@ -1348,6 +1348,17 @@ test('Solana shows Coming soon on disabled deposit and withdraw', { timeout: 600
     await expectText(session.page, 'Jupiter');
     const solanaText = await pageText(session.page);
     if (solanaText.includes('MATIC')) throw new Error('Solana token list included MATIC');
+    // The button is server-rendered before React attaches its click handler.
+    // Wait for hydration of this button, including when checking the live site.
+    await session.page.waitForFunction(() => {
+      const button = [...document.querySelectorAll('button')].find(
+        (node) => node.textContent.trim() === 'Connect Solana wallet',
+      );
+      if (!button || button.disabled) return false;
+      return Object.keys(button).some((key) =>
+        key.startsWith('__reactProps') && typeof button[key]?.onClick === 'function',
+      );
+    }, { timeout: 20000 });
     await session.page.$$eval('button', (nodes) => {
       const button = nodes.find((node) => node.textContent.trim() === 'Connect Solana wallet');
       if (!button) throw new Error('Connect Solana wallet button missing');

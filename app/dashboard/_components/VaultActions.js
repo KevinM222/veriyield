@@ -33,7 +33,7 @@ import {
 } from "../_lib/positionReadout";
 import { VaultPanelView } from "./VaultPanelView";
 import { useDepositLimitReason } from "../_hooks/useDepositLimitReason";
-import { BETA_ACK_REASON } from "../_lib/betaDisclaimer";
+import { BETA_ACK_REASON, betaDepositChainId } from "../_lib/betaDisclaimer";
 import { BetaDepositAck, useBetaDepositAck } from "./BetaDepositAck";
 import { bindRefetchOnWindowFocus, notifyVaultReads } from "../_lib/vaultReads";
 import { vaultNoticeKey, vaultNoticeVisible } from "../_lib/vaultPanelState";
@@ -70,9 +70,14 @@ function withdrawFieldBlocker(text, parsed, maxWithdraw) {
   return clamped.ok ? "" : clamped.error;
 }
 
-export function VaultActions({ chainId, address, isConnected, onActivity }) {
+export function VaultActions({ chainId, address, isConnected, onActivity, vaultManifest }) {
   const gate = testnetVaultGate();
-  const betaAck = useBetaDepositAck({ address, chainId: BASE_SEPOLIA_CHAIN_ID, connected: isConnected });
+  const ackChainId = betaDepositChainId({
+    chainId,
+    connected: isConnected,
+    vaultChainId: vaultManifest ? (vaultManifest.chainId ?? null) : gate.chainId,
+  });
+  const betaAck = useBetaDepositAck({ address, chainId: ackChainId, connected: isConnected });
   const onSepolia = chainId === BASE_SEPOLIA_CHAIN_ID;
   const canRead = Boolean(gate.enabled && isConnected && onSepolia && address);
 
