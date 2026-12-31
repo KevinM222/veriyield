@@ -27,7 +27,10 @@
     "snapshot:kamino-fork": "node --import ./tests/esm-loader.mjs scripts/snapshot-kamino-fork.mjs",
     "test:solana-surfpool": "node tests/solanaSurfpool.mjs",
     "verify:feeds": "vite-node scripts/verify-chainlink-feeds.mjs",
-    "verify:aave": "vite-node scripts/verify-aave-usdc-apy.mjs"
+    "verify:aave": "vite-node scripts/verify-aave-usdc-apy.mjs",
+    "agent3b": "node --experimental-strip-types scripts/agents/agent3b-runner.mjs",
+    "agent4": "node --experimental-strip-types scripts/agents/agent4-runner.mjs",
+    "agent:pnl": "node --experimental-strip-types scripts/agents/daily-report.mjs"
   },
   "dependencies": {
     "@kamino-finance/klend-sdk": "14.1.1",

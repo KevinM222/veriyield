@@ -241,6 +241,7 @@ describe("hookSequencerVerdict mirrors OracleDepositHook._sequencerOk", () => {
     expect(hookSequencerVerdict({ answer: 0n, startedAt: ts - 9000n, updatedAt: 0n }, ts, 3600).ok).toBe(false);
     expect(hookSequencerVerdict({ answer: 0n, startedAt: ts - 9000n, updatedAt: ts + 1n }, ts, 3600).ok).toBe(false);
     expect(hookSequencerVerdict({ answer: 0n, startedAt: ts + 1n, updatedAt: ts - 1n }, ts, 3600).ok).toBe(false);
+    expect(hookSequencerVerdict({ answer: 0n, startedAt: ts + 121n, updatedAt: ts - 1n }, ts, 3600).ok).toBe(false);
     expect(hookSequencerVerdict(null, ts, 3600).ok).toBe(false);
   });
 });

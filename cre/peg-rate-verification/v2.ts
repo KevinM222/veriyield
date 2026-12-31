@@ -220,8 +220,10 @@ export function hookSequencerVerdict(
   if (round.answer !== 0n) return { ok: false, reason: `answer ${round.answer} (1 = sequencer down)` };
   if (round.startedAt === 0n) return { ok: false, reason: "startedAt is 0" };
   if (round.updatedAt === 0n || round.updatedAt > ts) return { ok: false, reason: `updatedAt ${round.updatedAt} is zero or in the future` };
-  if (ts < round.startedAt) return { ok: false, reason: "startedAt is in the future" };
-  if (ts - round.startedAt <= BigInt(graceSeconds)) return { ok: false, reason: `inside the ${graceSeconds}s grace period after startedAt` };
+  // `ts` is the same pinned block timestamp as the sequencer read. Allow 120s of skew.
+  if (round.startedAt > ts + 120n) return { ok: false, reason: "startedAt is in the future" };
+  const upFor = round.startedAt > ts ? 0n : ts - round.startedAt;
+  if (upFor <= BigInt(graceSeconds)) return { ok: false, reason: `inside the ${graceSeconds}s grace period after startedAt` };
   return { ok: true, reason: "ok" };
 }
 

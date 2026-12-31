@@ -11,10 +11,10 @@ The contract is the one locked with VeriYield Functionality on 12 Dec 2026: no P
 
 **Current decisions computed at read time, not a persisted audit history.** Each response says so (`notice`, `persisted: false`).
 
-- A request runs one read-only pass over the Base Sepolia v2 vault with the same modules as the CLIs: the v2 check read (Agent 1's tier), the keeper read (Agent 2) and the rebalancer read (Agent 3A). That is three Multicall3 `eth_call`s over the public RPCs `/api/chainlink-status` already uses.
+- A request reads the live Base Sepolia **v1** vault (`0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2`), its guard, TestnetKeeper, Reporter, and Chainlink feeds. It does not simulate the shut-down v2 vault. `lastActions` are attributed by `tx.from` / `tx.to` (and `AllocationRequested.caller` when present). A keeper poke is never listed under rebalancer3b. Trading stays `off` while `tradingStrategy` is null. Additive status `idle` means authorized and previously active, but no action inside the live window.
 - No key, no secret, no signer, no `sendTransaction`, no `writeReport`. The agents are propose-only; every entry has `decision.sent: false`.
 - Nothing is stored. There is no hash chain and no history: Vercel has no durable disk and no store is configured. A real audit trail needs storage or the 1.17 runner-published log.
-- Base Sepolia v2 only. The v1 keeper (#80) is left out.
+- Base Sepolia v1 is the live stack this route reports. Additive `agents` fields cover sentinel, keeper, rebalancer3b, and trading4.
 - It is an off-chain runner on the VeriYield server, not a CRE DON run (`runner.creDonRun: false`).
 
 Route posture is copied from `/api/chainlink-status`: Node runtime, `force-dynamic`, `no-store` on every response (also the CDN headers), one in-memory copy for 60 s, one flight at a time, a 20 s timeout, and the last good answer (marked `stale: true`) for up to 5 minutes if a refresh fails, then 503.
@@ -44,7 +44,8 @@ Response:
   "notice": "Current decisions computed at read time, not a persisted audit history. ...",
   "runner": { "type": "off-chain-runner", "creDonRun": false, "...": "..." },
   "enforcement": { "mode": "none", "runtimeSeenAt": null },
-  "read": { "chainId": 84532, "network": "eip155:84532", "label": "Base Sepolia v2 vault", "vault": "0x...", "sentinelTier": "NORMAL", "monitor": { "severity": "warning", "summary": "...", "passed": 31, "total": 31 }, "reads": { "check": true, "keeper": true, "rebalancer": true }, "blockNumbers": { "check": "...", "keeper": "...", "rebalancer": "..." } },
+  "read": { "chainId": 84532, "network": "eip155:84532", "label": "Base Sepolia v1 vault", "vault": "0x1c324c6ea6f5619a8f53c0c706d2035bc661d5c2", "sentinelTier": "NORMAL", "monitor": null, "reads": { "vault": true, "keeper": true, "guard": true }, "blockNumbers": { "check": "...", "keeper": "...", "rebalancer": "..." } },
+  "agents": { "sentinel": { "chainId": 84532, "heartbeat": "...", "status": "live", "lastActions": [], "limits": {} }, "keeper": {}, "rebalancer3b": {}, "trading4": { "status": "off", "pnl": null } },
   "entries": [ ... ],
   "nextCursor": "o1.50"
 }

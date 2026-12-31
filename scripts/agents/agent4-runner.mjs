@@ -1,0 +1,397 @@
+#!/usr/bin/env node
+/**
+ * Agent 4 interim trading runner. Dry-run by default.
+ * Decides on 4h bar closes. Quotes both directions. Hard 5% drawdown stop
+ * on flow-adjusted equity. A hard stop sets persistent HALT and retries
+ * flattenToUSDC until the position is flat; the stop file is written only then.
+ */
+import { keccak256, encodePacked, toHex } from 'viem';
+import { loadAgentConfig } from './lib/loadConfig.js';
+import { publicClientFor, walletClientFor, readFeed } from './lib/chain.js';
+import { tradingAbi, quoterAbi, erc20Abi } from './lib/abis.js';
+import { decideTrading } from './lib/decide4.js';
+import { oracleOut } from './lib/slippage.js';
+import {
+  parseRunnerArgs, stopFilePresent, writeStopFile, appendLog, loadAccountFromEnv, checkGasFloor,
+  envPaths, assertExpectedSigner, withSignerLock, sendAndWait, gasFloorFor,
+} from './lib/runner.js';
+import { lastClosedBarStart } from './lib/smaTrend.js';
+import { applyFlowsToUnits, markEquityUsdc } from './lib/drawdown.js';
+import { vaultStrategyTransfers } from './lib/logs.js';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+const HELP = `agent4-runner — interim Agent 4 trading (Base Sepolia)
+  default: dry-run
+  --live        send executeTrade / flattenToUSDC
+  --dry-run     simulate only (error if combined with --live)
+  --init-state  create the persistent state file (required before the first --live run)
+  --loop
+Env: VERIYIELD_AGENT_KEY_FILE, VERIYIELD_AGENT_STOP_FILE, VERIYIELD_AGENT_LOG_FILE,
+     VERIYIELD_AGENT4_STATE_FILE, VERIYIELD_STATE_DIR, VERIYIELD_SIGNER_LOCK
+`;
+
+function emptyState() {
+  return { closes: [], lastDecidedBar: null, peakEquity: null, navUnits: null, halted: false, lastEquity: null, lastFlowBlock: null, initialized: false };
+}
+
+function loadState(path) {
+  if (!path || !existsSync(path)) return null;
+  return { ...emptyState(), ...JSON.parse(readFileSync(path, 'utf8')) };
+}
+
+function saveState(path, state) {
+  if (!path) return;
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(state, (_, v) => (typeof v === 'bigint' ? v.toString() : v)));
+}
+
+async function quoteExact(client, quoter, tokenIn, tokenOut, amountIn, fee) {
+  if (amountIn <= 0n) return 0n;
+  const { result } = await client.simulateContract({
+    address: quoter,
+    abi: quoterAbi,
+    functionName: 'quoteExactInputSingle',
+    args: [{ tokenIn, tokenOut, amountIn, fee, sqrtPriceLimitX96: 0n }],
+  });
+  return result[0];
+}
+
+async function sampleClose(client, cfg, state, now) {
+  const bar = lastClosedBarStart(now, cfg.trading.barSeconds);
+  if (state.lastSampledBar === bar) return state;
+  const eth = await readFeed(client, cfg.ethUsdFeed);
+  const closes = [...(state.closes ?? []), Number(eth.answer) / 1e8].slice(-64);
+  return { ...state, closes, lastSampledBar: bar };
+}
+
+async function flattenNow({ cfg, client, live, account, paths, pos, decision, now, sellOracle }) {
+  const deadline = BigInt(now + cfg.trading.tradeDeadlineSeconds);
+  const intentId = keccak256(encodePacked(['uint256', 'address', 'uint256', 'string'], [BigInt(cfg.chainId), cfg.tradingStrategy, BigInt(now), 'FLATTEN']));
+  const minOut = decision.flatten?.minUsdcOut ?? (sellOracle == null ? 0n : sellOracle * 99n / 100n);
+  if (pos.heldWeth === 0n) return { flat: true };
+  if (!live) {
+    try {
+      await client.simulateContract({
+        address: cfg.tradingStrategy,
+        abi: tradingAbi,
+        functionName: 'flattenToUSDC',
+        args: [intentId, cfg.weth, minOut, cfg.uniswap.poolFee, deadline],
+        account: account?.address,
+      });
+      return { flat: false, simulated: true };
+    } catch (e) {
+      const reason = e instanceof Error ? e.message.split('\n')[0] : String(e);
+      appendLog(paths.logFile, { type: 'FLATTEN_FAILED', agent: 'trading4', detail: reason, live: false });
+      return { flat: false, simulated: false, simError: reason };
+    }
+  }
+  if (!account) throw new Error('--live requires VERIYIELD_AGENT_KEY_FILE');
+  try {
+    const sent = await withSignerLock(paths.lockFile, () => sendAndWait({
+      publicClient: client,
+      wallet: walletClientFor(account, cfg.rpcUrls),
+      account,
+      stopFile: paths.stopFile,
+      logFile: paths.logFile,
+      agent: 'trading4',
+      chainId: cfg.chainId,
+      type: 'FLATTEN',
+      request: {
+        address: cfg.tradingStrategy,
+        abi: tradingAbi,
+        functionName: 'flattenToUSDC',
+        args: [intentId, cfg.weth, minOut, cfg.uniswap.poolFee, deadline],
+      },
+    }));
+    const after = await client.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'getPositionState' });
+    const held = after.heldWeth ?? after[1];
+    return { flat: held === 0n, txHash: sent.hash, receipt: sent.receipt };
+  } catch (e) {
+    const reason = e instanceof Error ? e.message.split('\n')[0] : String(e);
+    if (e?.code === 'LOCK_TIMEOUT' || e?.code === 'LOCK_UNAVAILABLE') {
+      appendLog(paths.logFile, { type: 'LOCK_TIMEOUT', agent: 'trading4', detail: reason });
+      throw e;
+    }
+    appendLog(paths.logFile, { type: 'FLATTEN_FAILED', agent: 'trading4', detail: reason, live: true });
+    return { flat: false, error: reason };
+  }
+}
+
+export async function runOnce({ cfg, client, live, account, paths, statePath, initState = false, persist = live }) {
+  if (stopFilePresent(paths.stopFile)) {
+    const ev = { type: 'STOP', agent: 'trading4', detail: 'stop file present' };
+    appendLog(paths.logFile, ev);
+    return ev;
+  }
+  if (!cfg.tradingStrategy) {
+    const ev = { type: 'OFF', agent: 'trading4', code: 'TRADING_NOT_CONFIGURED', detail: 'tradingStrategy is null; contract is not deployed' };
+    appendLog(paths.logFile, ev);
+    return ev;
+  }
+
+  let state = loadState(statePath);
+  if (!state) {
+    if (live && !initState) {
+      const ev = { type: 'REFUSE', agent: 'trading4', code: 'STATE_MISSING', detail: 'state file missing; pass --init-state before the first --live run' };
+      appendLog(paths.logFile, ev);
+      return ev;
+    }
+    state = { ...emptyState(), initialized: true };
+    if (persist || initState) saveState(statePath, state);
+  }
+
+  const block = await client.getBlock();
+  const now = Number(block.timestamp);
+  state = await sampleClose(client, cfg, state, now);
+
+  const [position, limits, ethUsd, usdcUsd] = await Promise.all([
+    client.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'getPositionState' }),
+    client.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'limits' }),
+    readFeed(client, cfg.ethUsdFeed),
+    readFeed(client, cfg.usdcUsdFeed),
+  ]);
+  const pos = {
+    idleUsdc: position.idleUsdc ?? position[0],
+    heldWeth: position.heldWeth ?? position[1],
+    oracleNav: position.oracleNav ?? position[2],
+    remainingTurnover: position.remainingTurnover ?? position[3],
+    nextTradeTime: position.nextTradeTime ?? position[4],
+    highWaterMark: position.highWaterMark ?? position[5],
+    breakerTripped: position.breakerTripped ?? position[6],
+  };
+  const lim = {
+    maxTradeAbs: limits[0],
+    turnoverAbs: limits[1],
+    maxExposureBps: limits[2],
+    cooldown: limits[3],
+    maxSlippageBps: limits[4],
+    maxDrawdownBps: limits[5],
+  };
+
+  const buyAmount = pos.idleUsdc > 0n ? (pos.idleUsdc < lim.maxTradeAbs ? pos.idleUsdc : lim.maxTradeAbs) : 1_000_000n;
+  const sellAmount = pos.heldWeth > 0n ? pos.heldWeth : 10n ** 15n;
+  let buyOut = null;
+  let sellOut = null;
+  try { buyOut = await quoteExact(client, cfg.uniswap.quoterV2, cfg.asset, cfg.weth, buyAmount, cfg.uniswap.poolFee); } catch { buyOut = null; }
+  try { sellOut = await quoteExact(client, cfg.uniswap.quoterV2, cfg.weth, cfg.asset, sellAmount, cfg.uniswap.poolFee); } catch { sellOut = null; }
+  const feeds = { ethUsd, usdcUsd };
+  const tokens = { usdc: cfg.asset, weth: cfg.weth, poolFee: cfg.uniswap.poolFee };
+  const buyOracle = oracleOut({ tokenIn: cfg.asset, tokenOut: cfg.weth, amountIn: buyAmount, usdc: cfg.asset, weth: cfg.weth, ethUsd, usdcUsd });
+  const sellOracle = oracleOut({ tokenIn: cfg.weth, tokenOut: cfg.asset, amountIn: sellAmount, usdc: cfg.asset, weth: cfg.weth, ethUsd, usdcUsd });
+
+  let markedNow;
+  try {
+    markedNow = markEquityUsdc({ usdcUnits: pos.idleUsdc, wethWei: pos.heldWeth, ethUsd, usdcUsd });
+  } catch (e) {
+    const detail = e instanceof Error ? e.message.split('\n')[0] : String(e);
+    appendLog(paths.logFile, { type: 'READ_FAILED', agent: 'trading4', detail });
+    return { action: 'HOLD', code: 'READ_FAILED', detail, buy: false };
+  }
+  let flows = [];
+  try {
+    const head = block.number;
+    const from = state.lastFlowBlock == null ? head : BigInt(state.lastFlowBlock) + 1n;
+    if (from <= head) {
+      flows = await vaultStrategyTransfers(client, {
+        asset: cfg.asset,
+        vault: cfg.vault,
+        strategy: cfg.tradingStrategy,
+        fromBlock: from,
+        toBlock: head,
+      });
+    }
+    state.lastFlowBlock = head.toString();
+  } catch (e) {
+    const detail = e instanceof Error ? e.message.split('\n')[0] : String(e);
+    appendLog(paths.logFile, { type: 'READ_FAILED', agent: 'trading4', detail });
+    return { action: 'HOLD', code: 'READ_FAILED', detail, buy: false };
+  }
+  if (state.navUnits == null) {
+    state.navUnits = (markedNow > 0n ? markedNow : 1n).toString();
+  } else if (flows.length) {
+    const { applyFlowsAtBlockEquity } = await import('./lib/drawdown.js');
+    const valued = [];
+    for (const flow of flows) {
+      const at = flow.blockNumber > 0n ? flow.blockNumber - 1n : flow.blockNumber;
+      try {
+        const positionAt = await client.readContract({ address: cfg.tradingStrategy, abi: tradingAbi, functionName: 'getPositionState', blockNumber: at });
+        const ethAt = await readFeed(client, cfg.ethUsdFeed, at);
+        const usdcAt = await readFeed(client, cfg.usdcUsdFeed, at);
+        valued.push({
+          ...flow,
+          equityBefore: markEquityUsdc({
+            usdcUnits: positionAt.idleUsdc ?? positionAt[0],
+            wethWei: positionAt.heldWeth ?? positionAt[1],
+            ethUsd: ethAt,
+            usdcUsd: usdcAt,
+          }),
+        });
+      } catch (e) {
+        const detail = e instanceof Error ? e.message.split('\n')[0] : String(e);
+        appendLog(paths.logFile, { type: 'READ_FAILED', agent: 'trading4', detail });
+        return { action: 'HOLD', code: 'READ_FAILED', detail, buy: false };
+      }
+    }
+    const units = applyFlowsAtBlockEquity({ units: state.navUnits, flows: valued });
+    if (units != null) state.navUnits = units.toString();
+  }
+
+  const decision = decideTrading({
+    now,
+    barSeconds: cfg.trading.barSeconds,
+    lastDecidedBar: state.lastDecidedBar,
+    closes: state.closes,
+    strategyModule: cfg.trading.strategyModule,
+    smaFast: cfg.trading.smaFast,
+    smaSlow: cfg.trading.smaSlow,
+    position: pos,
+    limits: { ...lim, remainingTurnover: pos.remainingTurnover },
+    quotes: { buyOut, sellOut, buyOracle, sellOracle },
+    feeds,
+    tokens,
+    peakEquity: state.peakEquity == null ? null : BigInt(state.peakEquity),
+    navUnits: state.navUnits == null ? null : BigInt(state.navUnits),
+    halted: Boolean(state.halted),
+    hardDrawdownBps: cfg.trading.hardDrawdownBps,
+    maxSlippageBps: Math.min(cfg.trading.maxSlippageBps, Number(lim.maxSlippageBps)),
+    sleeveUsdc: null,
+  });
+
+  if (decision.action === 'HALT' && persist) {
+    state.halted = true;
+    if (decision.peak != null) state.peakEquity = decision.peak.toString();
+    if (decision.equity != null) state.lastEquity = decision.equity.toString();
+    saveState(statePath, state);
+  }
+
+  if (account) {
+    const gas = await checkGasFloor(client, account.address, gasFloorFor(cfg, 'trading4'));
+    if (!gas.ok) {
+      decision.gasWarning = 'LOW_GAS';
+      appendLog(paths.logFile, { type: 'LOW_GAS', agent: 'trading4', balance: gas.balance.toString(), floor: gas.floor.toString(), live });
+      if (live) {
+        decision.action = decision.action === 'HALT' ? 'HALT' : 'SKIP';
+        decision.code = decision.action === 'HALT' ? decision.code : 'LOW_GAS';
+        if (persist) saveState(statePath, state);
+        return decision;
+      }
+    }
+  }
+
+  if (decision.action === 'HALT') {
+    appendLog(paths.logFile, { type: 'HALT', agent: 'trading4', chainId: cfg.chainId, detail: decision.detail, equity: decision.equity?.toString(), peak: decision.peak?.toString() });
+    const flat = await flattenNow({ cfg, client, live, account, paths, pos, decision, now, sellOracle });
+    decision.flattenResult = flat;
+    if (flat.flat && persist) {
+      writeStopFile(paths.stopFile, 'HALT flattened');
+      appendLog(paths.logFile, { type: 'STOP', agent: 'trading4', detail: 'position flat after HALT' });
+    }
+  } else {
+    appendLog(paths.logFile, { type: decision.action, agent: 'trading4', code: decision.code, detail: decision.detail, live });
+  }
+
+  const deadline = BigInt(now + cfg.trading.tradeDeadlineSeconds);
+  const intentId = keccak256(encodePacked(['uint256', 'address', 'uint256', 'string'], [BigInt(cfg.chainId), cfg.tradingStrategy, BigInt(now), decision.action]));
+
+  if (decision.action === 'FLATTEN') {
+    const flat = await flattenNow({ cfg, client, live, account, paths, pos, decision, now, sellOracle });
+    decision.flattenResult = flat;
+  } else if (decision.action === 'BUY' && decision.trade && !state.halted) {
+    if (!live) {
+      try {
+        await client.simulateContract({
+          address: cfg.tradingStrategy,
+          abi: tradingAbi,
+          functionName: 'executeTrade',
+          args: [intentId, decision.trade.tokenIn, decision.trade.tokenOut, decision.trade.amountIn, decision.trade.minAmountOut, decision.trade.poolFee, deadline],
+          account: account?.address,
+        });
+        decision.simulated = true;
+      } catch (e) {
+        decision.simulated = false;
+        decision.simError = e instanceof Error ? e.message.split('\n')[0] : String(e);
+      }
+    } else if (account) {
+      let sent;
+      try {
+        sent = await withSignerLock(paths.lockFile, () => sendAndWait({
+        publicClient: client,
+        wallet: walletClientFor(account, cfg.rpcUrls),
+        account,
+        stopFile: paths.stopFile,
+        logFile: paths.logFile,
+        agent: 'trading4',
+        chainId: cfg.chainId,
+        type: 'TRADE',
+        request: {
+          address: cfg.tradingStrategy,
+          abi: tradingAbi,
+          functionName: 'executeTrade',
+          args: [intentId, decision.trade.tokenIn, decision.trade.tokenOut, decision.trade.amountIn, decision.trade.minAmountOut, decision.trade.poolFee, deadline],
+        },
+        }));
+      } catch (e) {
+        if (e?.code === 'LOCK_TIMEOUT' || e?.code === 'LOCK_UNAVAILABLE') {
+          appendLog(paths.logFile, { type: 'LOCK_TIMEOUT', agent: 'trading4', detail: e.message });
+        }
+        throw e;
+      }
+      decision.txHash = sent.hash;
+    }
+  }
+
+  if (decision.bar != null && decision.code !== 'BAR_ALREADY_DECIDED') state.lastDecidedBar = decision.bar;
+  if (decision.peak != null) state.peakEquity = decision.peak.toString();
+  if (decision.equity != null) state.lastEquity = decision.equity.toString();
+  if (persist) saveState(statePath, state);
+  return decision;
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const args = parseRunnerArgs(argv);
+  if (args.help) {
+    process.stdout.write(HELP);
+    return 0;
+  }
+  const cfg = loadAgentConfig();
+  const paths = envPaths(process.env, cfg.runner, 'trading4');
+  const client = publicClientFor(cfg.rpcUrls);
+  const account = process.env[paths.keyFileEnv] ? loadAccountFromEnv(process.env, paths.keyFileEnv) : null;
+  if (args.live && !account) throw new Error('--live requires VERIYIELD_AGENT_KEY_FILE');
+  if (args.live) assertExpectedSigner(account, cfg.activity?.traderSigner, 'trader signer');
+  else if (account && cfg.activity?.traderSigner) assertExpectedSigner(account, cfg.activity.traderSigner, 'trader signer');
+  const statePath = paths.stateFile;
+  if (args.initState) {
+    if (!existsSync(statePath)) saveState(statePath, { ...emptyState(), initialized: true });
+    if (cfg.tradingStrategy) {
+      const { initInception } = await import('./daily-report.mjs');
+      await initInception({ cfg, sepolia: client });
+    }
+  }
+  const tick = async () => {
+    const result = await runOnce({ cfg, client, live: args.live, account, paths, statePath, initState: args.initState, persist: args.live });
+    process.stdout.write(JSON.stringify(result, (_, v) => (typeof v === 'bigint' ? v.toString() : v)) + '\n');
+  };
+  if (!args.loop) {
+    await tick();
+    return 0;
+  }
+  for (;;) {
+    if (stopFilePresent(paths.stopFile)) break;
+    await tick();
+    await new Promise((r) => setTimeout(r, 60_000));
+  }
+  return 0;
+}
+
+const isDirect = process.argv[1] && process.argv[1].endsWith('agent4-runner.mjs');
+if (isDirect) {
+  main().then((c) => process.exit(c)).catch((e) => {
+    process.stderr.write(String(e?.message ?? e) + '\n');
+    process.exit(1);
+  });
+}
+
+void toHex;
+void erc20Abi;
