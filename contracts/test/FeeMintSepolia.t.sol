@@ -34,6 +34,18 @@ contract FeeMintSepoliaGuardTest is Test {
         vm.expectRevert(FeeMintRunner.NotOwner.selector);
         runner.configure(0);
     }
+
+    function test_strangerCannotBindDonateOrReportOnTheFeeRunner() public {
+        FeeMintRunner runner = new FeeMintRunner(address(0), address(0xBEEF));
+        vm.startPrank(address(0xBAD));
+        vm.expectRevert(FeeMintRunner.NotOwner.selector);
+        runner.bind(address(0xB0B));
+        vm.expectRevert(FeeMintRunner.NotOwner.selector);
+        runner.depositAndDonate(1, 1);
+        vm.expectRevert(FeeMintRunner.NotOwner.selector);
+        runner.report();
+        vm.stopPrank();
+    }
 }
 
 /// @notice Simulated fee mint on a Base Sepolia fork. No broadcast.

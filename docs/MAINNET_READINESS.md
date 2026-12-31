@@ -29,6 +29,7 @@ Values below were read from `https://sepolia.base.org` on 2026-12-09. Run the sc
 | v2 keeper | A keeper contract is an allocator on the v2 guard, and that keeper's vault is the v2 vault. | v1 keeper `0x50fbcf3d2BF63C923b8f710A82AA919714B06513` is an allocator on the v1 guard `0xc0ce57d45B5028fA982ddd9683069F5830b711E5` and is not an allocator on the v2 guard. No v2 keeper is recorded. | `cast call 0xad43fbe4e03a87db6f4e741eb7a89b0b8ece2aae "allocators(address)(bool)" 0x50fbcf3d2BF63C923b8f710A82AA919714B06513 --rpc-url https://sepolia.base.org` | Kevin |
 | Idle and strategy cap | Guard `minIdleBps` is 0, vault `minimum_total_idle` is 0, strategy `capBps` is 10000, and `capAbs` is 50,000 USDC, the deposit cap. `use_default_queue` is true and the queue is the Aave strategy. There is no idle buffer, so every withdrawal depends on Aave liquidity. | Live v1/v2 still use the old 20% floor and 80% cap. | Read `minIdleBps`, `configs(strategy)`, `minimum_total_idle`, and `use_default_queue` on the launched system. | Kevin |
 | Performance fee | Strategy `performanceFee()` equals the deploy-time launch value, default 800 (8%), allowed range 0 to 2,500. Later changes stay inside 0 to 2,500 through timelock 72. The vault accountant stays the zero address. The fee recipient is the owner Safe, with code and `getThreshold() >= 2`. | v2 strategy `0xF601913951B09889067BaDC2ebD582ec9366db46` is the testnet lender. It has no `performanceFee` function (the call reverts) and moves USDC 1:1. Live v1 and v2 stay fee-free. A fresh mainnet launch reads the configured fee and pays the owner Safe. | `cast call <strategy> "performanceFee()(uint16)"` and `cast call <strategy> "performanceFeeRecipient()(address)"` on the launched Yearn strategy. Confirm the recipient equals `OWNER_SAFE` and `getThreshold()` is at least 2. | Kevin |
+| Yearn V3.1.1 | On all six mainnets, factory, vault original, and TokenizedStrategy runtime match Yearn's reference bytecode. Factory `apiVersion` is 3.1.1, shutdown is false, governance is Yearn InitGov `0x6f3cBE2ab3483EC4BA7B672fbdCa0E9B33F88db8`, pending governance is zero, TokenizedStrategy `FACTORY()` is the canonical factory, and protocol fee is 0 bps. | Live OP and Polygon still have no V3.1.1 code. The other four chains already match. | `VERIYIELD_RPC_URL=... ./script/check-yearn-predeploy.sh` after any local Yearn deploy. Ongoing: `./script/check-yearn-health.sh`. | Kevin |
 
 `OWNER_SAFE` cannot be pointed at a later Safe. A mainnet deployment has to be constructed with the Safe. Rotating timelock roles does not change the immutable.
 
@@ -65,6 +66,15 @@ VERIYIELD_DEPLOYER=0x578edcA76bEA1d0C7a3542b003FEE8A462F813a5 \
 Mainnet uses the same variables with `VERIYIELD_RPC_URL` pointed at chain 8453 and with that deployment's addresses. Do not set a private key.
 
 The classification rules are `MainnetReadiness` in `contracts/src/launch/MainnetReadiness.sol`. `contracts/test/MainnetReadiness.t.sol` checks those rules and checks that `BaseConstants.DEPOSIT_CAP` is `50_000e6` and `TestnetConstants.DEPOSIT_CAP` is `1_000_000e6`. A cap above the launch cap, or a delay under 48h / 72h, fails on every EVM mainnet and is info on every listed testnet.
+
+## Launch checklist
+
+These steps run at deploy. They do not broadcast by themselves.
+
+- After each mainnet vault deploy, write that vault address and strategy address into the chain manifest and the matching `contracts/deployments/index.json` row. The health check reads those addresses for the per-vault and per-strategy protocol fee.
+- Right after the Optimism Yearn deploy, and before the Optimism vault launch, set `coverage.yearn` to `true` on `contracts/deployments/optimism.json` and on the Optimism row in `index.json`. Set `coverage.mode` to `live` when Aave, Uniswap, and the feeds are already true.
+- Right after the Polygon Yearn deploy, and before the Polygon vault launch, set `coverage.yearn` to `true` on `contracts/deployments/polygon.json` and on the Polygon row in `index.json`. Set `coverage.mode` to `live` when Aave, Uniswap, and the feeds are already true.
+- Until those Yearn flags are true, `check-yearn-health.sh` skips Optimism and Polygon when the factory has no code. After the flag is true, a missing factory is a failure.
 
 ## Post-launch audit
 

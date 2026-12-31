@@ -97,6 +97,7 @@ contract VeriYieldLaunch {
         if (config.minIdleBps > BaseConstants.BPS || config.minIdle > BaseConstants.DEPOSIT_CAP) revert IdleOutOfRange();
         // Mainnet profile. A 60 second delay cannot pass, including on chain 8453.
         MainnetReadiness.requireProfileDelays(true, block.chainid, config.timelock48Delay, config.timelock72Delay);
+        MainnetReadiness.requireYearnReady();
         if (IERC20(ChainConfig.current().usdc).balanceOf(address(this)) < BaseConstants.SEED) revert SeedMissing();
 
         ownerSafe = ownerSafe_;

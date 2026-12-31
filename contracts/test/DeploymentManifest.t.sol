@@ -48,8 +48,8 @@ contract DeploymentManifestTest is Test {
 
         string memory op = vm.readFile("./deployments/optimism.json");
         string memory poly = vm.readFile("./deployments/polygon.json");
-        assertTrue(_contains(op.readString(".coverage.notes"), "pending Kevin"));
-        assertTrue(_contains(poly.readString(".coverage.notes"), "pending Kevin"));
+        assertTrue(_contains(op.readString(".coverage.notes"), "published bytecode"));
+        assertTrue(_contains(poly.readString(".coverage.notes"), "published bytecode"));
         assertTrue(_contains(vm.readFile("./deployments/ethereum-sepolia.json").readString(".coverage.notes"), "supply cap"));
         assertTrue(_contains(vm.readFile("./deployments/avalanche-fuji.json").readString(".coverage.notes"), "Uniswap"));
         assertTrue(_contains(vm.readFile("./deployments/polygon-amoy.json").readString(".coverage.notes"), "Aave"));

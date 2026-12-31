@@ -6,6 +6,8 @@ solc = "0.8.28"
 evm_version = "cancun"
 optimizer = true
 optimizer_runs = 200
+# realpath resolves candidate manifest paths before the live-index check.
+ffi = true
 auto_detect_remappings = false
 # Foundry rewrites `new` in tests and scripts into cheatcode deploys. That rewrite
 # fails `forge build --sizes` with "stack too deep" and then recompiles. The testnet
@@ -14,9 +16,11 @@ dynamic_test_linking = false
 fs_permissions = [
     { access = "read", path = "./" },
     { access = "read", path = "./deployments" },
+    { access = "read-write", path = "./deployments" },
     { access = "write", path = "./deployments" },
+    { access = "read-write", path = "./cache" },
 ]
-
+no_storage_caching = false
 remappings = [
     "forge-std/=lib/forge-std/src/",
     "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
@@ -25,6 +29,10 @@ remappings = [
     # The rest of this repo uses OpenZeppelin 5. Compile the Yearn sources against their own copy.
     "lib/tokenized-strategy/:@openzeppelin/contracts/=lib/tokenized-strategy/lib/openzeppelin-contracts/contracts/",
 ]
+
+[profile.default.rpc_storage_caching]
+chains = "all"
+endpoints = "all"
 
 [fuzz]
 runs = 256
@@ -43,3 +51,26 @@ fail_on_revert = false
 # The Aave mix is pinned for review and is not compiled: its auction and
 # swapper management setters cannot exist behind StrategyManagerLock.
 # See contracts/README.md.
+
+# Cheatcode forks pick up retries when the URL matches an rpc_endpoints entry.
+# CI also passes --fork-retries 10 --fork-retry-backoff 2000 --compute-units-per-second 25.
+[rpc_endpoints]
+eth_drpc = { endpoint = "https://eth.drpc.org", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+cloudflare_eth = { endpoint = "https://cloudflare-eth.com", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+base_publicnode = { endpoint = "https://base.publicnode.com", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+base_org = { endpoint = "https://mainnet.base.org", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+base_drpc = { endpoint = "https://base.drpc.org", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+base_tenderly = { endpoint = "https://base.gateway.tenderly.co", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+base_sepolia = { endpoint = "https://sepolia.base.org", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+arb = { endpoint = "https://arb1.arbitrum.io/rpc", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+arb_nodies = { endpoint = "https://arb-pokt.nodies.app", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+arb_meow = { endpoint = "https://arbitrum.meowrpc.com", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+op_drpc = { endpoint = "https://optimism.drpc.org", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+op_org = { endpoint = "https://mainnet.optimism.io", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+polygon_drpc = { endpoint = "https://polygon.drpc.org", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+avax_publicnode = { endpoint = "https://avalanche-c-chain-rpc.publicnode.com", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+avax_org = { endpoint = "https://api.avax.network/ext/bc/C/rpc", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+avax_drpc = { endpoint = "https://avalanche.drpc.org", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+op_tenderly = { endpoint = "https://optimism.gateway.tenderly.co", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+op_nodies = { endpoint = "https://op-pokt.nodies.app", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }
+polygon_tenderly = { endpoint = "https://polygon.gateway.tenderly.co", retries = 10, retry_backoff = 2000, compute_units_per_second = 25 }

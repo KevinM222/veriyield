@@ -4,6 +4,7 @@ pragma solidity 0.8.28;
 import {BaseConstants} from "../libraries/BaseConstants.sol";
 import {TestnetConstants} from "../testnet/TestnetConstants.sol";
 import {ChainConfig} from "../libraries/ChainConfig.sol";
+import {YearnV311} from "./YearnV311.sol";
 
 /// @notice Pure classification of the mainnet-readiness gates.
 /// `script/check-mainnet-readiness.sh` applies the same rules with cast.
@@ -86,5 +87,12 @@ library MainnetReadiness {
     function failsProcess(uint256 chainId, Status status) internal pure returns (bool) {
         requireKnownChain(chainId);
         return status == Status.Fail;
+    }
+
+    /// @notice Predeploy gate on the six mainnets. Canonical Yearn V3.1.1
+    /// runtime, InitGov governance, no pending governance, factory not shut
+    /// down, TokenizedStrategy factory pointer, and protocol fee 0 bps.
+    function requireYearnReady() internal view {
+        YearnV311.requireLaunchReady();
     }
 }

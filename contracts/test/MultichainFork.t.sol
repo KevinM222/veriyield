@@ -12,11 +12,12 @@ import {OracleDepositHook} from "../src/OracleDepositHook.sol";
 import {VeriYieldBoundedTradingStrategy} from "../src/VeriYieldBoundedTradingStrategy.sol";
 import {ThresholdSafe} from "./mocks/ThresholdSafe.sol";
 import {IYearnVault} from "../src/interfaces/IYearnVault.sol";
+import {BaseMainnetFork} from "./BaseMainnetFork.sol";
 
 /// @notice Fork coverage for the five non-Base testnets and the six mainnets.
 /// Missing protocols are asserted, not faked. Amoy has no Aave or Uniswap.
 /// Fuji has Aave and no Uniswap. OP and Polygon mainnet lack Yearn V3.1.1.
-contract MultichainForkTest is Test, TestnetDeployer {
+contract MultichainForkTest is BaseMainnetFork, TestnetDeployer {
     function test_arbitrumSepoliaStack() public {
         _stack(vm.envOr("ARBITRUM_SEPOLIA_RPC_URL", string("https://sepolia-rollup.arbitrum.io/rpc")), 421614, true);
         _assertCcip(0x2a9C5afB0d0e4BAb2BCdaE109EC4b0c4Be15a165, ChainConfig.ethereumSepolia().ccipChainSelector);
@@ -95,27 +96,33 @@ contract MultichainForkTest is Test, TestnetDeployer {
     }
 
     function test_ethereumMainnetAaveAndOracle() public {
-        _mainnetPath(vm.envOr("ETH_RPC_URL", string("https://ethereum.publicnode.com")), 1);
+        require(_selectPinnedMainnet(1), "ethereum fork");
+        _mainnetPathReady(1);
     }
 
     function test_baseMainnetAaveAndOracle() public {
-        _mainnetPath(vm.envOr("BASE_RPC_URL", string("https://base.publicnode.com")), 8453);
+        require(_selectPinnedMainnet(8453), "base fork");
+        _mainnetPathReady(8453);
     }
 
     function test_arbitrumMainnetAaveAndOracle() public {
-        _mainnetPath(vm.envOr("ARBITRUM_RPC_URL", string("https://arb1.arbitrum.io/rpc")), 42161);
+        require(_selectPinnedMainnet(42161), "arbitrum fork");
+        _mainnetPathReady(42161);
     }
 
     function test_optimismMainnetAaveAndOracle() public {
-        _mainnetPath(vm.envOr("OPTIMISM_RPC_URL", string("https://mainnet.optimism.io")), 10);
+        require(_selectPinnedMainnet(10), "optimism fork");
+        _mainnetPathReady(10);
     }
 
     function test_polygonMainnetAaveAndOracle() public {
-        _mainnetPath(vm.envOr("POLYGON_RPC_URL", string("https://polygon-bor.publicnode.com")), 137);
+        require(_selectPinnedMainnet(137), "polygon fork");
+        _mainnetPathReady(137);
     }
 
     function test_avalancheMainnetAaveAndOracle() public {
-        _mainnetPath(vm.envOr("AVALANCHE_RPC_URL", string("https://avalanche-c-chain-rpc.publicnode.com")), 43114);
+        require(_selectPinnedMainnet(43114), "avalanche fork");
+        _mainnetPathReady(43114);
     }
 
     function _stack(string memory rpc, uint256 chainId, bool expectRouter) internal {
@@ -167,8 +174,7 @@ contract MultichainForkTest is Test, TestnetDeployer {
         }
     }
 
-    function _mainnetPath(string memory rpc, uint256 chainId) internal {
-        vm.createSelectFork(rpc);
+    function _mainnetPathReady(uint256 chainId) internal {
         assertEq(block.chainid, chainId);
         ChainConfig.Config memory cfg = ChainConfig.forChain(chainId);
         assertGt(cfg.aavePool.code.length, 0);
@@ -210,6 +216,8 @@ contract MultichainForkTest is Test, TestnetDeployer {
         book.getPositionState();
 
         if (cfg.vaultFactory.code.length == 0) {
+            // Yearn V3.1.1 is launch-deployed on Optimism and Polygon. Live code
+            // stays absent until that deploy. The full launch path is in YearnV311.t.sol.
             assertTrue(chainId == 10 || chainId == 137);
         }
     }

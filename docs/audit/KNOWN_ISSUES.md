@@ -131,9 +131,9 @@ On 2026-12-30 a 2 USDC `supply` to the Ethereum Sepolia Aave v3 pool reverted wi
 
 ## Chain-2. Yearn V3.1.1 is missing on Optimism and Polygon mainnet
 
-**Status:** Documented.
+**Status:** Launch-deployed in this package. Live code is still absent until Kevin's go-ahead.
 
-`eth_getCode` on 2026-12-30 found Yearn VaultFactory `0x311de24e48C360B9A7765E7aB7eCDBABCd27B134` on Ethereum, Base, Arbitrum, and Avalanche. Optimism and Polygon had V3.1.0 and not V3.1.1. `VeriYieldLaunch` reverts when that factory has no code. Aave, the oracle hook, and the trading strategy can still be forked on those two chains.
+`eth_getCode` on 2026-12-30 found Yearn VaultFactory `0x311de24e48C360B9A7765E7aB7eCDBABCd27B134` on Ethereum, Base, Arbitrum, and Avalanche. Optimism and Polygon had V3.1.0 and not V3.1.1. This package deploys Yearn's published V3.1.1 payloads through CreateX on those two chains. `MainnetReadiness.requireYearnReady` refuses the launch until the runtime matches, governance is Yearn InitGov, and the protocol fee is 0 bps. Coverage `yearn` stays false until the live deploy. Evidence: `contracts/script/verify-yearn-v311-bytecode.sh` and `contracts/test/YearnV311.t.sol`.
 
 ## Carry-1. `emergencyWithdraw` above the Aave balance
 
@@ -147,11 +147,23 @@ On 2026-12-30 a 2 USDC `supply` to the Ethereum Sepolia Aave v3 pool reverted wi
 
 An expired recipient proposal is replaced by a new round. The recipient still changes only after both keys approve the new round. Evidence: `test_expiredRecipientProposalCanBeReplaced`.
 
-## Deploy-1. Full-stack schedule and post-delay need the owner key
+## Deploy-1. Full-stack schedule and post-delay need the owner Safe
 
-**Status:** Documented. Fails closed. No code change in this note.
+**Status:** Builder added. The EOA broadcast path still fails closed.
 
-`DeployFullStack` phases `schedule` and `post-delay` require the broadcaster to be the candidate owner. A Safe owner cannot sign those phases with the current script. The broadcast reverts instead of sending the calls from another key. Before mainnet, those phases get Safe-transaction builders, such as Safe tx JSON or calldata output, so the Safe signs them. See `contracts/TESTNET_RUNBOOK.md`.
+`DeployFullStack` phases `schedule` and `post-delay` require the broadcaster to be the candidate owner. A Safe owner cannot sign those phases by broadcasting from one key. `BuildFullStackSafe` writes Safe Transaction Builder JSON and calldata for the same schedule, execute, and `enableTwoKeyShutdown` calls. The builder does not sign. Evidence: `contracts/test/SafeBuilder.t.sol`.
+
+## Yearn-2. Yearn governance can set a protocol fee on our strategies and vaults
+
+**Status:** Accepted. Same trust model on all six mainnets.
+
+The VaultFactory `0x311de24e48C360B9A7765E7aB7eCDBABCd27B134` is governed by Yearn InitGov `0x6f3cBE2ab3483EC4BA7B672fbdCa0E9B33F88db8`. That governance can set the default protocol fee, a custom protocol fee for one vault or strategy, and the fee recipient. The code maximum is 5,000 bps, which is 50% of the fee the vault or strategy charges. TokenizedStrategy `0x3110D1Eec90f0651C18e75AD37711A8777342504` reads `protocol_fee_config()` from its immutable `FACTORY` on every fee-charging report. A VeriYield vault reads the same config from the factory that deployed it, and only when an accountant has assessed a vault fee. Launch leaves the vault accountant unset, so the live protocol-fee path for our system is the strategy performance fee. Launch refuses unless the default fee is 0 bps at deploy. After launch, post-deploy assertions fail if the vault or strategy has a custom fee flag or a non-zero effective fee. `script/check-yearn-health.sh` alerts if the default fee, a custom fee on our vault or strategy, or factory governance changes. A response to that alert is TL72-governed: the owner Safe schedules and executes through the 72 hour timelock. This risk is accepted. Depositors still pay at most the strategy performance fee. The protocol share splits that fee.
+
+## Yearn-1. Factory governance stays Yearn InitGov
+
+**Status:** Accepted. No handoff.
+
+CreateX is present on Optimism and Polygon, so the launch package deploys Yearn's published V3.1.1 payloads and lands on the same addresses as Ethereum, Base, Arbitrum, and Avalanche. The factory constructor argument is Yearn InitGov `0x6f3cBE2ab3483EC4BA7B672fbdCa0E9B33F88db8`. Changing that argument changes the factory address and the TokenizedStrategy address, and the lender calls TokenizedStrategy at the canonical address. Launch requires that InitGov address, with no pending governance. Kevin's Safe does not govern the Yearn factory. Evidence: `contracts/test/YearnV311.t.sol`.
 
 ## Other open items already recorded
 

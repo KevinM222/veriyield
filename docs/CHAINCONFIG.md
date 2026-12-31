@@ -26,8 +26,8 @@ ChainConfig.Config
   swapRouter02            address     Uniswap v3 SwapRouter02
   allowedFeeTiers         uint24[]    default [500]
   weth                    address     WETH priced by ETH/USD. Zero when that chain has no WETH.
-  vaultFactory            address     Yearn V3.1.1 factory; zero when that factory has no code
-  tokenizedStrategy       address     Yearn TokenizedStrategy v3.1.1; zero when missing
+  vaultFactory            address     Yearn V3.1.1 factory. Canonical on all six mainnets. Launch-deployed on Optimism and Polygon.
+  tokenizedStrategy       address     Yearn TokenizedStrategy v3.1.1. Canonical on all six mainnets. Launch-deployed on Optimism and Polygon.
   timelock48Delay         uint256     mainnet 172800, testnet 60
   timelock72Delay         uint256     mainnet 259200, testnet 60
   mainnet                 bool
@@ -69,9 +69,9 @@ Mainnet timelock floors stay on chain: TL48 `minDelay` 172800, TL72 `minDelay` 2
 | WETH | `0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2` | `0x4200000000000000000000000000000000000006` | `0x82aF49447D8a07e3bd95BD0d56f35241523fBab1` | `0x4200000000000000000000000000000000000006` | `0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619` | `0x49D5c2BdFfac6CE2BFdB6640F4F80f226bc10bAB` |
 | CRE forwarder | `0x0b93082D9b3C7C97fAcd250082899BAcf3af3885` | `0xF8344CFd5c43616a4366C34E3EEE75af79a74482` | `0xF8344CFd5c43616a4366C34E3EEE75af79a74482` | `0xF8344CFd5c43616a4366C34E3EEE75af79a74482` | `0x76c9cf548b4179F8901cda1f8623568b58215E62` | `0x76c9cf548b4179F8901cda1f8623568b58215E62` |
 | CCIP selector | `5009297550715157269` | `15971525489660198786` | `4949039107694359620` | `3734403246176062136` | `4051577828743386545` | `6433500567565415381` |
-| Yearn V3.1.1 factory | present | present | present | **missing** | **missing** | present |
+| Yearn V3.1.1 factory | present | present | present | launch-deployed | launch-deployed | present |
 
-Optimism and Polygon mainnet have Yearn V3.1.0 (`0x310aC28ACF5E514abDbFF9Ab25e21f1bfe22bcAC`) and not V3.1.1 (`0x311de24e48C360B9A7765E7aB7eCDBABCd27B134`). The production lender delegatecalls TokenizedStrategy v3.1.1. A Yearn launch on those two chains waits until that factory and implementation have code. Fork tests still cover Aave, the oracle hook, and the trading path.
+Optimism and Polygon mainnet still have no live Yearn V3.1.1 code. `ChainConfig` points both chains at the canonical factory `0x311de24e48C360B9A7765E7aB7eCDBABCd27B134` and TokenizedStrategy `0x3110D1Eec90f0651C18e75AD37711A8777342504`. The launch package deploys Yearn's published CreateX payloads to those addresses. Coverage `yearn` stays false until that deploy lands. Fork tests deploy the published bytecode, match the runtime byte for byte, and run the mainnet launch path.
 
 USDC/USD staleness defaults to heartbeat plus one hour. Base USDC/USD stays 90,000 seconds, the window already measured in `M3_REPORT.md`. Other chains use the same 90,000 second window unless a later heartbeat measurement shortens it. ETH/USD uses 3,600 + 1,800 seconds on L2s that publish a one-hour heartbeat, and 90,000 seconds where the published heartbeat is 24 hours. The trading strategy stores those windows as constructor limits.
 

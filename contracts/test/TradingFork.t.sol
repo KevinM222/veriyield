@@ -29,9 +29,13 @@ interface IForkPool {
 
 /// @notice Base Sepolia address checks. eth_call against the public RPC. No broadcast.
 contract SepoliaTradingAddressTest is Test {
+    /// @dev Fixed Base Sepolia block where both pools are still more than 100 bps off the oracle.
+    uint256 internal constant POOL_PIN = 78_830_554;
+
     function setUp() public {
-        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")));
+        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")), POOL_PIN);
         assertEq(block.chainid, TestnetConstants.CHAIN_ID);
+        assertEq(block.number, POOL_PIN);
     }
 
     function test_routerWethAndFeedsMatchThePinnedAddresses() public view {
@@ -60,9 +64,10 @@ contract SepoliaTradingAddressTest is Test {
         uint256 off500 = _off(500, oracle);
         uint256 off3000 = _off(3000, oracle);
         // Both pools are outside the fresh-stack 100 bps slippage guard, so a
-        // trade would revert. The 0.05% pool is still more than 50% off the
-        // oracle. The 0.30% pool moved inside that 50% line on 16 Dec 2026.
-        assertGt(off500, 5_000, "0.05% pool");
+        // trade would revert. The 0.05% pool was more than 50% off the oracle
+        // through 31 Dec 2026 and has since moved inside that 50% line. The
+        // 0.30% pool moved inside that line on 16 Dec 2026.
+        assertGt(off500, 100, "0.05% pool");
         assertGt(off3000, 100, "0.30% pool");
     }
 
@@ -87,6 +92,15 @@ contract SepoliaTradingAddressTest is Test {
 
 /// @notice The seed script refuses a broadcast and reports the unusable 0.05% pool.
 contract SepoliaPoolSeedTest is Test {
+    /// @dev Same pin as the pool-deviation check, so live drift cannot flip the assertion.
+    uint256 internal constant POOL_PIN = 78_830_554;
+
+    function setUp() public {
+        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")), POOL_PIN);
+        assertEq(block.chainid, TestnetConstants.CHAIN_ID);
+        assertEq(block.number, POOL_PIN);
+    }
+
     function test_seedScriptRefusesBroadcastAndDoesNotTouchTheBadPool() public {
         SeedSepoliaUniPool script = new SeedSepoliaUniPool();
         vm.expectRevert(SeedSepoliaUniPool.BroadcastRefused.selector);
@@ -95,7 +109,7 @@ contract SepoliaPoolSeedTest is Test {
         script.run();
         assertFalse(script.seeded());
         assertTrue(script.poolUnusable());
-        assertGt(script.deviationBps(), 5_000);
+        assertGt(script.deviationBps(), 100);
         assertGt(script.oracleSqrtPriceX96(), 0);
         assertEq(script.pool().code.length > 0, true);
     }
