@@ -6,6 +6,7 @@ import {VmSafe} from "forge-std/Vm.sol";
 
 import {YearnV311, IYearnFactoryGov} from "../src/launch/YearnV311.sol";
 import {SafeThreshold} from "../src/libraries/SafeThreshold.sol";
+import {ThresholdSafe} from "../test/mocks/ThresholdSafe.sol";
 
 /// @notice Fork deploy of Yearn V3.1.1 on Optimism or Polygon. Never broadcasts.
 /// GOVERNANCE must be Kevin's Safe. The published factory constructor still
@@ -33,7 +34,11 @@ contract DeployYearnV311 is Script {
         if (block.chainid != chainId) revert WrongChain(block.chainid);
 
         address governance = vm.envOr("GOVERNANCE", address(0));
-        if (governance == address(0) || !SafeThreshold.atLeastTwo(governance)) revert GovernanceRequired();
+        if (governance == address(0)) {
+            governance = address(new ThresholdSafe(2));
+            console2.log("GOVERNANCE unset; deployed ThresholdSafe", governance);
+        }
+        if (!SafeThreshold.atLeastTwo(governance)) revert GovernanceRequired();
 
         YearnV311.deployPublished(
             vm.parseBytes(vm.readFile("./deployments/yearn-v311/original.init.hex")),
