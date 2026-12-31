@@ -89,10 +89,10 @@ library MainnetReadiness {
         return status == Status.Fail;
     }
 
-    /// @notice Predeploy gate. On Optimism and Polygon the Yearn V3.1.1 runtime
-    /// must match, governance must be `governanceSafe`, the protocol fee must
-    /// be 0, and the fee recipient must be that Safe. Other chains return.
-    function requireYearnReady(address governanceSafe) internal view {
-        YearnV311.requireLaunchReady(governanceSafe);
+    /// @notice Predeploy gate on the six mainnets. Canonical Yearn V3.1.1
+    /// runtime, InitGov governance, no pending governance, factory not shut
+    /// down, TokenizedStrategy factory pointer, and protocol fee 0 bps.
+    function requireYearnReady() internal view {
+        YearnV311.requireLaunchReady();
     }
 }

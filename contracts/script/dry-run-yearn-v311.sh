@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Fork dry-run of the Yearn V3.1.1 deploy on Optimism and Polygon.
-# Never broadcasts and never reads a key. If GOVERNANCE is unset, the Solidity
-# script deploys a threshold-2 Safe stand-in on the fork.
+# Never broadcasts and never reads a key. Governance stays Yearn InitGov.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

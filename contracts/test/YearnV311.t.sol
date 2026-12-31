@@ -4,6 +4,13 @@ pragma solidity 0.8.28;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {YearnV311, IYearnFactoryGov} from "../src/launch/YearnV311.sol";
+
+interface IYearnFactoryAdmin {
+    function transferGovernance(address newGovernance) external;
+    function acceptGovernance() external;
+    function set_protocol_fee_recipient(address newRecipient) external;
+    function set_protocol_fee_bps(uint16 newFeeBps) external;
+}
 import {ChainConfig} from "../src/libraries/ChainConfig.sol";
 import {VeriYieldLaunch} from "../src/launch/VeriYieldLaunch.sol";
 import {MainnetReadiness} from "../src/launch/MainnetReadiness.sol";
@@ -15,8 +22,8 @@ import {ThresholdSafe} from "./mocks/ThresholdSafe.sol";
 import {OracleDepositHook} from "../src/OracleDepositHook.sol";
 import {BaseMainnetFork} from "./BaseMainnetFork.sol";
 
-/// @notice Optimism and Polygon forks deploy Yearn's published V3.1.1 bytecode,
-/// hand governance to a threshold-2 Safe, and run the mainnet launch path.
+/// @notice Optimism and Polygon forks deploy Yearn's published V3.1.1 bytecode
+/// under Yearn InitGov and run the mainnet launch path.
 contract YearnV311ForkTest is BaseMainnetFork {
     function test_optimismLaunchAfterYearnDeploy() public {
         _launch(
@@ -43,10 +50,33 @@ contract YearnV311ForkTest is BaseMainnetFork {
             ),
             "optimism fork"
         );
-        address safe = address(new ThresholdSafe(2));
         YearnReadyProbe probe = new YearnReadyProbe();
         vm.expectRevert(abi.encodeWithSelector(YearnV311.YearnMismatch.selector, "factory code"));
-        probe.check(safe);
+        probe.check();
+    }
+
+    function test_nonZeroProtocolFeeFailsTheGate() public {
+        _readyOptimism();
+        address gov = YearnV311.PUBLISHED_GOVERNANCE;
+        vm.startPrank(gov);
+        IYearnFactoryAdmin(YearnV311.FACTORY).set_protocol_fee_recipient(makeAddr("yearn fee"));
+        IYearnFactoryAdmin(YearnV311.FACTORY).set_protocol_fee_bps(1);
+        vm.stopPrank();
+        YearnReadyProbe probe = new YearnReadyProbe();
+        vm.expectRevert(abi.encodeWithSelector(YearnV311.YearnMismatch.selector, "protocol fee"));
+        probe.check();
+    }
+
+    function test_governanceMismatchFailsTheGate() public {
+        _readyOptimism();
+        address next = makeAddr("other governance");
+        vm.prank(YearnV311.PUBLISHED_GOVERNANCE);
+        IYearnFactoryAdmin(YearnV311.FACTORY).transferGovernance(next);
+        vm.prank(next);
+        IYearnFactoryAdmin(YearnV311.FACTORY).acceptGovernance();
+        YearnReadyProbe probe = new YearnReadyProbe();
+        vm.expectRevert(abi.encodeWithSelector(YearnV311.YearnMismatch.selector, "governance"));
+        probe.check();
     }
 
     function test_baseRuntimeMatchesStoredReferenceBytes() public {
@@ -56,13 +86,28 @@ contract YearnV311ForkTest is BaseMainnetFork {
             vm.parseBytes(vm.readFile("./deployments/yearn-v311/original.runtime.hex")),
             vm.parseBytes(vm.readFile("./deployments/yearn-v311/strategy.runtime.hex"))
         );
+        MainnetReadiness.requireYearnReady();
+    }
+
+    function _readyOptimism() internal {
+        require(
+            _selectChain(
+                vm.envOr("OPTIMISM_RPC_URL", string("https://mainnet.optimism.io")),
+                "https://optimism.publicnode.com",
+                10
+            ),
+            "optimism fork"
+        );
+        _deployAndMatch();
+        MainnetReadiness.requireYearnReady();
     }
 
     function _launch(string memory rpc, string memory fallbackRpc, uint256 chainId) internal {
         require(_selectChain(rpc, fallbackRpc, chainId), "fork");
         assertEq(block.chainid, chainId);
         _deployAndMatch();
-        address safe = _handoff();
+        MainnetReadiness.requireYearnReady();
+        address safe = address(new ThresholdSafe(2));
         _runPath(safe, makeAddr("allocator"), ChainConfig.forChain(chainId).usdc);
     }
 
@@ -80,20 +125,7 @@ contract YearnV311ForkTest is BaseMainnetFork {
             vm.parseBytes(vm.readFile("./deployments/yearn-v311/original.runtime.hex")),
             vm.parseBytes(vm.readFile("./deployments/yearn-v311/strategy.runtime.hex"))
         );
-    }
-
-    function _handoff() internal returns (address safe) {
-        safe = address(new ThresholdSafe(2));
-        address current = IYearnFactoryGov(YearnV311.FACTORY).governance();
-        vm.prank(current);
-        IYearnFactoryGov(YearnV311.FACTORY).transferGovernance(safe);
-        vm.prank(safe);
-        IYearnFactoryGov(YearnV311.FACTORY).acceptGovernance();
-        vm.startPrank(safe);
-        IYearnFactoryGov(YearnV311.FACTORY).set_protocol_fee_recipient(safe);
-        IYearnFactoryGov(YearnV311.FACTORY).set_protocol_fee_bps(0);
-        vm.stopPrank();
-        MainnetReadiness.requireYearnReady(safe);
+        assertEq(IYearnFactoryGov(YearnV311.FACTORY).governance(), YearnV311.PUBLISHED_GOVERNANCE);
     }
 
     function _runPath(address safe, address allocator, address usdc) internal {
@@ -149,6 +181,7 @@ contract YearnV311ForkTest is BaseMainnetFork {
         vm.prank(reporter);
         (uint256 profit,) = IStrategyControl(strategy).report();
         assertGt(profit, 0);
+        assertEq(IStrategyControl(strategy).performanceFee(), 800);
         assertEq(IStrategyControl(strategy).performanceFee(), BaseConstants.LAUNCH_PERFORMANCE_FEE_BPS);
         assertEq(IStrategyControl(strategy).performanceFeeRecipient(), safe);
         assertGt(IERC20(strategy).balanceOf(safe), feeSharesBefore);
@@ -163,7 +196,7 @@ contract YearnV311ForkTest is BaseMainnetFork {
 }
 
 contract YearnReadyProbe {
-    function check(address governanceSafe) external view {
-        MainnetReadiness.requireYearnReady(governanceSafe);
+    function check() external view {
+        MainnetReadiness.requireYearnReady();
     }
 }

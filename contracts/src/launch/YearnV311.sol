@@ -14,10 +14,7 @@ interface IYearnFactoryGov {
     function vault_original() external view returns (address);
     function apiVersion() external view returns (string memory);
     function protocol_fee_config() external view returns (uint16 feeBps, address recipient);
-    function transferGovernance(address newGovernance) external;
-    function acceptGovernance() external;
-    function set_protocol_fee_recipient(address newRecipient) external;
-    function set_protocol_fee_bps(uint16 newFeeBps) external;
+    function shutdown() external view returns (bool);
 }
 
 interface ITokenizedStrategyFactory {
@@ -46,7 +43,6 @@ library YearnV311 {
 
     error YearnMismatch(string what);
     error CreateXMissing();
-    error GovernanceRequired();
 
     function needsLocalDeploy(uint256 chainId) internal pure returns (bool) {
         return chainId == 10 || chainId == 137;
@@ -101,25 +97,26 @@ library YearnV311 {
     function assertKeyConfig() internal view {
         IYearnFactoryGov factory = IYearnFactoryGov(FACTORY);
         if (keccak256(bytes(factory.apiVersion())) != keccak256("3.1.1")) revert YearnMismatch("api");
+        if (factory.shutdown()) revert YearnMismatch("shutdown");
         if (factory.vault_original() != VAULT_ORIGINAL) revert YearnMismatch("vault original");
+        if (factory.governance() != PUBLISHED_GOVERNANCE) revert YearnMismatch("governance");
+        if (factory.pendingGovernance() != address(0)) revert YearnMismatch("pending governance");
         if (ITokenizedStrategyFactory(TOKENIZED_STRATEGY).FACTORY() != FACTORY) revert YearnMismatch("strategy factory");
         if (keccak256(bytes(ITokenizedStrategyFactory(TOKENIZED_STRATEGY).apiVersion())) != keccak256("3.1.1")) {
             revert YearnMismatch("strategy api");
         }
+        (uint16 feeBps,) = factory.protocol_fee_config();
+        if (feeBps != 0) revert YearnMismatch("protocol fee");
     }
 
-    /// @notice Launch gate for Optimism and Polygon. Refuses until the deployed
-    /// runtime matches and the factory governance is the supplied Safe, with
-    /// protocol fee 0 and that Safe as fee recipient.
-    function requireLaunchReady(address governanceSafe) internal view {
-        if (!needsLocalDeploy(block.chainid)) return;
-        if (governanceSafe == address(0)) revert GovernanceRequired();
+    /// @notice Launch gate on the six mainnets. Refuses unless the canonical
+    /// Yearn V3.1.1 runtime matches, InitGov is governance with no pending
+    /// transfer, the factory is not shut down, TokenizedStrategy points at
+    /// that factory, and the protocol fee is 0 bps. Testnets and local Anvil
+    /// do not use Yearn and return.
+    function requireLaunchReady() internal view {
+        if (!ChainConfig.isMainnet(block.chainid)) return;
         assertRuntimeMatch();
-        IYearnFactoryGov factory = IYearnFactoryGov(FACTORY);
-        if (factory.governance() != governanceSafe) revert YearnMismatch("governance");
-        (uint16 feeBps, address recipient) = factory.protocol_fee_config();
-        if (feeBps != 0) revert YearnMismatch("protocol fee");
-        if (recipient != governanceSafe) revert YearnMismatch("fee recipient");
         ChainConfig.Config memory cfg = ChainConfig.current();
         if (cfg.vaultFactory != FACTORY || cfg.tokenizedStrategy != TOKENIZED_STRATEGY) {
             revert YearnMismatch("chain config");

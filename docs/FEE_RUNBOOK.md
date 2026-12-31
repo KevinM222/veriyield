@@ -37,7 +37,7 @@ The guardian calls `zeroPerformanceFee()` on the lock. This cannot raise the fee
 
 ## Yearn protocol fee
 
-Yearn may take up to 50% of our performance fee. Watch `protocol_fee_config()` on the Yearn vault factory. A loss report charges no fee. A recovery after a loss is charged, because there is no high-water mark.
+Yearn may take up to 50% of our performance fee. Launch requires `protocol_fee_config()` to return 0 bps. `contracts/script/check-yearn-health.sh` alerts if that fee later becomes non-zero, or if factory governance changes. The response to that alert is TL72-governed. This risk is accepted: Yearn InitGov, not Kevin's Safe, governs the factory. A loss report charges no fee. A recovery after a loss is charged, because there is no high-water mark.
 
 ## Testnet proof
 

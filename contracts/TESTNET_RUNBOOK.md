@@ -182,7 +182,7 @@ The mainnet launch owner steps are `BuildMainnetLaunchSafe`: schedule and execut
 
 Amoy is skipped on purpose. `VERIYIELD_CHAIN_ID=80002` reverts `AmoySkipped` because Amoy has no Aave v3.
 
-Yearn V3.1.1 on Optimism and Polygon is deployed by `script/DeployYearnV311.s.sol` from Yearn's published CreateX payloads. `GOVERNANCE` is Kevin's Safe and is never hardcoded. The script writes the governance handoff and the protocol-fee transactions. It does not broadcast.
+Yearn V3.1.1 on Optimism and Polygon is deployed by `script/DeployYearnV311.s.sol` from Yearn's published CreateX payloads. Factory governance stays Yearn InitGov. The script does not transfer governance and does not broadcast. `script/check-yearn-health.sh` alerts if the protocol fee becomes non-zero or factory governance changes.
 
 ```bash
 # Dry-run, all steps, no broadcast.

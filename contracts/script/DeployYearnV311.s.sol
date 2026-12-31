@@ -5,18 +5,15 @@ import {Script, console2} from "forge-std/Script.sol";
 import {VmSafe} from "forge-std/Vm.sol";
 
 import {YearnV311, IYearnFactoryGov} from "../src/launch/YearnV311.sol";
-import {SafeThreshold} from "../src/libraries/SafeThreshold.sol";
-import {ThresholdSafe} from "../test/mocks/ThresholdSafe.sol";
+import {MainnetReadiness} from "../src/launch/MainnetReadiness.sol";
 
 /// @notice Fork deploy of Yearn V3.1.1 on Optimism or Polygon. Never broadcasts.
-/// GOVERNANCE must be Kevin's Safe. The published factory constructor still
-/// names Yearn's governance, because that argument is what reproduces the
-/// canonical factory address. This script writes the Safe transactions that
-/// hand governance to GOVERNANCE and set the protocol fee to 0.
+/// The published factory constructor names Yearn InitGov. That is the
+/// governance this launch accepts. This script does not transfer governance
+/// and does not change the protocol fee.
 contract DeployYearnV311 is Script {
     error BroadcastDisabled();
     error WrongChain(uint256 chainId);
-    error GovernanceRequired();
 
     function run() external {
         bool broadcast =
@@ -41,29 +38,18 @@ contract DeployYearnV311 is Script {
         }
         if (block.chainid != chainId) revert WrongChain(block.chainid);
 
-        address governance = vm.envOr("GOVERNANCE", address(0));
-        if (governance == address(0)) {
-            governance = address(new ThresholdSafe(2));
-            console2.log("GOVERNANCE unset; deployed ThresholdSafe", governance);
-        }
-        if (!SafeThreshold.atLeastTwo(governance)) revert GovernanceRequired();
-
         YearnV311.deployPublished(
             vm.parseBytes(vm.readFile("./deployments/yearn-v311/original.init.hex")),
             vm.parseBytes(vm.readFile("./deployments/yearn-v311/factory.init.hex")),
             vm.parseBytes(vm.readFile("./deployments/yearn-v311/strategy.init.hex"))
         );
-        YearnV311.assertRuntimeMatch();
+        MainnetReadiness.requireYearnReady();
 
-        string memory path = string.concat("./deployments/yearn-v311-", vm.toString(chainId), ".candidate.json");
-        vm.writeFile(path, _safeJson(governance));
         console2.log("chain", chainId);
         console2.log("factory", YearnV311.FACTORY);
         console2.log("original", YearnV311.VAULT_ORIGINAL);
         console2.log("strategy", YearnV311.TOKENIZED_STRATEGY);
-        console2.log("governance now", IYearnFactoryGov(YearnV311.FACTORY).governance());
-        console2.log("target governance", governance);
-        console2.log("wrote", path);
+        console2.log("governance", IYearnFactoryGov(YearnV311.FACTORY).governance());
         console2.log("no broadcast");
     }
 
@@ -79,32 +65,5 @@ contract DeployYearnV311 is Script {
             }
         }
         revert WrongChain(chainId);
-    }
-
-    function _safeJson(address governance) internal view returns (string memory) {
-        address factory = YearnV311.FACTORY;
-        return string.concat(
-            '{"version":"1.0","chainId":"',
-            vm.toString(block.chainid),
-            '","meta":{"name":"Yearn V3.1.1 governance handoff"},"transactions":[',
-            _tx(factory, abi.encodeCall(IYearnFactoryGov.transferGovernance, (governance))),
-            ",",
-            _tx(factory, abi.encodeCall(IYearnFactoryGov.acceptGovernance, ())),
-            ",",
-            _tx(factory, abi.encodeCall(IYearnFactoryGov.set_protocol_fee_recipient, (governance))),
-            ",",
-            _tx(factory, abi.encodeCall(IYearnFactoryGov.set_protocol_fee_bps, (uint16(0)))),
-            "]}"
-        );
-    }
-
-    function _tx(address to, bytes memory data) internal pure returns (string memory) {
-        return string.concat(
-            '{"to":"',
-            vm.toString(to),
-            '","value":"0","data":"',
-            vm.toString(data),
-            '","operation":0}'
-        );
     }
 }
