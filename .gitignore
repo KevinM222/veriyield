@@ -52,6 +52,8 @@ programs/veriyield-vault/target/
 programs/veriyield-vault/.anchor/
 programs/veriyield-vault/keys/
 programs/veriyield-vault/devnet-pins.json
+programs/veriyield-vault/devnet-rehearsal.json
+programs/veriyield-vault/devnet-rehearsal-results.json
 programs/veriyield-vault/test-ledger/
 **/*-keypair.json
 **/*.keypair.json

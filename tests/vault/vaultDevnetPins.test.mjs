@@ -31,14 +31,28 @@ test('devnet feature build refuses mainnet pins and loads the setup config', { t
   writeFileSync(mixed, JSON.stringify(pins({ usdcMint: MAINNET_MINT })));
   const refused = spawnSync('bash', ['programs/veriyield-vault/scripts/build.sh'], {
     encoding: 'utf8',
-    env: { ...process.env, VAULT_DEVNET: '1', VAULT_DEVNET_PINS: mixed },
+    env: { ...process.env, VAULT_DEVNET: '1', VAULT_DEVNET_BUILD: '1', VAULT_DEVNET_PROGRAM_ID: '11111111111111111111111111111112', VAULT_DEVNET_PINS: mixed },
   });
   assert.notEqual(refused.status, 0);
   assert.match(`${refused.stderr}\n${refused.stdout}`, /refuses mainnet/);
 
+  const implicit = spawnSync('bash', ['programs/veriyield-vault/scripts/build.sh'], {
+    encoding: 'utf8',
+    env: { ...process.env, VAULT_DEVNET: '1', VAULT_DEVNET_PINS: mixed },
+  });
+  assert.notEqual(implicit.status, 0);
+  assert.match(implicit.stderr, /unless the devnet build is explicit/);
+
+  const missingId = spawnSync('bash', ['programs/veriyield-vault/scripts/build.sh'], {
+    encoding: 'utf8',
+    env: { ...process.env, VAULT_DEVNET: '1', VAULT_DEVNET_BUILD: '1', VAULT_DEVNET_PINS: mixed },
+  });
+  assert.notEqual(missingId.status, 0);
+  assert.match(missingId.stderr, /VAULT_DEVNET_PROGRAM_ID/);
+
   const release = spawnSync('bash', ['programs/veriyield-vault/scripts/build.sh'], {
     encoding: 'utf8',
-    env: { ...process.env, VAULT_DEVNET: '1', VAULT_RELEASE: '1', VAULT_DEVNET_PINS: mixed },
+    env: { ...process.env, VAULT_DEVNET: '1', VAULT_DEVNET_BUILD: '1', VAULT_RELEASE: '1', VAULT_DEVNET_PROGRAM_ID: '11111111111111111111111111111112', VAULT_DEVNET_PINS: mixed },
   });
   assert.notEqual(release.status, 0);
   assert.match(release.stderr, /release build refuses the devnet feature/);
@@ -47,10 +61,20 @@ test('devnet feature build refuses mainnet pins and loads the setup config', { t
   writeFileSync(config, JSON.stringify(pins()));
   const built = spawnSync('bash', ['programs/veriyield-vault/scripts/build.sh'], {
     encoding: 'utf8',
-    env: { ...process.env, VAULT_DEVNET: '1', VAULT_TEST_ADMIN: '1', VAULT_DEVNET_PINS: config },
+    env: {
+      ...process.env,
+      VAULT_DEVNET: '1',
+      VAULT_DEVNET_BUILD: '1',
+      VAULT_TEST_ADMIN: '1',
+      VAULT_DEVNET_PROGRAM_ID: '11111111111111111111111111111112',
+      VAULT_DEVNET_PINS: config,
+    },
   });
   assert.equal(built.status, 0, built.stderr || built.stdout);
+  const idl = JSON.parse(readFileSync('programs/veriyield-vault/target/idl/veriyield_vault.json', 'utf8'));
+  assert.equal(idl.instructions.some((ix) => ix.name === 'devnet_set_rebalance_limits'), true);
+  assert.equal(idl.address, '11111111111111111111111111111112');
   const svm = new LiteSVM();
-  svm.addProgram(address('Hg8sRWsUU5BsY2S3BJ3AwzwkesysVYjZTY6vR12QNQUL'), readFileSync('programs/veriyield-vault/target/deploy/veriyield_vault.so'));
-  assert.equal(Boolean(svm.getAccount(address('Hg8sRWsUU5BsY2S3BJ3AwzwkesysVYjZTY6vR12QNQUL'))), true);
+  svm.addProgram(address('11111111111111111111111111111112'), readFileSync('programs/veriyield-vault/target/deploy/veriyield_vault.so'));
+  assert.equal(Boolean(svm.getAccount(address('11111111111111111111111111111112'))), true);
 });

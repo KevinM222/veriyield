@@ -13,8 +13,16 @@ if [[ "${VAULT_TEST_ADMIN:-}" == "1" ]]; then
   FEATURES+=(insecure-test-admin)
 fi
 if [[ "${VAULT_DEVNET:-}" == "1" ]]; then
+  if [[ "${VAULT_DEVNET_BUILD:-}" != "1" ]]; then
+    echo "build refuses VAULT_DEVNET=1 unless the devnet build is explicit" >&2
+    exit 1
+  fi
   if [[ "${VAULT_RELEASE:-}" == "1" ]]; then
     echo "release build refuses the devnet feature" >&2
+    exit 1
+  fi
+  if [[ -z "${VAULT_DEVNET_PROGRAM_ID:-}" ]]; then
+    echo "devnet build requires VAULT_DEVNET_PROGRAM_ID" >&2
     exit 1
   fi
   FEATURES+=(devnet)
