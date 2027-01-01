@@ -80,8 +80,8 @@ describe("BaseConstants parsing and drift", () => {
   });
   it("the testnet allocator pins match the live deployment limits, not the mainnet defaults", () => {
     expect(testnetAllocatorPinGate("sepolia", sepoliaCfg.sepolia.governance.allocatorExpected, testnetLimits)).toMatchObject({ ok: true });
-    expect(testnetLimits.capBps).toBe(8000);
-    expect(testnetLimits.minIdleBps).toBe(2000);
+    expect(testnetLimits.capBps).toBe(10000);
+    expect(testnetLimits.minIdleBps).toBe(0);
     expect(testnetLimits.capAbs).toBe(40_000_000_000);
   });
   it("a pin that differs from the deployment limits fails", () => {

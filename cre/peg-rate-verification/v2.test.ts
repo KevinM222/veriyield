@@ -121,7 +121,7 @@ describe("config.sepolia-v2.json: schema, drift against the deployments file and
 
   it("pins the allocator limits to the live testnet deployment, and the seed to BaseConstants", () => {
     const e = v2Cfg.governance!.allocatorExpected;
-    const pin = JSON.parse(text("./testnet-allocator-limits.json"));
+    const pin = JSON.parse(text("./testnet-allocator-limits.v2.json"));
     expect(e).toEqual({ capAbs: pin.capAbs, capBps: pin.capBps, epochMoveBps: pin.epochMoveBps, cooldown: pin.cooldown, minIdleBps: pin.minIdleBps });
     expect(e.capAbs).toBe(40_000_000_000);
     expect(e.capBps).toBe(8000);

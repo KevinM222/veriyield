@@ -126,10 +126,10 @@ describe("Guardrails (on-chain) rows", () => {
   const live = {
     cap: 1_000_000_000_000n,
     totalAssets: 3_009_999_573n,
-    minIdleBps: 2_000n,
+    minIdleBps: 0n,
     epochMoveBps: 2_500n,
     cooldown: 3_600n,
-    strategyConfig: [true, 40_000_000_000n, 8_000n],
+    strategyConfig: [true, 40_000_000_000n, 10_000n],
     totalDebt: 1_761_446_389n,
     totalIdle: 1_248_553_184n,
   };
@@ -138,9 +138,9 @@ describe("Guardrails (on-chain) rows", () => {
     const view = formatGuardrailRows(live);
     expect(view.status).toBe("live");
     expect(view.rows.map((row) => row.label + ": " + row.value)).toEqual([
-      "Strategy cap: 80% of vault assets (now about 2,408 USDC) · hard max 40,000 USDC",
+      "Strategy cap: 100% of vault assets (now about 3,010 USDC) · hard max 40,000 USDC",
       "Whole vault (all depositors): Invested: 58.5% (1,761.446389 USDC in strategy · 1,248.553184 USDC idle)",
-      "Idle floor: 20% (601.999914 USDC now)",
+      "Idle floor: 0% (no minimum idle required)",
       "Epoch move cap: 25% · cooldown 1 hour",
       "Deposit cap: 1,000,000 USDC",
     ]);
@@ -151,7 +151,7 @@ describe("Guardrails (on-chain) rows", () => {
     const view = formatGuardrailRows({ ...live, strategyConfig: null });
     expect(view.rows[0].value).toBe("Unavailable");
     expect(view.rows[1].value).toMatch(/^Invested: 58\.5%/);
-    expect(view.rows[2].value).toMatch(/^20%/);
+    expect(view.rows[2].value).toMatch(/^0%/);
     expect(view.status).toBe("partial");
   });
 

@@ -547,7 +547,7 @@ test('the one network dropdown lists every chain and switching updates the page'
     if (polygonText.includes('MATIC') || polygonText.includes('WMATIC')) throw new Error('Polygon used a MATIC name');
     await assertNoStandaloneActions(session.page, 'Polygon');
     // Off Base Sepolia the Guardrails card still reads the Base Sepolia testnet vault.
-    await expectText(session.page, 'Strategy cap: 80% of vault assets (now about 0 USDC) · hard max 40,000 USDC');
+    await expectText(session.page, 'Strategy cap: 100% of vault assets (now about 0 USDC) · hard max 40,000 USDC');
     const polygonGuardrails = await guardrailsCardText(session.page);
     if (!polygonGuardrails.includes('Base Sepolia testnet')) throw new Error('Polygon guardrails were not labeled Base Sepolia testnet: ' + polygonGuardrails);
     if (polygonGuardrails.includes('Preview: on-chain guardrails')) throw new Error('Polygon guardrails card was blank: ' + polygonGuardrails);
@@ -565,7 +565,7 @@ test('the one network dropdown lists every chain and switching updates the page'
       return heading?.parentElement?.innerText || '';
     });
     if (riskCard.includes('remaining room')) throw new Error('the risk card repeated the vault card remaining room');
-    await expectText(session.page, 'Idle floor: 20% (0 USDC now)');
+    await expectText(session.page, 'Idle floor: 0% (no minimum idle required)');
     await expectText(session.page, 'Epoch move cap: 25% · cooldown 1 hour');
     await expectText(session.page, 'Sample chart (Preview)');
     await expectText(session.page, 'CRE Verified: Preview, not live');
@@ -1075,7 +1075,7 @@ test('switching chains updates tokens, the vault panel, and the checklist', { ti
       // The Testnet vault panel is the only Deposit and Withdraw on every chain.
       await assertNoStandaloneActions(session.page, `chain ${marker.id}`);
       const guardrailsText = await guardrailsCardText(session.page);
-      if (!guardrailsText.includes('Strategy cap: 80% of vault assets (now about 0 USDC) · hard max 40,000 USDC')) {
+      if (!guardrailsText.includes('Strategy cap: 100% of vault assets (now about 0 USDC) · hard max 40,000 USDC')) {
         throw new Error(`chain ${marker.id} guardrails card was ${JSON.stringify(guardrailsText)}`);
       }
     }
@@ -1175,7 +1175,7 @@ test('Guardrails (on-chain) card replaces the browser-only risk preview', { time
     });
     await connect(session.page, { chainId: '0x14a34' });
     await expectText(session.page, 'Guardrails (on-chain)');
-    await expectText(session.page, 'Strategy cap: 80% of vault assets (now about 0 USDC) · hard max 40,000 USDC');
+    await expectText(session.page, 'Strategy cap: 100% of vault assets (now about 0 USDC) · hard max 40,000 USDC');
     await expectText(session.page, 'Idle floor:');
     await expectText(session.page, 'Epoch move cap');
     await expectText(session.page, 'Deposit cap');
@@ -1477,7 +1477,7 @@ test('Guardrails card reads the Base Sepolia testnet while disconnected, and say
   try {
     await session.page.setViewport({ width: 390, height: 844 });
     await goto(session.page, '/dashboard');
-    await expectText(session.page, 'Strategy cap: 80% of vault assets (now about 0 USDC) · hard max 40,000 USDC');
+    await expectText(session.page, 'Strategy cap: 100% of vault assets (now about 0 USDC) · hard max 40,000 USDC');
     const card = await guardrailsCardText(session.page);
     if (!card.includes('Base Sepolia testnet')) throw new Error('disconnected guardrails were not labeled Base Sepolia testnet: ' + card);
     if (card.includes('Preview: on-chain guardrails')) throw new Error('disconnected guardrails card was blank: ' + card);
@@ -1495,20 +1495,20 @@ test('Guardrails card reads the Base Sepolia testnet while disconnected, and say
     await goto(failing.page, '/dashboard');
     await expectText(failing.page, 'Vault limits could not be read.');
     const card = await guardrailsCardText(failing.page);
-    if (/80%|1,000,000 USDC/.test(card)) throw new Error('failed guardrail reads showed values: ' + card);
+    if (/100%|80%|1,000,000 USDC/.test(card)) throw new Error('failed guardrail reads showed values: ' + card);
     await assertNeverSigned(failing);
   } finally {
     await failing.close();
   }
 });
 
-test('Guardrails and vault fee copy follow the chain: 80%/20% today, 100%/0% after the Dec 31 setParams', { timeout: 90000 }, async () => {
+test('Guardrails and vault fee copy follow the chain: 100%/0% after the Dec 31 setParams', { timeout: 90000 }, async () => {
   const today = await openSession();
   try {
     await today.page.setViewport({ width: 390, height: 844 });
     await goto(today.page, '/dashboard');
-    await expectText(today.page, 'Strategy cap: 80% of vault assets (now about 0 USDC) · hard max 40,000 USDC');
-    await expectText(today.page, 'Idle floor: 20% (0 USDC now)');
+    await expectText(today.page, 'Strategy cap: 100% of vault assets (now about 0 USDC) · hard max 40,000 USDC');
+    await expectText(today.page, 'Idle floor: 0% (no minimum idle required)');
     await expectText(today.page, 'Fees: 0% (testnet)');
     await assertNeverSigned(today);
   } finally {

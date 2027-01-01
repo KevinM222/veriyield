@@ -41,10 +41,10 @@ export const GOV_LIVE = {
   cap: 1_000_000_000_000n,
   depositLimit: 999_990_000_000n, // cap - totalAssets
   capAbs: 40_000_000_000n,
-  capBps: 8_000n,
+  capBps: 10_000n,
   epochMoveBps: 2_500n,
   cooldown: 3_600n,
-  minIdleBps: 2_000n,
+  minIdleBps: 0n,
   strategyLastReport: BigInt(FIXTURE_NOW - 65_000),
 };
 

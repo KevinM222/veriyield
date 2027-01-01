@@ -58,7 +58,7 @@ describe("live state passes every governance check", () => {
     const r = run();
     expect(r["deposit-capacity"]!.detail).toContain(`cap ${GOV_LIVE.cap}`);
     expect(r["deposit-capacity"]!.detail).toContain("utilization 0.10 bps");
-    expect(r["allocator-caps"]!.detail).toContain("4000.00 bps of totalAssets (capBps 8000)");
+    expect(r["allocator-caps"]!.detail).toContain("4000.00 bps of totalAssets (capBps 10000)");
     expect(r["allocator-idle-floor"]!.detail).toContain("6000.00 bps");
     expect(r["reporter-freshness"]!.detail).toContain("65000s");
   });
@@ -132,10 +132,16 @@ describe("allocator-params: any loosening of the pinned limits is critical", () 
   });
   it("flags each loosened parameter by name", () => {
     expect(run({ agConfig: cfgOf(GOV_LIVE.capAbs + 1n, GOV_LIVE.capBps) })["allocator-params"]!.detail).toContain("capAbs");
-    expect(run({ agConfig: cfgOf(GOV_LIVE.capAbs, 9000n) })["allocator-params"]!.detail).toContain("capBps 9000 is looser");
+    expect(run({ agConfig: cfgOf(GOV_LIVE.capAbs, 10001n) })["allocator-params"]!.detail).toContain("capBps 10001 is looser");
     expect(run({ agEpochMoveBps: enc("epochMoveBps() view returns (uint256)", 5000n) })["allocator-params"]!.detail).toContain("epochMoveBps 5000");
     expect(run({ agCooldown: enc("cooldown() view returns (uint256)", 60n) })["allocator-params"]!.detail).toContain("cooldown 60s is shorter");
-    expect(run({ agMinIdleBps: enc("minIdleBps() view returns (uint256)", 0n) })["allocator-params"]!.detail).toContain("minIdleBps 0 is lower");
+  });
+  it("still fails closed when a positive idle-floor pin is undercut", () => {
+    const pinned = { ...cfg, governance: { ...cfg.governance!, allocatorExpected: { ...cfg.governance!.allocatorExpected, minIdleBps: 1 } } };
+    const checks = governanceChecks(pinned, decodeGovernance(govResults({ agMinIdleBps: enc("minIdleBps() view returns (uint256)", 0n) })), NOW);
+    const params = checks.find((c) => c.name === "allocator-params");
+    expect(params?.status).toBe("fail");
+    expect(params?.detail).toContain("minIdleBps 0 is lower");
   });
   it("flags an unapproved strategy", () => {
     const unapproved = enc("configs(address) view returns (bool approved, uint256 capAbs, uint256 capBps)", [false, GOV_LIVE.capAbs, GOV_LIVE.capBps]);
@@ -146,13 +152,16 @@ describe("allocator-params: any loosening of the pinned limits is critical", () 
 describe("allocator-caps and idle floor", () => {
   const strat = (debt: bigint, max: bigint) => enc("strategies(address) view returns (uint256 activation, uint256 last_report, uint256 current_debt, uint256 max_debt)", [1n, GOV_LIVE.strategyLastReport, debt, max]);
   it("fails when debt exceeds capBps of totalAssets, capAbs or the vault max_debt", () => {
-    // 9,000,000 of 10,000,000 = 9000 bps > capBps 8000
-    expect(run({ vaultStrategy: strat(9_000_000n, GOV_LIVE.capAbs) })["allocator-caps"]!.detail).toContain("above capBps 8000");
+    // 10,000,001 of 10,000,000 is above capBps 10000
+    expect(run({ vaultStrategy: strat(10_000_001n, GOV_LIVE.capAbs) })["allocator-caps"]!.detail).toContain("above capBps 10000");
     expect(run({ vaultStrategy: strat(GOV_LIVE.capAbs + 1n, GOV_LIVE.capAbs + 2n), vaultTotalAssets: enc("totalAssets() view returns (uint256)", 10n ** 12n) })["allocator-caps"]!.detail).toContain("above capAbs");
     expect(run({ vaultStrategy: strat(LIVE.debt, 1n) })["allocator-caps"]!.detail).toContain("max_debt");
   });
   it("idle floor warns when idle drops below minIdleBps", () => {
-    const low = run({ vaultTotalIdle: enc("totalIdle() view returns (uint256)", 1_000_000n) })["allocator-idle-floor"]!;
+    const low = run({
+      agMinIdleBps: enc("minIdleBps() view returns (uint256)", 2_000n),
+      vaultTotalIdle: enc("totalIdle() view returns (uint256)", 1_000_000n),
+    })["allocator-idle-floor"]!;
     expect([low.status, low.severity]).toEqual(["fail", "warning"]);
     expect(low.detail).toContain("1000.00 bps");
     expect(run({ vaultTotalAssets: enc("totalAssets() view returns (uint256)", 0n), vaultTotalIdle: enc("totalIdle() view returns (uint256)", 0n) })["allocator-idle-floor"]!.status).toBe("pass");

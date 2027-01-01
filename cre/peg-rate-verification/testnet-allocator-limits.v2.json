@@ -1,0 +1,8 @@
+{
+  "_note": "Live Base Sepolia v2 allocator-guard pin. v2 is still capBps 8000 and minIdleBps 2000. Do not copy the v1 10000/0 pin here until the v2 guard itself changes.",
+  "capAbs": 40000000000,
+  "capBps": 8000,
+  "epochMoveBps": 2500,
+  "cooldown": 3600,
+  "minIdleBps": 2000
+}

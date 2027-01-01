@@ -16,7 +16,7 @@ Line numbers are this branch.
 | Assertions | `contracts/src/launch/PostDeployAssertions.sol:70` default queue, `:72` minimum idle, `:166-167` caps, `:172` `minIdleBps` |
 | Keeper | `contracts/src/testnet/TestnetKeeper.sol:178` floor from `guard.minIdleBps()` |
 | CRE adapter | `contracts/src/VeriYieldCreRebalancerAdapter.sol:488` idle floor preflight |
-| Scripts | `contracts/script/DeployFork.s.sol:52-53`, `contracts/script/VerifyLiveSepolia.s.sol` live v1 floor stays 2000, `contracts/script/PrepareV2Keeper.s.sol:314` |
+| Scripts | `contracts/script/DeployFork.s.sol:52-53`, `contracts/script/VerifyLiveSepolia.s.sol` live v1 floor is 0, `contracts/script/PrepareV2Keeper.s.sol:314` |
 | Tests | `contracts/test/Launch.t.sol`, `contracts/test/FullInvest.t.sol`, `contracts/test/AllocatorGuard.t.sol`, `contracts/test/TestnetKeeper.t.sol`, `contracts/test/Invariants.t.sol:106` |
 | Docs | `docs/MAINNET_READINESS.md`, `docs/V2_KEEPER.md`, `contracts/README.md`, this file |
 
@@ -34,4 +34,4 @@ A monitor for a fresh mainnet launch should expect:
 | performance fee default | 800 bps |
 | performance fee cap | 2500 bps |
 
-The Chainlink monitor currently pins `allocatorExpected` `capBps` 8000 and `minIdleBps` 2000 in `cre/peg-rate-verification/config.sepolia.json` and `config.sepolia-v2.json`. Those pins match the live testnet guards. A fresh mainnet launch with `capBps` 10000 and `minIdleBps` 0 is looser than those pins, so `allocator-params` will alert until the monitor pins are updated. This PR does not change `cre/**`.
+The Chainlink monitor pins v1 `allocatorExpected` at `capBps` 10000 and `minIdleBps` 0 in `cre/peg-rate-verification/config.sepolia.json`, matching the live v1 guard after the 31 Dec 2026 setParams. The v2 pin in `config.sepolia-v2.json` stays at `capBps` 8000 and `minIdleBps` 2000, matching the live v2 guard. A fresh mainnet launch with `capBps` 10000 and `minIdleBps` 0 matches the v1 pin and is looser than the v2 pin.
