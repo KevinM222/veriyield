@@ -127,8 +127,18 @@ function resolveProgramId() {
   if (!programKeyPath) {
     throw new Error('setup requires an existing SOLANA_DEVNET_PROGRAM_KEYPAIR file');
   }
-  const resolvedKey = resolve(programKeyPath);
-  const resolvedRoot = resolve(ROOT);
+  let resolvedKey;
+  try {
+    resolvedKey = realpathSync(programKeyPath);
+  } catch {
+    resolvedKey = resolve(programKeyPath);
+  }
+  let resolvedRoot;
+  try {
+    resolvedRoot = realpathSync(ROOT);
+  } catch {
+    resolvedRoot = resolve(ROOT);
+  }
   if (resolvedKey === resolvedRoot || resolvedKey.startsWith(`${resolvedRoot}/`)) {
     throw new Error('devnet program keypair must stay outside the repo');
   }

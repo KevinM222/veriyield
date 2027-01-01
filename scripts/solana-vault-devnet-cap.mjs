@@ -148,6 +148,7 @@ async function landFailedExecute(connection, rpc, payer, members, squad, innerIx
   return { signature, err: landed?.meta?.err || null, logs: landed?.meta?.logMessages || [] };
 }
 
+async function main() {
 const gate = await assertDevnetReady({ send: SEND, label: 'cap vault' });
 if (!SEND) {
   console.log(JSON.stringify({
@@ -155,7 +156,7 @@ if (!SEND) {
     programId: PROGRAM_ID,
     steps: ['initialize the unpaused cap vault', 'land an over-cap invest failure', 'land a cooldown invest failure'],
   }, null, 2));
-  process.exit(0);
+  return;
 }
 const connection = new Connection(gate.rpc, 'confirmed');
 const payer = Keypair.fromSecretKey(loadKey(gate.keyPath));
@@ -355,7 +356,14 @@ results.steps.push({
 
 writeFileSync('/tmp/devnet-cap-results.json', `${JSON.stringify(results, null, 2)}\n`);
 console.log(JSON.stringify(results, null, 2));
+}
 
 function loadKey(path) {
   return Uint8Array.from(JSON.parse(readFileSync(path, 'utf8')));
 }
+
+main().catch((err) => {
+  console.error(err.message || err);
+  process.exit(1);
+});
+
