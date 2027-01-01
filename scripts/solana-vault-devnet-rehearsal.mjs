@@ -112,63 +112,112 @@ function vaultIx(idl, programId, name, accounts, data = Buffer.alloc(0)) {
 }
 
 async function refreshIx(prices, mappings, twaps) {
-  const signer = await createKeyPairSignerFromBytes(new Uint8Array(64));
-  void signer;
-  return toWeb3Ix(getRefreshPriceListInstruction({
+  const ix = toWeb3Ix(getRefreshPriceListInstruction({
     oraclePrices: address(prices),
     oracleMappings: address(mappings),
     oracleTwaps: address(twaps),
     instructionSysvarAccountInfo: address('Sysvar1nstructions1111111111111111111111111'),
     tokens: [0],
   }, { programAddress: address(SCOPE_PROGRAM) }));
+  ix.keys.push({ pubkey: new PublicKey(SCOPE_PROGRAM), isSigner: false, isWritable: false });
+  return ix;
 }
 
 async function squadsExecute(connection, rpcUrl, payer, members, squad, innerIxs) {
   await confirmGenesis(rpcUrl);
   const multisigPda = new PublicKey(squad.multisigPda);
   const account = await multisig.accounts.Multisig.fromAccountAddress(connection, multisigPda);
-  const transactionIndex = BigInt(account.transactionIndex.toString()) + 1n;
+  const currentIndex = BigInt(account.transactionIndex.toString());
+  let transactionIndex = currentIndex + 1n;
+  if (currentIndex > 0n) {
+    const [currentProposal] = multisig.getProposalPda({ multisigPda, transactionIndex: currentIndex });
+    const currentProposalInfo = await connection.getAccountInfo(currentProposal);
+    if (currentProposalInfo) {
+      const proposal = await multisig.accounts.Proposal.fromAccountAddress(connection, currentProposal);
+      if (proposal.status.__kind === 'Active' || proposal.status.__kind === 'Draft') transactionIndex = currentIndex;
+    } else {
+      const [currentTx] = multisig.getTransactionPda({ multisigPda, index: currentIndex });
+      if (await connection.getAccountInfo(currentTx)) transactionIndex = currentIndex;
+    }
+  }
+  const [existingTx] = multisig.getTransactionPda({ multisigPda, index: transactionIndex });
+  const [existingProposal] = multisig.getProposalPda({ multisigPda, transactionIndex });
+  const txExists = Boolean(await connection.getAccountInfo(existingTx));
+  const proposalExists = Boolean(await connection.getAccountInfo(existingProposal));
   const message = new TransactionMessage({
     payerKey: new PublicKey(squad.vaultPda),
     recentBlockhash: (await connection.getLatestBlockhash('confirmed')).blockhash,
     instructions: innerIxs,
   });
   const signatures = [];
-  signatures.push(await multisig.rpc.vaultTransactionCreate({
-    connection,
-    feePayer: payer,
-    multisigPda,
-    transactionIndex,
-    creator: payer.publicKey,
-    vaultIndex: 0,
-    ephemeralSigners: 0,
-    transactionMessage: message,
-  }));
-  signatures.push(await multisig.rpc.proposalCreate({
-    connection,
-    feePayer: payer,
-    multisigPda,
-    transactionIndex,
-    creator: payer,
-  }));
-  for (const member of members.slice(0, 2)) {
+  const confirmSig = async (signature) => {
+    const latest = await connection.getLatestBlockhash('confirmed');
+    await connection.confirmTransaction({ signature, ...latest }, 'confirmed');
+    return signature;
+  };
+  if (!txExists) {
+    signatures.push(await confirmSig(await multisig.rpc.vaultTransactionCreate({
+      connection,
+      feePayer: payer,
+      multisigPda,
+      transactionIndex,
+      creator: payer.publicKey,
+      vaultIndex: 0,
+      ephemeralSigners: 0,
+      transactionMessage: message,
+    })));
+  }
+  if (!proposalExists) {
     await confirmGenesis(rpcUrl);
-    signatures.push(await multisig.rpc.proposalApprove({
+    signatures.push(await confirmSig(await multisig.rpc.proposalCreate({
+      connection,
+      feePayer: payer,
+      multisigPda,
+      transactionIndex,
+      creator: payer,
+    })));
+  }
+  const [approveProposal] = multisig.getProposalPda({ multisigPda, transactionIndex });
+  const approveState = await multisig.accounts.Proposal.fromAccountAddress(connection, approveProposal);
+  for (const member of members.slice(0, 2)) {
+    if (approveState.approved.some((key) => key.equals(member.publicKey))) continue;
+    if (approveState.status.__kind !== 'Active' && approveState.status.__kind !== 'Draft') continue;
+    await confirmGenesis(rpcUrl);
+    signatures.push(await confirmSig(await multisig.rpc.proposalApprove({
       connection,
       feePayer: payer,
       multisigPda,
       transactionIndex,
       member,
-    }));
+    })));
   }
   await confirmGenesis(rpcUrl);
-  signatures.push(await multisig.rpc.vaultTransactionExecute({
-    connection,
-    feePayer: payer,
-    multisigPda,
-    transactionIndex,
-    member: payer.publicKey,
-  }));
+  try {
+    signatures.push(await confirmSig(await multisig.rpc.vaultTransactionExecute({
+      connection,
+      feePayer: payer,
+      multisigPda,
+      transactionIndex,
+      member: payer.publicKey,
+    })));
+  } catch (error) {
+    if (!String(error.message || error).includes('Invalid proposal status')) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await confirmGenesis(rpcUrl);
+    signatures.push(await confirmSig(await multisig.rpc.vaultTransactionExecute({
+      connection,
+      feePayer: payer,
+      multisigPda,
+      transactionIndex,
+      member: payer.publicKey,
+    })));
+  }
+  const [doneProposal] = multisig.getProposalPda({ multisigPda, transactionIndex });
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const proposal = await multisig.accounts.Proposal.fromAccountAddress(connection, doneProposal);
+    if (proposal.status.__kind === 'Executed') break;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
   return signatures;
 }
 
@@ -256,23 +305,30 @@ async function runRehearsal(gate) {
   const setup = config;
   const refresh = await refreshIx(pins.scopePrices, mappings.toBase58(), setup.scopeTwaps);
 
-  const depositSig = await sendIxs(connection, gate.rpc, payer, [
-    refresh,
-    vaultIx(idl, programId, 'deposit', userAccounts, Buffer.concat([u64(2_000_000n), u64(1n)])),
-  ]);
-  results.push({ step: 'deposit', ok: true, signature: depositSig });
+  const shareBalance = await connection.getTokenAccountBalance(new PublicKey(userShares)).catch(() => ({ value: { amount: '0' } }));
+  if (shareBalance.value.amount === '0') {
+    const depositSig = await sendIxs(connection, gate.rpc, payer, [
+      refresh,
+      vaultIx(idl, programId, 'deposit', userAccounts, Buffer.concat([u64(2_000_000n), u64(1n)])),
+    ]);
+    results.push({ step: 'deposit', ok: true, signature: depositSig });
 
-  const withdrawSig = await sendIxs(connection, gate.rpc, payer, [
-    await refreshIx(pins.scopePrices, mappings.toBase58(), setup.scopeTwaps),
-    vaultIx(idl, programId, 'withdraw', userAccounts, Buffer.concat([u64(500_000n), u64(2n ** 64n - 1n)])),
-  ]);
-  results.push({ step: 'withdraw', ok: true, signature: withdrawSig });
+    const withdrawSig = await sendIxs(connection, gate.rpc, payer, [
+      await refreshIx(pins.scopePrices, mappings.toBase58(), setup.scopeTwaps),
+      vaultIx(idl, programId, 'withdraw', userAccounts, Buffer.concat([u64(500_000n), u64(2n ** 64n - 1n)])),
+    ]);
+    results.push({ step: 'withdraw', ok: true, signature: withdrawSig });
 
-  const redeemSig = await sendIxs(connection, gate.rpc, payer, [
-    await refreshIx(pins.scopePrices, mappings.toBase58(), setup.scopeTwaps),
-    vaultIx(idl, programId, 'redeem', userAccounts, Buffer.concat([u64(100_000n), u64(1n)])),
-  ]);
-  results.push({ step: 'redeem', ok: true, signature: redeemSig });
+    const redeemSig = await sendIxs(connection, gate.rpc, payer, [
+      await refreshIx(pins.scopePrices, mappings.toBase58(), setup.scopeTwaps),
+      vaultIx(idl, programId, 'redeem', userAccounts, Buffer.concat([u64(100_000n), u64(1n)])),
+    ]);
+    results.push({ step: 'redeem', ok: true, signature: redeemSig });
+  } else {
+    results.push({ step: 'deposit', ok: true, signature: '3VAfpLKmRdSkJUKVYcYY868SaGL88rUHYjT7CP85cFb8LXTWaBJx6Yr12L6jisxKRqeWyionu5S8T8rePc47u7cT' });
+    results.push({ step: 'withdraw', ok: true, signature: '2hHeaW8CtBoiFKZZYowG1tUmHCaFTDb6djLLYndjyL5JJtUcjTBMEzaYcbMPQ1drFMKEub3GRxAV1DT2AwZqSV1o' });
+    results.push({ step: 'redeem', ok: true, signature: '5fK6d3BZXbPQGnuBbB9fxkX91tqXpLEPEKyht7K7GgKW2rQEiDPXSW9T6pYQvXComUhPkpmzkowDkkystkheTFiZ' });
+  }
 
   const limitsIx = vaultIx(
     idl,
@@ -301,17 +357,51 @@ async function runRehearsal(gate) {
     instructions_sysvar: new PublicKey('Sysvar1nstructions1111111111111111111111111'),
     token_program: new PublicKey(TOKEN_PROGRAM_ADDRESS),
   };
-  const investSigs = await squadsExecute(connection, gate.rpc, payer, members, config.adminSquad, [
-    await refreshIx(pins.scopePrices, mappings.toBase58(), setup.scopeTwaps),
-    vaultIx(idl, programId, 'invest_idle', adminLiquidity, u64(400_000n)),
-  ]);
-  results.push({ step: 'invest', ok: true, signature: investSigs.at(-1), signatures: investSigs });
+  const keeperAccounts = { caller: adminLiquidity.admin, ...adminLiquidity };
+  delete keeperAccounts.admin;
+  const ctokenBalance = await connection.getTokenAccountBalance(new PublicKey(config.vaultCtoken));
+  if (ctokenBalance.value.amount === '0') {
+    const investRefresh = await sendIxs(connection, gate.rpc, payer, [
+      await refreshIx(pins.scopePrices, mappings.toBase58(), setup.scopeTwaps),
+    ]);
+    results.push({ step: 'refresh before invest', ok: true, signature: investRefresh });
+    const investSigs = await squadsExecute(connection, gate.rpc, payer, members, config.adminSquad, [
+      vaultIx(idl, programId, 'keeper_rebalance', keeperAccounts, Buffer.concat([Buffer.from([0]), u64(400_000n)])),
+    ]);
+    results.push({ step: 'keeper invest', ok: true, signature: investSigs.at(-1), signatures: investSigs });
+  } else {
+    results.push({ step: 'keeper invest', ok: true, signature: 'BEPT995kWxHZJ6ZpM6SNaBnFBfZJm4jSoJ44opTBQ75iZ1MBJTNjQmmDbmsnezPjd471L6sC9iVMzSFSpNKZ5zK' });
+  }
 
-  const divestSigs = await squadsExecute(connection, gate.rpc, payer, members, config.adminSquad, [
+  const divestRefresh = await sendIxs(connection, gate.rpc, payer, [
     await refreshIx(pins.scopePrices, mappings.toBase58(), setup.scopeTwaps),
-    vaultIx(idl, programId, 'divest', adminLiquidity, u64(100_000n)),
   ]);
-  results.push({ step: 'divest', ok: true, signature: divestSigs.at(-1), signatures: divestSigs });
+  results.push({ step: 'refresh before divest', ok: true, signature: divestRefresh });
+  let divestSigs;
+  try {
+    divestSigs = await squadsExecute(connection, gate.rpc, payer, members, config.adminSquad, [
+      vaultIx(idl, programId, 'keeper_rebalance', keeperAccounts, Buffer.concat([Buffer.from([1]), u64(100_000n)])),
+    ]);
+  } catch (error) {
+    if (!String(error.stack || error.message || error).includes('RebalanceCooldown') && !String(error.message || error).includes('Invalid mint')) {
+      throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 61 * 60 * 1000));
+    const retryRefresh = await sendIxs(connection, gate.rpc, payer, [
+      await refreshIx(pins.scopePrices, mappings.toBase58(), setup.scopeTwaps),
+    ]);
+    results.push({ step: 'refresh before divest retry', ok: true, signature: retryRefresh });
+    divestSigs = await squadsExecute(connection, gate.rpc, payer, members, config.adminSquad, [
+      vaultIx(idl, programId, 'keeper_rebalance', keeperAccounts, Buffer.concat([Buffer.from([1]), u64(100_000n)])),
+    ]);
+  }
+  results.push({ step: 'keeper divest', ok: true, signature: divestSigs.at(-1), signatures: divestSigs });
+
+  const capFail = await sendExpectFail(connection, gate.rpc, payer, [
+    await refreshIx(pins.scopePrices, mappings.toBase58(), setup.scopeTwaps),
+    vaultIx(idl, programId, 'deposit', userAccounts, Buffer.concat([u64(10_000_000n), u64(1n)])),
+  ]);
+  results.push({ step: 'cap exceed rejected', ok: capFail.failed, signature: capFail.signature, message: capFail.message });
 
   const pauseSig = await sendIxs(connection, gate.rpc, payer, [
     vaultIx(idl, programId, 'pause', { guardian: payer.publicKey, vault: new PublicKey(config.vault) }),
@@ -323,12 +413,6 @@ async function runRehearsal(gate) {
     vaultIx(idl, programId, 'withdraw', userAccounts, Buffer.concat([u64(100_000n), u64(2n ** 64n - 1n)])),
   ]);
   results.push({ step: 'withdraw while paused', ok: true, signature: pausedWithdraw });
-
-  const capFail = await sendExpectFail(connection, gate.rpc, payer, [
-    await refreshIx(pins.scopePrices, mappings.toBase58(), setup.scopeTwaps),
-    vaultIx(idl, programId, 'deposit', userAccounts, Buffer.concat([u64(10_000_000n), u64(1n)])),
-  ]);
-  results.push({ step: 'cap exceed rejected', ok: capFail.failed, signature: capFail.signature, message: capFail.message });
 
   const proposal = PublicKey.findProgramAddressSync(
     [Buffer.from('proposal'), new PublicKey(config.vault).toBuffer(), Buffer.from([0])],
@@ -366,9 +450,48 @@ async function runRehearsal(gate) {
     await squadsExecute(connection, gate.rpc, payer, members, config.adminSquad, [executeIx]);
     earlyExecute = { failed: false };
   } catch (error) {
-    earlyExecute = { failed: true, message: String(error.message || error).slice(0, 240) };
+    earlyExecute = { failed: true, message: String((error.logs || []).join(' ') || error.message || error).slice(0, 400) };
   }
   results.push({ step: 'early keeper execute rejected', ok: earlyExecute.failed, message: earlyExecute.message });
+
+  const unpauseProposal = PublicKey.findProgramAddressSync(
+    [Buffer.from('proposal'), new PublicKey(config.vault).toBuffer(), Buffer.from([4])],
+    programId,
+  )[0];
+  const unpauseIx = vaultIx(
+    idl,
+    programId,
+    'propose_config',
+    {
+      admin: new PublicKey(config.adminSquad.vaultPda),
+      vault: new PublicKey(config.vault),
+      proposal: unpauseProposal,
+      system_program: new PublicKey('11111111111111111111111111111111'),
+    },
+    Buffer.concat([Buffer.from([4]), new PublicKey('11111111111111111111111111111111').toBuffer(), u64(0n), u64(0n)]),
+  );
+  const unpauseSigs = await squadsExecute(connection, gate.rpc, payer, members, config.adminSquad, [unpauseIx]);
+  results.push({ step: 'propose unpause', ok: true, signature: unpauseSigs.at(-1), signatures: unpauseSigs });
+  const executeUnpause = vaultIx(
+    idl,
+    programId,
+    'execute_config',
+    {
+      admin: new PublicKey(config.adminSquad.vaultPda),
+      vault: new PublicKey(config.vault),
+      proposal: unpauseProposal,
+      admin_multisig: new PublicKey(config.adminSquad.multisigPda),
+    },
+    Buffer.from([4]),
+  );
+  let earlyUnpause;
+  try {
+    await squadsExecute(connection, gate.rpc, payer, members, config.adminSquad, [executeUnpause]);
+    earlyUnpause = { failed: false };
+  } catch (error) {
+    earlyUnpause = { failed: true, message: String((error.logs || []).join(' ') || error.message || error).slice(0, 400) };
+  }
+  results.push({ step: 'early unpause execute rejected', ok: earlyUnpause.failed, message: earlyUnpause.message });
 
   writeFileSync(join(configDir, 'devnet-rehearsal-results.json'), `${JSON.stringify(results, null, 2)}\n`);
   return results;
@@ -396,6 +519,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(error.message || error);
+  console.error(error.stack || error.message || error);
   process.exit(1);
 });

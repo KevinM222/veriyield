@@ -193,39 +193,65 @@ async function squadsExecute(connection, rpcUrl, payer, members, squad, innerIxs
   await confirmGenesis(rpcUrl);
   const multisigPda = new PublicKey(squad.multisigPda);
   const account = await multisig.accounts.Multisig.fromAccountAddress(connection, multisigPda);
-  const transactionIndex = BigInt(account.transactionIndex.toString()) + 1n;
+  const currentIndex = BigInt(account.transactionIndex.toString());
+  let transactionIndex = currentIndex + 1n;
+  if (currentIndex > 0n) {
+    const [currentProposal] = multisig.getProposalPda({ multisigPda, transactionIndex: currentIndex });
+    const currentProposalInfo = await connection.getAccountInfo(currentProposal);
+    if (currentProposalInfo) {
+      const proposal = await multisig.accounts.Proposal.fromAccountAddress(connection, currentProposal);
+      if (proposal.status.__kind === 'Active' || proposal.status.__kind === 'Draft') transactionIndex = currentIndex;
+    } else {
+      const [currentTx] = multisig.getTransactionPda({ multisigPda, index: currentIndex });
+      if (await connection.getAccountInfo(currentTx)) transactionIndex = currentIndex;
+    }
+  }
+  const [existingTx] = multisig.getTransactionPda({ multisigPda, index: transactionIndex });
+  const [existingProposal] = multisig.getProposalPda({ multisigPda, transactionIndex });
+  const txExists = Boolean(await connection.getAccountInfo(existingTx));
+  const proposalExists = Boolean(await connection.getAccountInfo(existingProposal));
   const message = new TransactionMessage({
     payerKey: new PublicKey(squad.vaultPda),
     recentBlockhash: (await connection.getLatestBlockhash('confirmed')).blockhash,
     instructions: innerIxs.map((ix) => (ix instanceof TransactionInstruction ? ix : toWeb3Ix(ix))),
   });
   const signatures = [];
-  signatures.push(await multisig.rpc.vaultTransactionCreate({
-    connection,
-    feePayer: payer,
-    multisigPda,
-    transactionIndex,
-    creator: payer.publicKey,
-    vaultIndex: 0,
-    ephemeralSigners: 0,
-    transactionMessage: message,
-  }));
-  signatures.push(await multisig.rpc.proposalCreate({
-    connection,
-    feePayer: payer,
-    multisigPda,
-    transactionIndex,
-    creator: payer,
-  }));
+  const confirmSig = async (signature) => {
+    const latest = await connection.getLatestBlockhash('confirmed');
+    await connection.confirmTransaction({ signature, ...latest }, 'confirmed');
+    return signature;
+  };
+  if (!txExists) {
+    signatures.push(await confirmSig(await multisig.rpc.vaultTransactionCreate({
+      connection,
+      feePayer: payer,
+      multisigPda,
+      transactionIndex,
+      creator: payer.publicKey,
+      vaultIndex: 0,
+      ephemeralSigners: 0,
+      transactionMessage: message,
+    })));
+  }
+  if (!proposalExists) {
+    await confirmGenesis(rpcUrl);
+    signatures.push(await confirmSig(await multisig.rpc.proposalCreate({
+      connection,
+      feePayer: payer,
+      multisigPda,
+      transactionIndex,
+      creator: payer,
+    })));
+  }
   for (const member of members.slice(0, 2)) {
     await confirmGenesis(rpcUrl);
-    signatures.push(await multisig.rpc.proposalApprove({
+    signatures.push(await confirmSig(await multisig.rpc.proposalApprove({
       connection,
       feePayer: payer,
       multisigPda,
       transactionIndex,
       member,
-    }));
+    })));
   }
   await confirmGenesis(rpcUrl);
   signatures.push(await multisig.rpc.vaultTransactionExecute({
@@ -246,16 +272,22 @@ async function sendSetup(gate, program) {
   const payerSigner = await createKeyPairSignerFromBytes(payerBytes);
   const signatures = {};
 
-  const mintAccount = await newSigner();
+  const saved = await loadSavedAccounts();
+  const resumed = saved.mint ? null : await resumeFromChain(connection);
+  const mintAccount = saved.mint || resumed?.mint || await newSigner();
   const mintSigner = mintAccount.signer;
   const scopeAccounts = {
-    mappings: await newSigner(),
-    prices: await newSigner(),
-    twaps: await newSigner(),
-    metadata: await newSigner(),
+    mappings: saved.mappings || resumed?.mappings || await newSigner(),
+    prices: saved.prices || resumed?.prices || await newSigner(),
+    twaps: saved.twaps || resumed?.twaps || await newSigner(),
+    metadata: saved.metadata || resumed?.metadata || await newSigner(),
   };
-  const marketAccount = await newSigner();
-  const reserveAccount = await newSigner();
+  const marketAccount = saved.market || await newSigner();
+  const reserveAccount = saved.reserve || await newSigner();
+  saveAccounts({ mint: mintAccount, ...scopeAccounts, market: marketAccount, reserve: reserveAccount });
+  const mintInfo = await connection.getAccountInfo(new PublicKey(mintSigner.address));
+  const scopeInfo = await connection.getAccountInfo(new PublicKey(scopeAccounts.prices.address));
+  const marketInfo = await connection.getAccountInfo(new PublicKey(marketAccount.address));
   const [marketAuthority] = await klend.lendingMarketAuthPda(marketAccount.address, address(KLEND_PROGRAM));
   const reserveAccounts = await klend.reservePdas(address(KLEND_PROGRAM), reserveAccount.address);
   const pins = {
@@ -274,7 +306,7 @@ async function sendSetup(gate, program) {
   buildDevnetVault(program);
 
   const mintSpace = 82;
-  signatures.mint = await sendIxs(connection, gate.rpc, payer, [
+  if (!mintInfo) signatures.mint = await sendIxs(connection, gate.rpc, payer, [
     getCreateAccountInstruction({
       payer: payerSigner,
       newAccount: mintSigner,
@@ -294,20 +326,23 @@ async function sendSetup(gate, program) {
     mint: mintSigner.address,
     tokenProgram: TOKEN_PROGRAM_ADDRESS,
   });
-  signatures.mintTokens = await sendIxs(connection, gate.rpc, payer, [
-    getCreateAssociatedTokenInstruction({
-      payer: payerSigner,
-      ata: payerAta,
-      owner: payerSigner.address,
-      mint: mintSigner.address,
-    }),
-    getMintToInstruction({
-      mint: mintSigner.address,
-      token: payerAta,
-      mintAuthority: payerSigner.address,
-      amount: 1_000_000_000n,
-    }),
-  ]);
+  const payerAtaInfo = await connection.getAccountInfo(new PublicKey(payerAta));
+  if (!payerAtaInfo) {
+    signatures.mintTokens = await sendIxs(connection, gate.rpc, payer, [
+      getCreateAssociatedTokenInstruction({
+        payer: payerSigner,
+        ata: payerAta,
+        owner: payerSigner.address,
+        mint: mintSigner.address,
+      }),
+      getMintToInstruction({
+        mint: mintSigner.address,
+        token: payerAta,
+        mintAuthority: payerSigner.address,
+        amount: 1_000_000_000n,
+      }),
+    ]);
+  }
 
   for (const [name, space] of [
     ['mappings', Number(ORACLE_MAPPINGS_LEN)],
@@ -315,6 +350,7 @@ async function sendSetup(gate, program) {
     ['twaps', Number(ORACLE_TWAPS_LEN)],
     ['metadata', Number(TOKEN_METADATAS_LEN)],
   ]) {
+    if (scopeInfo) continue;
     signatures[`scope-${name}`] = await sendIxs(connection, gate.rpc, payer, [
       getCreateAccountInstruction({
         payer: payerSigner,
@@ -329,7 +365,7 @@ async function sendSetup(gate, program) {
     programAddress: address(SCOPE_PROGRAM),
     seeds: [Buffer.from('conf'), Buffer.from(FEED_NAME)],
   });
-  signatures.scopeInit = await sendIxs(connection, gate.rpc, payer, [
+  if (!scopeInfo) signatures.scopeInit = await sendIxs(connection, gate.rpc, payer, [
     getInitializeInstruction({
       admin: payerSigner,
       configuration,
@@ -344,39 +380,41 @@ async function sendSetup(gate, program) {
   const priceBytes = Buffer.alloc(20);
   priceBytes.writeBigUInt64LE(1n, 0);
   priceBytes.writeBigUInt64LE(0n, 8);
-  signatures.scopeMap = await sendIxs(connection, gate.rpc, payer, [
-    getUpdateMappingAndMetadataInstruction({
-      admin: payerSigner,
-      configuration,
-      oracleMappings: scopeAccounts.mappings.address,
-      tokensMetadata: scopeAccounts.metadata.address,
-      oraclePrices: scopeAccounts.prices.address,
-      oracleTwaps: scopeAccounts.twaps.address,
-      feedName: FEED_NAME,
-      updates: [{
-        entryId: 0,
-        updates: [
-          { __kind: 'MappingConfig', priceType: 41, genericData: priceBytes },
-          { __kind: 'MetadataName', fields: ['USDC'] },
-          { __kind: 'MetadataMaxPriceAgeSlots', fields: [1_000_000n] },
-        ],
-      }],
-    }, { programAddress: address(SCOPE_PROGRAM) }),
-  ]);
-  signatures.scopeRefresh = await sendIxs(connection, gate.rpc, payer, [
-    getRefreshPriceListInstruction({
-      oraclePrices: scopeAccounts.prices.address,
-      oracleMappings: scopeAccounts.mappings.address,
-      oracleTwaps: scopeAccounts.twaps.address,
-      instructionSysvarAccountInfo: address('Sysvar1nstructions1111111111111111111111111'),
-      tokens: [0],
-    }, { programAddress: address(SCOPE_PROGRAM) }),
-  ]);
+  const scopeMapIx = toWeb3Ix(getUpdateMappingAndMetadataInstruction({
+    admin: payerSigner,
+    configuration,
+    oracleMappings: scopeAccounts.mappings.address,
+    tokensMetadata: scopeAccounts.metadata.address,
+    oraclePrices: scopeAccounts.prices.address,
+    oracleTwaps: scopeAccounts.twaps.address,
+    feedName: FEED_NAME,
+    updates: [{
+      entryId: 0,
+      updates: [
+        { __kind: 'MappingConfig', priceType: 23, genericData: priceBytes },
+        { __kind: 'MetadataName', fields: ['USDC'] },
+        { __kind: 'MetadataMaxPriceAgeSlots', fields: [1_000_000n] },
+      ],
+    }],
+  }, { programAddress: address(SCOPE_PROGRAM) }));
+  // FixedPrice does not read a price account. Scope still requires the program id as that remaining account.
+  scopeMapIx.keys.push({ pubkey: new PublicKey(SCOPE_PROGRAM), isSigner: false, isWritable: false });
+  signatures.scopeMap = await sendIxs(connection, gate.rpc, payer, [scopeMapIx]);
+  const scopeRefreshIx = toWeb3Ix(getRefreshPriceListInstruction({
+    oraclePrices: scopeAccounts.prices.address,
+    oracleMappings: scopeAccounts.mappings.address,
+    oracleTwaps: scopeAccounts.twaps.address,
+    instructionSysvarAccountInfo: address('Sysvar1nstructions1111111111111111111111111'),
+    tokens: [0],
+  }, { programAddress: address(SCOPE_PROGRAM) }));
+  // Refresh requires one remaining account per token, even when the mapping account is unset.
+  scopeRefreshIx.keys.push({ pubkey: new PublicKey(SCOPE_PROGRAM), isSigner: false, isWritable: false });
+  signatures.scopeRefresh = await sendIxs(connection, gate.rpc, payer, [scopeRefreshIx]);
 
   const manager = new klend.KaminoManager(rpc, 400, address(KLEND_PROGRAM), undefined, undefined, address(FARMS_PROGRAM));
   const marketSize = klend.LendingMarket.layout.span + 8;
   const [marketAuthorityForInit] = await klend.lendingMarketAuthPda(marketAccount.address, address(KLEND_PROGRAM));
-  signatures.market = await sendIxs(connection, gate.rpc, payer, [
+  if (!marketInfo) signatures.market = await sendIxs(connection, gate.rpc, payer, [
     getCreateAccountInstruction({
       payer: payerSigner,
       newAccount: marketAccount.signer,
@@ -429,15 +467,18 @@ async function sendSetup(gate, program) {
     assetConfig,
     reserveKeypair,
   });
-  signatures.reserveCreate = await sendIxs(
-    connection,
-    gate.rpc,
-    payer,
-    reserve.createReserveIxs,
-    [reserveAccount.keypair],
-  );
-  for (const [index, update] of reserve.configUpdateIxs.entries()) {
-    signatures[`reserveConfig${index}`] = await sendIxs(connection, gate.rpc, payer, [update.ix]);
+  const reserveInfo = await connection.getAccountInfo(new PublicKey(reserveAccount.address));
+  if (!reserveInfo) {
+    signatures.reserveCreate = await sendIxs(
+      connection,
+      gate.rpc,
+      payer,
+      reserve.createReserveIxs,
+      [reserveAccount.keypair],
+    );
+    for (const [index, update] of reserve.configUpdateIxs.entries()) {
+      signatures[`reserveConfig${index}`] = await sendIxs(connection, gate.rpc, payer, [update.ix]);
+    }
   }
 
   const reserveState = await klend.Reserve.fetch(rpc, reserve.reserveAddress, address(KLEND_PROGRAM));
@@ -451,17 +492,22 @@ async function sendSetup(gate, program) {
 
   await confirmGenesis(gate.rpc);
   const programKey = program.programKeyPath;
-  const deployed = spawnSync('solana', [
-    'program', 'deploy',
-    join(ROOT, 'programs/veriyield-vault/target/deploy/veriyield_vault.so'),
-    '--program-id', programKey,
-    '--keypair', gate.keyPath,
-    '--url', gate.rpc,
-  ], { encoding: 'utf8', env: { ...process.env, PATH: `${homedir()}/.local/share/solana/install/active_release/bin:${process.env.PATH}` } });
-  if (deployed.status !== 0) {
-    throw new Error(deployed.stderr || deployed.stdout || 'program deploy failed');
+  const programInfo = await connection.getAccountInfo(new PublicKey(program.programId));
+  if (!programInfo) {
+    const deployed = spawnSync('solana', [
+      'program', 'deploy',
+      join(ROOT, 'programs/veriyield-vault/target/deploy/veriyield_vault.so'),
+      '--program-id', programKey,
+      '--keypair', gate.keyPath,
+      '--url', gate.rpc,
+    ], { encoding: 'utf8', env: { ...process.env, PATH: `${homedir()}/.local/share/solana/install/active_release/bin:${process.env.PATH}` } });
+    if (deployed.status !== 0) {
+      throw new Error(deployed.stderr || deployed.stdout || 'program deploy failed');
+    }
+    signatures.deploy = (deployed.stdout.match(/Signature: (\S+)/) || [])[1] || 'deployed';
+  } else {
+    signatures.deploy = 'already-deployed';
   }
-  signatures.deploy = (deployed.stdout.match(/Signature: (\S+)/) || [])[1] || 'deployed';
 
   const member2 = await loadOrCreateMember('member-2.json');
   const member3 = await loadOrCreateMember('member-3.json');
@@ -478,10 +524,12 @@ async function sendSetup(gate, program) {
       ]);
     }
   }
-  const adminSquad = await createSquads(connection, gate.rpc, payer, members.map((item) => item.publicKey), 0, 'admin');
-  const upgradeSquad = await createSquads(connection, gate.rpc, payer, members.map((item) => item.publicKey), 72 * 60 * 60, 'upgrade');
-  signatures.adminSquad = adminSquad.signature;
-  signatures.upgradeSquad = upgradeSquad.signature;
+  const savedSquads = loadSavedSquads();
+  const adminSquad = savedSquads.admin || await createSquads(connection, gate.rpc, payer, members.map((item) => item.publicKey), 0, 'admin');
+  const upgradeSquad = savedSquads.upgrade || await createSquads(connection, gate.rpc, payer, members.map((item) => item.publicKey), 72 * 60 * 60, 'upgrade');
+  saveSquads({ admin: adminSquad, upgrade: upgradeSquad });
+  signatures.adminSquad = adminSquad.signature || 'already-created';
+  signatures.upgradeSquad = upgradeSquad.signature || 'already-created';
 
   const programId = new PublicKey(program.programId);
   const mint = new PublicKey(pins.usdcMint);
@@ -500,7 +548,8 @@ async function sendSetup(gate, program) {
     new PublicKey(pins.reserve).toBuffer(),
     u64(5_000_000n),
   ]);
-  signatures.initialize = await sendIxs(connection, gate.rpc, payer, [
+  const vaultInfo = await connection.getAccountInfo(vault);
+  if (!vaultInfo) signatures.initialize = await sendIxs(connection, gate.rpc, payer, [
     new TransactionInstruction({
       programId,
       keys: [
@@ -518,6 +567,7 @@ async function sendSetup(gate, program) {
         { pubkey: deadShares, isSigner: false, isWritable: true },
         { pubkey: new PublicKey(TOKEN_PROGRAM_ADDRESS), isSigner: false, isWritable: false },
         { pubkey: new PublicKey('11111111111111111111111111111111'), isSigner: false, isWritable: false },
+        { pubkey: new PublicKey('SysvarRent111111111111111111111111111111111'), isSigner: false, isWritable: false },
       ],
       data: initData,
     }),
@@ -538,7 +588,18 @@ async function sendSetup(gate, program) {
     ],
     data: ctokenDisc,
   });
-  signatures.initCtoken = await squadsExecute(connection, gate.rpc, payer, members, adminSquad, [ctokenIx]);
+  const adminVaultBalance = await connection.getBalance(new PublicKey(adminSquad.vaultPda));
+  if (adminVaultBalance < 5_000_000) {
+    signatures.fundAdminVault = await sendIxs(connection, gate.rpc, payer, [
+      require('@solana/web3.js').SystemProgram.transfer({
+        fromPubkey: payer.publicKey,
+        toPubkey: new PublicKey(adminSquad.vaultPda),
+        lamports: 20_000_000,
+      }),
+    ]);
+  }
+  const ctokenInfo = await connection.getAccountInfo(vaultCtoken);
+  if (!ctokenInfo) signatures.initCtoken = await squadsExecute(connection, gate.rpc, payer, members, adminSquad, [ctokenIx]);
 
   const rehearsal = {
     cluster: 'devnet',
@@ -589,6 +650,73 @@ function u64(value) {
   const buf = Buffer.alloc(8);
   buf.writeBigUInt64LE(BigInt(value));
   return buf;
+}
+
+function squadsFile() {
+  return join(KEY_DIR, 'setup-squads.json');
+}
+
+function loadSavedSquads() {
+  const path = squadsFile();
+  if (!existsSync(path)) return {};
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+function saveSquads(squads) {
+  mkdirSync(KEY_DIR, { recursive: true, mode: 0o700 });
+  writeFileSync(squadsFile(), `${JSON.stringify(squads, null, 2)}\n`, { mode: 0o600 });
+}
+
+function accountFile() {
+  return join(KEY_DIR, 'setup-accounts.json');
+}
+
+async function loadSavedAccounts() {
+  const path = accountFile();
+  if (!existsSync(path)) return {};
+  const raw = JSON.parse(readFileSync(path, 'utf8'));
+  const loaded = {};
+  for (const [name, secret] of Object.entries(raw)) {
+    const keypair = Keypair.fromSecretKey(Uint8Array.from(secret));
+    const signer = await createKeyPairSignerFromBytes(keypair.secretKey);
+    loaded[name] = { keypair, signer, address: signer.address };
+  }
+  return loaded;
+}
+
+function saveAccounts(accounts) {
+  mkdirSync(KEY_DIR, { recursive: true, mode: 0o700 });
+  const path = accountFile();
+  const raw = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
+  for (const [name, account] of Object.entries(accounts)) {
+    if (account.keypair) raw[name] = Array.from(account.keypair.secretKey);
+  }
+  writeFileSync(path, JSON.stringify(raw), { mode: 0o600 });
+}
+
+async function resumeFromChain(connection) {
+  const pinsPath = join(ROOT, 'programs/veriyield-vault/devnet-pins.json');
+  if (!existsSync(pinsPath)) return null;
+  const pins = JSON.parse(readFileSync(pinsPath, 'utf8'));
+  const mintInfo = await connection.getAccountInfo(new PublicKey(pins.usdcMint));
+  const pricesInfo = await connection.getAccountInfo(new PublicKey(pins.scopePrices));
+  if (!mintInfo || !pricesInfo) return null;
+  const [configuration] = await getProgramDerivedAddress({
+    programAddress: address(SCOPE_PROGRAM),
+    seeds: [Buffer.from('conf'), Buffer.from(FEED_NAME)],
+  });
+  const configInfo = await connection.getAccountInfo(new PublicKey(configuration));
+  if (!configInfo) return null;
+  const data = configInfo.data;
+  const readKey = (offset) => new PublicKey(data.subarray(offset, offset + 32)).toBase58();
+  const placeholder = (value) => ({ keypair: null, signer: { address: value }, address: value });
+  return {
+    mint: placeholder(pins.usdcMint),
+    mappings: placeholder(readKey(8 + 32)),
+    prices: placeholder(pins.scopePrices),
+    metadata: placeholder(readKey(8 + 32 * 3)),
+    twaps: placeholder(readKey(8 + 32 * 4)),
+  };
 }
 
 async function newSigner() {

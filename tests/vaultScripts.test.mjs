@@ -364,6 +364,11 @@ test('devnet setup refuses mainnet, a wrong genesis, and a missing key', async (
     assert.match(plan.stdout, /"pinsWritten": false/);
     assert.match(plan.stdout, new RegExp(programId));
     assert.match(plan.stdout, /"peakSol":/);
+    const setupSource = await import('node:fs').then((fs) => fs.readFileSync('scripts/solana-vault-devnet-setup.mjs', 'utf8'));
+    assert.match(setupSource, /priceType: 23/);
+    assert.match(setupSource, /FixedPrice does not read a price account/);
+    assert.match(setupSource, /one remaining account per token/);
+    assert.match(setupSource, /buildDevnetVault\(program\);[\s\S]*signatures\.mint/);
   } finally {
     okServer.close();
   }

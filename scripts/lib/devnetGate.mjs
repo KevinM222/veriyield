@@ -9,15 +9,28 @@ export const DEVNET_RPC = 'https://api.devnet.solana.com';
 const GENESIS_TIMEOUT_MS = Number(process.env.SOLANA_GENESIS_TIMEOUT_MS || 10_000);
 
 export async function genesisHash(rpc) {
-  const response = await fetch(rpc, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getGenesisHash' }),
-    signal: AbortSignal.timeout(GENESIS_TIMEOUT_MS),
-  });
-  const body = await response.json();
-  if (!body?.result) throw new Error('genesis hash unavailable');
-  return body.result;
+  let lastError;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      const response = await fetch(rpc, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getGenesisHash' }),
+        signal: AbortSignal.timeout(GENESIS_TIMEOUT_MS),
+      });
+      if (response.status === 429) {
+        await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+        continue;
+      }
+      const body = await response.json();
+      if (!body?.result) throw new Error('genesis hash unavailable');
+      return body.result;
+    } catch (error) {
+      lastError = error;
+      await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+    }
+  }
+  throw lastError || new Error('genesis hash unavailable');
 }
 
 export function refuseMainnetRpc(rpc) {
