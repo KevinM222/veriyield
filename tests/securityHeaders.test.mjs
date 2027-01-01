@@ -73,6 +73,6 @@ test('next.config sends the report-only CSP and Report-To, and no enforced CSP',
   const ro = headers.find((h) => h.key === 'Content-Security-Policy-Report-Only').value;
   assert.ok(ro.includes('report-uri /api/csp-report'));
   assert.equal(typeof nextConfig.webpack, 'function');
-  const cfg = nextConfig.webpack({ resolve: { fallback: {} } });
+  const cfg = nextConfig.webpack({ resolve: { fallback: {} }, module: { rules: [] } });
   assert.deepEqual(Object.keys(cfg.resolve.fallback).sort(), ['@x402/core/client', '@x402/evm', '@x402/svm', '@x402/svm/exact/client', 'fs', 'net', 'tls']);
 });

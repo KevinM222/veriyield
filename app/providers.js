@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { WagmiProvider, fallback, http, useChainId } from 'wagmi';
-import { base, baseSepolia, mainnet, arbitrum, optimism, polygon, avalanche, robinhood } from 'wagmi/chains';
+import { base, baseSepolia, mainnet, arbitrum, optimism, polygon, avalanche, robinhood, sepolia, arbitrumSepolia, optimismSepolia, avalancheFuji, polygonAmoy } from 'wagmi/chains';
+import deploymentMenuTestnets from './menuTestnetsData';
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RainbowKitProvider, getDefaultConfig } from '@rainbow-me/rainbowkit';
 import '@rainbow-me/rainbowkit/styles.css';
@@ -37,6 +38,21 @@ const robinhoodChain = {
 };
 
 const chains = [base, mainnet, arbitrum, optimism, polygon, avalanche, robinhoodChain, baseSepolia];
+
+// Newly live testnets from contracts/deployments/index.json (read at build time),
+// appended after Base Sepolia. Empty while no other testnet stack is live.
+const MENU_TESTNET_CHAINS = {
+  11155111: sepolia,
+  421614: arbitrumSepolia,
+  11155420: optimismSepolia,
+  43113: avalancheFuji,
+  80002: polygonAmoy,
+};
+const menuTestnets = deploymentMenuTestnets
+  .filter((item) => MENU_TESTNET_CHAINS[item.chainId])
+  .map((item) => ({ ...item, chain: MENU_TESTNET_CHAINS[item.chainId] }));
+chains.push(...menuTestnets.map((item) => item.chain));
+const menuTestnetRpcUrls = new Map(menuTestnets.map((item) => [item.chainId, item.rpcUrls]));
 
 function SwitchNoticeLine() {
   const chainId = useChainId();
@@ -89,7 +105,10 @@ function getConfig() {
       chain.id,
       chain.id === robinhood.id && robinhoodRpc
         ? fallback([http(robinhoodRpc), http(ROBINHOOD_PUBLIC_RPC)])
-        : http(),
+        : menuTestnetRpcUrls.get(chain.id)?.length
+          // The chain's default RPC first, then the index row's rpcUrls as backups.
+          ? fallback([http(), ...menuTestnetRpcUrls.get(chain.id).map((url) => http(url))])
+          : http(),
     ])),
     ssr: true,
   });
