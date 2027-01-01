@@ -16,7 +16,10 @@ pub mod state;
 
 use instructions::*;
 
+#[cfg(not(feature = "devnet"))]
 declare_id!("Hg8sRWsUU5BsY2S3BJ3AwzwkesysVYjZTY6vR12QNQUL");
+#[cfg(feature = "devnet")]
+include!(concat!(env!("OUT_DIR"), "/devnet_program_id.rs"));
 
 #[program]
 pub mod veriyield_vault {

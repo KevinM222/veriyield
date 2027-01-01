@@ -10,10 +10,26 @@ const MAINNET_SCOPE_PROGRAM: &str = "HFn8GnPADiny6XqUoWE8uRPPxb29ikn4yTuPa9MF2fW
 
 fn main() {
     println!("cargo:rerun-if-env-changed=VAULT_DEVNET_PINS");
+    println!("cargo:rerun-if-env-changed=VAULT_DEVNET_PROGRAM_ID");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_DEVNET");
     if env::var("CARGO_FEATURE_DEVNET").is_err() {
         return;
     }
+    let program_id = env::var("VAULT_DEVNET_PROGRAM_ID").unwrap_or_else(|_| {
+        panic!("devnet feature requires VAULT_DEVNET_PROGRAM_ID from the devnet program keypair")
+    });
+    if !is_base58(&program_id) {
+        panic!("devnet program id is not a base58 address");
+    }
+    if program_id == "Hg8sRWsUU5BsY2S3BJ3AwzwkesysVYjZTY6vR12QNQUL" {
+        panic!("devnet build refuses the default program id");
+    }
+    let id_out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("devnet_program_id.rs");
+    fs::write(
+        id_out,
+        format!("anchor_lang::declare_id!(\"{program_id}\");\n"),
+    )
+    .expect("write devnet program id");
     let path = env::var("VAULT_DEVNET_PINS").unwrap_or_else(|_| {
         PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())
             .join("../../devnet-pins.json")

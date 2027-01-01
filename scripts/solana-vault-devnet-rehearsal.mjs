@@ -14,7 +14,7 @@ import {
   TOKEN_PROGRAM_ADDRESS,
 } from '@solana-program/token';
 import { getRefreshPriceListInstruction } from '../node_modules/@kamino-finance/scope-sdk/dist/@codegen/scope/instructions/refreshPriceList.js';
-import { assertDevnetReady, loadKeypairBytes } from './lib/devnetGate.mjs';
+import { assertDevnetReady, genesisHash, loadKeypairBytes } from './lib/devnetGate.mjs';
 
 const require = createRequire(new URL('../scripts/squads/package.json', import.meta.url));
 const { Connection, Keypair, PublicKey, Transaction, TransactionInstruction, TransactionMessage } = require('@solana/web3.js');
@@ -36,14 +36,15 @@ function plan() {
 }
 
 async function confirmGenesis(rpcUrl) {
-  const response = await fetch(rpcUrl, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getGenesisHash' }),
-  });
-  const body = await response.json();
-  if (body?.result !== 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG') {
+  const genesis = await genesisHash(rpcUrl);
+  if (genesis !== 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG') {
     throw new Error('RPC genesis hash is not devnet');
+  }
+}
+
+function requireDevnetIdl(idl) {
+  if (!idl.instructions?.some((ix) => ix.name === 'devnet_set_rebalance_limits')) {
+    throw new Error('rehearsal refuses an IDL without devnet_set_rebalance_limits');
   }
 }
 
@@ -176,9 +177,16 @@ async function runRehearsal(gate) {
   const payer = Keypair.fromSecretKey(loadKeypairBytes(gate.keyPath));
   const member2 = Keypair.fromSecretKey(loadKeypairBytes(join(homedir(), '.config', 'veriyield-devnet', 'member-2.json')));
   const members = [payer, member2];
-  const config = JSON.parse(readFileSync(join(ROOT, 'programs/veriyield-vault/devnet-rehearsal.json'), 'utf8'));
+  const configDir = join(homedir(), '.config', 'veriyield-devnet');
+  const config = JSON.parse(readFileSync(join(configDir, 'devnet-rehearsal.json'), 'utf8'));
   const pins = config.pins;
-  const idl = JSON.parse(readFileSync(join(ROOT, 'programs/veriyield-vault/target/idl/veriyield_vault.json'), 'utf8'));
+  const idlPath = process.env.VAULT_REHEARSAL_IDL
+    || join(ROOT, 'programs/veriyield-vault/target/idl/veriyield_vault.json');
+  const idl = JSON.parse(readFileSync(idlPath, 'utf8'));
+  requireDevnetIdl(idl);
+  if (idl.address && idl.address !== config.programId) {
+    throw new Error('rehearsal IDL program id does not match the devnet config');
+  }
   const programId = new PublicKey(config.programId);
   const mint = new PublicKey(config.mint);
   const scopeInfo = await connection.getAccountInfo(new PublicKey(pins.scopePrices));
@@ -245,7 +253,7 @@ async function runRehearsal(gate) {
   };
 
   // Scope mappings and twaps are read from the prices account header and the setup config.
-  const setup = JSON.parse(readFileSync(join(ROOT, 'programs/veriyield-vault/devnet-rehearsal.json'), 'utf8'));
+  const setup = config;
   const refresh = await refreshIx(pins.scopePrices, mappings.toBase58(), setup.scopeTwaps);
 
   const depositSig = await sendIxs(connection, gate.rpc, payer, [
@@ -362,12 +370,17 @@ async function runRehearsal(gate) {
   }
   results.push({ step: 'early keeper execute rejected', ok: earlyExecute.failed, message: earlyExecute.message });
 
-  writeFileSync(join(ROOT, 'programs/veriyield-vault/devnet-rehearsal-results.json'), `${JSON.stringify(results, null, 2)}\n`);
+  writeFileSync(join(configDir, 'devnet-rehearsal-results.json'), `${JSON.stringify(results, null, 2)}\n`);
   return results;
 }
 
 async function main() {
   const gate = await assertDevnetReady({ send: SEND, label: 'rehearsal' });
+  const idlPath = process.env.VAULT_REHEARSAL_IDL
+    || join(ROOT, 'programs/veriyield-vault/target/idl/veriyield_vault.json');
+  if (SEND) {
+    requireDevnetIdl(JSON.parse(readFileSync(idlPath, 'utf8')));
+  }
   if (!SEND) {
     console.log(JSON.stringify({
       dryRun: true,

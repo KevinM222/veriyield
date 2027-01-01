@@ -5,7 +5,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +28,7 @@ import scopeSdk from '@kamino-finance/scope-sdk';
 import { getInitializeInstruction } from '../node_modules/@kamino-finance/scope-sdk/dist/@codegen/scope/instructions/initialize.js';
 import { getUpdateMappingAndMetadataInstruction } from '../node_modules/@kamino-finance/scope-sdk/dist/@codegen/scope/instructions/updateMappingAndMetadata.js';
 import { getRefreshPriceListInstruction } from '../node_modules/@kamino-finance/scope-sdk/dist/@codegen/scope/instructions/refreshPriceList.js';
-import { assertDevnetReady, loadKeypairBytes } from './lib/devnetGate.mjs';
+import { assertDevnetReady, genesisHash, loadKeypairBytes } from './lib/devnetGate.mjs';
 
 const { ORACLE_MAPPINGS_LEN, ORACLE_PRICES_LEN, ORACLE_TWAPS_LEN, TOKEN_METADATAS_LEN } = scopeSdk;
 
@@ -76,6 +76,7 @@ function estimate() {
     accountLamports: accounts,
     feeLamports: fees,
     peakLamports: peak,
+    peakSol: peak / 1_000_000_000,
     netLamports: netAfterBufferClose,
     fiveSolLamports: 5_000_000_000,
     fiveSolEnough: peak < 5_000_000_000,
@@ -115,15 +116,26 @@ function toWeb3Ix(ix) {
 }
 
 async function confirmGenesis(rpcUrl) {
-  const response = await fetch(rpcUrl, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getGenesisHash' }),
-  });
-  const body = await response.json();
-  if (body?.result !== 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG') {
+  const genesis = await genesisHash(rpcUrl);
+  if (genesis !== 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG') {
     throw new Error('RPC genesis hash is not devnet');
   }
+}
+
+function resolveProgramId() {
+  const programKeyPath = process.env.SOLANA_DEVNET_PROGRAM_KEYPAIR || '';
+  if (!programKeyPath || !existsSync(programKeyPath)) {
+    throw new Error('setup requires an existing SOLANA_DEVNET_PROGRAM_KEYPAIR file');
+  }
+  const programId = Keypair.fromSecretKey(loadKeypairBytes(programKeyPath)).publicKey.toBase58();
+  if (programId === 'Hg8sRWsUU5BsY2S3BJ3AwzwkesysVYjZTY6vR12QNQUL') {
+    throw new Error('devnet program keypair must not use the default program id');
+  }
+  const expected = process.env.VAULT_DEVNET_PROGRAM_ID || programId;
+  if (expected !== programId) {
+    throw new Error('devnet program keypair pubkey does not match VAULT_DEVNET_PROGRAM_ID');
+  }
+  return { programKeyPath, programId };
 }
 
 async function sendIxs(connection, rpcUrl, payer, ixs, extraSigners = []) {
@@ -221,7 +233,7 @@ async function squadsExecute(connection, rpcUrl, payer, members, squad, innerIxs
   return signatures;
 }
 
-async function sendSetup(gate) {
+async function sendSetup(gate, program) {
   const rpc = createSolanaRpc(gate.rpc);
   const connection = new Connection(gate.rpc, 'confirmed');
   const payerBytes = loadKeypairBytes(gate.keyPath);
@@ -421,14 +433,22 @@ async function sendSetup(gate) {
   const built = spawnSync('npm', ['run', 'build:vault:devnet'], {
     cwd: ROOT,
     encoding: 'utf8',
-    env: { ...process.env, VAULT_DEVNET_PINS: join(ROOT, 'programs/veriyield-vault/devnet-pins.json') },
+    env: {
+      ...process.env,
+      VAULT_DEVNET_PINS: join(ROOT, 'programs/veriyield-vault/devnet-pins.json'),
+      VAULT_DEVNET_PROGRAM_ID: program.programId,
+    },
   });
   if (built.status !== 0) {
     throw new Error(built.stderr || built.stdout || 'devnet vault build failed');
   }
+  const builtIdl = JSON.parse(readFileSync(join(ROOT, 'programs/veriyield-vault/target/idl/veriyield_vault.json'), 'utf8'));
+  if (builtIdl.address !== program.programId) {
+    throw new Error('devnet build program id does not match the program keypair');
+  }
 
   await confirmGenesis(gate.rpc);
-  const programKey = join(ROOT, 'programs/veriyield-vault/keys/program-keypair.json');
+  const programKey = program.programKeyPath;
   const deployed = spawnSync('solana', [
     'program', 'deploy',
     join(ROOT, 'programs/veriyield-vault/target/deploy/veriyield_vault.so'),
@@ -461,7 +481,7 @@ async function sendSetup(gate) {
   signatures.adminSquad = adminSquad.signature;
   signatures.upgradeSquad = upgradeSquad.signature;
 
-  const programId = new PublicKey('Hg8sRWsUU5BsY2S3BJ3AwzwkesysVYjZTY6vR12QNQUL');
+  const programId = new PublicKey(program.programId);
   const mint = new PublicKey(pins.usdcMint);
   const [vault] = PublicKey.findProgramAddressSync([Buffer.from('vault'), mint.toBuffer()], programId);
   const [vaultAuthority] = PublicKey.findProgramAddressSync([Buffer.from('authority'), mint.toBuffer()], programId);
@@ -536,7 +556,8 @@ async function sendSetup(gate) {
     scopeTwaps: scopeAccounts.twaps.address,
     scopeMappings: scopeAccounts.mappings.address,
   };
-  writeFileSync(join(ROOT, 'programs/veriyield-vault/devnet-rehearsal.json'), `${JSON.stringify(rehearsal, null, 2)}\n`);
+  mkdirSync(KEY_DIR, { recursive: true, mode: 0o700 });
+  writeFileSync(join(KEY_DIR, 'devnet-rehearsal.json'), `${JSON.stringify(rehearsal, null, 2)}\n`);
   return { signatures, pins, rehearsal };
 }
 
@@ -566,6 +587,7 @@ async function loadOrCreateMember(name) {
 
 async function main() {
   const gate = await assertDevnetReady({ send: SEND, label: 'setup' });
+  const program = resolveProgramId();
   const rentEstimate = estimate();
   if (!SEND) {
     console.log(JSON.stringify({
@@ -573,6 +595,7 @@ async function main() {
       cluster: gate.cluster,
       genesis: gate.genesis,
       keyPresent: true,
+      programId: program.programId,
       pinsFile: 'programs/veriyield-vault/devnet-pins.json',
       pinsWritten: false,
       rent: rentEstimate,
@@ -580,7 +603,7 @@ async function main() {
     }, null, 2));
     return;
   }
-  const result = await sendSetup(gate);
+  const result = await sendSetup(gate, program);
   console.log(JSON.stringify({
     dryRun: false,
     cluster: gate.cluster,

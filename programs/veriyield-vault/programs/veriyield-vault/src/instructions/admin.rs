@@ -64,8 +64,6 @@ pub fn pause(ctx: Context<GuardianPause>) -> Result<()> {
     Ok(())
 }
 
-/// Removal is immediate for the admin and the guardian. Adding or changing
-/// the keeper goes through `propose_config`.
 /// Devnet rehearsal only. The 72h config delay cannot elapse in one run, and
 /// the mainnet binary does not include this instruction.
 #[cfg(feature = "devnet")]
@@ -78,9 +76,18 @@ pub fn devnet_set_rebalance_limits(
     require!(min_idle_buffer > 0, VaultError::InvalidIdleBuffer);
     ctx.accounts.vault.rebalance_max_per_call = max_per_call;
     ctx.accounts.vault.min_idle_buffer = min_idle_buffer;
+    emit!(crate::events::ConfigEvent {
+        vault: ctx.accounts.vault.key(),
+        actor: ctx.accounts.admin.key(),
+        action: ACTION_SET_REBALANCE_LIMITS,
+        pubkey_value: Pubkey::default(),
+        u64_value: max_per_call,
+    });
     Ok(())
 }
 
+/// Removal is immediate for the admin and the guardian. Adding or changing
+/// the keeper goes through `propose_config`.
 pub fn remove_keeper(ctx: Context<GuardianPause>) -> Result<()> {
     let signer = ctx.accounts.guardian.key();
     require!(

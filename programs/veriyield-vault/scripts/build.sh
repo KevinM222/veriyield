@@ -21,6 +21,10 @@ if [[ "${VAULT_DEVNET:-}" == "1" ]]; then
     echo "release build refuses the devnet feature" >&2
     exit 1
   fi
+  if [[ -z "${VAULT_DEVNET_PROGRAM_ID:-}" ]]; then
+    echo "devnet build requires VAULT_DEVNET_PROGRAM_ID" >&2
+    exit 1
+  fi
   FEATURES+=(devnet)
 fi
 if [[ "${VAULT_MAINNET:-}" == "1" && "${VAULT_DEVNET:-}" == "1" ]]; then

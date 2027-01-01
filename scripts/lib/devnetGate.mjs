@@ -21,8 +21,20 @@ export async function genesisHash(rpc) {
 }
 
 export function refuseMainnetRpc(rpc) {
-  const lowered = String(rpc || '').toLowerCase();
-  if (lowered.includes('mainnet')) {
+  let parsed;
+  try {
+    parsed = new URL(rpc);
+  } catch {
+    throw new Error('RPC URL is invalid');
+  }
+  const host = parsed.hostname.toLowerCase();
+  const target = `${host}${parsed.pathname}${parsed.search}`.toLowerCase();
+  if (
+    host === 'api.mainnet-beta.solana.com'
+    || host.endsWith('.mainnet-beta.solana.com')
+    || target.includes('mainnet-beta')
+    || target.includes('mainnet')
+  ) {
     throw new Error('refusing a mainnet RPC');
   }
 }

@@ -46,6 +46,17 @@ test('devnet rehearsal refuses a missing key and stays a dry run', async () => {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   try {
+    const mainnetIdl = join(dir, 'mainnet-idl.json');
+    writeFileSync(mainnetIdl, JSON.stringify({ address: 'Hg8sRWsUU5BsY2S3BJ3AwzwkesysVYjZTY6vR12QNQUL', instructions: [{ name: 'deposit' }] }));
+    const refusedIdl = await runAsync('scripts/solana-vault-devnet-rehearsal.mjs', ['--send'], {
+      SOLANA_CLUSTER: 'devnet',
+      SOLANA_DEVNET_KEYPAIR: keyPath,
+      SOLANA_RPC_URL: `http://127.0.0.1:${port}`,
+      VAULT_ALLOW_SEND: '1',
+      VAULT_REHEARSAL_IDL: mainnetIdl,
+    });
+    assert.notEqual(refusedIdl.status, 0);
+    assert.match(refusedIdl.stderr, /devnet_set_rebalance_limits/);
     const blocked = await runAsync('scripts/solana-vault-devnet-rehearsal.mjs', ['--send'], {
       SOLANA_CLUSTER: 'devnet',
       SOLANA_DEVNET_KEYPAIR: keyPath,
@@ -267,6 +278,10 @@ test('devnet setup refuses mainnet, a wrong genesis, and a missing key', async (
   const dir = mkdtempSync(join(tmpdir(), 'vault-devnet-setup-'));
   const keyPath = join(dir, 'devnet-key.json');
   writeFileSync(keyPath, '[]');
+  const programKeyPath = join(dir, 'devnet-program.json');
+  const programKey = require('@solana/web3.js').Keypair.generate();
+  writeFileSync(programKeyPath, JSON.stringify(Array.from(programKey.secretKey)));
+  const programId = programKey.publicKey.toBase58();
   const server = createServer((request, response) => {
     response.setHeader('content-type', 'application/json');
     response.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '11111111111111111111111111111111' }));
@@ -314,14 +329,33 @@ test('devnet setup refuses mainnet, a wrong genesis, and a missing key', async (
     });
     assert.notEqual(mainnetSend.status, 0);
     assert.match(mainnetSend.stderr, /SOLANA_CLUSTER=devnet|mainnet/);
+    const missingProgram = await runAsync('scripts/solana-vault-devnet-setup.mjs', [], {
+      SOLANA_CLUSTER: 'devnet',
+      SOLANA_DEVNET_KEYPAIR: keyPath,
+      SOLANA_RPC_URL: `http://127.0.0.1:${okPort}`,
+    });
+    assert.notEqual(missingProgram.status, 0);
+    assert.match(missingProgram.stderr, /SOLANA_DEVNET_PROGRAM_KEYPAIR/);
+    const mismatched = await runAsync('scripts/solana-vault-devnet-setup.mjs', [], {
+      SOLANA_CLUSTER: 'devnet',
+      SOLANA_DEVNET_KEYPAIR: keyPath,
+      SOLANA_DEVNET_PROGRAM_KEYPAIR: programKeyPath,
+      VAULT_DEVNET_PROGRAM_ID: '11111111111111111111111111111112',
+      SOLANA_RPC_URL: `http://127.0.0.1:${okPort}`,
+    });
+    assert.notEqual(mismatched.status, 0);
+    assert.match(mismatched.stderr, /does not match VAULT_DEVNET_PROGRAM_ID/);
     const plan = await runAsync('scripts/solana-vault-devnet-setup.mjs', [], {
       SOLANA_CLUSTER: 'devnet',
       SOLANA_DEVNET_KEYPAIR: keyPath,
+      SOLANA_DEVNET_PROGRAM_KEYPAIR: programKeyPath,
       SOLANA_RPC_URL: `http://127.0.0.1:${okPort}`,
     });
     assert.equal(plan.status, 0, plan.stderr);
     assert.match(plan.stdout, /"dryRun": true/);
     assert.match(plan.stdout, /"pinsWritten": false/);
+    assert.match(plan.stdout, new RegExp(programId));
+    assert.match(plan.stdout, /"peakSol":/);
   } finally {
     okServer.close();
   }
