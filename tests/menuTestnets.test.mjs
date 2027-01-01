@@ -94,3 +94,49 @@ test('Base Sepolia, mainnets and unknown chains are never added by the index', (
 test('a malformed index selects nothing', () => {
   for (const bad of [null, undefined, {}, { chains: 'nope' }, 42]) assert.deepEqual(selectMenuTestnets(bad), []);
 });
+
+function selectedRpcUrls(rpcUrls) {
+  return selectMenuTestnets(fixture([{ chainId: 421614, status: 'deployed', vault: VAULT, rpcUrls }]))[0].rpcUrls;
+}
+
+test('drops an RPC URL with user:pass@ credentials', () => {
+  assert.deepEqual(selectedRpcUrls([
+    'https://user:pass@rpc.example/',
+    'https://user@rpc.example/',
+    'https://:pass@rpc.example/',
+  ]), []);
+});
+
+test('drops an RPC URL with a ?apikey= query string', () => {
+  assert.deepEqual(selectedRpcUrls(['https://rpc.example/?apikey=X']), []);
+});
+
+test('drops an RPC URL with a fragment', () => {
+  assert.deepEqual(selectedRpcUrls(['https://rpc.example/#apikey=X']), []);
+});
+
+test('keeps a plain https RPC URL when other URLs are dropped', () => {
+  assert.deepEqual(selectedRpcUrls([
+    'https://user:pass@rpc.example/',
+    'https://rpc.example/ext/bc/C/rpc',
+    'https://other.example/?apikey=X',
+    'https://third.example/#fragment',
+  ]), ['https://rpc.example/ext/bc/C/rpc']);
+});
+
+test('the build loader emits only filtered menu testnets from the index', async () => {
+  const { createRequire } = await import('node:module');
+  const loader = createRequire(import.meta.url)('../config/menuTestnetsLoader.js');
+  const dependencies = [];
+  const output = await new Promise((resolve, reject) => {
+    loader.call({
+      addDependency(file) { dependencies.push(file); },
+      async() { return (error, result) => (error ? reject(error) : resolve(result)); },
+    });
+  });
+  assert.equal(output, `export default ${JSON.stringify(selectMenuTestnets(realIndex))};`);
+  assert.equal(dependencies.length, 2);
+  const source = readFileSync(new URL('../app/providers.js', import.meta.url), 'utf8');
+  assert.equal(source.includes('../contracts/deployments/index.json'), false);
+  assert.match(source, /from '.\/menuTestnetsData'/);
+});

@@ -62,6 +62,8 @@ A testnet joins the menu on the next deploy after its index row has all of the f
 - a real `vault` address (or `addresses.vault`), not the zero address
 - it is not retired
 
+The build sends the browser only the selected testnets and their plain https RPC URLs. RPC URLs with a username, a password, a query string or a fragment are dropped; the testnet still appears and uses its default RPC if no backup remains.
+
 When the Vault bot marks a deployed testnet stack in `index.json`, no app change is needed. The menu order of newly added testnets is fixed: Ethereum Sepolia, Arbitrum Sepolia, OP Sepolia, Avalanche Fuji, Polygon Amoy.
 
 To keep a live testnet out of the menu because it is not needed for testing, use either opt-out:

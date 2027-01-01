@@ -1,3 +1,4 @@
+const path = require('path');
 const { CONTENT_SECURITY_POLICY_REPORT_ONLY, REPORT_TO_HEADER } = require('./config/securityHeaders');
 
 /** @type {import('next').NextConfig} */
@@ -17,6 +18,11 @@ const nextConfig = {
     '/api/chain-status': ['./contracts/deployments/**/*'],
   },
   webpack: (config) => {
+    config.module.rules.push({
+      test: (file) => file === path.join(__dirname, 'app/menuTestnetsData.js'),
+      enforce: 'pre',
+      use: [path.join(__dirname, 'config/menuTestnetsLoader.js')],
+    });
     config.resolve.fallback = {
       ...config.resolve.fallback,
       '@x402/evm': false,

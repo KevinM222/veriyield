@@ -3,8 +3,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { WagmiProvider, fallback, http, useChainId } from 'wagmi';
 import { base, baseSepolia, mainnet, arbitrum, optimism, polygon, avalanche, robinhood, sepolia, arbitrumSepolia, optimismSepolia, avalancheFuji, polygonAmoy } from 'wagmi/chains';
-import deploymentsIndex from '../contracts/deployments/index.json';
-import { selectMenuTestnets } from './menuTestnets';
+import deploymentMenuTestnets from './menuTestnetsData';
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RainbowKitProvider, getDefaultConfig } from '@rainbow-me/rainbowkit';
 import '@rainbow-me/rainbowkit/styles.css';
@@ -49,7 +48,7 @@ const MENU_TESTNET_CHAINS = {
   43113: avalancheFuji,
   80002: polygonAmoy,
 };
-const menuTestnets = selectMenuTestnets(deploymentsIndex)
+const menuTestnets = deploymentMenuTestnets
   .filter((item) => MENU_TESTNET_CHAINS[item.chainId])
   .map((item) => ({ ...item, chain: MENU_TESTNET_CHAINS[item.chainId] }));
 chains.push(...menuTestnets.map((item) => item.chain));

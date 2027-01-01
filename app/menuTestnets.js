@@ -61,7 +61,9 @@ function httpsUrls(list) {
     if (typeof value !== "string") continue;
     const trimmed = value.trim();
     try {
-      if (new URL(trimmed).protocol !== "https:") continue;
+      const u = new URL(trimmed);
+      // Only plain public https URLs are sent to the browser.
+      if (u.protocol !== "https:" || u.username || u.password || u.search || u.hash) continue;
     } catch {
       continue;
     }
