@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   address,
@@ -124,13 +124,16 @@ async function confirmGenesis(rpcUrl) {
 
 function resolveProgramId() {
   const programKeyPath = process.env.SOLANA_DEVNET_PROGRAM_KEYPAIR || '';
-  if (!programKeyPath || !existsSync(programKeyPath)) {
+  if (!programKeyPath) {
     throw new Error('setup requires an existing SOLANA_DEVNET_PROGRAM_KEYPAIR file');
   }
-  const resolvedKey = realpathSync(programKeyPath);
-  const resolvedRoot = realpathSync(ROOT);
+  const resolvedKey = resolve(programKeyPath);
+  const resolvedRoot = resolve(ROOT);
   if (resolvedKey === resolvedRoot || resolvedKey.startsWith(`${resolvedRoot}/`)) {
     throw new Error('devnet program keypair must stay outside the repo');
+  }
+  if (!existsSync(programKeyPath)) {
+    throw new Error('setup requires an existing SOLANA_DEVNET_PROGRAM_KEYPAIR file');
   }
   const programId = Keypair.fromSecretKey(loadKeypairBytes(programKeyPath)).publicKey.toBase58();
   if (programId === 'Hg8sRWsUU5BsY2S3BJ3AwzwkesysVYjZTY6vR12QNQUL') {

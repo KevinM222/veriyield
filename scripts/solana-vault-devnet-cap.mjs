@@ -9,9 +9,10 @@ import {
   TOKEN_PROGRAM_ADDRESS,
 } from '@solana-program/token';
 import { getRefreshPriceListInstruction } from '../node_modules/@kamino-finance/scope-sdk/dist/@codegen/scope/instructions/refreshPriceList.js';
-import { assertDevnetReady } from './lib/devnetGate.mjs';
+import { assertDevnetReady, genesisHash } from './lib/devnetGate.mjs';
 
-const require = createRequire('/agent/repos/veriyield/scripts/squads/package.json');
+const require = createRequire(new URL('./squads/package.json', import.meta.url));
+const SEND = process.argv.includes('--send');
 const { Connection, Keypair, PublicKey, Transaction, TransactionInstruction, TransactionMessage, SystemProgram } = require('@solana/web3.js');
 const multisig = require('@sqds/multisig');
 
@@ -39,13 +40,8 @@ function vaultIx(idl, programId, name, accounts, data = Buffer.alloc(0)) {
 }
 
 async function confirmGenesis(rpc) {
-  const response = await fetch(rpc, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getGenesisHash' }),
-  });
-  const body = await response.json();
-  if (body.result !== 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG') throw new Error('not devnet');
+  const genesis = await genesisHash(rpc);
+  if (genesis !== 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG') throw new Error('not devnet');
 }
 
 async function sendIxs(connection, rpc, payer, ixs) {
@@ -109,7 +105,58 @@ async function squadsExecute(connection, rpc, payer, members, squad, innerIxs) {
   return signatures;
 }
 
-const gate = await assertDevnetReady({ send: true, label: 'cap vault' });
+async function landFailedExecute(connection, rpc, payer, members, squad, innerIxs) {
+  await confirmGenesis(rpc);
+  const multisigPda = new PublicKey(squad.multisigPda);
+  const account = await multisig.accounts.Multisig.fromAccountAddress(connection, multisigPda);
+  const transactionIndex = BigInt(account.transactionIndex.toString()) + 1n;
+  const message = new TransactionMessage({
+    payerKey: new PublicKey(squad.vaultPda),
+    recentBlockhash: (await connection.getLatestBlockhash('confirmed')).blockhash,
+    instructions: innerIxs,
+  });
+  const confirm = async (signature) => {
+    const latest = await connection.getLatestBlockhash('confirmed');
+    await connection.confirmTransaction({ signature, ...latest }, 'confirmed');
+    return signature;
+  };
+  await confirm(await multisig.rpc.vaultTransactionCreate({
+    connection, feePayer: payer, multisigPda, transactionIndex, creator: payer.publicKey, vaultIndex: 0, ephemeralSigners: 0, transactionMessage: message,
+  }));
+  await confirmGenesis(rpc);
+  await confirm(await multisig.rpc.proposalCreate({
+    connection, feePayer: payer, multisigPda, transactionIndex, creator: payer,
+  }));
+  for (const member of members.slice(0, 2)) {
+    await confirmGenesis(rpc);
+    await confirm(await multisig.rpc.proposalApprove({
+      connection, feePayer: payer, multisigPda, transactionIndex, member,
+    }));
+  }
+  await confirmGenesis(rpc);
+  const signature = await multisig.rpc.vaultTransactionExecute({
+    connection,
+    feePayer: payer,
+    multisigPda,
+    transactionIndex,
+    member: payer.publicKey,
+    sendOptions: { skipPreflight: true },
+  });
+  const latest = await connection.getLatestBlockhash('confirmed');
+  await connection.confirmTransaction({ signature, ...latest }, 'confirmed');
+  const landed = await connection.getTransaction(signature, { maxSupportedTransactionVersion: 0 });
+  return { signature, err: landed?.meta?.err || null, logs: landed?.meta?.logMessages || [] };
+}
+
+const gate = await assertDevnetReady({ send: SEND, label: 'cap vault' });
+if (!SEND) {
+  console.log(JSON.stringify({
+    dryRun: true,
+    programId: PROGRAM_ID,
+    steps: ['initialize the unpaused cap vault', 'land an over-cap invest failure', 'land a cooldown invest failure'],
+  }, null, 2));
+  process.exit(0);
+}
 const connection = new Connection(gate.rpc, 'confirmed');
 const payer = Keypair.fromSecretKey(loadKey(gate.keyPath));
 const member2 = Keypair.fromSecretKey(loadKey(join(homedir(), '.config/veriyield-devnet/member-2.json')));
@@ -276,41 +323,35 @@ results.steps.push({ step: 'refresh before cap checks', signature: refreshSig })
 
 // 25% of 4 USDC is 1 USDC. 1.2 USDC is above the window cap and under the 2 USDC per-call max.
 const capIx = vaultIx(idl, programId, 'keeper_rebalance', keeperAccounts, Buffer.concat([Buffer.from([0]), u64(1_200_000n)]));
-try {
-  await squadsExecute(connection, gate.rpc, payer, members, cfg.adminSquad, [capIx]);
-  results.steps.push({ step: 'invest above 25 percent cap', ok: false, message: 'unexpectedly succeeded' });
-} catch (error) {
-  results.steps.push({
-    step: 'invest above 25 percent cap',
-    ok: String(error.logs || error.message || error).includes('RebalanceCapExceeded') || String(error.message || '').includes('RebalanceCapExceeded'),
-    message: String(error.message || error).slice(0, 300),
-    logs: error.logs || [],
-  });
-}
+const capLanded = await landFailedExecute(connection, gate.rpc, payer, members, cfg.adminSquad, [capIx]);
+results.steps.push({
+  step: 'invest above 25 percent cap',
+  ok: Boolean(capLanded.err) && capLanded.logs.some((line) => line.includes('RebalanceCapExceeded')),
+  signature: capLanded.signature,
+  logs: capLanded.logs,
+});
 
-const smallRefresh = await sendIxs(connection, gate.rpc, payer, [await refresh()]);
-results.steps.push({ step: 'refresh before in-cap invest', signature: smallRefresh });
-const smallSigs = await squadsExecute(connection, gate.rpc, payer, members, cfg.adminSquad, [
-  vaultIx(idl, programId, 'keeper_rebalance', keeperAccounts, Buffer.concat([Buffer.from([0]), u64(400_000n)])),
-]);
-results.steps.push({ step: 'in-cap invest', ok: true, signature: smallSigs.at(-1), signatures: smallSigs });
+const ctokenBalance = await connection.getTokenAccountBalance(vaultCtoken);
+if (ctokenBalance.value.amount === '0') {
+  const smallRefresh = await sendIxs(connection, gate.rpc, payer, [await refresh()]);
+  results.steps.push({ step: 'refresh before in-cap invest', signature: smallRefresh });
+  const smallSigs = await squadsExecute(connection, gate.rpc, payer, members, cfg.adminSquad, [
+    vaultIx(idl, programId, 'keeper_rebalance', keeperAccounts, Buffer.concat([Buffer.from([0]), u64(400_000n)])),
+  ]);
+  results.steps.push({ step: 'in-cap invest', ok: true, signature: smallSigs.at(-1), signatures: smallSigs });
+}
 
 const cooldownRefresh = await sendIxs(connection, gate.rpc, payer, [await refresh()]);
 results.steps.push({ step: 'refresh before cooldown check', signature: cooldownRefresh });
-try {
-  await squadsExecute(connection, gate.rpc, payer, members, cfg.adminSquad, [
-    vaultIx(idl, programId, 'keeper_rebalance', keeperAccounts, Buffer.concat([Buffer.from([0]), u64(100_000n)])),
-  ]);
-  results.steps.push({ step: 'invest inside 1h cooldown', ok: false, message: 'unexpectedly succeeded' });
-} catch (error) {
-  const logs = error.logs || [];
-  results.steps.push({
-    step: 'invest inside 1h cooldown',
-    ok: logs.some((line) => line.includes('RebalanceCooldown')),
-    message: String(error.message || error).slice(0, 300),
-    logs,
-  });
-}
+const cooldownLanded = await landFailedExecute(connection, gate.rpc, payer, members, cfg.adminSquad, [
+  vaultIx(idl, programId, 'keeper_rebalance', keeperAccounts, Buffer.concat([Buffer.from([0]), u64(100_000n)])),
+]);
+results.steps.push({
+  step: 'invest inside 1h cooldown',
+  ok: Boolean(cooldownLanded.err) && cooldownLanded.logs.some((line) => line.includes('RebalanceCooldown')),
+  signature: cooldownLanded.signature,
+  logs: cooldownLanded.logs,
+});
 
 writeFileSync('/tmp/devnet-cap-results.json', `${JSON.stringify(results, null, 2)}\n`);
 console.log(JSON.stringify(results, null, 2));

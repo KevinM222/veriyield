@@ -329,12 +329,21 @@ test('devnet setup refuses mainnet, a wrong genesis, and a missing key', async (
     });
     assert.notEqual(mainnetSend.status, 0);
     assert.match(mainnetSend.stderr, /SOLANA_CLUSTER=devnet|mainnet/);
-    const inRepo = await runAsync('scripts/solana-vault-devnet-setup.mjs', [], {
-      SOLANA_CLUSTER: 'devnet',
-      SOLANA_DEVNET_KEYPAIR: keyPath,
-      SOLANA_DEVNET_PROGRAM_KEYPAIR: 'programs/veriyield-vault/keys/program-keypair.json',
-      SOLANA_RPC_URL: `http://127.0.0.1:${okPort}`,
-    });
+    const inRepoPath = 'programs/veriyield-vault/keys/program-keypair.json';
+    const fs = await import('node:fs');
+    fs.mkdirSync('programs/veriyield-vault/keys', { recursive: true });
+    fs.writeFileSync(inRepoPath, fs.readFileSync(programKeyPath));
+    let inRepo;
+    try {
+      inRepo = await runAsync('scripts/solana-vault-devnet-setup.mjs', [], {
+        SOLANA_CLUSTER: 'devnet',
+        SOLANA_DEVNET_KEYPAIR: keyPath,
+        SOLANA_DEVNET_PROGRAM_KEYPAIR: inRepoPath,
+        SOLANA_RPC_URL: `http://127.0.0.1:${okPort}`,
+      });
+    } finally {
+      fs.rmSync(inRepoPath, { force: true });
+    }
     assert.notEqual(inRepo.status, 0);
     assert.match(inRepo.stderr, /outside the repo/);
     const missingProgram = await runAsync('scripts/solana-vault-devnet-setup.mjs', [], {

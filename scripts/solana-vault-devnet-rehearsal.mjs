@@ -97,6 +97,18 @@ function u64(value) {
   return buf;
 }
 
+async function signatureFor(connection, address, instruction, which = 'newest') {
+  const signatures = await connection.getSignaturesForAddress(address, { limit: 100 });
+  const ordered = which === 'oldest' ? [...signatures].reverse() : signatures;
+  for (const row of ordered) {
+    if (row.err) continue;
+    const tx = await connection.getTransaction(row.signature, { maxSupportedTransactionVersion: 0 });
+    const logs = tx?.meta?.logMessages || [];
+    if (logs.some((line) => line.includes(`Instruction: ${instruction}`))) return row.signature;
+  }
+  throw new Error(`no confirmed ${instruction} signature found for the vault`);
+}
+
 function vaultIx(idl, programId, name, accounts, data = Buffer.alloc(0)) {
   const spec = idl.instructions.find((ix) => ix.name === name);
   if (!spec) throw new Error(`missing instruction ${name}`);
@@ -325,9 +337,10 @@ async function runRehearsal(gate) {
     ]);
     results.push({ step: 'redeem', ok: true, signature: redeemSig });
   } else {
-    results.push({ step: 'deposit', ok: true, signature: '3VAfpLKmRdSkJUKVYcYY868SaGL88rUHYjT7CP85cFb8LXTWaBJx6Yr12L6jisxKRqeWyionu5S8T8rePc47u7cT' });
-    results.push({ step: 'withdraw', ok: true, signature: '2hHeaW8CtBoiFKZZYowG1tUmHCaFTDb6djLLYndjyL5JJtUcjTBMEzaYcbMPQ1drFMKEub3GRxAV1DT2AwZqSV1o' });
-    results.push({ step: 'redeem', ok: true, signature: '5fK6d3BZXbPQGnuBbB9fxkX91tqXpLEPEKyht7K7GgKW2rQEiDPXSW9T6pYQvXComUhPkpmzkowDkkystkheTFiZ' });
+    const vaultKey = new PublicKey(config.vault);
+    results.push({ step: 'deposit', ok: true, signature: await signatureFor(connection, vaultKey, 'Deposit', 'oldest') });
+    results.push({ step: 'withdraw', ok: true, signature: await signatureFor(connection, vaultKey, 'Withdraw', 'oldest') });
+    results.push({ step: 'redeem', ok: true, signature: await signatureFor(connection, vaultKey, 'Redeem', 'oldest') });
   }
 
   const limitsIx = vaultIx(
@@ -370,7 +383,7 @@ async function runRehearsal(gate) {
     ]);
     results.push({ step: 'keeper invest', ok: true, signature: investSigs.at(-1), signatures: investSigs });
   } else {
-    results.push({ step: 'keeper invest', ok: true, signature: 'BEPT995kWxHZJ6ZpM6SNaBnFBfZJm4jSoJ44opTBQ75iZ1MBJTNjQmmDbmsnezPjd471L6sC9iVMzSFSpNKZ5zK' });
+    results.push({ step: 'keeper invest', ok: true, signature: await signatureFor(connection, new PublicKey(config.vault), 'KeeperRebalance', 'oldest') });
   }
 
   const divestRefresh = await sendIxs(connection, gate.rpc, payer, [
