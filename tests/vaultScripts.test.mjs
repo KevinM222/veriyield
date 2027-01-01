@@ -329,6 +329,14 @@ test('devnet setup refuses mainnet, a wrong genesis, and a missing key', async (
     });
     assert.notEqual(mainnetSend.status, 0);
     assert.match(mainnetSend.stderr, /SOLANA_CLUSTER=devnet|mainnet/);
+    const inRepo = await runAsync('scripts/solana-vault-devnet-setup.mjs', [], {
+      SOLANA_CLUSTER: 'devnet',
+      SOLANA_DEVNET_KEYPAIR: keyPath,
+      SOLANA_DEVNET_PROGRAM_KEYPAIR: 'programs/veriyield-vault/keys/program-keypair.json',
+      SOLANA_RPC_URL: `http://127.0.0.1:${okPort}`,
+    });
+    assert.notEqual(inRepo.status, 0);
+    assert.match(inRepo.stderr, /outside the repo/);
     const missingProgram = await runAsync('scripts/solana-vault-devnet-setup.mjs', [], {
       SOLANA_CLUSTER: 'devnet',
       SOLANA_DEVNET_KEYPAIR: keyPath,

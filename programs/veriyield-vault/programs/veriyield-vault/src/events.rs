@@ -84,3 +84,13 @@ pub struct KeeperEvent {
     pub actor: Pubkey,
     pub keeper: Pubkey,
 }
+
+/// Devnet rehearsal only. The mainnet binary does not include this event.
+#[cfg(feature = "devnet")]
+#[event]
+pub struct DevnetRebalanceLimitsEvent {
+    pub vault: Pubkey,
+    pub actor: Pubkey,
+    pub max_per_call: u64,
+    pub min_idle_buffer: u64,
+}

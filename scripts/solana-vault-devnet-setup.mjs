@@ -5,7 +5,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -127,6 +127,11 @@ function resolveProgramId() {
   if (!programKeyPath || !existsSync(programKeyPath)) {
     throw new Error('setup requires an existing SOLANA_DEVNET_PROGRAM_KEYPAIR file');
   }
+  const resolvedKey = realpathSync(programKeyPath);
+  const resolvedRoot = realpathSync(ROOT);
+  if (resolvedKey === resolvedRoot || resolvedKey.startsWith(`${resolvedRoot}/`)) {
+    throw new Error('devnet program keypair must stay outside the repo');
+  }
   const programId = Keypair.fromSecretKey(loadKeypairBytes(programKeyPath)).publicKey.toBase58();
   if (programId === 'Hg8sRWsUU5BsY2S3BJ3AwzwkesysVYjZTY6vR12QNQUL') {
     throw new Error('devnet program keypair must not use the default program id');
@@ -243,6 +248,31 @@ async function sendSetup(gate, program) {
 
   const mintAccount = await newSigner();
   const mintSigner = mintAccount.signer;
+  const scopeAccounts = {
+    mappings: await newSigner(),
+    prices: await newSigner(),
+    twaps: await newSigner(),
+    metadata: await newSigner(),
+  };
+  const marketAccount = await newSigner();
+  const reserveAccount = await newSigner();
+  const [marketAuthority] = await klend.lendingMarketAuthPda(marketAccount.address, address(KLEND_PROGRAM));
+  const reserveAccounts = await klend.reservePdas(address(KLEND_PROGRAM), reserveAccount.address);
+  const pins = {
+    klendProgram: KLEND_PROGRAM,
+    market: marketAccount.address,
+    reserve: reserveAccount.address,
+    usdcMint: mintSigner.address,
+    scopeProgram: SCOPE_PROGRAM,
+    scopePrices: scopeAccounts.prices.address,
+    farmsProgram: FARMS_PROGRAM,
+    marketAuthority,
+    liquiditySupply: reserveAccounts.liquiditySupplyVault,
+    collateralMint: reserveAccounts.collateralMint,
+  };
+  writeFileSync(join(ROOT, 'programs/veriyield-vault/devnet-pins.json'), `${JSON.stringify(pins, null, 2)}\n`);
+  buildDevnetVault(program);
+
   const mintSpace = 82;
   signatures.mint = await sendIxs(connection, gate.rpc, payer, [
     getCreateAccountInstruction({
@@ -279,14 +309,12 @@ async function sendSetup(gate, program) {
     }),
   ]);
 
-  const scopeAccounts = {};
   for (const [name, space] of [
     ['mappings', Number(ORACLE_MAPPINGS_LEN)],
     ['prices', Number(ORACLE_PRICES_LEN)],
     ['twaps', Number(ORACLE_TWAPS_LEN)],
     ['metadata', Number(TOKEN_METADATAS_LEN)],
   ]) {
-    scopeAccounts[name] = await newSigner();
     signatures[`scope-${name}`] = await sendIxs(connection, gate.rpc, payer, [
       getCreateAccountInstruction({
         payer: payerSigner,
@@ -346,7 +374,6 @@ async function sendSetup(gate, program) {
   ]);
 
   const manager = new klend.KaminoManager(rpc, 400, address(KLEND_PROGRAM), undefined, undefined, address(FARMS_PROGRAM));
-  const marketAccount = await newSigner();
   const marketSize = klend.LendingMarket.layout.span + 8;
   const [marketAuthorityForInit] = await klend.lendingMarketAuthPda(marketAccount.address, address(KLEND_PROGRAM));
   signatures.market = await sendIxs(connection, gate.rpc, payer, [
@@ -373,7 +400,6 @@ async function sendSetup(gate, program) {
   ], [marketAccount.keypair]);
   const market = { market: marketAccount.signer };
 
-  const reserveAccount = await newSigner();
   const reserveKeypair = reserveAccount.signer;
   const assetConfig = new klend.AssetReserveConfig({
     mint: mintSigner.address,
@@ -415,36 +441,12 @@ async function sendSetup(gate, program) {
   }
 
   const reserveState = await klend.Reserve.fetch(rpc, reserve.reserveAddress, address(KLEND_PROGRAM));
-  const [marketAuthority] = await klend.lendingMarketAuthPda(market.market.address, address(KLEND_PROGRAM));
-  const pins = {
-    klendProgram: KLEND_PROGRAM,
-    market: market.market.address,
-    reserve: reserve.reserveAddress,
-    usdcMint: mintSigner.address,
-    scopeProgram: SCOPE_PROGRAM,
-    scopePrices: scopeAccounts.prices.address,
-    farmsProgram: FARMS_PROGRAM,
-    marketAuthority,
-    liquiditySupply: reserveState.liquidity.supplyVault,
-    collateralMint: reserveState.collateral.mintPubkey,
-  };
-  writeFileSync(join(ROOT, 'programs/veriyield-vault/devnet-pins.json'), `${JSON.stringify(pins, null, 2)}\n`);
-
-  const built = spawnSync('npm', ['run', 'build:vault:devnet'], {
-    cwd: ROOT,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      VAULT_DEVNET_PINS: join(ROOT, 'programs/veriyield-vault/devnet-pins.json'),
-      VAULT_DEVNET_PROGRAM_ID: program.programId,
-    },
-  });
-  if (built.status !== 0) {
-    throw new Error(built.stderr || built.stdout || 'devnet vault build failed');
-  }
-  const builtIdl = JSON.parse(readFileSync(join(ROOT, 'programs/veriyield-vault/target/idl/veriyield_vault.json'), 'utf8'));
-  if (builtIdl.address !== program.programId) {
-    throw new Error('devnet build program id does not match the program keypair');
+  if (
+    reserve.reserveAddress !== pins.reserve
+    || reserveState.liquidity.supplyVault !== pins.liquiditySupply
+    || reserveState.collateral.mintPubkey !== pins.collateralMint
+  ) {
+    throw new Error('created reserve accounts do not match the pre-build pins');
   }
 
   await confirmGenesis(gate.rpc);
@@ -559,6 +561,28 @@ async function sendSetup(gate, program) {
   mkdirSync(KEY_DIR, { recursive: true, mode: 0o700 });
   writeFileSync(join(KEY_DIR, 'devnet-rehearsal.json'), `${JSON.stringify(rehearsal, null, 2)}\n`);
   return { signatures, pins, rehearsal };
+}
+
+function buildDevnetVault(program) {
+  const built = spawnSync('npm', ['run', 'build:vault:devnet'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      VAULT_DEVNET_PINS: join(ROOT, 'programs/veriyield-vault/devnet-pins.json'),
+      VAULT_DEVNET_PROGRAM_ID: program.programId,
+    },
+  });
+  if (built.status !== 0) {
+    throw new Error(built.stderr || built.stdout || 'devnet vault build failed');
+  }
+  const builtIdl = JSON.parse(readFileSync(join(ROOT, 'programs/veriyield-vault/target/idl/veriyield_vault.json'), 'utf8'));
+  if (builtIdl.address !== program.programId) {
+    throw new Error('devnet build program id does not match the program keypair');
+  }
+  if (!builtIdl.instructions?.some((ix) => ix.name === 'devnet_set_rebalance_limits')) {
+    throw new Error('devnet build IDL is missing devnet_set_rebalance_limits');
+  }
 }
 
 function u64(value) {

@@ -76,12 +76,11 @@ pub fn devnet_set_rebalance_limits(
     require!(min_idle_buffer > 0, VaultError::InvalidIdleBuffer);
     ctx.accounts.vault.rebalance_max_per_call = max_per_call;
     ctx.accounts.vault.min_idle_buffer = min_idle_buffer;
-    emit!(crate::events::ConfigEvent {
+    emit!(crate::events::DevnetRebalanceLimitsEvent {
         vault: ctx.accounts.vault.key(),
         actor: ctx.accounts.admin.key(),
-        action: ACTION_SET_REBALANCE_LIMITS,
-        pubkey_value: Pubkey::default(),
-        u64_value: max_per_call,
+        max_per_call,
+        min_idle_buffer,
     });
     Ok(())
 }
