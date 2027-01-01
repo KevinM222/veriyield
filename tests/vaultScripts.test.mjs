@@ -369,6 +369,21 @@ test('devnet setup refuses mainnet, a wrong genesis, and a missing key', async (
     assert.match(setupSource, /FixedPrice does not read a price account/);
     assert.match(setupSource, /one remaining account per token/);
     assert.match(setupSource, /buildDevnetVault\(program\);[\s\S]*signatures\.mint/);
+    assert.match(setupSource, /SysvarRent111111111111111111111111111111111/);
+    assert.match(setupSource, /fundAdminVault/);
+    assert.match(setupSource, /resumeFromChain/);
+    assert.match(setupSource, /confirmTransaction/);
+    const rehearsalSource = await import('node:fs').then((fs) => fs.readFileSync('scripts/solana-vault-devnet-rehearsal.mjs', 'utf8'));
+    assert.match(rehearsalSource, /confirmSig/);
+    assert.match(rehearsalSource, /one remaining account per token|scopeRefreshIx|keys\.push/);
+    const followup = await runAsync('scripts/solana-vault-devnet-followup.mjs', [], {
+      SOLANA_CLUSTER: 'devnet',
+      SOLANA_DEVNET_KEYPAIR: keyPath,
+      SOLANA_RPC_URL: `http://127.0.0.1:${okPort}`,
+    });
+    assert.equal(followup.status, 0, followup.stderr);
+    assert.match(followup.stdout, /2027-01-04T20:34:06Z/);
+    assert.match(followup.stdout, /keeper-signed invest/);
   } finally {
     okServer.close();
   }
