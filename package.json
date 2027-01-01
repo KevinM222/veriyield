@@ -16,6 +16,7 @@
     "test:solana-svm": "node --import ./tests/esm-loader.mjs --test tests/solanaTxLiteSvm.test.mjs tests/solanaSvmTokens.test.mjs",
     "test:kamino-fork": "node --import ./tests/esm-loader.mjs --test tests/kaminoFork.test.mjs",
     "build:vault": "bash programs/veriyield-vault/scripts/build.sh",
+    "build:vault:devnet": "VAULT_DEVNET=1 VAULT_DEVNET_BUILD=1 bash programs/veriyield-vault/scripts/build.sh",
     "build:vault:verifiable": "bash programs/veriyield-vault/scripts/verifiable-build.sh",
     "squads:setup": "node scripts/squads-setup.mjs",
     "vault:transfer-authority": "node scripts/transfer-upgrade-authority.mjs",

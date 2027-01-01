@@ -46,6 +46,13 @@ test('devnet rehearsal refuses a missing key and stays a dry run', async () => {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   try {
+    const blocked = await runAsync('scripts/solana-vault-devnet-rehearsal.mjs', ['--send'], {
+      SOLANA_CLUSTER: 'devnet',
+      SOLANA_DEVNET_KEYPAIR: keyPath,
+      SOLANA_RPC_URL: `http://127.0.0.1:${port}`,
+    });
+    assert.notEqual(blocked.status, 0);
+    assert.match(blocked.stderr, /VAULT_ALLOW_SEND=1/);
     const dry = await runAsync('scripts/solana-vault-devnet-rehearsal.mjs', [], {
       SOLANA_CLUSTER: 'devnet',
       SOLANA_DEVNET_KEYPAIR: keyPath,
@@ -291,9 +298,22 @@ test('devnet setup refuses mainnet, a wrong genesis, and a missing key', async (
       SOLANA_RPC_URL: `http://127.0.0.1:${okPort}`,
     });
     assert.notEqual(dry.status, 0);
-    assert.match(dry.stdout, /"dryRun": false/);
-    assert.match(dry.stdout, /fiveSolEnough/);
-    assert.match(dry.stderr, /send is not enabled/);
+    assert.match(dry.stderr, /VAULT_ALLOW_SEND=1/);
+    const allowed = await runAsync('scripts/solana-vault-devnet-setup.mjs', ['--send'], {
+      SOLANA_CLUSTER: 'devnet',
+      SOLANA_DEVNET_KEYPAIR: keyPath,
+      SOLANA_RPC_URL: `http://127.0.0.1:${okPort}`,
+      VAULT_ALLOW_SEND: '1',
+    });
+    assert.notEqual(allowed.status, 0);
+    const mainnetSend = await runAsync('scripts/solana-vault-devnet-setup.mjs', ['--send'], {
+      SOLANA_CLUSTER: 'mainnet-beta',
+      SOLANA_DEVNET_KEYPAIR: keyPath,
+      SOLANA_RPC_URL: 'https://api.mainnet-beta.solana.com',
+      VAULT_ALLOW_SEND: '1',
+    });
+    assert.notEqual(mainnetSend.status, 0);
+    assert.match(mainnetSend.stderr, /SOLANA_CLUSTER=devnet|mainnet/);
     const plan = await runAsync('scripts/solana-vault-devnet-setup.mjs', [], {
       SOLANA_CLUSTER: 'devnet',
       SOLANA_DEVNET_KEYPAIR: keyPath,

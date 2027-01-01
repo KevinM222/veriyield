@@ -1,52 +1,72 @@
 #!/usr/bin/env node
-// Devnet setup plan. Dry-run by default. Does not send, sign, or read a key.
-// Market, reserve, mint, and Scope prices are written to the pins file only
-// after a later send path creates them. This script does not invent those addresses.
+// Devnet setup. Dry-run by default. A send requires --send, VAULT_ALLOW_SEND=1,
+// SOLANA_CLUSTER=devnet, a devnet genesis hash, and the key path. The key is
+// read only after those checks. Mainnet is refused.
 
-import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  address,
+  createKeyPairSignerFromBytes,
+  createSolanaRpc,
+  getProgramDerivedAddress,
+} from '@solana/kit';
+import { getCreateAccountInstruction } from '@solana-program/system';
+import {
+  findAssociatedTokenPda,
+  getCreateAssociatedTokenInstruction,
+  getInitializeMint2Instruction,
+  getMintToInstruction,
+  TOKEN_PROGRAM_ADDRESS,
+} from '@solana-program/token';
+import klend from '@kamino-finance/klend-sdk';
+import scopeSdk from '@kamino-finance/scope-sdk';
+import { getInitializeInstruction } from '../node_modules/@kamino-finance/scope-sdk/dist/@codegen/scope/instructions/initialize.js';
+import { getUpdateMappingAndMetadataInstruction } from '../node_modules/@kamino-finance/scope-sdk/dist/@codegen/scope/instructions/updateMappingAndMetadata.js';
+import { getRefreshPriceListInstruction } from '../node_modules/@kamino-finance/scope-sdk/dist/@codegen/scope/instructions/refreshPriceList.js';
+import { assertDevnetReady, loadKeypairBytes } from './lib/devnetGate.mjs';
 
+const { ORACLE_MAPPINGS_LEN, ORACLE_PRICES_LEN, ORACLE_TWAPS_LEN, TOKEN_METADATAS_LEN } = scopeSdk;
+
+const require = createRequire(new URL('../scripts/squads/package.json', import.meta.url));
+const { Connection, Keypair, PublicKey, Transaction, TransactionInstruction, TransactionMessage } = require('@solana/web3.js');
+const multisig = require('@sqds/multisig');
+const Decimal = require('decimal.js');
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SEND = process.argv.includes('--send');
-const KEY_PATH = process.env.SOLANA_DEVNET_KEYPAIR || '';
-const CLUSTER = process.env.SOLANA_CLUSTER || '';
-const RPC = process.env.SOLANA_RPC_URL || '';
-const DEVNET_GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
-const GENESIS_TIMEOUT_MS = Number(process.env.SOLANA_GENESIS_TIMEOUT_MS || 10_000);
+const SCOPE_PROGRAM = '3Vw8Ngkh1MVJTPHthmUbmU2XKtFEkjYvJzMqrv2rh9yX';
+const KLEND_PROGRAM = 'KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD';
+const FARMS_PROGRAM = 'FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr';
+const FEED_NAME = 'vyusdc';
+const KEY_DIR = join(homedir(), '.config', 'veriyield-devnet');
 
-// Measured on public devnet. The dry run prints these so 5 SOL can be checked
-// before any later send.
+// Measured on public devnet from the current vault binary and Scope account sizes.
 const RENT = {
-  programdata: 1_142_385_875,
-  buffer: 1_142_365_275,
+  programdata: 1_142_797_875,
+  buffer: 1_142_777_275,
   market: 12_339_400,
   reserve: 22_536_400,
-  scopePrices: 74_263_000,
+  scopeFeed: 1_286_099_200,
   mint: 540_750,
   token: 754_475,
   vault: 1_359_600,
 };
-
-async function genesisHash(rpc) {
-  const response = await fetch(rpc, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getGenesisHash' }),
-    signal: AbortSignal.timeout(GENESIS_TIMEOUT_MS),
-  });
-  const body = await response.json();
-  if (!body?.result) throw new Error('genesis hash unavailable');
-  return body.result;
-}
 
 function estimate() {
   const tokenAccounts = 8;
   const accounts =
     RENT.market
     + RENT.reserve
-    + RENT.scopePrices
+    + RENT.scopeFeed
     + RENT.mint * 3
     + RENT.token * tokenAccounts
     + RENT.vault
-    + 20_000_000; // two Squads accounts, upper bound until the later send measures them
+    + 20_000_000;
   const deployPeak = RENT.buffer + RENT.programdata;
   const fees = 50_000_000;
   const peak = deployPeak + accounts + fees;
@@ -64,47 +84,511 @@ function estimate() {
 
 function plan() {
   return [
-    'Confirm SOLANA_CLUSTER=devnet and the RPC genesis hash. Do not read the key file.',
+    'Confirm SOLANA_CLUSTER=devnet and the RPC genesis hash before any send.',
     'Create our own devnet test USDC mint. Do not use a public Kamino devnet market.',
     'Create our own klend market and USDC reserve against that mint.',
-    'Create a Scope prices account on the devnet Scope program and point the reserve at it. A mock oracle is not used, because the vault checks the Scope program owner and a fresh timestamp.',
+    'Create a Scope prices account on the published devnet Scope program and point the reserve at it.',
     'Write market, reserve, mint, Scope prices, and the reserve vault accounts to programs/veriyield-vault/devnet-pins.json.',
-    'Build the vault with the devnet feature. The release and verifiable builds refuse that feature.',
+    'Build the vault with the explicit devnet build. The release and verifiable builds refuse that feature.',
     'Deploy the vault, initialize it, and create the vault cToken account.',
-    'Set up the admin and upgrade Squads. Leave send disabled in this script.',
+    'Set up the admin Squads with a 0s time lock and the upgrade Squads with a 72h time lock.',
     'Rehearse deposit, withdraw, redeem, rebalance, and pause. Withdrawals stay open while paused.',
   ];
 }
 
-async function main() {
-  if (CLUSTER !== 'devnet') {
-    throw new Error('setup requires SOLANA_CLUSTER=devnet');
-  }
-  if (!KEY_PATH || !existsSync(KEY_PATH)) {
-    throw new Error('setup requires an existing SOLANA_DEVNET_KEYPAIR file');
-  }
-  if (!RPC) {
-    throw new Error('setup requires SOLANA_RPC_URL for the genesis check');
-  }
-  const genesis = await genesisHash(RPC);
-  if (genesis !== DEVNET_GENESIS) {
+function roleFlags(role) {
+  return {
+    isSigner: role === 2 || role === 3,
+    isWritable: role === 1 || role === 3,
+  };
+}
+
+function toWeb3Ix(ix) {
+  return new TransactionInstruction({
+    programId: new PublicKey(ix.programAddress),
+    keys: (ix.accounts || []).map((account) => ({
+      pubkey: new PublicKey(account.address),
+      ...roleFlags(account.role),
+    })),
+    data: Buffer.from(ix.data || []),
+  });
+}
+
+async function confirmGenesis(rpcUrl) {
+  const response = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getGenesisHash' }),
+  });
+  const body = await response.json();
+  if (body?.result !== 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG') {
     throw new Error('RPC genesis hash is not devnet');
   }
+}
 
-  const rent = estimate();
+async function sendIxs(connection, rpcUrl, payer, ixs, extraSigners = []) {
+  await confirmGenesis(rpcUrl);
+  const tx = new Transaction();
+  for (const ix of ixs) tx.add(ix instanceof TransactionInstruction ? ix : toWeb3Ix(ix));
+  const signature = await connection.sendTransaction(tx, [payer, ...extraSigners], { skipPreflight: false });
+  const latest = await connection.getLatestBlockhash('confirmed');
+  await connection.confirmTransaction({ signature, ...latest }, 'confirmed');
+  return signature;
+}
+
+async function rent(connection, space) {
+  return connection.getMinimumBalanceForRentExemption(space);
+}
+
+function ensureMemberKey(name) {
+  mkdirSync(KEY_DIR, { recursive: true, mode: 0o700 });
+  const path = join(KEY_DIR, name);
+  if (!spawnSync('test', ['-f', path]).status) {
+    // created below
+  }
+  return path;
+}
+
+async function createSquads(connection, rpcUrl, payer, members, timeLock, label) {
+  const createKey = Keypair.generate();
+  const createKeyPk = createKey.publicKey;
+  const [multisigPda] = multisig.getMultisigPda({ createKey: createKeyPk });
+  const [vaultPda] = multisig.getVaultPda({ multisigPda, index: 0 });
+  const programConfigPda = multisig.getProgramConfigPda({})[0];
+  const programConfig = await multisig.accounts.ProgramConfig.fromAccountAddress(connection, programConfigPda);
+  await confirmGenesis(rpcUrl);
+  const signature = await multisig.rpc.multisigCreateV2({
+    connection,
+    createKey,
+    creator: payer,
+    multisigPda,
+    configAuthority: null,
+    timeLock,
+    members: members.map((key) => ({ key, permissions: multisig.types.Permissions.all() })),
+    threshold: 2,
+    treasury: programConfig.treasury,
+    rentCollector: null,
+  });
+  return { label, signature, multisigPda: multisigPda.toBase58(), vaultPda: vaultPda.toBase58(), timeLock };
+}
+
+async function squadsExecute(connection, rpcUrl, payer, members, squad, innerIxs) {
+  await confirmGenesis(rpcUrl);
+  const multisigPda = new PublicKey(squad.multisigPda);
+  const account = await multisig.accounts.Multisig.fromAccountAddress(connection, multisigPda);
+  const transactionIndex = BigInt(account.transactionIndex.toString()) + 1n;
+  const message = new TransactionMessage({
+    payerKey: new PublicKey(squad.vaultPda),
+    recentBlockhash: (await connection.getLatestBlockhash('confirmed')).blockhash,
+    instructions: innerIxs.map((ix) => (ix instanceof TransactionInstruction ? ix : toWeb3Ix(ix))),
+  });
+  const signatures = [];
+  signatures.push(await multisig.rpc.vaultTransactionCreate({
+    connection,
+    feePayer: payer,
+    multisigPda,
+    transactionIndex,
+    creator: payer.publicKey,
+    vaultIndex: 0,
+    ephemeralSigners: 0,
+    transactionMessage: message,
+  }));
+  signatures.push(await multisig.rpc.proposalCreate({
+    connection,
+    feePayer: payer,
+    multisigPda,
+    transactionIndex,
+    creator: payer,
+  }));
+  for (const member of members.slice(0, 2)) {
+    await confirmGenesis(rpcUrl);
+    signatures.push(await multisig.rpc.proposalApprove({
+      connection,
+      feePayer: payer,
+      multisigPda,
+      transactionIndex,
+      member,
+    }));
+  }
+  await confirmGenesis(rpcUrl);
+  signatures.push(await multisig.rpc.vaultTransactionExecute({
+    connection,
+    feePayer: payer,
+    multisigPda,
+    transactionIndex,
+    member: payer.publicKey,
+  }));
+  return signatures;
+}
+
+async function sendSetup(gate) {
+  const rpc = createSolanaRpc(gate.rpc);
+  const connection = new Connection(gate.rpc, 'confirmed');
+  const payerBytes = loadKeypairBytes(gate.keyPath);
+  const payer = Keypair.fromSecretKey(payerBytes);
+  const payerSigner = await createKeyPairSignerFromBytes(payerBytes);
+  const signatures = {};
+
+  const mintAccount = await newSigner();
+  const mintSigner = mintAccount.signer;
+  const mintSpace = 82;
+  signatures.mint = await sendIxs(connection, gate.rpc, payer, [
+    getCreateAccountInstruction({
+      payer: payerSigner,
+      newAccount: mintSigner,
+      lamports: await rpc.getMinimumBalanceForRentExemption(BigInt(mintSpace)).send(),
+      space: mintSpace,
+      programAddress: TOKEN_PROGRAM_ADDRESS,
+    }),
+    getInitializeMint2Instruction({
+      mint: mintSigner.address,
+      decimals: 6,
+      mintAuthority: payerSigner.address,
+    }),
+  ], [mintAccount.keypair]);
+
+  const [payerAta] = await findAssociatedTokenPda({
+    owner: payerSigner.address,
+    mint: mintSigner.address,
+    tokenProgram: TOKEN_PROGRAM_ADDRESS,
+  });
+  signatures.mintTokens = await sendIxs(connection, gate.rpc, payer, [
+    getCreateAssociatedTokenInstruction({
+      payer: payerSigner,
+      ata: payerAta,
+      owner: payerSigner.address,
+      mint: mintSigner.address,
+    }),
+    getMintToInstruction({
+      mint: mintSigner.address,
+      token: payerAta,
+      mintAuthority: payerSigner.address,
+      amount: 1_000_000_000n,
+    }),
+  ]);
+
+  const scopeAccounts = {};
+  for (const [name, space] of [
+    ['mappings', Number(ORACLE_MAPPINGS_LEN)],
+    ['prices', Number(ORACLE_PRICES_LEN)],
+    ['twaps', Number(ORACLE_TWAPS_LEN)],
+    ['metadata', Number(TOKEN_METADATAS_LEN)],
+  ]) {
+    scopeAccounts[name] = await newSigner();
+    signatures[`scope-${name}`] = await sendIxs(connection, gate.rpc, payer, [
+      getCreateAccountInstruction({
+        payer: payerSigner,
+        newAccount: scopeAccounts[name].signer,
+        lamports: await rpc.getMinimumBalanceForRentExemption(BigInt(space)).send(),
+        space,
+        programAddress: address(SCOPE_PROGRAM),
+      }),
+    ], [scopeAccounts[name].keypair]);
+  }
+  const [configuration] = await getProgramDerivedAddress({
+    programAddress: address(SCOPE_PROGRAM),
+    seeds: [Buffer.from('conf'), Buffer.from(FEED_NAME)],
+  });
+  signatures.scopeInit = await sendIxs(connection, gate.rpc, payer, [
+    getInitializeInstruction({
+      admin: payerSigner,
+      configuration,
+      tokenMetadatas: scopeAccounts.metadata.address,
+      oracleTwaps: scopeAccounts.twaps.address,
+      oraclePrices: scopeAccounts.prices.address,
+      oracleMappings: scopeAccounts.mappings.address,
+      feedName: FEED_NAME,
+    }, { programAddress: address(SCOPE_PROGRAM) }),
+  ]);
+
+  const priceBytes = Buffer.alloc(20);
+  priceBytes.writeBigUInt64LE(1n, 0);
+  priceBytes.writeBigUInt64LE(0n, 8);
+  signatures.scopeMap = await sendIxs(connection, gate.rpc, payer, [
+    getUpdateMappingAndMetadataInstruction({
+      admin: payerSigner,
+      configuration,
+      oracleMappings: scopeAccounts.mappings.address,
+      tokensMetadata: scopeAccounts.metadata.address,
+      oraclePrices: scopeAccounts.prices.address,
+      oracleTwaps: scopeAccounts.twaps.address,
+      feedName: FEED_NAME,
+      updates: [{
+        entryId: 0,
+        updates: [
+          { __kind: 'MappingConfig', priceType: 41, genericData: priceBytes },
+          { __kind: 'MetadataName', fields: ['USDC'] },
+          { __kind: 'MetadataMaxPriceAgeSlots', fields: [1_000_000n] },
+        ],
+      }],
+    }, { programAddress: address(SCOPE_PROGRAM) }),
+  ]);
+  signatures.scopeRefresh = await sendIxs(connection, gate.rpc, payer, [
+    getRefreshPriceListInstruction({
+      oraclePrices: scopeAccounts.prices.address,
+      oracleMappings: scopeAccounts.mappings.address,
+      oracleTwaps: scopeAccounts.twaps.address,
+      instructionSysvarAccountInfo: address('Sysvar1nstructions1111111111111111111111111'),
+      tokens: [0],
+    }, { programAddress: address(SCOPE_PROGRAM) }),
+  ]);
+
+  const manager = new klend.KaminoManager(rpc, 400, address(KLEND_PROGRAM), undefined, undefined, address(FARMS_PROGRAM));
+  const marketAccount = await newSigner();
+  const marketSize = klend.LendingMarket.layout.span + 8;
+  const [marketAuthorityForInit] = await klend.lendingMarketAuthPda(marketAccount.address, address(KLEND_PROGRAM));
+  signatures.market = await sendIxs(connection, gate.rpc, payer, [
+    getCreateAccountInstruction({
+      payer: payerSigner,
+      newAccount: marketAccount.signer,
+      lamports: await rpc.getMinimumBalanceForRentExemption(BigInt(marketSize)).send(),
+      space: marketSize,
+      programAddress: address(KLEND_PROGRAM),
+    }),
+    klend.initLendingMarket(
+      { quoteCurrency: Array(32).fill(0) },
+      {
+        lendingMarketOwner: payerSigner,
+        lendingMarket: marketAccount.address,
+        lendingMarketAuthority: marketAuthorityForInit,
+        systemProgram: address('11111111111111111111111111111111'),
+        rent: address('SysvarRent111111111111111111111111111111111'),
+        instructionSysvarAccount: address('Sysvar1nstructions1111111111111111111111111'),
+      },
+      undefined,
+      address(KLEND_PROGRAM),
+    ),
+  ], [marketAccount.keypair]);
+  const market = { market: marketAccount.signer };
+
+  const reserveAccount = await newSigner();
+  const reserveKeypair = reserveAccount.signer;
+  const assetConfig = new klend.AssetReserveConfig({
+    mint: mintSigner.address,
+    mintTokenProgram: TOKEN_PROGRAM_ADDRESS,
+    tokenName: 'USDC',
+    mintDecimals: 6,
+    priceFeed: {
+      scopePriceConfigAddress: scopeAccounts.prices.address,
+      scopeChain: [0],
+      scopeTwapChain: [],
+    },
+    loanToValuePct: 0,
+    liquidationThresholdPct: 0,
+    borrowRateCurve: new klend.BorrowRateCurve({
+      points: [
+        { utilizationRateBps: 0, borrowRateBps: 1 },
+        ...Array(10).fill({ utilizationRateBps: 10000, borrowRateBps: 1 }),
+      ],
+    }),
+    depositLimit: new Decimal(1_000_000),
+    borrowLimit: new Decimal(0),
+  });
+  const reserve = await manager.addAssetToMarketIxs({
+    admin: payerSigner,
+    adminLiquiditySource: payerAta,
+    marketAddress: market.market.address,
+    assetConfig,
+    reserveKeypair,
+  });
+  signatures.reserveCreate = await sendIxs(
+    connection,
+    gate.rpc,
+    payer,
+    reserve.createReserveIxs,
+    [reserveAccount.keypair],
+  );
+  for (const [index, update] of reserve.configUpdateIxs.entries()) {
+    signatures[`reserveConfig${index}`] = await sendIxs(connection, gate.rpc, payer, [update.ix]);
+  }
+
+  const reserveState = await klend.Reserve.fetch(rpc, reserve.reserveAddress, address(KLEND_PROGRAM));
+  const [marketAuthority] = await klend.lendingMarketAuthPda(market.market.address, address(KLEND_PROGRAM));
+  const pins = {
+    klendProgram: KLEND_PROGRAM,
+    market: market.market.address,
+    reserve: reserve.reserveAddress,
+    usdcMint: mintSigner.address,
+    scopeProgram: SCOPE_PROGRAM,
+    scopePrices: scopeAccounts.prices.address,
+    farmsProgram: FARMS_PROGRAM,
+    marketAuthority,
+    liquiditySupply: reserveState.liquidity.supplyVault,
+    collateralMint: reserveState.collateral.mintPubkey,
+  };
+  writeFileSync(join(ROOT, 'programs/veriyield-vault/devnet-pins.json'), `${JSON.stringify(pins, null, 2)}\n`);
+
+  const built = spawnSync('npm', ['run', 'build:vault:devnet'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    env: { ...process.env, VAULT_DEVNET_PINS: join(ROOT, 'programs/veriyield-vault/devnet-pins.json') },
+  });
+  if (built.status !== 0) {
+    throw new Error(built.stderr || built.stdout || 'devnet vault build failed');
+  }
+
+  await confirmGenesis(gate.rpc);
+  const programKey = join(ROOT, 'programs/veriyield-vault/keys/program-keypair.json');
+  const deployed = spawnSync('solana', [
+    'program', 'deploy',
+    join(ROOT, 'programs/veriyield-vault/target/deploy/veriyield_vault.so'),
+    '--program-id', programKey,
+    '--keypair', gate.keyPath,
+    '--url', gate.rpc,
+  ], { encoding: 'utf8', env: { ...process.env, PATH: `${homedir()}/.local/share/solana/install/active_release/bin:${process.env.PATH}` } });
+  if (deployed.status !== 0) {
+    throw new Error(deployed.stderr || deployed.stdout || 'program deploy failed');
+  }
+  signatures.deploy = (deployed.stdout.match(/Signature: (\S+)/) || [])[1] || 'deployed';
+
+  const member2 = await loadOrCreateMember('member-2.json');
+  const member3 = await loadOrCreateMember('member-3.json');
+  const members = [payer, member2, member3];
+  for (const member of [member2, member3]) {
+    const balance = await connection.getBalance(member.publicKey);
+    if (balance < 20_000_000) {
+      signatures[`fund-${member.publicKey.toBase58()}`] = await sendIxs(connection, gate.rpc, payer, [
+        require('@solana/web3.js').SystemProgram.transfer({
+          fromPubkey: payer.publicKey,
+          toPubkey: member.publicKey,
+          lamports: 30_000_000,
+        }),
+      ]);
+    }
+  }
+  const adminSquad = await createSquads(connection, gate.rpc, payer, members.map((item) => item.publicKey), 0, 'admin');
+  const upgradeSquad = await createSquads(connection, gate.rpc, payer, members.map((item) => item.publicKey), 72 * 60 * 60, 'upgrade');
+  signatures.adminSquad = adminSquad.signature;
+  signatures.upgradeSquad = upgradeSquad.signature;
+
+  const programId = new PublicKey('Hg8sRWsUU5BsY2S3BJ3AwzwkesysVYjZTY6vR12QNQUL');
+  const mint = new PublicKey(pins.usdcMint);
+  const [vault] = PublicKey.findProgramAddressSync([Buffer.from('vault'), mint.toBuffer()], programId);
+  const [vaultAuthority] = PublicKey.findProgramAddressSync([Buffer.from('authority'), mint.toBuffer()], programId);
+  const [shareMint] = PublicKey.findProgramAddressSync([Buffer.from('share-mint'), mint.toBuffer()], programId);
+  const [vaultUsdc] = PublicKey.findProgramAddressSync([Buffer.from('vault-usdc'), mint.toBuffer()], programId);
+  const [deadShares] = PublicKey.findProgramAddressSync([Buffer.from('dead-shares'), mint.toBuffer()], programId);
+  const [vaultCtoken] = PublicKey.findProgramAddressSync([Buffer.from('vault-ctoken'), mint.toBuffer()], programId);
+  const [programData] = PublicKey.findProgramAddressSync([programId.toBuffer()], new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111'));
+  const idl = JSON.parse(readFileSync(join(ROOT, 'programs/veriyield-vault/target/idl/veriyield_vault.json'), 'utf8'));
+  const initDisc = Buffer.from(idl.instructions.find((ix) => ix.name === 'initialize_vault').discriminator);
+  const initData = Buffer.concat([
+    initDisc,
+    new PublicKey(pins.market).toBuffer(),
+    new PublicKey(pins.reserve).toBuffer(),
+    u64(5_000_000n),
+  ]);
+  signatures.initialize = await sendIxs(connection, gate.rpc, payer, [
+    new TransactionInstruction({
+      programId,
+      keys: [
+        { pubkey: payer.publicKey, isSigner: true, isWritable: true },
+        { pubkey: new PublicKey(adminSquad.vaultPda), isSigner: false, isWritable: false },
+        { pubkey: new PublicKey(adminSquad.multisigPda), isSigner: false, isWritable: false },
+        { pubkey: payer.publicKey, isSigner: false, isWritable: false },
+        { pubkey: programId, isSigner: false, isWritable: false },
+        { pubkey: programData, isSigner: false, isWritable: false },
+        { pubkey: mint, isSigner: false, isWritable: false },
+        { pubkey: vault, isSigner: false, isWritable: true },
+        { pubkey: vaultAuthority, isSigner: false, isWritable: false },
+        { pubkey: shareMint, isSigner: false, isWritable: true },
+        { pubkey: vaultUsdc, isSigner: false, isWritable: true },
+        { pubkey: deadShares, isSigner: false, isWritable: true },
+        { pubkey: new PublicKey(TOKEN_PROGRAM_ADDRESS), isSigner: false, isWritable: false },
+        { pubkey: new PublicKey('11111111111111111111111111111111'), isSigner: false, isWritable: false },
+      ],
+      data: initData,
+    }),
+  ]);
+
+  const ctokenDisc = Buffer.from(idl.instructions.find((ix) => ix.name === 'init_vault_ctoken').discriminator);
+  const ctokenIx = new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: new PublicKey(adminSquad.vaultPda), isSigner: true, isWritable: true },
+      { pubkey: vault, isSigner: false, isWritable: true },
+      { pubkey: vaultAuthority, isSigner: false, isWritable: false },
+      { pubkey: new PublicKey(pins.reserve), isSigner: false, isWritable: false },
+      { pubkey: vaultCtoken, isSigner: false, isWritable: true },
+      { pubkey: new PublicKey(pins.collateralMint), isSigner: false, isWritable: false },
+      { pubkey: new PublicKey(TOKEN_PROGRAM_ADDRESS), isSigner: false, isWritable: false },
+      { pubkey: new PublicKey('11111111111111111111111111111111'), isSigner: false, isWritable: false },
+    ],
+    data: ctokenDisc,
+  });
+  signatures.initCtoken = await squadsExecute(connection, gate.rpc, payer, members, adminSquad, [ctokenIx]);
+
+  const rehearsal = {
+    cluster: 'devnet',
+    programId: programId.toBase58(),
+    mint: pins.usdcMint,
+    vault: vault.toBase58(),
+    vaultAuthority: vaultAuthority.toBase58(),
+    shareMint: shareMint.toBase58(),
+    vaultUsdc: vaultUsdc.toBase58(),
+    vaultCtoken: vaultCtoken.toBase58(),
+    adminSquad,
+    upgradeSquad,
+    guardian: payer.publicKey.toBase58(),
+    members: members.map((item) => item.publicKey.toBase58()),
+    devnetOnlyMembers: 'The throwaway devnet key and two fresh throwaway keys stand in as the 2-of-3 members. This is devnet-only.',
+    pins,
+    scopeTwaps: scopeAccounts.twaps.address,
+    scopeMappings: scopeAccounts.mappings.address,
+  };
+  writeFileSync(join(ROOT, 'programs/veriyield-vault/devnet-rehearsal.json'), `${JSON.stringify(rehearsal, null, 2)}\n`);
+  return { signatures, pins, rehearsal };
+}
+
+function u64(value) {
+  const buf = Buffer.alloc(8);
+  buf.writeBigUInt64LE(BigInt(value));
+  return buf;
+}
+
+async function newSigner() {
+  const keypair = Keypair.generate();
+  const signer = await createKeyPairSignerFromBytes(keypair.secretKey);
+  return { keypair, signer, address: signer.address };
+}
+
+async function loadOrCreateMember(name) {
+  mkdirSync(KEY_DIR, { recursive: true, mode: 0o700 });
+  const path = join(KEY_DIR, name);
+  try {
+    return Keypair.fromSecretKey(loadKeypairBytes(path));
+  } catch {
+    const created = Keypair.generate();
+    writeFileSync(path, JSON.stringify(Array.from(created.secretKey)), { mode: 0o600 });
+    return created;
+  }
+}
+
+async function main() {
+  const gate = await assertDevnetReady({ send: SEND, label: 'setup' });
+  const rentEstimate = estimate();
+  if (!SEND) {
+    console.log(JSON.stringify({
+      dryRun: true,
+      cluster: gate.cluster,
+      genesis: gate.genesis,
+      keyPresent: true,
+      pinsFile: 'programs/veriyield-vault/devnet-pins.json',
+      pinsWritten: false,
+      rent: rentEstimate,
+      steps: plan(),
+    }, null, 2));
+    return;
+  }
+  const result = await sendSetup(gate);
   console.log(JSON.stringify({
-    dryRun: !SEND,
-    cluster: CLUSTER,
-    genesis,
-    keyPresent: true,
-    pinsFile: 'programs/veriyield-vault/devnet-pins.json',
-    pinsWritten: false,
-    rent,
-    steps: plan(),
+    dryRun: false,
+    cluster: gate.cluster,
+    genesis: gate.genesis,
+    pinsWritten: true,
+    signatures: result.signatures,
+    programId: result.rehearsal.programId,
   }, null, 2));
-
-  if (!SEND) return;
-  throw new Error('setup send is not enabled in this script');
 }
 
 main().catch((error) => {

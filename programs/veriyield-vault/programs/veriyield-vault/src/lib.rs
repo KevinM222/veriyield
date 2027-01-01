@@ -68,6 +68,16 @@ pub mod veriyield_vault {
         instructions::remove_keeper(ctx)
     }
 
+    /// Devnet rehearsal only. Absent from the mainnet binary.
+    #[cfg(feature = "devnet")]
+    pub fn devnet_set_rebalance_limits(
+        ctx: Context<AdminConfig>,
+        max_per_call: u64,
+        min_idle_buffer: u64,
+    ) -> Result<()> {
+        instructions::devnet_set_rebalance_limits(ctx, max_per_call, min_idle_buffer)
+    }
+
     pub fn propose_config(
         ctx: Context<ProposeConfig>,
         action: u8,
