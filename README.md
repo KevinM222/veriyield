@@ -50,3 +50,23 @@ Deployed via Vercel from GitHub.
 - `off`: hidden everywhere.
 
 The acknowledgement is stored in localStorage per wallet address. It disables Deposit until checked, and never blocks Withdraw.
+
+## Network menu testnets
+
+The RainbowKit network menu always lists Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche, Robinhood Chain and Base Sepolia, in that order. New EVM testnets (Ethereum Sepolia, Arbitrum Sepolia, OP Sepolia, Avalanche Fuji, Polygon Amoy) are appended after Base Sepolia automatically, driven by `contracts/deployments/index.json`, which is read at build time.
+
+A testnet joins the menu on the next deploy after its index row has all of the following:
+
+- `type` is `evm`
+- `status` is `deployed` or `live`
+- a real `vault` address (or `addresses.vault`), not the zero address
+- it is not retired
+
+When the Vault bot marks a deployed testnet stack in `index.json`, no app change is needed. The menu order of newly added testnets is fixed: Ethereum Sepolia, Arbitrum Sepolia, OP Sepolia, Avalanche Fuji, Polygon Amoy.
+
+To keep a live testnet out of the menu because it is not needed for testing, use either opt-out:
+
+- add `"menu": false` to that chain's row in `index.json`, or
+- add its chain ID to `MENU_OPT_OUT_CHAIN_IDS` in `app/menuTestnets.js`.
+
+The dashboard's vault actions still work only on Base Sepolia. On a newly listed testnet, the vault panel shows the existing "Choose Base Sepolia in the network menu." state, and the portfolio shows the existing unsupported-network message.
