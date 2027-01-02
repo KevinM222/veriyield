@@ -39,7 +39,7 @@ Each `chains[]` entry:
 
 CRE reads `chainId`, `vault`, `guard`, `strategy`, `keeper`, `usdc`, and `manifestPath`. Extra keys on a per-chain file are ignored.
 
-Launch order for a CRE adapter on any EVM chain: deploy the adapter with the workflow id, write the chain config from this manifest, then register on the public workflow registry owned by the Safe. A workflow update changes its id and needs the 72h timelock plus the guardian on that chain. Mainnet rows stay blocked while `vault` is empty. Solana has no CRE write path.
+Launch order for a CRE adapter on any EVM chain: deploy the adapter with the workflow id, write the chain config from this manifest, then register on the public workflow registry owned by the Safe. A workflow update changes its id and needs the 72h timelock plus the guardian on that chain. Mainnet rows stay blocked while `vault` is empty. Before any mainnet deploy, run the mainnet readiness gate (`VERIYIELD_MAINNET_READY=1` and `VERIYIELD_MAINNET_APPROVED=1`, or `predeploy-check.mjs --mainnet-ready`). That gate fails when any mainnet row has an empty vault, a placeholder address, or no explicit approval. Testnet CI keeps the ordinary multichain gate, which reports empty vaults without treating them as a deploy approval. Solana has no CRE write path.
 
 ## Per-chain files
 

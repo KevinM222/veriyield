@@ -52,7 +52,7 @@
   },
   "rebalancer": {
     "chainId": 421614,
-    "chainSelector": "3478487238524512000",
+    "chainSelector": "3478487238524512106",
     "receiver": null,
     "tradingStrategy": null,
     "ethUsdFeed": "0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165",

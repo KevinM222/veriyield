@@ -247,6 +247,18 @@ export function liveMonitorWorkflowGate(yamlText) {
  * Writer static gate. The committed writer still points at the shut v2 vault and
  * placeholder adapters. This gate checks that shape. It does not approve a deploy.
  */
+/** Read a CCIP selector from raw manifest text so JSON.parse cannot round it. */
+export function rawManifestSelector(text) {
+  const match = /"ccipChainSelector"\s*:\s*"?(\d+)"?/.exec(String(text ?? ""));
+  return match ? match[1] : null;
+}
+
+export function selectorsMatch(left, right) {
+  if (typeof left !== "string" || typeof right !== "string") return false;
+  if (!/^\d+$/.test(left) || !/^\d+$/.test(right)) return false;
+  return BigInt(left) === BigInt(right);
+}
+
 /** Every configured chain matches its manifest. A missing vault, a mainnet row, or a blocked allocation stays unready. */
 export function multichainGate(catalog, manifests) {
   const problems = [];
@@ -259,7 +271,10 @@ export function multichainGate(catalog, manifests) {
       continue;
     }
     if (Number(manifest.chainId) !== Number(row.chainId)) problems.push(`${row.name}: chainId drift`);
-    if (String(manifest.ccipChainSelector) !== String(row.ccipChainSelector)) problems.push(`${row.name}: CCIP selector drift`);
+    const rawSelector = manifest.rawCcipChainSelector ?? null;
+    if (!selectorsMatch(String(row.ccipChainSelector ?? ""), String(rawSelector ?? ""))) {
+      problems.push(`${row.name}: CCIP selector drift`);
+    }
     if (String(manifest.sequencerMode) !== String(row.sequencerMode)) problems.push(`${row.name}: sequencerMode drift`);
     if (lower(manifest.usdcUsdFeed) !== lower(row.usdcUsdFeed)) problems.push(`${row.name}: USDC/USD feed drift`);
     if (lower(manifest.creForwarder) !== lower(row.creForwarder)) problems.push(`${row.name}: forwarder drift`);
@@ -274,6 +289,26 @@ export function multichainGate(catalog, manifests) {
     ok: true,
     detail: `${rows.length} chains match their manifests; ${blocked.length} stay blocked until a vault is deployed`,
   };
+}
+
+/**
+ * Mainnet deploy readiness. Fails when any mainnet row has an empty vault, a
+ * placeholder address, or no explicit approval. Must pass before any mainnet deploy.
+ * Testnet CI uses multichainGate, which stays informational about empty vaults.
+ */
+export function mainnetReadinessGate(catalog, manifests, { approved = false } = {}) {
+  const problems = [];
+  if (!approved) problems.push("mainnet deploy approval missing");
+  for (const row of catalog?.chains ?? []) {
+    if (!row.mainnet) continue;
+    const manifest = manifests[row.name] ?? {};
+    if (!manifest.vault) problems.push(`${row.name}: empty vault`);
+    const placeholders = [manifest.vault, manifest.guard, manifest.strategy, manifest.keeper, row.vault];
+    if (placeholders.some((v) => !v || /^0x0+$/.test(String(v)))) problems.push(`${row.name}: placeholder address`);
+  }
+  return problems.length
+    ? { ok: false, detail: problems.slice(0, 6).join("; ") }
+    : { ok: true, detail: "every mainnet row has a vault and an explicit approval" };
 }
 
 export function writerGate(yamlText, writerCfg, v2Cfg) {

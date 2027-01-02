@@ -74,6 +74,12 @@ contract CreMultichainAdapterTest is Test {
         vm.expectRevert(VeriYieldCreKeeperAdapter.SimForwarder.selector);
         new VeriYieldCreKeeperAdapter(_keeperInit(cfg.ccipChainSelector), fw);
 
+        address other = makeAddr("codeful-not-forwarder");
+        vm.etch(other, hex"fe");
+        fw[0] = other;
+        vm.expectRevert(CreChain.WrongForwarder.selector);
+        new VeriYieldCreKeeperAdapter(_keeperInit(cfg.ccipChainSelector), fw);
+
         fw[0] = cfg.creForwarder;
         vm.etch(cfg.creForwarder, hex"fe");
         vm.expectRevert(CreChain.WrongChainSelector.selector);

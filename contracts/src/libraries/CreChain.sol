@@ -50,12 +50,9 @@ library CreChain {
         if (forwarder == address(0)) revert WrongForwarder();
         if (isSimulationForwarder(forwarder)) revert SimForwarder();
         // Unit tests on Anvil use a mock forwarder. Every real chain accepts
-        // that chain's production KeystoneForwarder and rejects the others'
-        // only when the caller asks for the production address of a different
-        // chain. A mock remains allowed so local tests do not need etched code
-        // at the production forwarder.
+        // only that chain's production KeystoneForwarder from ChainConfig.
         if (block.chainid == LOCAL) return;
-        if (forwarder != profile().creForwarder && forwarder.code.length == 0) revert WrongForwarder();
+        if (forwarder != profile().creForwarder) revert WrongForwarder();
     }
 
     /// @notice REAL needs a live codeful feed. NONE is allowed only where

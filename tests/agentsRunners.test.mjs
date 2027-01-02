@@ -19,7 +19,7 @@ import { applyFlowsAtBlockEquity } from '../scripts/agents/lib/drawdown.js';
 import { computePnl as computePnlAgain } from '../scripts/agents/lib/pnl.js';
 import { blockAtOrBefore } from '../scripts/agents/lib/blocks.js';
 import { loadAgentConfig } from '../scripts/agents/lib/loadConfig.mjs';
-import { buildDailyReport, comparisonWindow } from '../scripts/agents/daily-report.mjs';
+import { buildDailyReport, comparisonWindow, shadowWindowPnl } from '../scripts/agents/daily-report.mjs';
 import { dedupeActions } from '../app/api/agent-activity/_lib/attribution.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { shadowFill, shadowEquityFromFills, labelTestnetArtifact, aaveHoldBenchmark, SHADOW_APPROXIMATION } from '../scripts/agents/lib/shadow.js';
@@ -771,6 +771,32 @@ time.sleep(5)
       flowsAfter: [{ direction: 'in', amount: 300n * U }],
     });
     assert.equal(later.sinceStart, 0n);
+  });
+  it('since-start shadow treats later funding as capital, not a loss', () => {
+    const U = 1_000_000n;
+    const eth = 2_000n * 100_000_000n;
+    const usdc = 100_000_000n;
+    // Buy 150 USDC of WETH at 2000 USD/ETH = 0.075 WETH, then flatten back to 150 USDC.
+    const shadow = shadowWindowPnl({
+      startEquity: 0n,
+      flows: [{ direction: 'in', amount: 300n * U }],
+      fills: [
+        { amountIn: 150n * U, tokenInIsUsdc: true, shadowAmountOut: 75n * 10n ** 15n },
+        { amountIn: 75n * 10n ** 15n, tokenInIsUsdc: false, shadowAmountOut: 150n * U },
+      ],
+      ethUsdAnswer: eth,
+      usdcUsdAnswer: usdc,
+      gasUsdc: 0n,
+    });
+    assert.equal(shadow.capital, 300n * U);
+    assert.equal(shadow.pnl, 0n);
+    const aave = timeWeightedAave({
+      startEquity: 0n,
+      startIndex: 1_000n,
+      endIndex: 1_001n,
+      flows: [{ direction: 'in', amount: 300n * U, index: 1_000n }],
+    });
+    assert.ok(aave.pnl > 0n);
   });
   it('shadow and Aave comparison use the since-start window when inception exists', () => {
     const since = comparisonWindow({ inception: { block: '42' }, dayStart: 100, dayBlock: { number: 9n } });

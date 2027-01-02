@@ -108,6 +108,19 @@ async function quoteMainnet(client, cfg, tokenIn, tokenOut, amountIn, blockNumbe
   }
 }
 
+/**
+ * Flow-adjusted shadow PnL. Capital that enters during the window is added to
+ * the shadow starting cash before fills are applied, then subtracted again as
+ * principal, matching since-start PnL.
+ */
+export function shadowWindowPnl({ startEquity, flows, fills, ethUsdAnswer, usdcUsdAnswer, gasUsdc = 0n }) {
+  const ins = (flows ?? []).filter((f) => f.direction === 'in').reduce((a, f) => a + BigInt(f.amount), 0n);
+  const outs = (flows ?? []).filter((f) => f.direction === 'out').reduce((a, f) => a + BigInt(f.amount), 0n);
+  const capital = BigInt(startEquity ?? 0n) + ins;
+  const marked = shadowEquityFromFills({ startUsdc: capital, fills, ethUsdAnswer, usdcUsdAnswer });
+  return { capital, marked, pnl: marked - capital + outs - BigInt(gasUsdc ?? 0n) };
+}
+
 /** Shadow and Aave use the since-start window when an inception snapshot exists. */
 export function comparisonWindow({ inception, dayStart, dayBlock }) {
   if (inception?.block != null) {
@@ -443,17 +456,15 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
   });
   void shadowEq;
   const windowFlows = window.kind === 'since-start' ? sinceStartFlows : flows;
-  const shadowMarked = shadowEquityFromFills({
-    startUsdc: window.kind === 'since-start' ? (startEquity ?? 0n) : windowFlows.filter((f) => f.direction === 'in').reduce((a, f) => a + f.amount, 0n),
+  const shadowLeg = shadowWindowPnl({
+    startEquity: window.kind === 'since-start' ? (startEquity ?? 0n) : 0n,
+    flows: windowFlows,
     fills,
     ethUsdAnswer: eth.answer,
     usdcUsdAnswer: usdc.answer,
+    gasUsdc,
   });
-  const funded = window.kind === 'since-start'
-    ? (startEquity ?? 0n) + windowFlows.filter((f) => f.direction === 'in').reduce((a, f) => a + f.amount, 0n)
-    : windowFlows.filter((f) => f.direction === 'in').reduce((a, f) => a + f.amount, 0n);
-  const withdrawn = windowFlows.filter((f) => f.direction === 'out').reduce((a, f) => a + f.amount, 0n);
-  const shadowPnl = shadowMarked - funded + withdrawn - gasUsdc;
+  const shadowPnl = shadowLeg.pnl;
 
   const benchStartBlock = window.kind === 'since-start' ? BigInt(inception.block) : dayBlock?.number;
   const benchStartIndex = benchStartBlock != null ? await readIndex(sepolia, cfg, benchStartBlock) : null;

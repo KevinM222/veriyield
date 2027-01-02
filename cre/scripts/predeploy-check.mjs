@@ -22,7 +22,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { alertingOffGate, configSanityGate, liveMonitorWorkflowGate, multichainGate, solanaConfigGate, solanaLiveGate, forbiddenCommandScan, manifestGate, secretScan, simulationGate, workflowYamlGate, writerGate } from "./lib/gates.mjs";
+import { alertingOffGate, configSanityGate, liveMonitorWorkflowGate, mainnetReadinessGate, multichainGate, rawManifestSelector, solanaConfigGate, solanaLiveGate, forbiddenCommandScan, manifestGate, secretScan, simulationGate, workflowYamlGate, writerGate } from "./lib/gates.mjs";
 import { v2ConfigGate } from "./lib/gatesV2.mjs";
 import { baseConstantsGate, mainnetDefaultsGate, testnetAllocatorPinGate } from "./lib/ready.mjs";
 import { creBinary, simulate } from "./lib/runSim.mjs";
@@ -111,9 +111,16 @@ record("static", "mainnet-defaults", r, ms);
 {
   const catalog = json(join(creDir, "chains.json"));
   const manifests = {};
-  for (const row of catalog.chains ?? []) manifests[row.name] = json(join(repo, row.manifest));
+  for (const row of catalog.chains ?? []) {
+    const text = readFileSync(join(repo, row.manifest), "utf8");
+    manifests[row.name] = { ...json(join(repo, row.manifest)), rawCcipChainSelector: rawManifestSelector(text) };
+  }
   [r, ms] = timed(() => multichainGate(catalog, manifests));
   record("static", "multichain-readiness", r, ms);
+  if (process.env.VERIYIELD_MAINNET_READY === "1" || argv.includes("--mainnet-ready")) {
+    [r, ms] = timed(() => mainnetReadinessGate(catalog, manifests, { approved: process.env.VERIYIELD_MAINNET_APPROVED === "1" }));
+    record("static", "mainnet-readiness", r, ms);
+  }
 }
 
 if (!offline) {

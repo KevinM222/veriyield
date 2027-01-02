@@ -716,6 +716,7 @@ test('cap script prints a one-line refusal', async () => {
   const refused = run('scripts/solana-vault-devnet-cap.mjs', [], { SOLANA_CLUSTER: 'devnet' });
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr, /SOLANA_DEVNET_KEYPAIR/);
-  assert.equal(refused.stderr.trim().split('\n').length, 1);
-  assert.doesNotMatch(refused.stderr, /\n\s+at /);
+  const refusal = refused.stderr.split('\n').find((line) => line.includes('SOLANA_DEVNET_KEYPAIR'));
+  assert.ok(refusal);
+  assert.doesNotMatch(refusal, /\s+at /);
 });

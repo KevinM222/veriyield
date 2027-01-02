@@ -7,7 +7,6 @@
 import { type Hex, decodeFunctionResult, encodeFunctionData, parseAbi } from "viem";
 import {
   ACTION_SET_TARGET_DEBT,
-  BASE_SEPOLIA_CHAIN_SELECTOR,
   encodeRebalancerReport,
   nextNonce,
 } from "../peg-rate-verification/creRebalancerReport";
@@ -21,6 +20,7 @@ import {
 import { tierRank, type Tier } from "../peg-rate-verification/sentinel";
 import type { Call, CallResult } from "../peg-rate-verification/multicall";
 import type { WriterConfig } from "./config";
+import { checkedGasLimit } from "./keeperWrite";
 import { sentinelExtraCalls } from "./sentinelWrite";
 
 export const previewAbi = parseAbi([
@@ -46,7 +46,7 @@ export type RebalancerWritePlan = {
   strategy: string | null;
   targetDebt: string | null;
   maxLossBps: string | null;
-  gasLimit: "950000";
+  gasLimit: string;
   sent: false;
   broadcast: false;
 };
@@ -92,7 +92,7 @@ export function decodeRebalancerWrite(
   return decodeRebalancer(target, slice, error, nowSeconds, sentinelTier);
 }
 
-const base = (status: RebalancerWritePlan["status"], detail: string, extra: Partial<RebalancerWritePlan> = {}): RebalancerWritePlan => ({
+const base = (cfg: WriterConfig, status: RebalancerWritePlan["status"], detail: string, extra: Partial<RebalancerWritePlan> = {}): RebalancerWritePlan => ({
   handler: "rebalancer",
   status,
   detail,
@@ -100,7 +100,7 @@ const base = (status: RebalancerWritePlan["status"], detail: string, extra: Part
   strategy: extra.strategy ?? null,
   targetDebt: extra.targetDebt ?? null,
   maxLossBps: extra.maxLossBps ?? null,
-  gasLimit: "950000",
+  gasLimit: checkedGasLimit(cfg.gasLimit),
   sent: false,
   broadcast: false,
 });
@@ -108,26 +108,26 @@ const base = (status: RebalancerWritePlan["status"], detail: string, extra: Part
 /** On-chain gate, then the 3A proposal. PREVIEW means the handler must call previewSetTargetDebt before encoding. */
 export function planRebalancerGate(cfg: WriterConfig, snapshot: ReturnType<typeof decodeRebalancerWrite>): RebalancerWritePlan {
   if (snapshot.readError || !snapshot.receiver) {
-    return base("SKIP", SKIP_REBALANCER_NO_CODE + (snapshot.readError ? " " + snapshot.readError : ""));
+    return base(cfg, "SKIP", SKIP_REBALANCER_NO_CODE + (snapshot.readError ? " " + snapshot.readError : ""));
   }
-  if (snapshot.receiver.paused) return base("SKIP", SKIP_REBALANCER_PAUSED);
-  if (snapshot.receiver.isAllocator !== true) return base("SKIP", SKIP_REBALANCER_NOT_ALLOCATOR);
-  if (snapshot.receiver.chainSelector !== BASE_SEPOLIA_CHAIN_SELECTOR) {
-    return base("SKIP", "SKIP: adapter CHAIN_SELECTOR is not Base Sepolia.");
+  if (snapshot.receiver.paused) return base(cfg, "SKIP", SKIP_REBALANCER_PAUSED);
+  if (snapshot.receiver.isAllocator !== true) return base(cfg, "SKIP", SKIP_REBALANCER_NOT_ALLOCATOR);
+  if (snapshot.receiver.chainSelector !== BigInt(cfg.rebalancer.chainSelector)) {
+    return base(cfg, "SKIP", "SKIP: adapter CHAIN_SELECTOR does not match this chain's config.");
   }
   if (snapshot.sentinelTier == null || tierRank(snapshot.sentinelTier) >= tierRank(cfg.rebalancer.proposalBlockedFromTier)) {
-    return base("SKIP", SKIP_REBALANCER_SENTINEL + " tier " + (snapshot.sentinelTier ?? "unavailable") + ".");
+    return base(cfg, "SKIP", SKIP_REBALANCER_SENTINEL + " tier " + (snapshot.sentinelTier ?? "unavailable") + ".");
   }
 
   const proposal = evaluateRebalancer(snapshot, cfg.rebalancer);
   const allocation = proposal.lanes.find((lane) => lane.lane === "allocation");
   if (!allocation?.proposal || allocation.proposal.action !== "setTargetDebt") {
-    return base("HOLD", allocation?.hold?.detail ?? "Agent 3A made no allocation proposal");
+    return base(cfg, "HOLD", allocation?.hold?.detail ?? "Agent 3A made no allocation proposal");
   }
   const strategy = String(allocation.proposal.args.strategy);
   const targetDebt = String(allocation.proposal.args.targetDebt);
   const maxLossBps = String(allocation.proposal.args.maxLossBps);
-  return base("PREVIEW", "allocation proposal ready for adapter preview", { strategy, targetDebt, maxLossBps });
+  return base(cfg, "PREVIEW", "allocation proposal ready for adapter preview", { strategy, targetDebt, maxLossBps });
 }
 
 export function encodePreviewCall(strategy: string, targetDebt: string, maxLossBps: string): Hex {
@@ -154,10 +154,10 @@ export function planRebalancerWrite(
     return gated;
   }
   if (!preview.ok) {
-    return base("SKIP", SKIP_REBALANCER_PREVIEW + " " + preview.error, gated);
+    return base(cfg, "SKIP", SKIP_REBALANCER_PREVIEW + " " + preview.error, gated);
   }
   if (preview.reason.toLowerCase() !== "0x00000000") {
-    return base("SKIP", SKIP_REBALANCER_PREVIEW + " reason " + preview.reason, gated);
+    return base(cfg, "SKIP", SKIP_REBALANCER_PREVIEW + " reason " + preview.reason, gated);
   }
   const nonce = nextNonce(snapshot.receiver.lastNonce, snapshot.receiver.highestSeenNonce);
   const expiry = BigInt(nowSeconds + cfg.reportExpirySeconds);
@@ -167,11 +167,11 @@ export function planRebalancerWrite(
     maxLossBps: BigInt(gated.maxLossBps),
     nonce,
     expiry,
-    chainSelector: BASE_SEPOLIA_CHAIN_SELECTOR,
+    chainSelector: BigInt(cfg.rebalancer.chainSelector),
     receiver: cfg.rebalancerAdapter,
   });
   return {
-    ...base("WRITE", "action-5 report encoded for VeriYieldCreRebalancerAdapter", gated),
+    ...base(cfg, "WRITE", "action-5 report encoded for VeriYieldCreRebalancerAdapter", gated),
     report,
   };
 }
