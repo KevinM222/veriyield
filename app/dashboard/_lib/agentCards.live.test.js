@@ -50,7 +50,7 @@ describe("live agent-activity fixture", () => {
     const trading = view.cards.find((card) => card.key === "trading");
     expect(trading.badge.label).toBe("Live · holding, no recent transactions");
     expect(trading.badge.tone).toBe("live");
-    expect(trading.lastAction.type).toBe("Holding · No transactions yet");
+    expect(trading.lastAction.type).toBe("Holding · no recent trades");
   });
 
   it("leaves the trading4 last action empty when it is off", () => {

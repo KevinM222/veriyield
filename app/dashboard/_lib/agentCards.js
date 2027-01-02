@@ -606,7 +606,7 @@ export function parseAgentCards(
     }
     if (def.key === "trading" && !card.lastAction && record && Array.isArray(record.lastActions) && record.lastActions.length === 0 && (statusCode === "idle" || statusCode === "live")) {
       card.lastAction = {
-        type: "Holding · No transactions yet",
+        type: "Holding · no recent trades",
         timeRaw: null,
         ts: null,
         age: "—",
