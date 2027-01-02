@@ -42,6 +42,27 @@ describe("live agent-activity fixture", () => {
     expect(byKey.keeper.statusReason).toBe("scan did not cover the live window");
   });
 
+  it("shows trading4 idle as holding when it has no recent transactions", () => {
+    const payload = structuredClone(fixture);
+    payload.agents.trading4.status = "idle";
+    payload.agents.trading4.lastActions = [];
+    const view = parseAgentCards(payload, null, { nowMs: Date.parse(payload.updatedAt) });
+    const trading = view.cards.find((card) => card.key === "trading");
+    expect(trading.badge.label).toBe("Live · holding, no recent transactions");
+    expect(trading.badge.tone).toBe("live");
+    expect(trading.lastAction.type).toBe("Holding · No transactions yet");
+  });
+
+  it("leaves the trading4 last action empty when it is off", () => {
+    const payload = structuredClone(fixture);
+    payload.agents.trading4.status = "off";
+    payload.agents.trading4.lastActions = [];
+    const view = parseAgentCards(payload, null, { nowMs: Date.parse(payload.updatedAt) });
+    const trading = view.cards.find((card) => card.key === "trading");
+    expect(trading.badge.label).toBe("Off");
+    expect(trading.lastAction).toBeNull();
+  });
+
   it("shows plain-English limits with the API values", () => {
     const view = parseAgentCards(fixture, null, { nowMs: Date.parse(fixture.updatedAt) });
     const rebalancer = view.cards.find((card) => card.key === "rebalancer");

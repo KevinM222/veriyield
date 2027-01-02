@@ -1119,8 +1119,12 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
       const action = await actionFromLog(tradeChain, l, l.eventName === 'PositionFlattened' ? 'flattenToUSDC' : 'executeTrade', cfg.chainId);
       tradeLogErrors.push(...(action.readErrors ?? []));
       delete action.readErrors;
+      // Without the sender and target the log cannot be attributed, so it cannot be ruled out as a trade.
+      if (!action.from || !action.to) tradeLogErrors.push('sender or target unavailable for ' + (action.txHash ?? 'log'));
       if (isTradingAction({ txFrom: action.from, txTo: action.to, trader, strategy: cfg.tradingStrategy })) lastActions.push(action);
     }
+    // Snapshot before PnL reads add their own errors; only log and attribution reads decide scan completeness.
+    const tradeScanErrors = [...tradeLogErrors];
     const dedupedTrades = dedupeActions(lastActions);
     lastActions.length = 0;
     lastActions.push(...dedupedTrades.slice(-10));
@@ -1232,17 +1236,37 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
     const tradingPaused = Boolean(shut.ok && shut.v) || Boolean(pos.ok && (pos.v.breakerTripped ?? pos.v[6])) || Boolean(vaultShut.ok && vaultShut.v);
     const tradingAuthFailed = Boolean(cfg.tradingStrategy) && (!tradingAuth.ok || !pos.ok);
     const tradingAuthorized = Boolean(cfg.tradingStrategy) && tradingAuth.ok && Boolean(tradingAuth.v) && pos.ok;
-    trading = {
-      chainId: cfg.chainId,
-      heartbeat,
-      statusReason: tradingAuthFailed ? 'authorization read failed' : null,
-      status: tradingAuthFailed ? 'unknown' : deriveAgentStatus({
+    // Funded means the strategy holds USDC or WETH (getPositionState balances, already read above).
+    const tradingFunded = pos.ok && (BigInt(pos.v.idleUsdc ?? pos.v[0] ?? 0n) > 0n || BigInt(pos.v.heldWeth ?? pos.v[1] ?? 0n) > 0n);
+    const tradingShutdownReadFailed = !shut.ok;
+    const tradingScanComplete = tradeScanErrors.length === 0;
+    let tradingStatus;
+    let tradingStatusReason = null;
+    if (tradingAuthFailed) {
+      tradingStatus = 'unknown';
+      tradingStatusReason = 'authorization read failed';
+    } else if (tradingShutdownReadFailed && !tradingPaused) {
+      tradingStatus = 'unknown';
+      tradingStatusReason = 'shutdown read failed';
+    } else {
+      tradingStatus = deriveAgentStatus({
         paused: tradingPaused,
-        authorized: tradingAuthorized,
+        // An unfunded strategy is off, even if it traded earlier in the window.
+        authorized: tradingAuthorized && tradingFunded,
         lastActionAtSec: latestActionTimeSec(lastActions),
         nowSec,
         liveWindowSeconds: 2 * (cfg.activity?.tradingCadenceSeconds ?? 14_400),
-      }),
+        scanComplete: tradingScanComplete,
+        // Funded and authorized with no action in the window means the trader is holding, like 3B.
+        holdingWhenNoAction: tradingFunded && tradingAuthorized,
+      });
+      if (tradingStatus === 'unknown') tradingStatusReason = 'scan did not cover the live window';
+    }
+    trading = {
+      chainId: cfg.chainId,
+      heartbeat,
+      statusReason: tradingStatusReason,
+      status: tradingStatus,
       lastActions,
       limits: lim.ok
         ? {
@@ -1256,7 +1280,7 @@ async function collectWithinDeadline({ cfg, nowMs, chain, budget: requestBudget,
         : null,
       pnl,
       strategy: cfg.tradingStrategy,
-      partial: Boolean(trading.logErrors?.length),
+      partial: Boolean(trading.logErrors?.length) || !tradingScanComplete || (tradingShutdownReadFailed && !tradingPaused),
       errors: trading.logErrors ?? [],
       position: pos.ok
         ? {
