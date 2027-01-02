@@ -14,9 +14,25 @@ const cron = z.string().regex(/^\S+ \S+ \S+ \S+ \S+ \S+$/, "CRE cron needs six f
 export const PLACEHOLDER_KEEPER_ADAPTER = "0x0000000000000000000000000000000000000001";
 export const PLACEHOLDER_REBALANCER_ADAPTER = "0x0000000000000000000000000000000000000002";
 
+/** CRE chain selector names used by the writer. Verified against the names already pinned in this repo. */
+export const WRITER_CHAIN_NAMES = [
+  "ethereum-mainnet",
+  "ethereum-mainnet-base-1",
+  "ethereum-mainnet-arbitrum-1",
+  "ethereum-mainnet-optimism-1",
+  "polygon-mainnet",
+  "avalanche-mainnet",
+  "ethereum-testnet-sepolia-base-1",
+  "ethereum-testnet-sepolia-arbitrum-1",
+  "ethereum-testnet-sepolia-optimism-1",
+  "ethereum-testnet-sepolia",
+  "avalanche-testnet-fuji",
+  "polygon-testnet-amoy",
+] as const;
+
 export const writerConfigSchema = z.object({
   _note: z.string().optional(),
-  chainSelectorName: z.literal("ethereum-testnet-sepolia-base-1"),
+  chainSelectorName: z.enum(WRITER_CHAIN_NAMES),
   readBlock: z.literal("latest"),
   multicall3: address,
   keeperSchedule: cron,
@@ -24,7 +40,9 @@ export const writerConfigSchema = z.object({
   keeper: address,
   keeperAdapter: address,
   rebalancerAdapter: address,
-  gasLimit: z.literal("950000"),
+  gasLimit: z.string().regex(/^[1-9][0-9]*$/).refine((v) => Number(v) <= 10_000_000, "CRE write gasLimit cap is 10,000,000"),
+  rebalancerEnabled: z.boolean().optional(),
+  tradingEnabled: z.boolean().optional(),
   reportExpirySeconds: z.number().int().positive().max(86_400),
   vault: address,
   strategy: address,

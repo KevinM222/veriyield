@@ -39,6 +39,8 @@ Each `chains[]` entry:
 
 CRE reads `chainId`, `vault`, `guard`, `strategy`, `keeper`, `usdc`, and `manifestPath`. Extra keys on a per-chain file are ignored.
 
+Launch order for a CRE adapter on any EVM chain: deploy the adapter with the workflow id, write the chain config from this manifest, then register on the public workflow registry owned by the Safe. A workflow update changes its id and needs the 72h timelock plus the guardian on that chain. Mainnet rows stay blocked while `vault` is empty. Solana has no CRE write path.
+
 ## Per-chain files
 
 EVM files live under `contracts/deployments/`. A planned file records ChainConfig addresses and leaves vault addresses empty. A deployed file adds the stack addresses.

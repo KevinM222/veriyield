@@ -9,6 +9,7 @@ import {IReceiver} from "../src/interfaces/IReceiver.sol";
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import {BaseConstants} from "../src/libraries/BaseConstants.sol";
 import {CreSimGuard} from "../src/libraries/CreSimGuard.sol";
+import {CreChain} from "../src/libraries/CreChain.sol";
 import {TestnetConstants} from "../src/testnet/TestnetConstants.sol";
 import {CreGuardianStub} from "./CreReceiver.t.sol";
 
@@ -356,7 +357,7 @@ contract CreRebalancerAdapterTest is Test {
         fw[0] = forwarder;
         VeriYieldCreRebalancerAdapter.Init memory init = _init();
         init.sequencerFeed = address(0);
-        vm.expectRevert(VeriYieldCreRebalancerAdapter.BadParams.selector);
+        vm.expectRevert(CreChain.BadSequencerMode.selector);
         new VeriYieldCreRebalancerAdapter(init, fw);
     }
 
@@ -468,6 +469,7 @@ contract CreRebalancerAdapterTest is Test {
             timelock: timelock,
             priceFeed: address(feed),
             sequencerFeed: address(sequencer),
+            sequencerMode: 1,
             sequencerGracePeriod: 0,
             chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
             workflowId: WORKFLOW_ID,
@@ -573,6 +575,7 @@ contract CreRebalancerGuardInvariantTest is Test {
                 timelock: timelock,
                 priceFeed: address(feed),
                 sequencerFeed: address(sequencer),
+                sequencerMode: 1,
                 sequencerGracePeriod: 0,
                 chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                 workflowId: workflowId,

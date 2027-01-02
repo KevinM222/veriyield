@@ -7,3 +7,54 @@ sepolia-settings:
     workflow-path: "./main.ts"
     config-path: "./config.sepolia.json"
     secrets-path: ""
+
+arbitrum-sepolia-settings:
+  user-workflow:
+    workflow-name: "veriyield-arbitrum-sepolia-writer-sim"
+    # Not used in simulation. Do not deploy this workflow.
+    deployment-registry: "private"
+  workflow-artifacts:
+    workflow-path: "./main.ts"
+    config-path: "./config.arbitrum-sepolia.json"
+    secrets-path: ""
+
+optimism-sepolia-settings:
+  user-workflow:
+    workflow-name: "veriyield-optimism-sepolia-writer-sim"
+    # Not used in simulation. Do not deploy this workflow.
+    deployment-registry: "private"
+  workflow-artifacts:
+    workflow-path: "./main.ts"
+    config-path: "./config.optimism-sepolia.json"
+    secrets-path: ""
+
+ethereum-sepolia-settings:
+  user-workflow:
+    workflow-name: "veriyield-ethereum-sepolia-writer-sim"
+    # Not used in simulation. Do not deploy this workflow.
+    deployment-registry: "private"
+  workflow-artifacts:
+    workflow-path: "./main.ts"
+    config-path: "./config.ethereum-sepolia.json"
+    secrets-path: ""
+
+fuji-settings:
+  user-workflow:
+    workflow-name: "veriyield-fuji-writer-sim"
+    # Not used in simulation. Do not deploy this workflow.
+    deployment-registry: "private"
+  workflow-artifacts:
+    workflow-path: "./main.ts"
+    config-path: "./config.avalanche-fuji.json"
+    secrets-path: ""
+
+amoy-settings:
+  user-workflow:
+    workflow-name: "veriyield-amoy-writer-sim"
+    # Not used in simulation. Do not deploy this workflow. Fork-only.
+    deployment-registry: "private"
+  workflow-artifacts:
+    workflow-path: "./main.ts"
+    config-path: "./config.polygon-amoy.json"
+    secrets-path: ""
+

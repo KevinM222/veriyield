@@ -7,7 +7,7 @@
  *   node --experimental-strip-types scripts/agents/agent3b-runner.mjs --live
  */
 import { encodeFunctionData } from 'viem';
-import { loadAgentConfig } from './lib/loadConfig.js';
+import { loadAgentConfig } from './lib/loadConfig.mjs';
 import { publicClientFor, walletClientFor, readFeed, readConfigs } from './lib/chain.js';
 import { vaultAbi, strategyAbi, guardAbi, keeperAbi } from './lib/abis.js';
 import { computeTargetDebt, computeSleeveTarget, planAfterPoke } from './lib/target.js';

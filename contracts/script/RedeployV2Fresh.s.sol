@@ -323,6 +323,7 @@ contract RedeployV2Fresh is Script, TestnetDeployer {
                     timelock: system.timelock72,
                     priceFeed: TestnetConstants.USDC_USD_FEED,
                     sequencerFeed: system.sequencerBypass,
+                    sequencerMode: 1,
                     sequencerGracePeriod: 0,
                     chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                     workflowId: actors.rebalancerWorkflowId,

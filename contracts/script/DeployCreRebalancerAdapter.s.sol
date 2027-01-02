@@ -69,6 +69,7 @@ contract DeployCreRebalancerAdapter is Script {
                     timelock: timelock,
                     priceFeed: TestnetConstants.USDC_USD_FEED,
                     sequencerFeed: sequencerFeed,
+                    sequencerMode: 1,
                     sequencerGracePeriod: 0,
                     chainSelector: TestnetConstants.CRE_CHAIN_SELECTOR,
                     workflowId: workflowId,

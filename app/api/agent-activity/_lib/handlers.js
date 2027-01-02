@@ -14,7 +14,7 @@ export const RUNNER = Object.freeze({
   creDonRun: false,
   source: 'Base Sepolia v1 vault, TestnetKeeper, AllocatorGuard and Chainlink feeds over public RPCs',
   notice:
-    'This is an off-chain runner on the VeriYield server. It reads the live v1 vault and reports on-chain actions for the configured agents. It is not a Chainlink CRE DON run. Trading stays off until VeriYieldBoundedTradingStrategy is deployed and its address is configured.',
+    'This is an off-chain runner on the VeriYield server. It reads the live v1 vault and reports on-chain actions for the configured agents. It is not a Chainlink CRE DON run. Agent 3B holds when the live v1 vault is already at its on-chain cap. Trading stays off until VeriYieldBoundedTradingStrategy is deployed and its address is configured.',
 });
 
 export const TTL_MS = 60_000;

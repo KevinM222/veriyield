@@ -2,7 +2,7 @@
 
 One Chainlink CRE workflow with two cron handlers and one shared config. The read-only monitor stays in `cre/peg-rate-verification/`. Together those are the two workflows in this repo.
 
-This workflow is **Base Sepolia only**. Mainnet is not configured. `keeperAdapter` and `rebalancerAdapter` are placeholder addresses with no code until those contracts are deployed.
+Base Sepolia stays `config.sepolia.json` with the live addresses unchanged. Other EVM chains have their own config and simulation target. A chain whose manifest vault is empty stays blocked. Mainnet is not a deploy target. `keeperAdapter` and `rebalancerAdapter` are placeholder addresses with no code until those contracts are deployed. `gasLimit` is per chain and stays at or under 10,000,000.
 
 The rebalancer config still points at the v2 vault that was shut down on 16 Dec 2026 (`0xf12bbAFe6C26C402aF2C056080bf2bD682E040D0`). Before any deploy, repoint the writer at the fresh v2 stack and replace both adapter placeholders. Do not treat the current addresses as a deploy target.
 

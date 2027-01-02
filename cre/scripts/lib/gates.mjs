@@ -247,6 +247,35 @@ export function liveMonitorWorkflowGate(yamlText) {
  * Writer static gate. The committed writer still points at the shut v2 vault and
  * placeholder adapters. This gate checks that shape. It does not approve a deploy.
  */
+/** Every configured chain matches its manifest. A missing vault, a mainnet row, or a blocked allocation stays unready. */
+export function multichainGate(catalog, manifests) {
+  const problems = [];
+  const rows = catalog?.chains ?? [];
+  if (rows.length < 11) problems.push(`expected 11 chain rows, found ${rows.length}`);
+  for (const row of rows) {
+    const manifest = manifests[row.name];
+    if (!manifest) {
+      problems.push(`${row.name}: manifest missing`);
+      continue;
+    }
+    if (Number(manifest.chainId) !== Number(row.chainId)) problems.push(`${row.name}: chainId drift`);
+    if (String(manifest.ccipChainSelector) !== String(row.ccipChainSelector)) problems.push(`${row.name}: CCIP selector drift`);
+    if (String(manifest.sequencerMode) !== String(row.sequencerMode)) problems.push(`${row.name}: sequencerMode drift`);
+    if (lower(manifest.usdcUsdFeed) !== lower(row.usdcUsdFeed)) problems.push(`${row.name}: USDC/USD feed drift`);
+    if (lower(manifest.creForwarder) !== lower(row.creForwarder)) problems.push(`${row.name}: forwarder drift`);
+    if (Number(row.gasLimit) > 10_000_000) problems.push(`${row.name}: gasLimit above CRE 10M cap`);
+    if (row.mainnet && row.rebalancerEnabled) problems.push(`${row.name}: mainnet rebalancer must stay disabled`);
+    if (!manifest.vault) problems.push(`${row.name}: vault TODO`);
+  }
+  const blocked = problems.filter((p) => p.endsWith("vault TODO"));
+  const hard = problems.filter((p) => !p.endsWith("vault TODO"));
+  if (hard.length) return { ok: false, detail: hard.slice(0, 4).join("; ") };
+  return {
+    ok: true,
+    detail: `${rows.length} chains match their manifests; ${blocked.length} stay blocked until a vault is deployed`,
+  };
+}
+
 export function writerGate(yamlText, writerCfg, v2Cfg) {
   const problems = [];
   if (!/Do not deploy/i.test(yamlText)) problems.push('writer workflow.yaml is missing its "Do not deploy" note');

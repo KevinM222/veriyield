@@ -13,13 +13,13 @@ import { evaluateSleeveMove, flowsFromTransfers } from '../scripts/agents/lib/dr
 import { getLogsChunked } from '../scripts/agents/lib/logs.js';
 import { timeWeightedAave } from '../scripts/agents/lib/benchmark.js';
 import { sinceStartFromSnapshot, inceptionSubjectError, NO_INCEPTION, SNAPSHOT_SUBJECT_MISMATCH } from '../scripts/agents/lib/inception.js';
-import { loadStandinConfig, loadAgentConfig as loadV1 } from '../scripts/agents/lib/loadConfig.js';
+import { loadStandinConfig, loadAgentConfig as loadV1 } from '../scripts/agents/lib/loadConfig.mjs';
 import { shadowReport } from '../scripts/agents/lib/shadow.js';
 import { applyFlowsAtBlockEquity } from '../scripts/agents/lib/drawdown.js';
 import { computePnl as computePnlAgain } from '../scripts/agents/lib/pnl.js';
 import { blockAtOrBefore } from '../scripts/agents/lib/blocks.js';
-import { loadAgentConfig } from '../scripts/agents/lib/loadConfig.js';
-import { buildDailyReport } from '../scripts/agents/daily-report.mjs';
+import { loadAgentConfig } from '../scripts/agents/lib/loadConfig.mjs';
+import { buildDailyReport, comparisonWindow } from '../scripts/agents/daily-report.mjs';
 import { dedupeActions } from '../app/api/agent-activity/_lib/attribution.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { shadowFill, shadowEquityFromFills, labelTestnetArtifact, aaveHoldBenchmark, SHADOW_APPROXIMATION } from '../scripts/agents/lib/shadow.js';
@@ -771,6 +771,15 @@ time.sleep(5)
       flowsAfter: [{ direction: 'in', amount: 300n * U }],
     });
     assert.equal(later.sinceStart, 0n);
+  });
+  it('shadow and Aave comparison use the since-start window when inception exists', () => {
+    const since = comparisonWindow({ inception: { block: '42' }, dayStart: 100, dayBlock: { number: 9n } });
+    assert.equal(since.kind, 'since-start');
+    assert.equal(since.fromBlock, 43n);
+    assert.match(since.label, /since inception block 42/);
+    const day = comparisonWindow({ inception: null, dayStart: 100, dayBlock: { number: 9n } });
+    assert.equal(day.kind, 'utc-day');
+    assert.equal(day.fromBlock, 9n);
   });
   it('shadow report accepts a null since-start PnL', () => {
     const report = shadowReport({ testnetPnl: null, shadowPnl: null, aavePnl: null });

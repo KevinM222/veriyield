@@ -6,7 +6,7 @@
  * flattenToUSDC until the position is flat; the stop file is written only then.
  */
 import { keccak256, encodePacked, toHex } from 'viem';
-import { loadStandinConfig } from './lib/loadConfig.js';
+import { loadStandinConfig } from './lib/loadConfig.mjs';
 import { publicClientFor, walletClientFor, readFeed } from './lib/chain.js';
 import { tradingAbi, quoterAbi, erc20Abi } from './lib/abis.js';
 import { decideTrading } from './lib/decide4.js';

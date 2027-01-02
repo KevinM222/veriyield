@@ -22,7 +22,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { alertingOffGate, configSanityGate, liveMonitorWorkflowGate, solanaConfigGate, solanaLiveGate, forbiddenCommandScan, manifestGate, secretScan, simulationGate, workflowYamlGate, writerGate } from "./lib/gates.mjs";
+import { alertingOffGate, configSanityGate, liveMonitorWorkflowGate, multichainGate, solanaConfigGate, solanaLiveGate, forbiddenCommandScan, manifestGate, secretScan, simulationGate, workflowYamlGate, writerGate } from "./lib/gates.mjs";
 import { v2ConfigGate } from "./lib/gatesV2.mjs";
 import { baseConstantsGate, mainnetDefaultsGate, testnetAllocatorPinGate } from "./lib/ready.mjs";
 import { creBinary, simulate } from "./lib/runSim.mjs";
@@ -108,6 +108,13 @@ record("static", "sepolia-allocator-pin", r, ms);
 record("static", "sepolia-v2-allocator-pin", r, ms);
 [r, ms] = timed(() => mainnetDefaultsGate(baseConstantsSol, json(join(creDir, "veriyield-writer/config.sepolia.json"))));
 record("static", "mainnet-defaults", r, ms);
+{
+  const catalog = json(join(creDir, "chains.json"));
+  const manifests = {};
+  for (const row of catalog.chains ?? []) manifests[row.name] = json(join(repo, row.manifest));
+  [r, ms] = timed(() => multichainGate(catalog, manifests));
+  record("static", "multichain-readiness", r, ms);
+}
 
 if (!offline) {
   // ---------------------------------------------------------------- build gates

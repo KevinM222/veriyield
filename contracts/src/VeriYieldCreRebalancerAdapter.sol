@@ -9,6 +9,7 @@ import {IReceiver} from "./interfaces/IReceiver.sol";
 import {IYearnVault} from "./interfaces/IYearnVault.sol";
 import {BaseConstants} from "./libraries/BaseConstants.sol";
 import {ChainConfig} from "./libraries/ChainConfig.sol";
+import {CreChain} from "./libraries/CreChain.sol";
 import {TestnetConstants} from "./testnet/TestnetConstants.sol";
 
 interface IRebalancerGuard {
@@ -53,8 +54,10 @@ interface IStrategyShutdown {
 /// or the loss cap. Extra checks here only reject more reports: feed freshness
 /// and peg, an inactive or shut strategy, a strategy other than {STRATEGY},
 /// and a per-report delta above {maxDeltaBps}. Before any allocation, the
-/// adapter also reads the Base L2 sequencer uptime feed and reverts when the
-/// sequencer is down, still inside the grace period, or the round is invalid.
+/// adapter also reads the L2 sequencer uptime feed when sequencerMode is
+/// REAL, and reverts when the sequencer is down, still inside the grace
+/// period (strictly more than one hour after recovery), or the round is
+/// invalid. NONE skips that feed and still applies the price staleness check.
 contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
     uint8 public constant ACTION_SET_TARGET_DEBT = 5;
 
@@ -99,6 +102,9 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
     /// {TestnetSequencerBypass}. `address(0)` is rejected: the repo's
     /// testnet pattern is the bypass, not a skipped check.
     address public immutable SEQUENCER_FEED;
+    /// @dev 1 = REAL uptime feed, 0 = NONE. NONE is accepted only on chains
+    /// whose ChainConfig sequencer mode is NONE.
+    uint8 public immutable SEQUENCER_MODE;
     /// @dev Seconds the sequencer must have been up after `startedAt`.
     uint256 public immutable SEQUENCER_GRACE_PERIOD;
     uint64 public immutable CHAIN_SELECTOR;
@@ -185,6 +191,7 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
         address timelock;
         address priceFeed;
         address sequencerFeed;
+        uint8 sequencerMode;
         uint256 sequencerGracePeriod;
         uint64 chainSelector;
         bytes32 workflowId;
@@ -194,17 +201,16 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
 
     constructor(Init memory init, address[] memory forwarders) {
         if (ChainConfig.isMainnet(block.chainid)) revert MainnetBlocked();
-        if (block.chainid != TestnetConstants.CHAIN_ID && block.chainid != LOCAL) {
-            revert WrongDeploymentChain(block.chainid);
-        }
+        CreChain.profile();
         if (
             init.vault == address(0) || init.strategy == address(0) || init.guard == address(0)
                 || init.guardianModule == address(0) || init.timelock == address(0) || init.priceFeed == address(0)
-                || init.sequencerFeed == address(0) || init.chainSelector == 0 || init.vault.code.length == 0
+                || init.chainSelector == 0 || init.vault.code.length == 0
                 || init.strategy.code.length == 0 || init.guard.code.length == 0 || init.guardianModule.code.length == 0
                 || init.timelock.code.length == 0 || init.priceFeed.code.length == 0
-                || init.sequencerFeed.code.length == 0
         ) revert BadParams();
+        CreChain.requireSelector(init.chainSelector);
+        CreChain.requireSequencer(init.sequencerMode, init.sequencerFeed, init.sequencerGracePeriod);
         _rejectUnusableWorkflow(init.workflowId, init.workflowName, init.workflowOwner);
         VAULT = init.vault;
         STRATEGY = init.strategy;
@@ -213,6 +219,7 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
         TIMELOCK = init.timelock;
         PRICE_FEED = init.priceFeed;
         SEQUENCER_FEED = init.sequencerFeed;
+        SEQUENCER_MODE = init.sequencerMode;
         SEQUENCER_GRACE_PERIOD =
             init.sequencerGracePeriod == 0 ? DEFAULT_SEQUENCER_GRACE : init.sequencerGracePeriod;
         CHAIN_SELECTOR = init.chainSelector;
@@ -231,6 +238,7 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
         for (uint256 i = 0; i < n; ++i) {
             if (forwarders[i] == address(0)) revert BadParams();
             if (forwarders[i] == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();
+            CreChain.requireForwarder(forwarders[i]);
             isForwarder[forwarders[i]] = true;
             emit ForwarderUpdated(forwarders[i], true);
         }
@@ -355,6 +363,7 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
         if (msg.sender != TIMELOCK) revert NotGovernor();
         if (ok && forwarder == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();
         if (forwarder == address(0)) revert BadParams();
+        if (ok) CreChain.requireForwarder(forwarder);
         if (ok && !isForwarder[forwarder]) {
             bytes32 op = keccak256(abi.encode("forwarder", forwarder, forwarderGeneration[forwarder]));
             _consumeTwoKey(op);
@@ -542,6 +551,8 @@ contract VeriYieldCreRebalancerAdapter is ReentrancyGuard, IReceiver {
     /// max-age is not applied: this feed often updates only when status
     /// changes.
     function _requireSequencerUp() internal view {
+        if (SEQUENCER_MODE == ChainConfig.SEQUENCER_NONE) return;
+        if (SEQUENCER_FEED.code.length == 0) revert SequencerUnreadable();
         try IAggregatorV3(SEQUENCER_FEED).latestRoundData() returns (
             uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound
         ) {

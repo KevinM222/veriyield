@@ -22,6 +22,8 @@ The monitor and Sepolia targets (and the Solana one, if it is ever simulated) ru
 
 | Chain (CRE chain name) | Feeds (price + freshness check each) | Sequencer | Aave V3 USDC APY | Checks |
 | --- | --- | --- | --- | --- |
+Per-chain writer configs live in `cre/veriyield-writer/config.<chain>.json` and `cre/chains.json`. Base Sepolia keeps gasLimit `950000`. Ethereum configs use a higher gasLimit under CRE's 10,000,000 cap. A chain with an empty vault stays blocked. Mainnet writes stay blocked. Solana stays peg-monitor-only.
+
 | Ethereum (`ethereum-mainnet`) | USDC/USD, ETH/USD | — | yes | 5 |
 | Base (`ethereum-mainnet-base-1`) | USDC/USD, ETH/USD | yes | yes | 6 |
 | Arbitrum (`ethereum-mainnet-arbitrum-1`) | USDC/USD, ETH/USD | yes | yes | 6 |
