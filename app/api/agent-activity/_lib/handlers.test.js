@@ -1438,4 +1438,173 @@ describe('deadline cache and timeout authorization follow-ups', () => {
     await new Promise((resolve) => setTimeout(resolve, 900));
     expect(calls).toBe(after);
   });
+describe('trading4 status branches', () => {
+  const STRATEGY = cfg.tradingStrategy;
+  const TRADER = cfg.activity.traderSigner;
+  const TRADE_TX = '0x' + 'ab'.repeat(32);
+  const same = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase();
+
+  function tradingTransport({
+    idleUsdc = 297_107_697n,
+    heldWeth = 0n,
+    isTrader = true,
+    shutdown = false,
+    breakerTripped = false,
+    actionBlock = null,
+    fail = null, // 'trader' | 'position' | 'shutdown' | 'logs' | 'receipt' | 'parties'
+  } = {}) {
+    const transport = mockTransport();
+    const originalCall = transport.evmCall;
+    transport.evmCall = async (chain, to, data) => {
+      if (STRATEGY && same(to, STRATEGY)) {
+        const { decodeFunctionData } = await import('viem');
+        const d = decodeFunctionData({ abi: tradingAbi, data });
+        if (d.functionName === 'getPositionState') {
+          if (fail === 'position') throw new Error('position unavailable');
+          return encode(tradingAbi, 'getPositionState', { idleUsdc, heldWeth, oracleNav: idleUsdc, remainingTurnover: 600_000_000n, nextTradeTime: 0n, highWaterMark: 0n, breakerTripped });
+        }
+        if (d.functionName === 'isTrader') {
+          if (fail === 'trader') throw new Error('trader auth unavailable');
+          return encode(tradingAbi, 'isTrader', isTrader);
+        }
+        if (d.functionName === 'isShutdown') {
+          if (fail === 'shutdown') throw new Error('shutdown unavailable');
+          return encode(tradingAbi, 'isShutdown', shutdown);
+        }
+      }
+      return originalCall(chain, to, data);
+    };
+    const originalLogs = transport.getLogs;
+    transport.getLogs = async (args = {}) => {
+      if (STRATEGY && same(args.address, STRATEGY)) {
+        if (fail === 'logs') throw new Error('trading logs down');
+        if (actionBlock != null && args.event?.name === 'PositionFlattened') {
+          return [{ address: STRATEGY, transactionHash: TRADE_TX, blockNumber: actionBlock, eventName: 'PositionFlattened', args: {} }];
+        }
+        return [];
+      }
+      return originalLogs(args);
+    };
+    const originalReceipt = transport.getTransactionReceipt;
+    transport.getTransactionReceipt = async (args = {}) => {
+      if (args.hash === TRADE_TX) {
+        if (fail === 'receipt') throw new Error('receipt down');
+        if (fail === 'parties') return { gasUsed: 100_000n, effectiveGasPrice: 1_000_000n, transactionHash: args.hash };
+        return { gasUsed: 100_000n, effectiveGasPrice: 1_000_000n, from: TRADER, to: STRATEGY, transactionHash: args.hash };
+      }
+      return originalReceipt(args);
+    };
+    const originalTx = transport.getTransaction;
+    transport.getTransaction = async (args = {}) => {
+      if (args.hash === TRADE_TX) {
+        if (fail === 'parties') throw new Error('tx down');
+        return { hash: args.hash, from: TRADER, to: STRATEGY };
+      }
+      return originalTx(args);
+    };
+    return transport;
+  }
+
+  async function runTrading(opts = {}, cfgOver = {}) {
+    const { collectV1Activity } = await import('./v1Activity');
+    globalThis.__veriyieldAgentActionScan = {};
+    return collectV1Activity({ cfg: { ...cfg, ...cfgOver }, transport: tradingTransport(opts), nowMs: NOW });
+  }
+
+  it('reports idle when the strategy is funded, the trader is authorized, and nothing traded in the window', async () => {
+    expect(STRATEGY).toBeTruthy();
+    expect(TRADER).toBeTruthy();
+    const run = await runTrading();
+    expect(run.agents.trading4.status).toBe('idle');
+    expect(run.agents.trading4.lastActions).toEqual([]);
+    expect(run.agents.trading4.statusReason).toBeNull();
+  });
+
+  it('reports idle when only WETH is held and nothing traded in the window', async () => {
+    const run = await runTrading({ idleUsdc: 0n, heldWeth: 10n ** 16n });
+    expect(run.agents.trading4.status).toBe('idle');
+  });
+
+  it('reports live when the latest trade is inside the live window', async () => {
+    const run = await runTrading({ actionBlock: 19_999_000n });
+    expect(run.agents.trading4.lastActions.map((a) => a.txHash)).toEqual([TRADE_TX]);
+    expect(run.agents.trading4.status).toBe('live');
+  });
+
+  it('reports idle when the latest trade is older than the live window', async () => {
+    const run = await runTrading({ actionBlock: 19_980_000n });
+    expect(run.agents.trading4.lastActions.map((a) => a.txHash)).toEqual([TRADE_TX]);
+    expect(run.agents.trading4.status).toBe('idle');
+  });
+
+  it('reports off when the strategy is unfunded', async () => {
+    const run = await runTrading({ idleUsdc: 0n, heldWeth: 0n });
+    expect(run.agents.trading4.status).toBe('off');
+  });
+
+  it('reports off when the strategy is unfunded even if it traded recently', async () => {
+    const run = await runTrading({ idleUsdc: 0n, heldWeth: 0n, actionBlock: 19_999_000n });
+    expect(run.agents.trading4.status).toBe('off');
+  });
+
+  it('reports off when the trader is not authorized', async () => {
+    const run = await runTrading({ isTrader: false });
+    expect(run.agents.trading4.status).toBe('off');
+  });
+
+  it('reports off when no trader signer is configured', async () => {
+    const run = await runTrading({}, { activity: { ...cfg.activity, traderSigner: null } });
+    expect(run.agents.trading4.status).toBe('off');
+  });
+
+  it('reports off when the trading strategy is null', async () => {
+    const run = await runTrading({}, { tradingStrategy: null });
+    expect(run.agents.trading4.status).toBe('off');
+  });
+
+  it('reports paused when the trading strategy is shut down', async () => {
+    const run = await runTrading({ shutdown: true });
+    expect(run.agents.trading4.status).toBe('paused');
+  });
+
+  it('reports paused when the breaker is tripped', async () => {
+    const run = await runTrading({ breakerTripped: true });
+    expect(run.agents.trading4.status).toBe('paused');
+  });
+
+  it.each(['trader', 'position'])('reports unknown when the %s read fails', async (which) => {
+    const run = await runTrading({ fail: which });
+    expect(run.agents.trading4.status).toBe('unknown');
+    expect(run.agents.trading4.statusReason).toBe('authorization read failed');
+  });
+
+  it('reports unknown when the shutdown read fails', async () => {
+    const run = await runTrading({ fail: 'shutdown' });
+    expect(run.agents.trading4.status).toBe('unknown');
+    expect(run.agents.trading4.statusReason).toBe('shutdown read failed');
+    expect(run.agents.trading4.partial).toBe(true);
+  });
+
+  it('reports unknown, not idle, when the trading log scan fails', async () => {
+    const run = await runTrading({ fail: 'logs' });
+    expect(run.agents.trading4.status).toBe('unknown');
+    expect(run.agents.trading4.statusReason).toBe('scan did not cover the live window');
+    expect(run.agents.trading4.partial).toBe(true);
+  });
+
+  it('reports unknown, not idle, when a trading log receipt cannot be read', async () => {
+    const run = await runTrading({ actionBlock: 19_980_000n, fail: 'receipt' });
+    expect(run.agents.trading4.status).toBe('unknown');
+  });
+
+  it('reports unknown, not idle, when a trading log sender cannot be read', async () => {
+    const run = await runTrading({ actionBlock: 19_980_000n, fail: 'parties' });
+    expect(run.agents.trading4.status).toBe('unknown');
+  });
+
+  it('still reports live from a recent trade when a later PnL read fails', async () => {
+    const run = await runTrading({ actionBlock: 19_999_000n });
+    expect(run.agents.trading4.status).toBe('live');
+  });
+});
 });

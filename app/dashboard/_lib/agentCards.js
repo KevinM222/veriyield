@@ -604,6 +604,19 @@ export function parseAgentCards(
         simulated: false,
       };
     }
+    if (def.key === "trading" && !card.lastAction && record && Array.isArray(record.lastActions) && record.lastActions.length === 0 && (statusCode === "idle" || statusCode === "live")) {
+      card.lastAction = {
+        type: "Holding · no recent trades",
+        timeRaw: null,
+        ts: null,
+        age: "—",
+        chainId,
+        txHash: null,
+        txShort: null,
+        txUrl: null,
+        simulated: false,
+      };
+    }
     if (record?.statusReason && statusCode === "unknown") {
       const scanReason = String(record.statusReason);
       if (["log scan failed before covering the live window", "scan ended before covering the live window", "scan did not cover the live window"].includes(scanReason)) {
