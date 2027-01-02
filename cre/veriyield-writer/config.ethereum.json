@@ -1,0 +1,80 @@
+{
+  "_note": "Mainnet placeholder. Blocked until the manifest has a vault and Kevin approves that chain's deploy.",
+  "chainSelectorName": "ethereum-mainnet",
+  "readBlock": "latest",
+  "multicall3": "0xcA11bde05977b3631167028862bE2a173976CA11",
+  "keeperSchedule": "0 0 */12 * * *",
+  "rebalancerSchedule": "0 0 6,18 * * *",
+  "keeper": "0x0000000000000000000000000000000000000000",
+  "keeperAdapter": "0x0000000000000000000000000000000000000001",
+  "rebalancerAdapter": "0x0000000000000000000000000000000000000002",
+  "gasLimit": "2500000",
+  "reportExpirySeconds": 900,
+  "vault": "0x0000000000000000000000000000000000000000",
+  "strategy": "0x0000000000000000000000000000000000000000",
+  "guard": "0x0000000000000000000000000000000000000000",
+  "asset": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+  "usdcUsdFeed": "0x8fFfFfd4AfB6115b954Bd326cbe7B4BA576818f6",
+  "feedHeartbeatSeconds": 86400,
+  "stalenessMarginSeconds": 3600,
+  "pegMin": 0.98,
+  "pegMax": 1.02,
+  "hook": "0x0000000000000000000000000000000000000000",
+  "guardianModule": "0x0000000000000000000000000000000000000000",
+  "sequencerFeed": "0x0000000000000000000000000000000000000000",
+  "feedLateGraceSeconds": 300,
+  "feedCriticalHeadroomSeconds": 900,
+  "hookDepegMin": 98000000,
+  "hookDepegMax": 102000000,
+  "sequencerGraceSeconds": 3600,
+  "expectShutdown": false,
+  "sentinel": {
+    "chainId": 1,
+    "depeg": {
+      "watchBps": 50,
+      "warningBps": 100,
+      "criticalBps": 200
+    },
+    "capUtilization": {
+      "warningBps": 10000
+    },
+    "idleCriticalFractionBps": 5000,
+    "reporter": {
+      "watchAgeSeconds": 43200,
+      "warningAgeSeconds": 172800
+    },
+    "strategyLoss": {
+      "warningBps": 10,
+      "criticalBps": 100
+    },
+    "deallocateMaxLossBps": 10,
+    "pauseMaxSeconds": 1209600
+  },
+  "rebalancer": {
+    "chainId": 1,
+    "chainSelector": "5009297550715157269",
+    "receiver": null,
+    "tradingStrategy": null,
+    "ethUsdFeed": "0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419",
+    "weth": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+    "targetDebtBps": 10000,
+    "capAbs": 50000000000,
+    "minIdle": 0,
+    "idleBufferBps": 0,
+    "minMoveBps": 100,
+    "minMoveUnits": 1000000,
+    "increaseMaxLossBps": 0,
+    "decreaseMaxLossBps": 1,
+    "legacyGuardMaxLossBps": 10,
+    "epochSeconds": 86400,
+    "impairedDustUnits": 1,
+    "proposalBlockedFromTier": "WARNING",
+    "reportExpirySeconds": 900,
+    "flatten": {
+      "slippageBps": 100,
+      "poolFee": 500
+    }
+  },
+  "rebalancerEnabled": false,
+  "tradingEnabled": false
+}

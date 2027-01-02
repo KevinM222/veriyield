@@ -9,7 +9,7 @@
  * Aave benchmark: pool liquidityIndex at period start and end; if that read
  * fails, the v1 Aave strategy totalAssets / currentDebt growth.
  */
-import { loadStandinConfig } from './lib/loadConfig.js';
+import { loadStandinConfig } from './lib/loadConfig.mjs';
 import { publicClientFor, readFeed, chainForId } from './lib/chain.js';
 import { tradingAbi, quoterAbi, guardAbi, erc20Abi, aavePoolAbi, strategyAbi, vaultAbi } from './lib/abis.js';
 import { computePnl, equityUsdc, formatPnlBlock, gasToUsdc, utcDayStart } from './lib/pnl.js';
@@ -85,18 +85,48 @@ async function reportDrawdown({ cfg, sepolia, equity, eth, usdc, head, flows }) 
   return { currentDrawdownBps: current, maxDrawdownBps: worst, peak: peak.toString() };
 }
 
-async function quoteMainnet(client, cfg, tokenIn, tokenOut, amountIn) {
-  try {
-    const { result } = await client.simulateContract({
-      address: cfg.mainnetShadow.quoterV2,
-      abi: quoterAbi,
-      functionName: 'quoteExactInputSingle',
-      args: [{ tokenIn, tokenOut, amountIn, fee: cfg.mainnetShadow.poolFee, sqrtPriceLimitX96: 0n }],
-    });
-    return result[0];
-  } catch {
-    return null;
+async function quoteMainnet(client, cfg, tokenIn, tokenOut, amountIn, blockNumber) {
+  const call = {
+    address: cfg.mainnetShadow.quoterV2,
+    abi: quoterAbi,
+    functionName: 'quoteExactInputSingle',
+    args: [{ tokenIn, tokenOut, amountIn, fee: cfg.mainnetShadow.poolFee, sqrtPriceLimitX96: 0n }],
+  };
+  if (blockNumber != null) {
+    try {
+      const { result } = await client.simulateContract({ ...call, blockNumber });
+      return { amountOut: result[0], pricedAt: 'fill-block' };
+    } catch {
+      // Public RPCs often cannot quote a historical block. Fall back to the current quote.
+    }
   }
+  try {
+    const { result } = await client.simulateContract(call);
+    return { amountOut: result[0], pricedAt: blockNumber != null ? 'latest-fallback' : 'latest' };
+  } catch {
+    return { amountOut: null, pricedAt: null };
+  }
+}
+
+/**
+ * Flow-adjusted shadow PnL. Capital that enters during the window is added to
+ * the shadow starting cash before fills are applied, then subtracted again as
+ * principal, matching since-start PnL.
+ */
+export function shadowWindowPnl({ startEquity, flows, fills, ethUsdAnswer, usdcUsdAnswer, gasUsdc = 0n }) {
+  const ins = (flows ?? []).filter((f) => f.direction === 'in').reduce((a, f) => a + BigInt(f.amount), 0n);
+  const outs = (flows ?? []).filter((f) => f.direction === 'out').reduce((a, f) => a + BigInt(f.amount), 0n);
+  const capital = BigInt(startEquity ?? 0n) + ins;
+  const marked = shadowEquityFromFills({ startUsdc: capital, fills, ethUsdAnswer, usdcUsdAnswer });
+  return { capital, marked, pnl: marked - capital + outs - BigInt(gasUsdc ?? 0n) };
+}
+
+/** Shadow and Aave use the since-start window when an inception snapshot exists. */
+export function comparisonWindow({ inception, dayStart, dayBlock }) {
+  if (inception?.block != null) {
+    return { kind: 'since-start', fromBlock: BigInt(inception.block) + 1n, label: 'since inception block ' + inception.block };
+  }
+  return { kind: 'utc-day', fromBlock: dayBlock?.number ?? null, label: 'UTC day starting ' + dayStart };
 }
 
 export { blockAtOrBefore };
@@ -309,7 +339,8 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
   const weth = position.heldWeth ?? position[1];
   const equity = equityUsdc({ usdcUnits: idle, wethWei: weth, ethUsdAnswer: eth.answer, usdcUsdAnswer: usdc.answer });
 
-  const fromBlock = dayBlock?.number ?? null;
+  const window = comparisonWindow({ inception, dayStart, dayBlock });
+  const fromBlock = window.fromBlock;
   let tradeLogs = [];
   let flatLogs = [];
   let flows = [];
@@ -358,12 +389,13 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
     const tokenInIsUsdc = String(tokenIn).toLowerCase() === cfg.asset.toLowerCase();
     const tokenOut = tokenInIsUsdc ? cfg.mainnetShadow.weth : cfg.mainnetShadow.usdc;
     const mainIn = tokenInIsUsdc ? cfg.mainnetShadow.usdc : cfg.mainnetShadow.weth;
-    const shadowOut = mainnet ? await quoteMainnet(mainnet, cfg, mainIn, tokenOut, amountIn) : null;
+    const shadowQuote = mainnet ? await quoteMainnet(mainnet, cfg, mainIn, tokenOut, amountIn, receipt?.blockNumber ?? log.blockNumber) : { amountOut: null, pricedAt: null };
     fills.push({
       amountIn,
       tokenInIsUsdc,
       testnetAmountOut: log.args.amountOut ?? log.args.usdcOut,
-      shadowAmountOut: shadowOut,
+      shadowAmountOut: shadowQuote.amountOut,
+      shadowPricedAt: shadowQuote.pricedAt,
       txHash: log.transactionHash,
     });
   }
@@ -423,24 +455,34 @@ export async function buildDailyReport({ cfg, sepolia, mainnet, nowMs = Date.now
     usdcUsdAnswer: usdc.answer,
   });
   void shadowEq;
-  const shadowMarked = shadowEquityFromFills({
-    startUsdc: flows.filter((f) => f.direction === 'in').reduce((a, f) => a + f.amount, 0n),
+  const windowFlows = window.kind === 'since-start' ? sinceStartFlows : flows;
+  const shadowLeg = shadowWindowPnl({
+    startEquity: window.kind === 'since-start' ? (startEquity ?? 0n) : 0n,
+    flows: windowFlows,
     fills,
     ethUsdAnswer: eth.answer,
     usdcUsdAnswer: usdc.answer,
+    gasUsdc,
   });
-  const funded = flows.filter((f) => f.direction === 'in').reduce((a, f) => a + f.amount, 0n);
-  const withdrawn = flows.filter((f) => f.direction === 'out').reduce((a, f) => a + f.amount, 0n);
-  const shadowPnl = shadowMarked - funded + withdrawn - gasUsdc;
+  const shadowPnl = shadowLeg.pnl;
 
+  const benchStartBlock = window.kind === 'since-start' ? BigInt(inception.block) : dayBlock?.number;
+  const benchStartIndex = benchStartBlock != null ? await readIndex(sepolia, cfg, benchStartBlock) : null;
   const indexedFlows = [];
-  for (const f of dayFlows) indexedFlows.push({ ...f, index: await readIndex(sepolia, cfg, f.blockNumber) });
+  for (const f of windowFlows) indexedFlows.push({ ...f, index: await readIndex(sepolia, cfg, f.blockNumber) });
   const bench = flowError
     ? { pnl: null, reason: 'partial report; Aave benchmark omitted' }
-    : timeWeightedAave({ startEquity: dayStartEquity ?? 0n, startIndex, endIndex, flows: indexedFlows });
+    : timeWeightedAave({
+      startEquity: window.kind === 'since-start' ? (startEquity ?? 0n) : (dayStartEquity ?? 0n),
+      startIndex: benchStartIndex ?? startIndex,
+      endIndex,
+      flows: indexedFlows,
+    });
   const aave = { pnl: bench.pnl, note: bench.reason ?? 'time-weighted Aave index from each flow block' };
-  aave.note = method + '; ' + aave.note;
+  aave.note = method + '; ' + aave.note + '; window ' + window.label;
   const shadow = shadowReport({ testnetPnl: pnl.sinceStart, shadowPnl: flowError ? null : shadowPnl, aavePnl: aave.pnl });
+  shadow.window = window.label;
+  shadow.pricedAt = fills.some((f) => f.shadowPricedAt === 'fill-block') ? 'fill-block' : (fills.length ? 'latest-fallback' : 'none');
   shadow.aaveMethod = method;
   shadow.aaveStartIndex = startIndex == null ? null : startIndex.toString();
   shadow.aaveEndIndex = endIndex == null ? null : endIndex.toString();

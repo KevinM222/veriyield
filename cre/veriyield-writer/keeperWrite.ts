@@ -2,7 +2,6 @@
  * Pure read / check / encode plan for handler 0. Encoding reuses creKeeperReport.ts.
  */
 import {
-  CRE_KEEPER_GAS_LIMIT,
   V1_TESTNET_KEEPER,
   buildCreKeeperPoke,
   type CreKeeperDecision,
@@ -25,7 +24,7 @@ export type KeeperWritePlan = {
   detail: string;
   decision: CreKeeperDecision | null;
   report: `0x${string}` | null;
-  gasLimit: "950000";
+  gasLimit: string;
   sent: false;
   broadcast: false;
 };
@@ -53,11 +52,16 @@ export function decodeKeeperWriteRead(
   return decodeCreKeeperRead(keeperWriteTarget(cfg), results, error, nowSeconds);
 }
 
+/** Per-chain write gas. Base Sepolia stays 950000. CRE's cap is 10,000,000. */
+export function checkedGasLimit(gasLimit: string): string {
+  if (!/^[1-9][0-9]*$/.test(gasLimit)) throw new Error("gasLimit must be a positive integer string");
+  const n = BigInt(gasLimit);
+  if (n <= 0n || n > 10_000_000n) throw new Error("gasLimit must be between 1 and 10000000");
+  return gasLimit;
+}
+
 export function planKeeperWrite(cfg: WriterConfig, read: CreKeeperRead, nowSeconds: number): KeeperWritePlan {
-  const gasLimit = "950000" as const;
-  if (cfg.gasLimit !== "950000" || CRE_KEEPER_GAS_LIMIT !== 950_000) {
-    throw new Error("gasLimit must stay 950000, the adapter fork assertion");
-  }
+  const gasLimit = checkedGasLimit(cfg.gasLimit);
   if (read.readError || !read.adapterState) {
     return {
       handler: "keeper",

@@ -34,7 +34,18 @@ The TL72 timelock adds or removes forwarders and workflow tuples. Adding a forwa
 
 The testnet profile leaves `requiresLooseningConfirm()` false, so once `twoKeyShutdown` is on, TL72 can loosen without that arm. The mainnet profile sets `requiresLooseningConfirm()` true (`enforceSafeThreshold` true, `testnetMode` false). The constructor rejects combining those two flags. `PostDeployAssertions` reverts a mainnet launch that does not report `requiresLooseningConfirm()`.
 
-The guardian, or the guardian module, can `pause()`. A paused adapter discards the report and does not call `poke`. The timelock can `unpause()` as well. Chain id 8453 reverts `MainnetBlocked` in the constructor and at the start of `onReport`.
+The guardian, or the guardian module, can `pause()`. A paused adapter discards the report and does not call `poke`. The timelock can `unpause()` as well. Every mainnet chain id (1, 8453, 42161, 10, 137, 43114) reverts `MainnetBlocked` in the constructor and at the start of `onReport`. Testnet deploys take the chain selector and production KeystoneForwarder from `ChainConfig`. The simulation forwarder `0x82300bd7c3958625581cc2F77bC6464dcEcDF3e5` stays rejected.
+
+The rebalancer adapter takes an explicit `sequencerMode`. `REAL` requires a live codeful uptime feed and a grace period strictly longer than one hour after recovery. `NONE` is allowed only on Ethereum, Polygon, and Avalanche, and those chains still apply the USDC/USD staleness check. A testnet sequencer bypass is never valid on a mainnet chain id.
+
+## Launch order
+
+1. Deploy the adapter with the workflow id, name, and owner. Do not broadcast a mainnet deploy without that chain's own approval.
+2. Write the per-chain CRE config from the deployment manifest. Do not invent addresses.
+3. Register the workflow on the public onchain registry owned by the Safe.
+4. Any workflow update changes its id. That change needs the 72h timelock and the guardian on every chain.
+
+CCIP 2.0 chain selectors stay the values in `ChainConfig` and the manifests. A selector mismatch discards the report. Solana stays peg-monitor-only and has no CRE writes.
 
 ## Deploy checklist
 

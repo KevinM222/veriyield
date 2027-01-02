@@ -40,3 +40,30 @@ sepolia-v2-settings:
   rpcs:
     - chain-name: ethereum-testnet-sepolia-base-1
       url: https://sepolia.base.org
+
+# Writer simulations for the other EVM testnets. Read/simulate only. Do not deploy.
+arbitrum-sepolia-settings:
+  rpcs:
+    - chain-name: ethereum-testnet-sepolia-arbitrum-1
+      url: https://sepolia-rollup.arbitrum.io/rpc
+
+optimism-sepolia-settings:
+  rpcs:
+    - chain-name: ethereum-testnet-sepolia-optimism-1
+      url: https://sepolia.optimism.io
+
+ethereum-sepolia-settings:
+  rpcs:
+    - chain-name: ethereum-testnet-sepolia
+      url: https://ethereum-sepolia.publicnode.com
+
+fuji-settings:
+  rpcs:
+    - chain-name: avalanche-testnet-fuji
+      url: https://avalanche-fuji-c-chain-rpc.publicnode.com
+
+amoy-settings:
+  rpcs:
+    - chain-name: polygon-testnet-amoy
+      url: https://polygon-amoy-bor-rpc.publicnode.com
+

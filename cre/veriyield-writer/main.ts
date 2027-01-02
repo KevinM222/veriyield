@@ -73,7 +73,6 @@ function writeReport(
 
 function onKeeper(runtime: Runtime<WriterConfig>, client: EVMClient): string {
   const cfg = runtime.config;
-  if (cfg.chainSelectorName !== "ethereum-testnet-sepolia-base-1") throw new Error("this workflow is Base Sepolia only");
   const nowSeconds = donNow(runtime);
   const calls = keeperWriteCalls(cfg);
   let results: ReturnType<typeof decodeAggregate3> | null = null;
@@ -103,7 +102,11 @@ function readLastNonce(runtime: Runtime<WriterConfig>, client: EVMClient, adapte
 
 function onRebalancer(runtime: Runtime<WriterConfig>, client: EVMClient): string {
   const cfg = runtime.config;
-  if (cfg.chainSelectorName !== "ethereum-testnet-sepolia-base-1") throw new Error("this workflow is Base Sepolia only");
+  if (cfg.rebalancerEnabled === false) {
+    const skipped = { status: "SKIP", detail: "rebalancer allocation is disabled for this chain" };
+    runtime.log(skipped.status + ": " + skipped.detail);
+    return JSON.stringify(skipped);
+  }
   const nowSeconds = donNow(runtime);
   const calls = rebalancerWriteCalls(cfg);
   let results: ReturnType<typeof decodeAggregate3> | null = null;

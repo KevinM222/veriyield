@@ -6,6 +6,7 @@ import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 
 import {IReceiver} from "./interfaces/IReceiver.sol";
 import {ChainConfig} from "./libraries/ChainConfig.sol";
+import {CreChain} from "./libraries/CreChain.sol";
 import {TestnetConstants} from "./testnet/TestnetConstants.sol";
 
 interface IKeeperPoke {
@@ -127,14 +128,13 @@ contract VeriYieldCreKeeperAdapter is ReentrancyGuard, IReceiver {
 
     constructor(Init memory init, address[] memory forwarders) {
         if (ChainConfig.isMainnet(block.chainid)) revert MainnetBlocked();
-        if (block.chainid != TestnetConstants.CHAIN_ID && block.chainid != LOCAL) {
-            revert WrongDeploymentChain(block.chainid);
-        }
+        CreChain.profile();
         if (
             init.keeper == address(0) || init.guardianModule == address(0) || init.timelock == address(0)
                 || init.chainSelector == 0 || init.keeper.code.length == 0 || init.guardianModule.code.length == 0
                 || init.timelock.code.length == 0
         ) revert BadParams();
+        CreChain.requireSelector(init.chainSelector);
         _rejectUnusableWorkflow(init.workflowId, init.workflowName, init.workflowOwner);
         KEEPER = init.keeper;
         GUARDIAN_MODULE = init.guardianModule;
@@ -153,6 +153,7 @@ contract VeriYieldCreKeeperAdapter is ReentrancyGuard, IReceiver {
         for (uint256 i = 0; i < n; ++i) {
             if (forwarders[i] == address(0)) revert BadParams();
             if (forwarders[i] == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();
+            CreChain.requireForwarder(forwarders[i]);
             isForwarder[forwarders[i]] = true;
             emit ForwarderUpdated(forwarders[i], true);
         }
@@ -278,6 +279,7 @@ contract VeriYieldCreKeeperAdapter is ReentrancyGuard, IReceiver {
         if (msg.sender != TIMELOCK) revert NotGovernor();
         if (ok && forwarder == TestnetConstants.CRE_SIM_FORWARDER) revert SimForwarder();
         if (forwarder == address(0)) revert BadParams();
+        if (ok) CreChain.requireForwarder(forwarder);
         if (ok && !isForwarder[forwarder]) {
             bytes32 op = keccak256(abi.encode("forwarder", forwarder, forwarderGeneration[forwarder]));
             _consumeTwoKey(op);
